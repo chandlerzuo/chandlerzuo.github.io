@@ -85,16 +85,21 @@ def label_runs(ev, lo, hi, frac=1.0, seed=0):
     return idx[starts], idx[ends], month[starts]
 
 
-def make_segments(ev, a, b, L, S):
+def make_segments(ev, a, b, L, S, arch="ours"):
     """Split each label run into blocks of <= S targets. A block with targets [ta, tb] reads
-    inputs [max(user_start, ta - L), tb - 1]; predictions come from inputs ta-1 .. tb-1."""
+    inputs [max(user_start, ta - L), tb - 1]; predictions come from inputs ta-1 .. tb-1.
+    arch='sasrec': SASRec-style, the block is the L events ending at tb - 1 (so earlier
+    targets in the block see fewer events), with full causal attention inside it."""
     lens = b - a + 1
     nblk = (lens + S - 1) // S
     rid = np.repeat(np.arange(len(a)), nblk)
     k = np.arange(len(rid)) - np.repeat(np.cumsum(nblk) - nblk, nblk)
     ta = a[rid] + k * S
     tb = np.minimum(ta + S - 1, b[rid])
-    s0 = np.maximum(ev.ustart[ta], ta - L)
+    if arch == "sasrec":
+        s0 = np.maximum(ev.ustart[ta], tb - L)
+    else:
+        s0 = np.maximum(ev.ustart[ta], ta - L)
     return s0, ta, tb, rid
 
 
@@ -153,9 +158,10 @@ def rope(x, scale=1.0):
 
 
 class Block(nn.Module):
-    def __init__(self, d, heads, drop):
+    def __init__(self, d, heads, drop, use_rope=True):
         super().__init__()
         self.h = heads
+        self.use_rope = use_rope
         self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
         self.qkv, self.o = nn.Linear(d, 3 * d), nn.Linear(d, d)
         self.ff = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
@@ -164,15 +170,27 @@ class Block(nn.Module):
     def forward(self, x, mask, scale=1.0):
         B, T, d = x.shape
         q, k, v = self.qkv(self.ln1(x)).view(B, T, 3, self.h, d // self.h).permute(2, 0, 3, 1, 4)
-        q, k = rope(q, scale), rope(k, scale)
+        if self.use_rope:
+            q, k = rope(q, scale), rope(k, scale)
         a = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         x = x + self.drop(self.o(a.transpose(1, 2).reshape(B, T, d)))
         return x + self.drop(self.ff(self.ln2(x)))
 
 
 class Rec(nn.Module):
-    def __init__(self, n_items, n_users, L, uid, d=64, heads=2, drop=0.2, head="dot"):
+    def __init__(self, n_items, n_users, L, uid, d=64, heads=2, drop=0.2, head="dot",
+                 arch="ours"):
         super().__init__()
+        # arch 'ours': item + rating + time-gap tokens, rotary positions, banded attention that
+        #   reads exactly the last L events, 2 heads.
+        # arch 'sasrec': SASRec-style (Kang & McAuley 2018): item-only tokens scaled by sqrt(d),
+        #   learned absolute positions (right-aligned, last event = slot L-1), 1 head, full
+        #   causal attention over at most L events.
+        self.arch = arch
+        if arch == "sasrec":
+            heads = 1
+            self.pos = nn.Embedding(L, d)
+            self.L_pos = L
         # output head: 'dot' = h . e_i (the main experiment); '+bias' adds a per-item bias b_i;
         # '+cos' adds (W_c h) . e_i/|e_i| (W_c starts at zero), a term h . e_i cannot express
         self.head = head
@@ -185,7 +203,8 @@ class Rec(nn.Module):
         nn.init.normal_(self.item.weight, std=0.05)
         self.rating = nn.Embedding(11, d)
         self.gap = nn.Embedding(18, d)
-        self.blocks = nn.ModuleList([Block(d, heads, drop) for _ in range(2)])
+        self.blocks = nn.ModuleList([Block(d, heads, drop, use_rope=(arch != "sasrec"))
+                                     for _ in range(2)])
         self.ln = nn.LayerNorm(d)
         self.drop = nn.Dropout(drop)
         self.set_L(L)
@@ -196,13 +215,21 @@ class Rec(nn.Module):
             self.U_acc = np.full(n_users, 1e-8, np.float32)
 
     def set_L(self, L):
-        """Receptive field of the 2 banded layers is w1 + w2 - 1 = L events."""
-        self.w = [(L + 2) // 2, (L + 1) // 2]
+        """Receptive field of the 2 banded layers is w1 + w2 - 1 = L events. SASRec attends
+        to everything in its (at most L-long) input, so its band is unlimited."""
+        if self.arch == "sasrec":
+            self.w = [10**9, 10**9]
+        else:
+            self.w = [(L + 2) // 2, (L + 1) // 2]
 
     def hidden(self, items, rat, gap, pad, users):
         T = items.shape[1]
-        x = self.drop(self.item(items) + self.rating(rat) + self.gap(gap))
         i = torch.arange(T, device=items.device)
+        if self.arch == "sasrec":
+            slot = (self.L_pos - T + i).clamp(min=0)
+            x = self.drop(self.item(items) * self.item.weight.shape[1] ** 0.5 + self.pos(slot)[None])
+        else:
+            x = self.drop(self.item(items) + self.rating(rat) + self.gap(gap))
         diff = i[:, None] - i[None, :]
         eye = torch.eye(T, dtype=torch.bool, device=items.device)
         for blk, w in zip(self.blocks, self.w):
@@ -295,6 +322,8 @@ def main():
     ap.add_argument("--tok", type=int, default=65536, help="padded tokens per batch")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--head", default="dot", choices=["dot", "dot+bias", "dot+cos", "dot+cos+bias"])
+    ap.add_argument("--arch", default="ours", choices=["ours", "sasrec"])
+    ap.add_argument("--epochs", type=int, default=0, help="shuffle regime: fixed epochs (overrides --budget)")
     ap.add_argument("--init", default="", help="start from data/results/<init>.pt (fine-tuning)")
     ap.add_argument("--label_frac", type=float, default=1.0, help="subsample training labels")
     ap.add_argument("--quick", action="store_true", help="small eval sets (debugging)")
@@ -313,14 +342,14 @@ def main():
 
     lo = 0 if args.window == "all" else ev.t_val - int(float(args.window) * 86400)
     a, b, month = label_runs(ev, lo, ev.t_val, args.label_frac, args.seed)
-    S = args.S or max(32, args.L)
-    s0, ta, tb, rid = make_segments(ev, a, b, args.L, S)
+    S = args.S or (args.L if args.arch == "sasrec" else max(32, args.L))
+    s0, ta, tb, rid = make_segments(ev, a, b, args.L, S, args.arch)
     seg_month = month[rid]
     n_labels = int((tb - ta + 1).sum())
     print(f"[{args.name}] L={args.L} window={args.window} uid={args.uid} regime={args.regime} "
           f"labels={n_labels:,} segments={len(s0):,} val={len(val):,} test={len(test):,}", flush=True)
 
-    model = Rec(ev.n_items, ev.n_users, args.L, args.uid, head=args.head).to(device)
+    model = Rec(ev.n_items, ev.n_users, args.L, args.uid, head=args.head, arch=args.arch).to(device)
     if args.init:  # the band width comes from --L, so a short-trained model can be extended
         ck = torch.load(RES / f"{args.init}.pt", map_location=device, weights_only=False)
         model.load_state_dict(ck["state"])
@@ -361,7 +390,7 @@ def main():
     else:
         # Equal compute for every arm and no early stopping: train for budget / n_labels
         # epochs, check validation ~n_val times, keep the best checkpoint.
-        max_epochs = max(1, int(round(args.budget / n_labels)))
+        max_epochs = args.epochs or max(1, int(round(args.budget / n_labels)))
         every = max(1, max_epochs // args.n_val)
         best, best_state, epochs = -1, None, 0
         for ep in range(max_epochs):

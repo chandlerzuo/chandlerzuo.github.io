@@ -32,12 +32,14 @@ plt.rcParams.update({
     "font.size": 10, "axes.titlesize": 11, "axes.titleweight": "bold", "legend.frameon": False,
 })
 
-WINDOWS = [("91", "3 months"), ("365", "1 year"), ("1461", "4 years"),
-           ("all", "all 28 years\n(streamed)")]
+WINDOWS = [("91", "3 months\n(151 ep)"), ("365", "1 year\n(34 ep)"), ("1461", "4 years\n(6 ep)"),
+           ("all", "28 years\n(1 ep, time order)")]
 LENGTHS = [10, 50, 200, 800]
-KEY = [("U_wall_L10", "A: all 28 yrs of labels, user ID, last 10 events", C1),
-       ("G_w365_L800", "B: last 1 yr of labels, last 800 events", C2),
-       ("G_wall_L800", "B with all 28 yrs of labels, last 800 events", C3)]
+# arms are named by: user ID or not, years of training labels, epochs, history length L
+# ('28y, 1 ep' = one pass over all 28 years in time order, i.e. recurring training)
+KEY = [("U_wall_L10", "ID, 28y, 1 ep, L=10", C1),
+       ("G_w365_L800", "no ID, 1y, 34 ep, L=800", C2),
+       ("G_wall_L800", "no ID, 28y, 1 ep, L=800", C3)]
 
 
 def ndcg(r):
@@ -136,48 +138,20 @@ def main():
                 lo, hi = cluster_boot(d, users[msk])
                 print(f"  {a} - {b} [{lab}]: {d.mean():+.4f} [{lo:+.4f}, {hi:+.4f}]")
 
-    # ------------------------------------------------- fig1: window x length heatmap
-    grid = np.full((len(WINDOWS), len(LENGTHS)), np.nan)
-    for i, (w, _) in enumerate(WINDOWS):
-        for j, L in enumerate(LENGTHS):
-            r = res.get(f"G_w{w}_L{L}")
-            if r is not None:
-                grid[i, j] = ndcg(r).mean()
-    fig, ax = plt.subplots(figsize=(6.4, 4.2))
-    from matplotlib.colors import LinearSegmentedColormap
-    cmap = LinearSegmentedColormap.from_list("seq", SEQ)
-    im = ax.imshow(grid, cmap=cmap, aspect="auto")
-    ax.grid(False)
-    vmid = np.nanmin(grid) + 0.6 * (np.nanmax(grid) - np.nanmin(grid))
-    for i in range(grid.shape[0]):
-        for j in range(grid.shape[1]):
-            if not np.isnan(grid[i, j]):
-                ax.text(j, i, f"{grid[i, j]:.4f}", ha="center", va="center", fontsize=9,
-                        color="white" if grid[i, j] > vmid else INK)
-    ax.set_xticks(range(len(LENGTHS)), [str(L) for L in LENGTHS])
-    ax.set_yticks(range(len(WINDOWS)), [w[1] for w in WINDOWS])
-    ax.set_xlabel("history length the model reads (events)")
-    ax.set_ylabel("training-label window")
-    ax.set_title("Test NDCG@10, no user ID, equal training compute")
-    for s in ax.spines.values():
-        s.set_visible(False)
-    fig.colorbar(im, ax=ax, shrink=0.8).outline.set_visible(False)
-    fig.tight_layout()
-    fig.savefig(OUT / "fig1_grid.png", dpi=160)
-    plt.close(fig)
+    # fig1 (window x history-length grids, both architectures) is drawn by analyze_scaling.py
 
     # ---------------------------------------------------------- fig2: main arms
     arms = [("popularity", "popularity, last 30 days"),
-            ("U_wall_L10", "A: all labels (1 chronological pass), L=10, user ID"),
-            ("G_wall_L10", "A without the user ID"),
-            ("U_wall_L10_shuf", "A, labels in shuffled instead of time order"),
-            ("G_w365_L800", "B: last 1 yr of labels, L=800"),
-            ("B_s1", "B, second seed"),
-            ("G_wall_L800", "B with all labels (1 chronological pass)"),
-            ("U_wall_L800", "A+B: all labels, L=800, user ID"),
-            ("G_wall_L50", "all labels (1 chronological pass), L=50"),
-            ("G_w1461_L50", "last 4 yrs of labels, L=50"),
-            ("C_w1461_s0", "17% random subsample of last 4 yrs, L=50")]
+            ("U_wall_L10", "ID, 28y, 1 ep, L=10"),
+            ("G_wall_L10", "no ID, 28y, 1 ep, L=10"),
+            ("U_wall_L10_shuf", "ID, 28y, 1 ep (shuffled order), L=10"),
+            ("G_w365_L800", "no ID, 1y, 34 ep, L=800"),
+            ("B_s1", "no ID, 1y, 34 ep, L=800 (second seed)"),
+            ("G_wall_L800", "no ID, 28y, 1 ep, L=800"),
+            ("U_wall_L800", "ID, 28y, 1 ep, L=800"),
+            ("G_wall_L50", "no ID, 28y, 1 ep, L=50"),
+            ("G_w1461_L50", "no ID, 4y, 6 ep, L=50"),
+            ("C_w1461_s0", "no ID, 17% of 4y, 34 ep, L=50")]
     arms = [a for a in arms if a[0] in res]
     fig, ax = plt.subplots(figsize=(7.6, 0.42 * len(arms) + 1.0))
     ys = np.arange(len(arms))[::-1]
@@ -191,7 +165,7 @@ def main():
     ax.set_yticks(ys, [a[1] for a in arms])
     ax.set_xlabel("test NDCG@10 (lines: 95% user-bootstrap CI)")
     ax.grid(axis="y", visible=False)
-    ax.set_title("2023 test set, equal training compute")
+    ax.set_title("2023 test set, equal training compute\n(user ID, years of labels, epochs, history length L)")
     fig.tight_layout()
     fig.savefig(OUT / "fig2_arms.png", dpi=160)
     plt.close(fig)
@@ -250,16 +224,16 @@ def main():
     if tr.exists():
         T = json.load(open(tr))
         fig, ax = plt.subplots(figsize=(6.4, 3.8))
-        for (name, lab, col) in [("G_w365_L800", "B: 1 yr of labels, L=800", C2),
-                                 ("G_wall_L800", "B with all 28 yrs of labels, L=800", C3),
-                                 ("U_wall_L800", "A+B: all labels, user ID, L=800", GRAY)]:
+        for (name, lab, col) in [("G_w365_L800", "no ID, 1y, 34 ep, L=800", C2),
+                                 ("G_wall_L800", "no ID, 28y, 1 ep, L=800", C3),
+                                 ("U_wall_L800", "ID, 28y, 1 ep, L=800", GRAY)]:
             if name in T:
                 Ls = sorted(int(k) for k in T[name])
                 ax.plot(Ls, [T[name][str(L)] for L in Ls], color=col, lw=2, marker="o", ms=6,
                         label=lab, markeredgecolor=SURF, markeredgewidth=1.5)
         if "U_wall_L10" in res:
             ax.axhline(ndcg(res["U_wall_L10"]).mean(), color=C1, lw=1.2, ls="--",
-                       label="A: all labels, user ID, L=10 (trained at L=10)")
+                       label="ID, 28y, 1 ep, L=10 (served at L=10)")
         ax.set_xscale("log")
         ax.set_xticks([10, 25, 50, 100, 200, 400, 800], ["10", "25", "50", "100", "200", "400", "800"])
         ax.set_xlabel("history given at test time (events), same trained model")
@@ -307,7 +281,7 @@ def fig_control(res, users):
             if k == 0 and s_ == 0:
                 leg = "~915k labels (two seeds)"
             if k == 1 and s_ == 2:
-                leg = "every label in the window (one seed)"
+                leg = "every label in the window (4y: 6 ep; 28y: 1 ep)"
             ax.bar(x, g.mean(), width=0.25, color=col, label=leg)
             ax.plot([x, x], [lo, hi], color=INK, lw=0.9)
             print(f"  {n}: {g.mean():.4f} [{lo:.4f}, {hi:.4f}]")
@@ -316,7 +290,7 @@ def fig_control(res, users):
                 ax.text(x, hi + 0.002, f"{n_full / 1e6:.1f}M\nlabels", ha="center", va="bottom",
                         fontsize=8, color=INK2)
     ax.set_xticks(range(3), [f"{lab}\n{lu[key][1] / 1e3:.1f}k users" for key, lab, _, _ in groups])
-    ax.set_xlabel("where the ~915k training labels come from (L = 50, no user ID)")
+    ax.set_xlabel("where the ~915k training labels come from (no ID, 34 ep, L=50)")
     ax.set_ylabel("test NDCG@10")
     ax.set_ylim(0, 0.1)
     ax.grid(axis="x", visible=False)

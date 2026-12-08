@@ -36,8 +36,9 @@ def ndcg(r):
 
 
 def load(name, L, uid, device, ev):
-    head = json.load(open(RES / f"{name}.json")).get("head", "dot")
-    model = Rec(ev.n_items, ev.n_users, L, uid, head=head).to(device)
+    j = json.load(open(RES / f"{name}.json"))
+    model = Rec(ev.n_items, ev.n_users, L, uid, head=j.get("head", "dot"),
+                arch=j.get("arch", "ours")).to(device)
     ck = torch.load(RES / f"{name}.pt", map_location=device, weights_only=False)
     model.load_state_dict(ck["state"])
     if uid:

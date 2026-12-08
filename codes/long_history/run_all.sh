@@ -45,3 +45,6 @@ python3 -I analyze.py | tee ../outputs/results.md
 
 # Follow-up post section: long history at inference only
 ../run_followup.sh
+
+# 1-epoch versions, SASRec replication and FLOPs scaling view
+../run_scaling.sh

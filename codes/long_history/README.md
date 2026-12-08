@@ -9,13 +9,19 @@ history, on MovieLens-32M (32.0M ratings, 200,948 users, 1995 - Oct 2023):
 * **B, in-context memory.** Train from scratch on a short label window (e.g. the last year),
   but each example reads the last L (up to 800) events; no user ID.
 
-Headline (test NDCG@10): A 0.0686, B 0.0553; A without the user ID 0.0704; all labels with
-L = 50 0.0723; best arm, a 17% random subsample of the last 4 years with L = 50, 0.0815. Full
-table: `outputs/results.md`.
+Both see the same raw events. **Every reported result uses SASRec** (`train.py --arch sasrec`,
+arms `S_*`): item embeddings scaled by sqrt(d) plus learned absolute positions, two causal
+self-attention layers (d = 64, one head), at most the last L events, trained on chunks of L
+events with a loss at every position, and a full softmax over 22,448 items tied to the input
+embeddings. The first architecture, RoPE-RT (`--arch ours`: rotary positions, item + rating +
+time-gap tokens, banded attention), had an input-scale flaw: its rating and time-gap tables
+start ~20x larger than its item table, so item identity is ~11% of the token norm even after
+training. `--ablate sideinit` (matched initialisation) alone lifts it from 0.0658 to 0.1056,
+and `--ablate scale` (sqrt(d)) to 0.1035; see `norms_check.py` and `outputs/results_norms.md`.
 
-Both see the same raw events. Every arm uses the same next-item model (2-layer causal
-transformer, d = 64, item + rating + time-gap tokens, RoPE, banded attention so the model reads
-exactly the last L events, tied full softmax over 22,448 items).
+Headline (SASRec, test NDCG@10): `ID, 28y, 1 ep, L=10` 0.0960; `no ID, 1y, 34 ep, L=800`
+0.0869; best arm `no ID, 1y, 34 ep, L=10` 0.1038. Full tables: `outputs/results.md`,
+`outputs/results_scaling.md`, `outputs/results_followup.md`.
 
 **Protocol.** Training labels are events before 2022-12-01; Dec 2022 is validation; models are
 frozen and tested on 2023 next-item prediction (<= 10 sampled events per user; 75,322 events from
@@ -77,7 +83,9 @@ item norms encode popularity (Spearman -0.88). Tables: `outputs/results_probe.md
 long_history/
 ├── run_all.sh          # download -> prep -> train every arm -> figures -> run_followup.sh
 ├── run_followup.sh     # inference-only variants, fine-tunes, relevance/popularity probes
-├── run_scaling.sh      # 1-epoch versions, SASRec arms, FLOPs scaling view
+├── run_scaling.sh      # 1-epoch versions, SASRec arms, ablations, FLOPs scaling view
+├── run_sasrec.sh       # remaining SASRec arms, controls, fine-tunes, serving-time tests
+├── run_checks.sh       # input-scale checks (matched init, untied tables, norms)
 ├── code/
 │   ├── prep.py         # ratings.csv -> data/events.npz (time-ordered per-user arrays)
 │   ├── train.py        # one arm: --L, --window, --uid, --regime stream|shuffle
@@ -88,6 +96,7 @@ long_history/
 │   ├── decomp_blend.py # follow-up: which normalisation helps; norm vs popularity
 │   ├── analyze_probe.py  # relevance-vs-popularity draft: tables and rp_fig*
 │   ├── flops.py        # analytic training / inference FLOPs and arm names
+│   ├── norms_check.py  # size of item vs rating / time-gap / position parts of a token
 │   ├── analyze_scaling.py  # NDCG vs FLOPs (fig9, fig10), grids (fig1), epoch and SASRec tables
 │   └── analyze_infer.py  # follow-up tables (outputs/results_followup.md) and fig7-8
 ├── data/               # NOT committed (raw data, logs, per-arm results, checkpoints)

@@ -179,9 +179,15 @@ class Block(nn.Module):
 
 class Rec(nn.Module):
     def __init__(self, n_items, n_users, L, uid, d=64, heads=2, drop=0.2, head="dot",
-                 arch="ours"):
+                 arch="ours", ablate=""):
         super().__init__()
-        # arch 'ours': item + rating + time-gap tokens, rotary positions, banded attention that
+        # ablations of RoPE-RT ('ours') towards SASRec (comma-separated): 'noside' drops the rating and
+        # time-gap tokens, 'scale' multiplies item embeddings by sqrt(d), 'abspos' replaces
+        # rotary by learned absolute positions (training-segment changes are in make_segments);
+        # checks of the input-scale explanation: 'sideinit' starts the rating and time-gap
+        # tables at the item scale (std 0.05), 'untie' gives the softmax its own item table
+        self.ablate = ablate
+        # arch 'ours' = RoPE-RT: item + rating + time-gap tokens, rotary positions, banded attention that
         #   reads exactly the last L events, 2 heads.
         # arch 'sasrec': SASRec-style (Kang & McAuley 2018): item-only tokens scaled by sqrt(d),
         #   learned absolute positions (right-aligned, last event = slot L-1), 1 head, full
@@ -189,8 +195,10 @@ class Rec(nn.Module):
         self.arch = arch
         if arch == "sasrec":
             heads = 1
-            self.pos = nn.Embedding(L, d)
-            self.L_pos = L
+        self.pos_interp = False  # sasrec: interpolate the position table when T > L (serving)
+        if arch == "sasrec" or "abspos" in ablate:
+            self.pos = nn.Embedding(L if arch == "sasrec" else 4 * L + 64, d)
+            self.L_pos = L if arch == "sasrec" else 4 * L + 64
         # output head: 'dot' = h . e_i (the main experiment); '+bias' adds a per-item bias b_i;
         # '+cos' adds (W_c h) . e_i/|e_i| (W_c starts at zero), a term h . e_i cannot express
         self.head = head
@@ -203,7 +211,14 @@ class Rec(nn.Module):
         nn.init.normal_(self.item.weight, std=0.05)
         self.rating = nn.Embedding(11, d)
         self.gap = nn.Embedding(18, d)
-        self.blocks = nn.ModuleList([Block(d, heads, drop, use_rope=(arch != "sasrec"))
+        if "sideinit" in ablate:
+            nn.init.normal_(self.rating.weight, std=0.05)
+            nn.init.normal_(self.gap.weight, std=0.05)
+        if "untie" in ablate:
+            self.out = nn.Embedding(n_items, d)
+            nn.init.normal_(self.out.weight, std=0.05)
+        self.blocks = nn.ModuleList([Block(d, heads, drop,
+                                           use_rope=(arch != "sasrec" and "abspos" not in ablate))
                                      for _ in range(2)])
         self.ln = nn.LayerNorm(d)
         self.drop = nn.Dropout(drop)
@@ -226,10 +241,21 @@ class Rec(nn.Module):
         T = items.shape[1]
         i = torch.arange(T, device=items.device)
         if self.arch == "sasrec":
-            slot = (self.L_pos - T + i).clamp(min=0)
-            x = self.drop(self.item(items) * self.item.weight.shape[1] ** 0.5 + self.pos(slot)[None])
+            if T > self.L_pos and self.pos_interp:
+                # position interpolation: squeeze T positions into the L learned slots
+                tab = self.pos.weight.T[None]                       # (1, d, L)
+                P = F.interpolate(tab, size=T, mode="linear", align_corners=True)[0].T
+            else:
+                # older events than the table covers all share the earliest slot
+                P = self.pos((self.L_pos - T + i).clamp(min=0))
+            x = self.drop(self.item(items) * self.item.weight.shape[1] ** 0.5 + P[None])
         else:
-            x = self.drop(self.item(items) + self.rating(rat) + self.gap(gap))
+            x = self.item(items) * (self.item.weight.shape[1] ** 0.5 if "scale" in self.ablate else 1.0)
+            if "noside" not in self.ablate:
+                x = x + self.rating(rat) + self.gap(gap)
+            if "abspos" in self.ablate:
+                x = x + self.pos((self.L_pos - T + i).clamp(min=0))[None]
+            x = self.drop(x)
         diff = i[:, None] - i[None, :]
         eye = torch.eye(T, dtype=torch.bool, device=items.device)
         for blk, w in zip(self.blocks, self.w):
@@ -244,7 +270,7 @@ class Rec(nn.Module):
         return h, None
 
     def logits(self, h):
-        z = h @ self.item.weight.T
+        z = h @ (self.out.weight if "untie" in self.ablate else self.item.weight).T
         if "cos" in self.head:
             z = z + self.Wc(h) @ F.normalize(self.item.weight, dim=1).T
         if "bias" in self.head:
@@ -323,6 +349,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--head", default="dot", choices=["dot", "dot+bias", "dot+cos", "dot+cos+bias"])
     ap.add_argument("--arch", default="ours", choices=["ours", "sasrec"])
+    ap.add_argument("--ablate", default="", help="RoPE-RT ('ours') only: noside,scale,abspos,chunk,sideinit,untie")
     ap.add_argument("--epochs", type=int, default=0, help="shuffle regime: fixed epochs (overrides --budget)")
     ap.add_argument("--init", default="", help="start from data/results/<init>.pt (fine-tuning)")
     ap.add_argument("--label_frac", type=float, default=1.0, help="subsample training labels")
@@ -342,17 +369,28 @@ def main():
 
     lo = 0 if args.window == "all" else ev.t_val - int(float(args.window) * 86400)
     a, b, month = label_runs(ev, lo, ev.t_val, args.label_frac, args.seed)
-    S = args.S or (args.L if args.arch == "sasrec" else max(32, args.L))
-    s0, ta, tb, rid = make_segments(ev, a, b, args.L, S, args.arch)
+    chunk = args.arch == "sasrec" or "chunk" in args.ablate  # SASRec-style training segments
+    S = args.S or (args.L if chunk else max(32, args.L))
+    s0, ta, tb, rid = make_segments(ev, a, b, args.L, S, "sasrec" if chunk else "ours")
     seg_month = month[rid]
     n_labels = int((tb - ta + 1).sum())
     print(f"[{args.name}] L={args.L} window={args.window} uid={args.uid} regime={args.regime} "
           f"labels={n_labels:,} segments={len(s0):,} val={len(val):,} test={len(test):,}", flush=True)
 
-    model = Rec(ev.n_items, ev.n_users, args.L, args.uid, head=args.head, arch=args.arch).to(device)
+    model = Rec(ev.n_items, ev.n_users, args.L, args.uid, head=args.head, arch=args.arch,
+                ablate=args.ablate).to(device)
     if args.init:  # the band width comes from --L, so a short-trained model can be extended
         ck = torch.load(RES / f"{args.init}.pt", map_location=device, weights_only=False)
-        model.load_state_dict(ck["state"])
+        st = ck["state"]
+        if "pos.weight" in st and st["pos.weight"].shape != model.pos.weight.shape:
+            # extend a SASRec position table: keep the learned slots for the most recent
+            # events, give older slots the earliest learned embedding
+            old, new = st["pos.weight"], model.pos.weight.detach().clone()
+            k = min(len(old), len(new))
+            new[-k:] = old[-k:]
+            new[:-k] = old[0]
+            st = {**st, "pos.weight": new}
+        model.load_state_dict(st)
         if args.uid:
             model.U = ck["U"].copy()
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)

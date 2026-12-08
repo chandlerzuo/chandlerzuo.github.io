@@ -33,4 +33,9 @@ for L in 10 50 200 800; do
 done
 run S_C_w1461 $S --L 50 --window 1461 --label_frac 0.17357 --regime shuffle
 
+# 3. why is SASRec better? Ablate ours towards SASRec, one difference at a time
+for X in noside scale chunk abspos noside,scale,chunk,abspos; do
+  run X_${X//,/_}_w365_L10 --L 10 --window 365 --regime shuffle --ablate $X
+done
+
 python3 -I analyze_scaling.py | tee ../outputs/results_scaling.md

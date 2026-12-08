@@ -48,3 +48,5 @@ python3 -I analyze.py | tee ../outputs/results.md
 
 # 1-epoch versions, SASRec replication and FLOPs scaling view
 ../run_scaling.sh
+../run_sasrec.sh
+../run_checks.sh

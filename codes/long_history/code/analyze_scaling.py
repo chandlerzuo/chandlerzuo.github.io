@@ -74,20 +74,33 @@ def main():
         print(f"| {r['tag']} | {r['ndcg']:.4f} | {R[alt]['tag']} | {R[alt]['ndcg']:.4f} | "
               f"{d.mean():+.4f} | [{lo:+.4f}, {hi:+.4f}] |")
 
-    print("\n## Architecture: SASRec - ours, same settings\n")
+    print("\n## Architecture: SASRec - RoPE-RT, same settings\n")
     for r in sorted(rows, key=lambda r: r["name"]):
         if r["arch"] == "sasrec" and r["name"][2:] in R:
             o = R[r["name"][2:]]
             d = r["g"] - o["g"]
             lo, hi = cluster_boot(d, users, B=300)
-            print(f"  {o['tag']:42s} ours {o['ndcg']:.4f}  SASRec {r['ndcg']:.4f}  "
+            print(f"  {o['tag']:42s} RoPE-RT {o['ndcg']:.4f}  SASRec {r['ndcg']:.4f}  "
                   f"diff {d.mean():+.4f} [{lo:+.4f}, {hi:+.4f}]")
+
+    print("\n## Why SASRec scores higher: RoPE-RT, changed one step at a time\n")
+    print("| no ID, 1y, 34 ep, L=10 | test NDCG@10 | 95% CI |")
+    print("|---|---|---|")
+    for n, lab in [("G_w365_L10", "RoPE-RT"),
+                   ("X_abspos_w365_L10", "+ learned absolute positions instead of rotary"),
+                   ("X_chunk_w365_L10", "+ SASRec-style training chunks"),
+                   ("X_noside_w365_L10", "+ item-only tokens (no rating / time-gap embeddings)"),
+                   ("X_scale_w365_L10", "+ item embeddings scaled by sqrt(d)"),
+                   ("X_noside_scale_chunk_abspos_w365_L10", "+ all four"),
+                   ("S_G_w365_L10", "SASRec")]:
+        if n in R:
+            lo, hi = cluster_boot(R[n]["g"], users, B=300)
+            print(f"| {lab} | {R[n]['ndcg']:.4f} | [{lo:.4f}, {hi:.4f}] |")
 
     # ------------------------------------------------------------- fig1: grids
     windows = [("91", "3 months"), ("365", "1 year"), ("1461", "4 years"), ("all", "28 years")]
     Ls = [10, 50, 200, 800]
-    panels = [("ours", False, "ours, equal compute"), ("ours", True, "ours, 1 epoch"),
-              ("sasrec", False, "SASRec, equal compute"), ("sasrec", True, "SASRec, 1 epoch")]
+    panels = [("sasrec", False, "SASRec, equal compute"), ("sasrec", True, "SASRec, 1 epoch")]
     grids = []
     for arch, one, _ in panels:
         G = np.full((len(windows), len(Ls)), np.nan)
@@ -104,7 +117,8 @@ def main():
     vmax = np.nanmax([np.nanmax(g) for g in grids])
     from matplotlib.colors import LinearSegmentedColormap
     cmap = LinearSegmentedColormap.from_list("seq", SEQ)
-    fig, axs = plt.subplots(2, 2, figsize=(10.0, 7.2))
+    fig, axs = plt.subplots(1, 2, figsize=(11.0, 4.2), gridspec_kw={"wspace": 0.45})
+    axs = np.array([axs])
     for ax, G, (arch, one, title) in zip(axs.flat, grids, panels):
         im = ax.imshow(G, cmap=cmap, vmin=vmin, vmax=vmax, aspect="auto")
         ax.grid(False)
@@ -114,6 +128,8 @@ def main():
                 if not np.isnan(G[i, j]):
                     ax.text(j, i, f"{G[i, j]:.4f}", ha="center", va="center", fontsize=8.5,
                             color="white" if G[i, j] > mid else INK)
+                elif j == 1:
+                    ax.text(1.5, i, "not run", ha="center", va="center", fontsize=8.5, color=INK2)
         ep = {"91": "151", "365": "34", "1461": "6", "all": "1"}
         ylab = [f"{lab}\n({'1' if one or w == 'all' else ep[w]} ep)" for w, lab in windows]
         ax.set_xticks(range(len(Ls)), [str(L) for L in Ls])
@@ -121,7 +137,7 @@ def main():
         ax.set_title(title)
         for s in ax.spines.values():
             s.set_visible(False)
-    for ax in axs[1]:
+    for ax in axs[0]:
         ax.set_xlabel("history length L (events)")
     for ax in axs[:, 0]:
         ax.set_ylabel("years of training labels")
@@ -131,33 +147,42 @@ def main():
     plt.close(fig)
 
     # ------------------------------------------------- fig9/10: scaling scatter
-    callouts = {"U_wall_L10", "G_w365_L800", "G_wall_L50", "C_w1461_s0", "G_w365_L50_e1",
-                "S_G_wall_L50", "S_C_w1461", "FT_L10_10M", "G_w365_L800_e1", "S_G_w365_L800"}
     for key, fname, xlab in [("train", "fig9_train_flops.png", "training FLOPs (log scale)"),
                              ("infer", "fig10_infer_flops.png",
                               "forward FLOPs per request (log scale)")]:
         fig, ax = plt.subplots(figsize=(8.6, 5.4))
-        for arch, col, lab in [("ours", C1, "ours"), ("sasrec", C2, "SASRec")]:
-            sub = [r for r in rows if r["arch"] == arch]
-            x = np.array([r[key] for r in sub]); y = np.array([r["ndcg"] for r in sub])
-            for r in sub:
-                mk = "^" if r["ft"] else ("s" if r["multi"] else "o")
-                ax.scatter(r[key], r["ndcg"], marker=mk, s=46, color=col, edgecolor=SURF,
-                           linewidth=1.2, zorder=3)
-            fx, fy = frontier(x, y)
-            ax.step(fx, fy, where="post", color=col, lw=1.2, ls="--", alpha=0.8,
-                    label=f"{lab}: best score at this cost or less")
-            for r in sub:
-                if r["name"] in callouts:
-                    ax.annotate(r["tag"].replace("SASRec: ", "S: "), (r[key], r["ndcg"]),
-                                xytext=(5, 3), textcoords="offset points", fontsize=7, color=INK2)
+        sub = [r for r in rows if r["arch"] == "sasrec"]
+        x = np.array([r[key] for r in sub]); y = np.array([r["ndcg"] for r in sub])
+        for r in sub:
+            mk = "^" if r["ft"] else ("s" if r["multi"] else "o")
+            ax.scatter(r[key], r["ndcg"], marker=mk, s=46, color=C1, edgecolor=SURF,
+                       linewidth=1.2, zorder=3)
+        fx, fy = frontier(x, y)
+        ax.step(fx, fy, where="post", color=C1, lw=1.2, ls="--", alpha=0.8,
+                label="best score at this cost or less")
+        if key == "train":
+            callouts = {"S_G_w365_L10": (-10, 4, "right"), "S_U_wall_L10": (40, -40, "left"),
+                        "S_G_w365_L800": (10, -3, "left"), "S_G_w91_L10": (-10, 4, "right"),
+                        "S_G_w365_L10_e1": (10, 6, "left"), "S_G_wall_L800": (10, -3, "left")}
+        else:  # best arm at each history length, plus the user-ID arm
+            callouts = {"S_U_wall_L10": (10, -12, "left")}
+            for v in sorted(set(x)):
+                b = max((r for r in sub if r[key] == v and not r["ft"]), key=lambda r: r["ndcg"])
+                callouts[b["name"]] = (10, 2, "left")
+        for r in sub:
+            if r["name"] in callouts:
+                dx, dy, ha = callouts[r["name"]]
+                ax.annotate(r["tag"].replace("SASRec: ", ""), (r[key], r["ndcg"]),
+                            xytext=(dx, dy), textcoords="offset points", fontsize=7.5,
+                            color=INK2, ha=ha,
+                            arrowprops=dict(arrowstyle="-", color=GRAY, lw=0.6))
         for mk, lab in [("o", "1 epoch"), ("s", "many epochs"), ("^", "fine-tuned")]:
             ax.scatter([], [], marker=mk, color=GRAY, s=40, label=lab)
         ax.set_xscale("log")
         ax.set_xlabel(xlab)
         ax.set_ylabel("test NDCG@10")
         ax.legend(fontsize=8, loc="lower right")
-        ax.set_title("Score vs " + ("training compute" if key == "train" else "serving compute"))
+        ax.set_title("SASRec: score vs " + ("training compute" if key == "train" else "serving compute"))
         fig.tight_layout()
         fig.savefig(OUT / fname, dpi=160)
         plt.close(fig)

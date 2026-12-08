@@ -37,9 +37,11 @@ WINDOWS = [("91", "3 months\n(151 ep)"), ("365", "1 year\n(34 ep)"), ("1461", "4
 LENGTHS = [10, 50, 200, 800]
 # arms are named by: user ID or not, years of training labels, epochs, history length L
 # ('28y, 1 ep' = one pass over all 28 years in time order, i.e. recurring training)
-KEY = [("U_wall_L10", "ID, 28y, 1 ep, L=10", C1),
-       ("G_w365_L800", "no ID, 1y, 34 ep, L=800", C2),
-       ("G_wall_L800", "no ID, 28y, 1 ep, L=800", C3)]
+# All figures use the SASRec arms (S_*); RoPE-RT (internal arch 'ours') had an input-scaling
+# flaw (see analyze_scaling.py's ablation table and norms_check.py).
+KEY = [("S_U_wall_L10", "ID, 28y, 1 ep, L=10", C1),
+       ("S_G_w365_L800", "no ID, 1y, 34 ep, L=800", C2),
+       ("S_G_w365_L10", "no ID, 1y, 34 ep, L=10", C3)]
 
 
 def ndcg(r):
@@ -124,13 +126,20 @@ def main():
               f"| {(r < 10).mean():.4f} | {j.get('train_seconds', 0) / 60:.0f} |")
 
     print("\npaired differences in NDCG@10 (user-cluster bootstrap):")
-    pairs = [("G_w365_L800", "U_wall_L10"),    # B - A
-             ("G_wall_L800", "U_wall_L10"),    # memory placement, same labels
-             ("G_w365_L800", "G_wall_L800"),   # label window, same memory
-             ("U_wall_L10", "G_wall_L10"),     # user ID on top of short history
-             ("U_wall_L800", "G_wall_L800"),   # user ID on top of long history
-             ("U_wall_L10_shuf", "U_wall_L10"),  # streaming vs shuffled epochs
-             ("G_wall_L50", "G_wall_L10"), ("G_wall_L800", "G_wall_L50")]
+    pairs = [("S_G_w365_L800", "S_U_wall_L10"),   # the two approaches in the question
+             ("S_G_w365_L10", "S_U_wall_L10"),    # best arm vs memory in the weights
+             ("S_G_w365_L10", "S_G_w365_L800"),   # history length, 1y window
+             ("S_G_wall_L800", "S_G_wall_L10"),   # history length, 28y
+             ("S_G_w365_L800", "S_G_wall_L800"),  # label window at L=800
+             ("S_G_w365_L10", "S_G_wall_L10"),    # label window at L=10
+             ("S_U_wall_L10", "S_G_wall_L10"),    # user ID, 28y, L=10
+             ("S_U_w365_L10", "S_G_w365_L10"),    # user ID, 1y, L=10
+             ("S_U_wall_L800", "S_G_wall_L800"),  # user ID, 28y, L=800
+             ("S_U_wall_L10_shuf", "S_U_wall_L10"),  # time order vs shuffled, 1 epoch
+             ("S_G_w365_L10", "S_G_w365_L10_e1"),  # 34 epochs vs 1, 1y
+             ("S_C_w1461", "S_G_w365_L50"),       # same labels: 4y subsample vs 1y
+             ("S_C_wall_s0", "S_G_w365_L50"),     # same labels: 28y subsample vs 1y
+             ("S_B_s1", "S_G_w365_L800")]         # seed noise
     for a, b in pairs:
         if a in res and b in res:
             for lab, msk in [("all", np.ones_like(ret)), ("returning", ret), ("new", ~ret)]:
@@ -142,30 +151,31 @@ def main():
 
     # ---------------------------------------------------------- fig2: main arms
     arms = [("popularity", "popularity, last 30 days"),
-            ("U_wall_L10", "ID, 28y, 1 ep, L=10"),
-            ("G_wall_L10", "no ID, 28y, 1 ep, L=10"),
-            ("U_wall_L10_shuf", "ID, 28y, 1 ep (shuffled order), L=10"),
-            ("G_w365_L800", "no ID, 1y, 34 ep, L=800"),
-            ("B_s1", "no ID, 1y, 34 ep, L=800 (second seed)"),
-            ("G_wall_L800", "no ID, 28y, 1 ep, L=800"),
-            ("U_wall_L800", "ID, 28y, 1 ep, L=800"),
-            ("G_wall_L50", "no ID, 28y, 1 ep, L=50"),
-            ("G_w1461_L50", "no ID, 4y, 6 ep, L=50"),
-            ("C_w1461_s0", "no ID, 17% of 4y, 34 ep, L=50")]
+            ("S_U_wall_L10", "ID, 28y, 1 ep, L=10"),
+            ("S_G_wall_L10", "no ID, 28y, 1 ep, L=10"),
+            ("S_U_wall_L10_shuf", "ID, 28y, 1 ep (shuffled order), L=10"),
+            ("S_U_wall_L800", "ID, 28y, 1 ep, L=800"),
+            ("S_G_w365_L800", "no ID, 1y, 34 ep, L=800"),
+            ("S_B_s1", "no ID, 1y, 34 ep, L=800 (second seed)"),
+            ("S_G_w365_L800_e1", "no ID, 1y, 1 ep, L=800"),
+            ("S_G_w365_L10", "no ID, 1y, 34 ep, L=10"),
+            ("S_G_w365_L10_e1", "no ID, 1y, 1 ep, L=10"),
+            ("S_U_w365_L10", "ID, 1y, 34 ep, L=10"),
+            ("S_G_w1461_L10", "no ID, 4y, 6 ep, L=10")]
     arms = [a for a in arms if a[0] in res]
     fig, ax = plt.subplots(figsize=(7.6, 0.42 * len(arms) + 1.0))
     ys = np.arange(len(arms))[::-1]
     for y, (name, lab) in zip(ys, arms):
         g = ndcg(res[name])
         lo, hi = cluster_boot(g, users)
-        col = {"U_wall_L10": C1, "G_w365_L800": C2, "G_wall_L800": C3}.get(name, GRAY)
+        col = {"S_U_wall_L10": C1, "S_G_w365_L800": C2, "S_G_w365_L10": C3}.get(name, GRAY)
         ax.barh(y, g.mean(), height=0.62, color=col)
         ax.plot([lo, hi], [y, y], color=INK, lw=1)
         ax.text(hi + 0.0008, y, f"{g.mean():.4f}", va="center", fontsize=9, color=INK2)
     ax.set_yticks(ys, [a[1] for a in arms])
     ax.set_xlabel("test NDCG@10 (lines: 95% user-bootstrap CI)")
     ax.grid(axis="y", visible=False)
-    ax.set_title("2023 test set, equal training compute\n(user ID, years of labels, epochs, history length L)")
+    ax.set_title("SASRec, 2023 test set\n(user ID, years of labels, epochs, history length L)")
     fig.tight_layout()
     fig.savefig(OUT / "fig2_arms.png", dpi=160)
     plt.close(fig)
@@ -193,7 +203,7 @@ def main():
     ax.set_ylabel("test NDCG@10")
     ax.grid(axis="x", visible=False)
     ax.legend(loc="upper right", fontsize=8.5)
-    ax.set_title("By how long the user had been away before 2023")
+    ax.set_title("SASRec, by how long the user had been away before 2023")
     fig.tight_layout()
     fig.savefig(OUT / "fig3_away.png", dpi=160)
     plt.close(fig)
@@ -212,7 +222,7 @@ def main():
     ax.set_xlabel("number of events the user has before the test event")
     ax.set_ylabel("test NDCG@10")
     ax.legend(fontsize=8.5)
-    ax.set_title("By length of the user's history")
+    ax.set_title("SASRec, by length of the user's history")
     fig.tight_layout()
     fig.savefig(OUT / "fig4_length.png", dpi=160)
     plt.close(fig)
@@ -224,22 +234,22 @@ def main():
     if tr.exists():
         T = json.load(open(tr))
         fig, ax = plt.subplots(figsize=(6.4, 3.8))
-        for (name, lab, col) in [("G_w365_L800", "no ID, 1y, 34 ep, L=800", C2),
-                                 ("G_wall_L800", "no ID, 28y, 1 ep, L=800", C3),
-                                 ("U_wall_L800", "ID, 28y, 1 ep, L=800", GRAY)]:
+        for (name, lab, col) in [("S_G_w365_L800", "no ID, 1y, 34 ep, L=800", C2),
+                                 ("S_G_wall_L800", "no ID, 28y, 1 ep, L=800", C3),
+                                 ("S_U_wall_L800", "ID, 28y, 1 ep, L=800", GRAY)]:
             if name in T:
                 Ls = sorted(int(k) for k in T[name])
                 ax.plot(Ls, [T[name][str(L)] for L in Ls], color=col, lw=2, marker="o", ms=6,
                         label=lab, markeredgecolor=SURF, markeredgewidth=1.5)
-        if "U_wall_L10" in res:
-            ax.axhline(ndcg(res["U_wall_L10"]).mean(), color=C1, lw=1.2, ls="--",
+        if "S_U_wall_L10" in res:
+            ax.axhline(ndcg(res["S_U_wall_L10"]).mean(), color=C1, lw=1.2, ls="--",
                        label="ID, 28y, 1 ep, L=10 (served at L=10)")
         ax.set_xscale("log")
         ax.set_xticks([10, 25, 50, 100, 200, 400, 800], ["10", "25", "50", "100", "200", "400", "800"])
         ax.set_xlabel("history given at test time (events), same trained model")
         ax.set_ylabel("test NDCG@10")
         ax.legend(fontsize=8.5)
-        ax.set_title("Truncating the history at serving time")
+        ax.set_title("SASRec, truncating the history at serving time")
         fig.tight_layout()
         fig.savefig(OUT / "fig5_truncation.png", dpi=160)
         plt.close(fig)
@@ -263,9 +273,9 @@ def label_users(ev_cache={}):
 
 def fig_control(res, users):
     """Same number of labels (~915k) drawn from 1, 4 or 28 years; plus full-count references."""
-    groups = [("1y", "last 1 year", ["G_w365_L50", "C_w365_s1"], None),
-              ("4y", "last 4 years", ["C_w1461_s0", "C_w1461_s1"], "G_w1461_L50"),
-              ("28y", "all 28 years", ["C_wall_s0", "C_wall_s1"], "G_wall_L50")]
+    groups = [("1y", "last 1 year", ["S_G_w365_L50", "S_C_w365_s1"], None),
+              ("4y", "last 4 years", ["S_C_w1461", "S_C_w1461_s1"], "S_G_w1461_L50"),
+              ("28y", "all 28 years", ["S_C_wall_s0", "S_C_wall_s1"], "S_G_wall_L50")]
     if not all(n in res for _, _, ns, _ in groups for n in ns):
         return
     lu = label_users()
@@ -292,10 +302,10 @@ def fig_control(res, users):
     ax.set_xticks(range(3), [f"{lab}\n{lu[key][1] / 1e3:.1f}k users" for key, lab, _, _ in groups])
     ax.set_xlabel("where the ~915k training labels come from (no ID, 34 ep, L=50)")
     ax.set_ylabel("test NDCG@10")
-    ax.set_ylim(0, 0.1)
+    ax.set_ylim(0, 0.125)
     ax.grid(axis="x", visible=False)
-    ax.legend(loc="upper left", fontsize=8.5)
-    ax.set_title("Same number of labels, different number of users")
+    ax.legend(loc="upper right", fontsize=8.5, ncol=2)
+    ax.set_title("SASRec: same number of labels, different number of users")
     fig.tight_layout()
     fig.savefig(OUT / "fig6_control.png", dpi=160)
     plt.close(fig)

@@ -5,13 +5,13 @@ author: <a href="http://chandlerzuo.github.io/">Chandler</a>
 topic: ml
 ---
 
-*DRAFT. This post grew out of the experiments for [Long User Histories in Recommenders](/blog/2026/12/long_history). More experiments are planned; see section 7.*
+*DRAFT. This post grew out of the experiments for [Long User Histories in Recommenders](/blog/2026/12/long_history). More experiments are planned; see section 7. Every result below uses RoPE-RT, which the long-history post found to have an input-scale flaw: its item embeddings start about 20 times smaller than its rating and time-gap embeddings, and stay at about 11% of the token norm after training. All of it must be re-checked on SASRec, which does not have the flaw, before publishing.*
 
 A recommender's score for an item usually mixes two things: how *relevant* the item is to this user, and how *popular* it is overall. A good model needs both, but it also needs to keep them apart. A user who just watched three obscure documentaries wants a fourth obscure documentary, not the most popular film that happens to sit nearby in embedding space. This post shows that a standard transformer recommender with a dot-product output layer cannot keep them apart. Popularity ends up stored in the *length* of each item's embedding, and every relevance score the model computes is multiplied by it. It also shows what changes when the model is given a way to separate the two.
 
 **1. Setup**
 
-The model and data are the ones from the [long-history post](/blog/2026/12/long_history). The data is MovieLens-32M, with models trained on ratings before December 2022 and frozen, then tested on next-item prediction in 2023 with NDCG@10 over all 22,448 movies. The model is `ID, 28y, 1 ep, L=10`: a two-layer causal transformer that reads the user's last 10 events, has a per-user vector, and is trained by one pass over all 28 years of ratings in time order. Its logit for item $$i$$ is
+The model and data are the ones from the [long-history post](/blog/2026/12/long_history). The data is MovieLens-32M, with models trained on ratings before December 2022 and frozen, then tested on next-item prediction in 2023 with NDCG@10 over all 22,448 movies. The model is RoPE-RT `ID, 28y, 1 ep, L=10`. RoPE-RT is a two-layer causal transformer with rotary positions whose input tokens add item, rating and time-gap embeddings. This arm reads the user's last 10 events, has a per-user vector, and is trained by one pass over all 28 years of ratings in time order. Its logit for item $$i$$ is
 
 $$z_i = h \cdot e_i,$$
 
@@ -84,6 +84,7 @@ So the question is not just whether a model can express relevance separately fro
 - **Evaluation by item popularity.** Head, torso and tail buckets, and popularity-debiased metrics, to see where each head gains and loses.
 - **The training objective.** Full softmax against sampled softmax with popularity-proportional negatives, which change how much popularity the model has to learn.
 - **The norm bifurcation** of popular items under the cosine head.
+- **SASRec.** Repeat every section on SASRec. RoPE-RT's small item embeddings may themselves contribute to the norm–popularity coupling.
 - **Another dataset** with consumption rather than ratings, and less onboarding-driven behaviour.
 
 The code is in [codes/long_history](https://github.com/chandlerzuo/chandlerzuo.github.io/tree/master/codes/long_history): `probe_blend.py`, `decomp_blend.py`, `analyze_probe.py`, and `train.py --head`.

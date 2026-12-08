@@ -14,7 +14,7 @@ The raw information is the same in both cases. Every event the user ever produce
 
 The question resembles one from large language models, where longer context windows have helped. There is a difference, though. An LLM's context usually carries information the model never saw in training. In a recommender, a user's old events were already in the training data. If the model has trained on them, why should it also need to read them?
 
-This post first works through what the theory says, then tests it on 32 million real ratings under equal training compute. The short version: the theory is right that the user ID is a weak form of memory, but on this data the decisive choice turned out to be neither of the two in the question. It was *which labels the model is trained on*. A follow-up in section 8 asks whether a model trained the first way can simply be handed a long history at serving time. It cannot.
+This post first works through what the theory says, then tests it on 32 million real ratings, with every arm given the same training compute. The short version: neither approach in the question wins. The best model on this data reads only the last 10 events, has no user ID, and is trained for many epochs on the most recent year of labels. It beats the memory-in-the-weights arm by 8% and the memory-in-the-input arm by 19%. Long histories, user IDs and long label windows each lose for their own reasons. A follow-up in section 9 asks whether a model trained the first way can simply be handed a long history at serving time. It cannot.
 
 **1. Two places to keep a user's past**
 
@@ -58,133 +58,186 @@ The intuition that "the old events are already in the training data, so the mode
 
 *Data.* [MovieLens-32M](https://grouplens.org/datasets/movielens/) has 32.0 million ratings by 200,948 users of 84,432 movies, from 1995 to October 2023. Each user is a time-ordered sequence of (movie, rating, time) events. Ties at the same second are broken randomly, because many users rate in bulk. The 22,448 movies with at least 20 ratings before the cutoff form the vocabulary.
 
-*Protocol.* Training labels are all ratings before 1 December 2022, and December 2022 is validation. Every model is frozen and evaluated on 2023: up to 10 randomly chosen 2023 ratings per user, for 75,322 test events from 8,774 users. 3,419 of those users are new in 2023, and 54.6% of test events come from users with earlier history. At each test event the model reads the user's true history up to that moment and ranks all 22,448 movies, except those the user has already rated. The metric is NDCG@10. Confidence intervals come from a bootstrap that resamples users. (Two seeds of the same arm differ by up to 0.0016, slightly more than these intervals imply, so they understate training noise.)
+*Protocol.* Training labels are all ratings before 1 December 2022, and December 2022 is validation. Every model is frozen and evaluated on 2023: up to 10 randomly chosen 2023 ratings per user, for 75,322 test events from 8,774 users. 3,419 of those users are new in 2023, and 54.6% of test events come from users with earlier history. At each test event the model reads the user's true history up to that moment and ranks all 22,448 movies, except those the user has already rated. The metric is NDCG@10. Confidence intervals come from a bootstrap that resamples users, and differences between arms are paired on the same test events. A second seed of the same arm moves the score by up to 0.003, more than the intervals imply, so they understate training noise.
 
-*Model.* Every arm uses the same small next-item model: a two-layer causal transformer with dimension 64 and rotary position embeddings. Its input tokens sum embeddings of the item, the rating and the log time gap since the previous event, and its output is a softmax over all items with tied item embeddings. The attention is banded so that the model reads *exactly* the last $$L$$ events. Arms with a user ID add a per-user vector to the output. That vector starts at zero and is updated with row-wise Adagrad, so it moves only when the user has labels in a batch, as in production embedding tables. Its learning rate was tuned on validation.
+*Model.* Every arm uses [SASRec](https://arxiv.org/abs/1808.09781), the standard self-attentive sequential recommender: item embeddings scaled by $$\sqrt{d}$$ plus learned absolute position embeddings, two causal self-attention layers of dimension 64 with one head, and a softmax over all items that reuses the item embeddings. The model reads at most the last $$L$$ events. As in SASRec, training cuts each user's sequence into chunks of $$L$$ events and predicts the next item at every position. One deviation from the original is the loss: all arms use the full-catalogue softmax instead of one sampled negative. Arms with a user ID add a per-user vector to the final hidden state. That vector starts at zero and is updated with row-wise Adagrad, so it moves only when the user has labels in a batch, as in production embedding tables. Its learning rate was tuned on validation for the first architecture tried (section 7) and reused here.
 
-*Arms and compute.* Every arm is named by four settings, written like `ID, 28y, 1 ep, L=10`:
+*Arms.* Every arm is named by four settings, written like `ID, 28y, 1 ep, L=10`:
 
 - **user ID**: whether the model has a per-user vector (`ID` or `no ID`);
-- **years of training labels**: the last 3 months, 1 year (`1y`) or 4 years (`4y`) before the cutoff, or all 28 years (`28y`);
-- **epochs**: how many times the model passes over its labels (`ep`);
+- **years of training labels**: the last 3 months (`3mo`), 1 year (`1y`) or 4 years (`4y`) before the cutoff, or all 28 years (`28y`);
+- **epochs** (`ep`): how many times the model passes over its labels;
 - **history length** $$L$$: how many past events the model reads, from 10 to 800.
 
-The 28-year arms are trained the way recurring training works: one pass in time order, month by month, with each month's labels seen once (`28y, 1 ep`). That costs 31 million label passes. Every arm gets *the same* 31 million label passes. An arm with a shorter window is trained from scratch on it, in shuffled order, for as many epochs as that budget buys: 151 for 3 months, 34 for 1 year, 6 for 4 years. Each keeps the best of about 30 validation checks. An earlier version of this experiment used early stopping instead, and that version understated the short-window arms badly: validation improves slowly, with long flat stretches, and early stopping quit during them.
+The 28-year arms are trained the way recurring training works: one pass in time order, month by month, with each month's labels seen once (`28y, 1 ep`). That costs 31 million label passes. Each shorter-window arm is trained from scratch on its window in shuffled order, in two versions. One gets *the same* 31 million label passes, as many epochs as that budget buys: 151 for 3 months, 34 for 1 year, 6 for 4 years. The other gets a single epoch. Comparing the two separates the effect of the label window from the effect of repeating it. Multi-epoch arms keep the best of about 30 validation checks.
 
-The two approaches in the question correspond to `ID, 28y, 1 ep, L=10` (memory in the weights) and `no ID, 1y, 34 ep, L=800` (memory in the input). The other arms change one or two settings at a time.
+The two approaches in the question are `ID, 28y, 1 ep, L=10` (memory in the weights) and `no ID, 1y, 34 ep, L=800` (memory in the input). The other arms change one or two settings at a time.
+
+*Compute.* Equal label passes are not equal FLOPs: a longer history costs more attention per label. Section 8 therefore also compares arms on two FLOP counts, computed analytically from each arm's exact training segments. *Training FLOPs* count the forward and backward pass over every label pass up to the kept checkpoint. *Serving FLOPs* count one forward pass over the last $$L$$ events plus one row of the softmax, which is the cost of answering one request.
 
 **6. Results**
 
 <img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig2_arms.png" width="740" style="display:block; margin:1.5em auto;" />
 
-*Memory in the weights beats memory in the input, by about 20%.* `ID, 28y, 1 ep, L=10` scores 0.0686, and `no ID, 1y, 34 ep, L=800` scores 0.0553 (0.0547 with a second seed). On the same test events, the difference is −0.0133 with a 95% interval of [−0.0145, −0.0120]. Both are far above recommending last month's most popular movies (0.0350). Yet neither of the two features named in the question accounts for the difference.
+*Memory in the weights beats memory in the input, and neither is best.* `ID, 28y, 1 ep, L=10` scores 0.0960, and `no ID, 1y, 34 ep, L=800` scores 0.0869 (0.0849 with a second seed). On the same test events, the difference is −0.0091 [−0.0106, −0.0076]. The best arm, `no ID, 1y, 34 ep, L=10`, scores 0.1038. That is +0.0078 [+0.0064, +0.0092] over the memory-in-the-weights arm, from a model that has neither a user ID nor a long history, trained on 3% of the labels. All three are far above recommending last month's most popular movies (0.0350).
 
-**6.1 The user ID does nothing useful**
+**6.1 Epochs matter more than anything else**
 
-Dropping the user ID from `ID, 28y, 1 ep, L=10` gives `no ID, 28y, 1 ep, L=10`, which scores 0.0704: +0.0019 overall, and −0.0005 [−0.0019, +0.0009] for returning users, the users the ID is meant to help. With a 1-year window the ID is actively harmful: `ID, 1y, 34 ep, L=10` is 0.0147 [0.0133, 0.0160] below `no ID, 1y, 34 ep, L=10`, because most users' vectors are then estimated from a handful of updates. With an 800-event history it hurts even more: `ID, 28y, 1 ep, L=800` is 0.0232 below `no ID, 28y, 1 ep, L=800`. The theory in section 2 said a user vector would be a weak summary of a user's past. Here it is worse than weak: it is noise the model must learn to ignore.
+<img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig1_grid.png" width="760" style="display:block; margin:1.5em auto;" />
 
-What does matter is the *order* of training. `ID, 28y, 1 ep, L=10` trained in shuffled rather than time order, with the same labels and compute, scores 0.0556, which is −0.0130 [−0.0144, −0.0116]. A chronological pass ends on the most recent months, so the final weights are tuned to the period closest to the test. Recurring training gets this recency weighting for free.
+The right panel trains every window for one epoch. Then the ranking is simply by the number of labels. At $$L = 10$$, 28 years scores 0.0906, 4 years 0.0637, 1 year 0.0286 and 3 months 0.0125. A single pass over a short window leaves the model badly undertrained.
 
-**6.2 Long histories help up to about 50 events, then hurt**
+The left panel spends the same compute on every window. Repeating the labels changes everything. `no ID, 1y, 34 ep, L=10` gains +0.0752 [+0.0729, +0.0778] over `no ID, 1y, 1 ep, L=10`, and the 3-month window gains about as much. Across all windows and history lengths, the extra epochs add 0.03–0.08. With equal compute, the 1-year window beats one pass over all 28 years by +0.0132 [+0.0119, +0.0147] at $$L = 10$$. Older labels are not worthless, but a pass over 1995–2021 does less for a 2023 test than 33 more passes over 2022. The window has a sweet spot: 3 months, even at 151 epochs, falls to 0.0874, because so few labels start to overfit.
 
-<img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig1_grid.png" width="620" style="display:block; margin:1.5em auto;" />
+**6.2 Recency, not the number of users**
 
-Across label windows, reading 50 events beats reading 10 by a little (+0.0018 [+0.0010, +0.0026] with all labels). Reading 800 is clearly worse than reading 50: −0.0086 with all labels and −0.0109 [−0.0121, −0.0098] with the 1-year window. Most of `no ID, 1y, 34 ep, L=800`'s deficit therefore comes from reading *too much* history for this model, not from its label window. `no ID, 1y, 34 ep, L=50` scores 0.0663, only 0.0023 below `ID, 28y, 1 ep, L=10`.
-
-<img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig5_truncation.png" width="640" style="display:block; margin:1.5em auto;" />
-
-The long-history models do use their history. When the trained `no ID, 1y, 34 ep, L=800` is given only the last $$L'$$ events at test time, its score rises from 0.0517 at $$L'=10$$ to 0.0568 at $$L'=100$$, then falls back to 0.0553 at $$L'=800$$. `no ID, 28y, 1 ep, L=800` improves steadily up to 800 events (0.0605 to 0.0637). So the far past carries some signal, but a small model trained on a year of labels cannot separate it from the noise. Changing how many targets share a training segment, or adding an [ALiBi](https://arxiv.org/abs/2108.12409) recency bias, did not change this.
-
-**6.3 The label window matters through which users it contains**
-
-Moving from `no ID, 1y, 34 ep, L=50` to `no ID, 28y, 1 ep, L=50` gains 0.0060 [0.0048, 0.0071]. A short window has fewer labels, more recent labels and fewer distinct users. To separate these, three `no ID, 34 ep, L=50` arms train on the same number of labels, about 915,000 (the size of the 1-year window), drawn at random from the last 1 year, the last 4 years or all 28 years. Each was trained with two seeds and the same compute. Only the labels are subsampled: every training example still reads its user's full true history.
+A short window has fewer labels, more recent labels and fewer distinct users. Section 3 suggested that the number of distinct users might be what counts, because a user's ratings are highly correlated. To test this, three `no ID, 34 ep, L=50` arms train on the same number of labels, about 915,000 (the size of the 1-year window), drawn at random from the last 1 year, the last 4 years or all 28 years. Each was trained with two seeds. Only the labels are subsampled: every training example still reads its user's full true history.
 
 <img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig6_control.png" width="640" style="display:block; margin:1.5em auto;" />
 
-| ~915k labels drawn from | distinct users | NDCG@10 (two seeds) |
+| ~915k labels drawn from | distinct users | test NDCG@10 (two seeds) |
 |---|---|---|
-| last 1 year | 9,904 | 0.0663, 0.0647 |
-| last 4 years | 31,989 | 0.0815, 0.0802 |
-| all 28 years | 160,394 | 0.0629, 0.0616 |
+| last 1 year | 9,904 | 0.1011, 0.1015 |
+| last 4 years | 31,989 | 0.0926, 0.0929 |
+| all 28 years | 160,394 | 0.0694, 0.0721 |
 
-Three things stand out:
+More users do not help. The 4-year subsample covers three times as many users as the 1-year window and scores −0.0085 [−0.0102, −0.0069] lower. Spreading the labels over 28 years covers sixteen times as many and scores −0.0317 lower. At a fixed budget of labels, what matters is how *recent* they are. The label set the model learns from should look like the period it will serve.
 
-- **Users matter more than labels.** `no ID, 17% of 4y, 34 ep, L=50` beats `no ID, 1y, 34 ep, L=50` by +0.0153 [+0.0138, +0.0167] with the same number of labels. It also beats `no ID, 4y, 6 ep, L=50`, which uses *every* label in the 4-year window (5.3 million of them from 33,036 users), by +0.0107 [+0.0093, +0.0120] at the same compute. The full window adds labels per user, not users, and spends its compute on six passes over correlated labels instead of 34 passes over decorrelated ones. This is the clustered-sample argument of section 3, and it is why [YouTube's recommender](https://dl.acm.org/doi/10.1145/2959100.2959190) generated a fixed number of training examples per user rather than letting heavy users dominate the loss.
-- **Age matters too.** Spreading the same labels over all 28 years reaches five times as many users but does worse than 4 years, by −0.0186. Ratings from 1996–2010 come from a different site, a different catalogue and different users.
-- **The best arm is neither of the two in the question.** `no ID, 17% of 4y, 34 ep, L=50` scores 0.0815. That is 19% above `ID, 28y, 1 ep, L=10`, a gain of +0.0129 [+0.0115, +0.0144].
+**6.3 Long histories are used, but do not help**
 
-**6.4 Who gains**
+At equal compute, every window scores best at $$L = 10$$ and worst at $$L = 800$$ (figure above). With the 1-year window, reading 10 events beats reading 800 by +0.0169 [+0.0155, +0.0184]. With all 28 years, 800 events lose 0.0146 against 10.
+
+<img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig5_truncation.png" width="640" style="display:block; margin:1.5em auto;" />
+
+The long-history models do use what they read. Give the trained `no ID, 1y, 34 ep, L=800` only its last $$L'$$ events at test time, and its score falls from 0.0869 to 0.0804 at $$L'=10$$. It rises steadily up to about 400 events (0.0873). So the far past carries some signal, and the model learns to read it. It just learns less from each label than a model that spends the same compute on short histories.
+
+**6.4 The user ID helps only in one regime**
+
+| change | test NDCG@10 | vs same arm without ID |
+|---|---|---|
+| `ID, 28y, 1 ep, L=10` vs `no ID, 28y, 1 ep, L=10` | 0.0960 vs 0.0906 | **+0.0055** [+0.0044, +0.0065] |
+| `ID, 28y, 1 ep, L=800` vs `no ID, 28y, 1 ep, L=800` | 0.0692 vs 0.0759 | −0.0068 [−0.0079, −0.0056] |
+| `ID, 1y, 34 ep, L=10` vs `no ID, 1y, 34 ep, L=10` | 0.0820 vs 0.1038 | −0.0218 [−0.0233, −0.0204] |
+
+A user vector helps only under one chronological pass with a short history. Each user's vector is then updated when the user is active, and never revisited, so it acts as a running summary of what the short window cannot see. Repeat the labels 34 times and each user's vector is fit to a few dozen ratings over and over: a fixed effect estimated from too little data, which overfits. Combine it with an 800-event history and the vector duplicates what the attention already reads. The theory in section 2 called a user vector a weak statistic of the history. Here it is a useful one only when nothing better is available.
+
+The *order* of training matters as much as the ID. `ID, 28y, 1 ep, L=10` trained in shuffled rather than time order, with the same labels and compute, scores 0.0789, which is −0.0171 [−0.0186, −0.0155]. A chronological pass ends on the most recent months, so the final weights are tuned to the period closest to the test. That is the same recency effect as in section 6.2, obtained here from the order of training rather than from the choice of labels. Recurring training gets it for free.
+
+**6.5 Who gains**
 
 <img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig3_away.png" width="720" style="display:block; margin:1.5em auto;" />
 
-The theory predicts that memory in the input should matter most for users who return after a long absence: their user vector is out of date, while a long-history model can still read everything. The data do not show this. `ID, 28y, 1 ep, L=10` beats `no ID, 1y, 34 ep, L=800` in every bucket by similar margins, including users who had been away for more than a year (0.068 against 0.055). Nearly all the gains between the better arms come from *new* users, whose first ratings follow MovieLens's onboarding pages and are predictable from other users' onboarding sessions. For returning users, the best arm in the experiment ties `ID, 28y, 1 ep, L=10`: +0.0015 [−0.0004, +0.0033]. Returning users mostly rate recent releases. A 30-day popularity ranking scores 0.0418 for them, close to `ID, 28y, 1 ep, L=10`'s 0.0445. MovieLens has little long-range taste for either kind of memory to capture.
+The theory predicts that memory in the input should matter most for users who return after a long absence, whose user vector is out of date while a long-history model can still read everything. The data do not show this. Among users away for more than a year, `no ID, 1y, 34 ep, L=800` scores 0.078, against 0.092 for `ID, 28y, 1 ep, L=10` and 0.095 for `no ID, 1y, 34 ep, L=10`. The best arm leads in every group, by similar margins for new and returning users (+0.0077 and +0.0078 over `ID, 28y, 1 ep, L=10`).
 
 <img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig4_length.png" width="680" style="display:block; margin:1.5em auto;" />
 
-By history length, the three arms keep their order at every level. The gap between `ID, 28y, 1 ep, L=10` and `no ID, 1y, 34 ep, L=800` is smallest for users with fewer than 20 prior events and widest for those with 20–49.
+By history length, the long-history arm closes the gap only for the heaviest users. Among users with 1,000 or more prior events, it scores 0.041, slightly above `ID, 28y, 1 ep, L=10` (0.040), but still below `no ID, 1y, 34 ep, L=10` (0.052).
 
-**7. What this says about the original question**
+**7. Why SASRec, and a lesson about input scale**
 
-The question pitted a long *label* window against a long *feature* window, as if they were two ways of delivering the same information. The experiment suggests they are not substitutes, and that neither is what drives performance here.
+The first version of this experiment used a different architecture, which I'll call RoPE-RT. It is a two-layer transformer with rotary positions, whose input tokens add three embeddings: item, rating and time gap since the previous event. On paper, it has strictly more information than SASRec. In practice, it scored 0.0658 at `no ID, 1y, 34 ep, L=10`, against SASRec's 0.1038, and some of its conclusions about user IDs and label windows did not replicate. Changing RoPE-RT one step at a time towards SASRec shows why:
 
-- **Memory in the weights, via user IDs, earned nothing.** It was neutral at best and harmful with short windows or long inputs. What recurring training did provide was chronological order, which keeps the model tuned to the latest period.
-- **Memory in the input helped a little, up to a point.** About 50 events was best for this model. Longer histories were used but added more noise than signal.
-- **The label set mattered most.** What counts is how many *distinct users* the training labels cover and how recent they are, not how many labels there are. A short window loses because it covers few users. On MovieLens, a 1-year window holds 9,904 users out of 200,948, because the median user rates on a single day. A very long window loses because the old labels come from a different world.
+| `no ID, 1y, 34 ep, L=10` | test NDCG@10 |
+|---|---|
+| RoPE-RT | 0.0658 |
+| + learned absolute positions instead of rotary | 0.0503 |
+| + SASRec-style training chunks | 0.0817 |
+| + item-only tokens (no rating or time-gap embeddings) | 0.1026 |
+| + item embeddings scaled by $$\sqrt{d}$$ | **0.1035** |
+| + all four | 0.1036 |
+| SASRec | 0.1038 |
+| RoPE-RT with rating and time-gap tables initialised at std 0.05, nothing else changed | **0.1056** |
+| RoPE-RT with separate input and output item tables, nothing else changed | 0.0946 |
 
-Industrial systems sit in a different regime. There, a one-week window can still cover most active users, long-range taste is real, and models use candidate-aware attention to retrieve the relevant parts of a long history. That is where published long-sequence models report their gains, and nothing here contradicts them. The practical lessons that should transfer:
+Scaling the item embedding by $$\sqrt{d}$$ is enough to match SASRec. So is removing the rating and time-gap tokens. Both remove the same problem. RoPE-RT's item embeddings start with standard deviation 0.05, while its rating and time-gap tables start at PyTorch's default of 1, so at initialisation the item identity is about 4% of the input token's norm. It barely recovers:
 
-- Measure a training window by the users it covers, not its labels.
-- Cap or subsample labels per user.
-- Keep the final updates on the most recent data.
-- Tune the history length rather than maximising it.
-- Do not expect a user ID embedding to stand in for a user's history.
+| model | item part | rating part | time-gap part | position part | item share of token norm |
+|---|---|---|---|---|---|
+| RoPE-RT, at initialisation | 0.40 | 8.00 | 8.00 | – | 4% |
+| RoPE-RT, after 34 epochs | 0.97 | 6.13 | 5.81 | – | **11%** |
+| RoPE-RT with side tables at std 0.05, after 34 epochs | 0.87 | 0.22 | 0.23 | – | 94% |
+| RoPE-RT with untied item tables, after 34 epochs | 2.85 (output table 0.82) | 3.93 | 4.38 | – | 44% |
+| RoPE-RT + $$\sqrt{d}$$ scaling, after 34 epochs | 7.02 | 4.45 | 4.35 | – | 75% |
+| SASRec, after 34 epochs | 6.31 | – | – | 3.79 | 86% |
 
-**8. Follow-up: a long history at serving time only**
+The item table is also the output layer: every logit is $$h \cdot e_i$$. Growing item vectors so they can be heard at the input would rescale every score at the output, so the optimiser leaves them small. The attention then mostly sees "which rating, how long ago", with the movie identity as a faint signal on top. SASRec's $$\sqrt{d}$$ factor enlarges the item at the input only. Adding learned positions, another table with standard deviation 1, makes RoPE-RT worse (0.0503), as this explanation predicts. Two direct checks confirm the cause. Starting RoPE-RT's rating and time-gap tables at the item's scale, and changing nothing else, gives 0.1056, slightly above SASRec (+0.0018 [+0.0005, +0.0030], within seed noise). The item then holds 94% of the token norm. Giving the softmax its own item table, so the input table no longer doubles as the output layer, gives 0.0946. The input item vectors then grow threefold (norm 2.85), while the separate output table stays small (0.82). The two roles really were pulling the shared table in opposite directions. Once the scale is fixed, the rating and time-gap features add little: 0.1035–0.1056 with them, 0.1038 for SASRec without them.
 
-If the label set matters most, a natural compromise is to keep `ID, 28y, 1 ep, L=10` exactly as trained and give it a long history *only at inference*. Serving features are cheap to extend, and retraining is expensive. In LLM terms, this is extending the context window of a trained model without retraining it on long contexts.
+The lesson for long-history models is broader than this bug. Every feature summed into a token competes with the item identity for the token's norm. A model whose items are drowned out reads *any* length of history badly, and its conclusions about history length, user IDs or label windows say more about its input layer than about the data. All results in this post use SASRec.
 
-I tried two ways to do it, both on the trained `ID, 28y, 1 ep, L=10`, with every setting chosen on the December 2022 validation set:
+**8. Training and serving compute**
 
-1. **Widen the attention window.** Let the trained model attend to the last $$L'$$ events, for $$L'$$ from 25 to 800, with no other change.
-2. **Widen with position interpolation.** Do the same, but compress the rotary positions by $$10/L'$$ so the model never sees a distance larger than in training. This is the standard training-free context-extension trick for LLMs.
+<img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig9_train_flops.png" width="720" style="display:block; margin:1.5em auto;" />
 
-For contrast, I also fine-tuned `ID, 28y, 1 ep, L=10` on the last year of labels with a longer history ($$L$$ = 50 or 200), keeping its user vectors frozen. The fine-tuning has a control that matters: the same fine-tuning with the history still at 10 events. Without it, any gain from fine-tuning would be credited to the longer history when it might come from the extra training alone.
+Against training FLOPs, the frontier of best scores is made almost entirely of short histories with many epochs (squares). One pass over all 28 years costs about $$2.9 \times 10^{14}$$ FLOPs at $$L = 10$$. The best arm, `no ID, 1y, 34 ep, L=10`, reaches a higher score with less, $$2.1 \times 10^{14}$$, because its best validation checkpoint came before the end of its budget. The full-catalogue softmax dominates the cost of short-history arms: each predicted position costs $$2dV \approx 2.9$$ million FLOPs, against about 0.2 million for the transformer per token. A history of 800 events adds attention on top and raises training cost by 1.8–3.5×, for lower scores. Single-epoch arms are cheap, but on this data their scores are poor until the label count reaches decades of data.
+
+<img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig10_infer_flops.png" width="720" style="display:block; margin:1.5em auto;" />
+
+Serving cost depends only on the history length. A request costs $$4.9 \times 10^6$$ FLOPs at $$L = 10$$, mostly the softmax, and $$3.2 \times 10^8$$ at $$L = 800$$, 66 times more. Here the cheapest history length is also the best at every training setting, so there is no trade-off to manage. On data with real long-range signal, this plot is where a trade-off would show up: the question would become whether the extra score at large $$L$$ is worth 66 times the serving compute.
+
+**9. Follow-up: a long history at serving time only**
+
+A natural compromise is to keep `ID, 28y, 1 ep, L=10` exactly as trained and give it a long history *only at inference*. Serving features are cheap to extend, and retraining is expensive. In LLM terms, this is extending the context window of a trained model without retraining it on long contexts.
+
+SASRec's learned position table has only $$L = 10$$ entries, so a longer input needs a rule for the extra positions. I tried two, with every setting chosen on the December 2022 validation set:
+
+1. **Clamp.** Every event older than the 10 most recent shares the earliest learned position.
+2. **Interpolate.** Stretch the 10 learned position embeddings over the $$L'$$ events, the standard training-free context-extension trick for learned positions.
+
+For contrast, I also fine-tuned `ID, 28y, 1 ep, L=10` on the last year of labels with a longer history ($$L$$ = 50 or 200), keeping its user vectors frozen and extending its position table from the learned one. The fine-tuning has a control that matters: the same fine-tuning with the history still at 10 events. Without it, any gain from fine-tuning would be credited to the longer history when it might come from the extra training alone.
 
 <img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig7_infer_only.png" width="640" style="display:block; margin:1.5em auto;" />
 
-*Letting the model attend further back hurts, at every length.* `ID, 28y, 1 ep, L=10` falls from 0.0686 to 0.0523 at 50 events and to 0.0486 at 800. Position interpolation does not rescue it (0.0545 at 50 events, 0.0471 at 800). `no ID, 28y, 1 ep, L=50` behaves the same way beyond 50. Validation picks "do not widen" every time. The attention weights were learned on short distances, and they do not transfer to positions and key counts the model never saw. This is the train/serve mismatch that LLM context extension has to fight, and here it wins.
+*A longer history at serving time hurts.* At 50 events, `ID, 28y, 1 ep, L=10` falls from 0.0960 to 0.0902 with clamped positions and to 0.0878 with interpolated ones. `no ID, 28y, 1 ep, L=50` behaves the same way beyond 50. Validation picks "do not extend" every time. The attention was learned on short histories, and it does not transfer to key counts and positions it never saw. This is the train/serve mismatch that LLM context extension has to fight, and here it wins.
 
 <img src="https://raw.githubusercontent.com/chandlerzuo/chandlerzuo.github.io/master/codes/long_history/outputs/fig8_on_top_of_A.png" width="720" style="display:block; margin:1.5em auto;" />
 
-*Fine-tuning helps, but not because of the longer history.* Each fine-tuning run starts from `ID, 28y, 1 ep, L=10`, trains for a few more epochs on the last year of labels (about 915,000), and keeps the best of several validation checks. The user vectors stay frozen, so only the shared weights change. Within a given number of epochs, the only thing that varies is the history length during fine-tuning:
+*Fine-tuning helps, but not because of the longer history.* Each fine-tuning run starts from `ID, 28y, 1 ep, L=10`, trains for 1, 3 or 11 more epochs on the last year of labels (about 915,000), and keeps the best of several validation checks:
 
 | arm | test NDCG@10 | vs `ID, 28y, 1 ep, L=10` | 95% CI | returning users | new users |
 |---|---|---|---|---|---|
-| `ID, 28y, 1 ep, L=10`, as trained | 0.0686 | – | – | – | – |
-| … + 1 ep on last 1y at L=50 | 0.0669 | −0.0017 | [−0.0026, −0.0007] | −0.0029 | −0.0002 |
-| … + 3 ep on last 1y at L=10 (control) | 0.0691 | +0.0005 | [−0.0004, +0.0015] | −0.0014 | +0.0028 |
-| … + 3 ep on last 1y at L=50 | 0.0691 | +0.0005 | [−0.0004, +0.0015] | +0.0001 | +0.0010 |
-| … + 3 ep on last 1y at L=200 | 0.0688 | +0.0003 | [−0.0007, +0.0012] | +0.0008 | −0.0004 |
-| … + 11 ep on last 1y at L=10 (control) | **0.0776** | +0.0090 | [+0.0079, +0.0102] | +0.0037 | +0.0154 |
-| … + 11 ep on last 1y at L=50 | 0.0765 | +0.0079 | [+0.0068, +0.0090] | +0.0028 | +0.0141 |
-| … + 11 ep on last 1y at L=200 | 0.0745 | +0.0059 | [+0.0048, +0.0071] | +0.0030 | +0.0094 |
-| `no ID, 28y, 1 ep, L=50`, from scratch | 0.0723 | +0.0037 | [+0.0025, +0.0049] | +0.0010 | +0.0069 |
+| `ID, 28y, 1 ep, L=10`, as trained | 0.0960 | – | – | – | – |
+| … + 1 ep on last 1y at L=10 (control) | 0.0951 | −0.0009 | [−0.0018, −0.0000] | +0.0006 | −0.0027 |
+| … + 1 ep on last 1y at L=50 | 0.0918 | −0.0042 | [−0.0053, −0.0031] | −0.0009 | −0.0082 |
+| … + 1 ep on last 1y at L=200 | 0.0900 | −0.0060 | [−0.0072, −0.0049] | −0.0022 | −0.0106 |
+| … + 3 ep on last 1y at L=10 (control) | 0.0990 | +0.0029 | [+0.0020, +0.0039] | +0.0056 | −0.0002 |
+| … + 3 ep on last 1y at L=50 | 0.0962 | +0.0002 | [−0.0009, +0.0012] | +0.0026 | −0.0028 |
+| … + 3 ep on last 1y at L=200 | 0.0905 | −0.0056 | [−0.0067, −0.0043] | −0.0004 | −0.0118 |
+| … + 11 ep on last 1y at L=10 (control) | **0.1025** | +0.0065 | [+0.0054, +0.0076] | +0.0091 | +0.0034 |
+| … + 11 ep on last 1y at L=50 | 0.1015 | +0.0054 | [+0.0043, +0.0066] | +0.0073 | +0.0032 |
+| … + 11 ep on last 1y at L=200 | 0.0980 | +0.0020 | [+0.0007, +0.0031] | +0.0062 | −0.0031 |
+| `no ID, 28y, 1 ep, L=50`, from scratch | 0.0879 | −0.0081 | [−0.0093, −0.0069] | −0.0073 | −0.0091 |
 
-After one epoch, switching to a 50-event history makes the model worse: it has not yet learned to use the extra positions, and it has partly unlearned its 10-event habits. After three epochs, every history length is back to roughly where it started. After eleven epochs, fine-tuning lifts the score by 13%, to 0.0776, above even `no ID, 28y, 1 ep, L=50` trained from scratch. But the best result is the *control*, which keeps the 10-event history. Against it, fine-tuning with a 50-event history costs 0.0011 [−0.0019, −0.0003], and with 200 events it costs 0.0031 [−0.0040, −0.0022]. The gain is the extra epochs on the most recent labels, the same lesson as section 6.3. The longer history rides along without contributing, and for new users it gets in the way.
+At every number of epochs, the control with the 10-event history does best. After 11 epochs, it reaches 0.1025 (+0.0065), close to the best arm trained from scratch. The same fine-tuning with 50 events reaches 0.1015, and with 200 events 0.0980. The gain is the extra epochs on the most recent labels, the lesson of section 6.1 again. The longer history rides along without contributing, and the more of it there is, the more it gets in the way.
 
 So, on this data, the answer to "is it beneficial to add long-sequence data at inference only?" is no:
 
 - **Feeding a longer sequence into a model trained on short ones makes it worse.** Validation correctly refuses to do it.
 - **A long history needs training-time exposure before it can contribute anything.** Even then, it contributed nothing beyond what the same extra training gave without it.
 
-The reason is the one from section 6.4: for returning MovieLens users, the far past carries little signal about the next rating.
+**10. What this says about the original question**
 
-**9. Caveats**
+The question pitted a long *label* window against a long *feature* window, as if they were two ways of delivering the same information. On this data, neither is what drives performance:
+
+- **How the compute is spent matters most.** Many epochs over the most recent year beat one pass over 28 years at equal compute, and single-epoch training on a short window is far worse than either. Recurring training's one pass is a poor use of a fixed budget, except that its chronological order is a large free advantage (+0.017 over shuffled).
+- **Recency beats coverage.** At a fixed number of labels, more recent labels win, and more distinct users do not help.
+- **Memory in the input was read but not useful.** Models trained with 800 events use up to a few hundred of them, yet every arm does best at 10–50.
+- **Memory in the weights helps in one regime only.** A user ID adds 6% under a single chronological pass with a short history, and hurts with many epochs or long histories.
+- **Input-layer details can decide the comparison.** An architecture whose item signal is drowned by side features reached different conclusions on user IDs and label windows.
+
+Industrial systems sit in a different regime. There, a short window still holds billions of labels and most active users, long-range taste is real, and models use candidate-aware attention to retrieve the relevant parts of a long history. That is where published long-sequence models report their gains, and nothing here contradicts them. The lessons that should transfer:
+
+- Treat epochs over recent data as a tuning knob, and compare windows at equal compute, not equal epochs.
+- Keep the final updates on the most recent data, by time order or by the choice of window.
+- Tune the history length rather than maximising it, and plot the score against serving FLOPs.
+- Check how much of the input token's norm the item identity actually holds.
+- Do not expect a user ID to stand in for a user's history.
+
+**11. Caveats**
 
 - MovieLens ratings are not consumption. Many users rate in bulk at sign-up, and returning users mostly rate recent releases. Long-range taste may simply matter less here than in e-commerce or video feeds.
-- The model produces one user vector and scores all items against it. It has no candidate-aware attention, the mechanism that lets DIN, SIM and TWIN look up the parts of a history relevant to *this* item. That mechanism is where long histories should matter most, and it is not tested here.
-- The model is small, and every arm gets the same moderate compute budget. Several arms were still improving at the end of their budget, the 4-year arms in particular. A larger budget or model could favour longer histories.
-- Most arms were run with one seed. The two-seed arms differ by up to 0.0016, so differences smaller than about 0.003 should not be read as real.
+- SASRec produces one user vector and scores all items against it. It has no candidate-aware attention, the mechanism that lets DIN, SIM and TWIN look up the parts of a history relevant to *this* item. That mechanism is where long histories should matter most, and it is not tested here.
+- The model is small, and every arm gets the same moderate compute budget. Some multi-epoch arms were still improving at the end of their budget. A larger budget or model could favour longer histories.
+- Most arms were run with one seed. The two-seed arms differ by up to 0.003, so differences smaller than about 0.004 should not be read as real.
 
 The code, which downloads the data and reproduces every number and figure, is at
 [github.com/chandlerzuo/chandlerzuo.github.io/tree/master/codes/long_history](https://github.com/chandlerzuo/chandlerzuo.github.io/tree/master/codes/long_history).

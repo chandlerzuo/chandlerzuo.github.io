@@ -23,9 +23,11 @@ import torch.nn.functional as F
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # our own code dir (not data)
 from train import RES, Events, Rec, evaluate, metrics  # noqa: E402
 
-MODELS = {"A": ("U_wall_L10", 10, True),         # approach A: all labels, L=10, user ID
-          "A_noID": ("G_wall_L10", 10, False),   # A without the user ID
-          "L50": ("G_wall_L50", 50, False)}      # all labels, trained at L=50
+MODELS = {"A": ("U_wall_L10", 10, True),         # ID, 28y, 1 ep, L=10
+          "A_noID": ("G_wall_L10", 10, False),   # no ID, 28y, 1 ep, L=10
+          "L50": ("G_wall_L50", 50, False),      # no ID, 28y, 1 ep, L=50
+          "S_A": ("S_U_wall_L10", 10, True),     # SASRec versions
+          "S_L50": ("S_G_wall_L50", 50, False)}
 SERVE = [10, 25, 50, 100, 200, 400, 800]
 LAMBDAS = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
 LONG = 800  # events visible to the blend
@@ -85,7 +87,10 @@ def main():
                     if k in res:
                         continue
                     model.set_L(Ls)
-                    model.pos_scale = L / Ls if mode == "pi" else 1.0
+                    if model.arch == "sasrec":   # naive = older events share slot 0
+                        model.pos_interp = mode == "pi"
+                    else:
+                        model.pos_scale = L / Ls if mode == "pi" else 1.0
                     r = evaluate(model, ev, tg, Ls, device)
                     res[k] = ndcg(r)
                     if split == "test":
@@ -94,7 +99,8 @@ def main():
                     json.dump(out, open(out_path, "w"), indent=1)
             model.set_L(L)
             model.pos_scale = 1.0
-            for liked in [False, True]:
+            model.pos_interp = False
+            for liked in ([] if model.arch == "sasrec" else [False, True]):  # blend: draft post
                 mode = "blend_liked" if liked else "blend_all"
                 k0 = f"{split}/{mode}/{LAMBDAS[-1]}"
                 if k0 in res:
@@ -107,7 +113,7 @@ def main():
                 print(key, split, mode, {lam: round(res[f"{split}/{mode}/{lam}"], 4) for lam in LAMBDAS},
                       flush=True)
                 json.dump(out, open(out_path, "w"), indent=1)
-        base = res["test/naive/" + str(L)]
+        base = res["test/naive/" + str(L)]  # noqa: F841
         print(f"[{key}] base test {base:.4f}  (trained arm {name}: "
               f"{json.load(open(RES / f'{name}.json'))['test']['ndcg10']:.4f})", flush=True)
 

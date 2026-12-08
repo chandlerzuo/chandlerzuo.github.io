@@ -46,8 +46,9 @@ def training_flops(cfg, ev, cfgs, _cache={}):
     L, arch = cfg["L"], cfg.get("arch", "ours")
     lo = 0 if cfg["window"] == "all" else ev.t_val - int(float(cfg["window"]) * 86400)
     a, b, _ = label_runs(ev, lo, ev.t_val, cfg.get("label_frac", 1.0), cfg.get("seed", 0))
-    S = cfg.get("S", 0) or (L if arch == "sasrec" else max(32, L))
-    s0, ta, tb, _ = make_segments(ev, a, b, L, S, arch)
+    chunk = arch == "sasrec" or "chunk" in cfg.get("ablate", "")
+    S = cfg.get("S", 0) or (L if chunk else max(32, L))
+    s0, ta, tb, _ = make_segments(ev, a, b, L, S, "sasrec" if chunk else "ours")
     per_epoch = forward_flops(tb - s0, float((tb - ta + 1).sum()), L, arch, ev.n_items,
                               cfg.get("head", "dot"))
     # cost of the checkpoint that is kept (best validation epoch), not of the epochs after it
@@ -73,6 +74,10 @@ def tag(cfg, cfgs=None):
     t = f"{'ID' if cfg['uid'] else 'no ID'}, {yrs}, {ep}, L={cfg['L']}"
     if cfg.get("arch", "ours") == "sasrec":
         t = "SASRec: " + t
+    elif cfg.get("ablate"):
+        t = "RoPE-RT: " + t
+    if cfg.get("ablate"):
+        t += f" [+ {cfg['ablate']}]"
     if cfg.get("head", "dot") != "dot":
         t += f", head {cfg['head']}"
     return t

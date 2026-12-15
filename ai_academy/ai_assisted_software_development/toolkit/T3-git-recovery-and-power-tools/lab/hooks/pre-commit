@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Sample pre-commit hook: block commits that add likely secrets, and lint staged Python.
+# Install in a repo with:  cp pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+# A hook is a script Git runs automatically; for pre-commit, a nonzero exit code (failure) cancels the commit.
+# `set -euo pipefail` makes the script stop on any error.
+set -euo pipefail
+
+# 1. Secret scan: look only at lines being added in this commit.
+# `pattern` is a regular expression (a text-matching pattern): a name like API_KEY or TOKEN followed by =
+# and a quoted value of 8+ characters, an AWS-style key id (AKIA...), or a PEM private-key header.
+pattern='(API_KEY|SECRET|TOKEN|PASSWORD)[A-Z_]*[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']{8,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+# `git diff --cached` shows staged changes; `|` (pipe) passes output to the next command;
+# grep -E '^\+[^+]' keeps added lines (starting with a single +); grep -q matches silently.
+if git diff --cached -U0 --no-color | grep -E '^\+[^+]' | grep -Eq "$pattern"; then
+  echo "pre-commit: possible secret in staged changes:" >&2
+  git diff --cached -U0 --no-color | grep -E '^\+[^+]' | grep -E "$pattern" >&2 || true
+  echo "Move it to an environment variable or secrets manager. (Bypass: git commit --no-verify, only if you're sure.)" >&2
+  exit 1
+fi
+
+# 2. Lint staged Python files if ruff is available.
+# (`--name-only` lists just filenames; `command -v ruff` checks whether the ruff linter, a style/bug checker, is installed.)
+files=$(git diff --cached --name-only --diff-filter=ACM -- '*.py')
+if [ -n "$files" ] && command -v ruff >/dev/null 2>&1; then
+  # shellcheck disable=SC2086
+  ruff check $files
+fi

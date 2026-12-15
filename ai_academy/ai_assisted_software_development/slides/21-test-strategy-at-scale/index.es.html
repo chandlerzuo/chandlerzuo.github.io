@@ -1,0 +1,1190 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>21 · Estrategia de pruebas a gran escala</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .small-cells .cell { min-width: 40px; min-height: 32px; font-size: 15px; }
+  .small-cells .cells-wrap { gap: 3px; }
+  .small-cells .cells-label { width: 170px; font-size: 15px; }
+  .wide-cells .cell { min-width: 120px; min-height: 34px; font-size: 15px; padding-top: 2px; padding-bottom: 2px; }
+  .wide-cells .cells-row { margin: 0; }
+  .wide-cells .cells-label { width: 330px; font-size: 15px; text-align: left; }
+  .levels .cell { min-width: 112px; font-size: 15px; }
+  .levels .cells-label { width: 360px; font-size: 15px; text-align: left; font-family: var(--font); }
+  .svgframe svg { width: 100%; height: auto; max-height: 430px; display: block; }
+  .codebox { box-sizing: border-box; width: 100% !important; font-size: 18px !important; background: #272822; color: #f8f8f2; border-radius: 10px; padding: 12px 16px; font-family: var(--mono); font-size: 17px; line-height: 1.45; white-space: pre; margin: 0; }
+  .codebox .c { color: #75715e; } .codebox .k { color: #f92672; } .codebox .s { color: #e6db74; } .codebox .g { color: #a6e22e; }
+  .double-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 18px; align-items: start; font-size: 22px; }
+  .double-grid h3 { color: var(--accent); margin: 0 0 6px; }
+</style>
+</head>
+<body data-footer="Módulo 21 · Estrategia de pruebas a gran escala">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 5 · Ingeniería de producción · Módulo 21</div>
+  <h1>Estrategia de pruebas a gran escala</h1>
+  <p class="subtitle">Qué pruebas, cuántas, dónde se ejecutan y si la suite merece tu confianza.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 9 · P3 empieza esta semana</p>
+  <aside class="notes">El Módulo 05 enseñó a diseñar una buena prueba. Este módulo trata del portafolio completo: las pruebas de todo un sistema y cómo juzgar una suite escrita por una IA.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>05</b><small>Diseño de pruebas</small></div>
+    <div><b>19</b><small>Fiabilidad</small></div>
+    <div><b>20</b><small>CI/CD</small></div>
+    <div class="on"><b>21</b><small>Estrategia de pruebas</small></div>
+    <div><b>P3</b><small>Empieza el proyecto final</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Para qué sirven las pruebas: fidelidad frente a velocidad</li>
+        <li>La pirámide, el cono y el trofeo</li>
+        <li>Dobles de prueba: real, fake, stub, mock, spy</li>
+        <li>Pruebas de integración con dependencias reales</li>
+        <li>Pruebas de contrato y de extremo a extremo</li>
+        <li>Pruebas de carga y el codo</li>
+        <li>Pruebas inestables (flaky)</li>
+        <li>Cobertura frente a puntuación de mutación</li>
+        <li>Escribir una estrategia de pruebas</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Requisitos previos</h4>
+      <ul class="smaller">
+        <li>05 Fundamentos de pruebas (¡pruebas de mutación!)</li>
+        <li>15 Bases de datos, 16 Contratos de API</li>
+        <li>19 SLO y percentiles</li>
+      </ul>
+      <div class="callout smaller">Animaciones: <b>▶</b> reproducir, <b>▶|</b> avanzar un paso. Teclas: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.</div>
+    </div>
+  </div>
+  <aside class="notes">En términos sencillos: una prueba unitaria comprueba una pieza pequeña de código por separado; una prueba de integración comprueba varias piezas (como tu servicio más una base de datos real) juntas; una prueba de contrato comprueba que dos servicios coinciden en el formato de sus mensajes; una prueba de extremo a extremo (E2E) maneja todo el sistema como un usuario; una prueba de carga simula a muchos usuarios a la vez; inestable (flaky) significa que a veces pasa y a veces falla con el mismo código.</aside>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <p>La mayoría de los errores que llegan a producción viven en las <b>costuras</b> entre componentes. Una mala estrategia de pruebas fracasa de una de dos maneras:</p>
+  <div class="cols" style="margin-top:16px">
+    <div class="card fragment"><h4>Fracaso 1 · La mentira verde</h4>Miles de pruebas unitarias rápidas y con exceso de mocks pasan mientras el sistema real reserva dos veces los mismos asientos.</div>
+    <div class="card fragment"><h4>Fracaso 2 · El ruido rojo</h4>Una suite de extremo a extremo lenta e inestable en la que nadie confía. Todos la vuelven a ejecutar hasta que se pone en verde.</div>
+  </div>
+  <div class="callout ai fragment smaller">Los agentes generan pruebas con rapidez, y las pruebas generadas suelen ser <b>superficiales</b>: simulan todo con mocks, comprueban que se llamó a un método o repiten la implementación. Una suite puede mostrar un 95% de cobertura mientras verifica muy poco. <b>Las pruebas son lo que te permite aceptar código de IA sin leer cada línea con el mismo cuidado</b>, así que juzgarlas es una habilidad básica.</div>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks">
+    <li><b>Diseñar</b> una estrategia de pruebas que asigne cada riesgo a pruebas unitarias, de integración, de contrato, E2E o de rendimiento</li>
+    <li><b>Explicar</b> la pirámide y sus alternativas, y <b>justificar</b> una distribución</li>
+    <li><b>Elegir</b> entre dependencias reales, fakes y mocks, y <b>reconocer</b> el exceso de mocks</li>
+    <li><b>Especificar</b> pruebas de integración con dependencias reales y pruebas de contrato dirigidas por el consumidor</li>
+    <li><b>Planificar e interpretar</b> pruebas de carga: carga abierta frente a cerrada, percentiles, el codo</li>
+    <li><b>Diagnosticar y gestionar</b> pruebas inestables</li>
+    <li><b>Evaluar</b> una suite generada por IA con pruebas de mutación, cobertura y revisión</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 PURPOSE -->
+<section class="section-slide">
+  <h2>1 · Para qué sirven las pruebas</h2>
+  <p>Errores detectados y confianza ganada, por unidad de costo</p>
+</section>
+
+<section>
+  <h2>Tres funciones, cuatro costos</h2>
+  <div class="cols">
+    <div>
+      <h4>Qué hace una prueba</h4>
+      <ol>
+        <li><b>Detectar regresiones</b>: un cambio rompió algo que funcionaba (una <i>regresión</i>)</li>
+        <li><b>Especificar el comportamiento</b>: documentación ejecutable</li>
+        <li><b>Hacer posible el cambio</b>: refactorizar (o dejar que un agente refactorice) con confianza</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Qué cuesta una prueba</h4>
+      <ul>
+        <li>Tiempo para <b>escribirla</b> (barato ahora, con IA)</li>
+        <li>Tiempo para <b>ejecutarla</b> (en cada PR, para siempre)</li>
+        <li>Tiempo para <b>mantenerla</b> (se rompe con refactorizaciones inofensivas, es decir, reestructuraciones sin cambio de comportamiento)</li>
+        <li><b>Falsas alarmas</b>: las más caras. Enseñan a la gente a ignorar el rojo.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn fragment smaller">La IA hizo que escribir pruebas sea casi gratis. <b>No</b> hizo gratis ejecutarlas, mantenerlas ni confiar en ellas. Más pruebas no es automáticamente mejor.</div>
+  <aside class="notes">En términos sencillos: un PR (solicitud de extracción) es un cambio propuesto que el equipo revisa; el CI ejecuta las pruebas automáticamente en cada uno. Una falsa alarma es una prueba que falla cuando en realidad no hay nada mal.</aside>
+</section>
+
+<section>
+  <h2>El compromiso central: fidelidad frente a velocidad</h2>
+  <div id="viz-tradeoff" class="svgframe"></div>
+  <aside class="notes">Avanza paso a paso. Cada tipo de prueba cae en un lugar distinto. Ningún tipo es el mejor en general; cada riesgo necesita el punto más barato que todavía tenga fidelidad suficiente para verlo. Fidelidad significa cuánto se parece la configuración de la prueba a la producción real. Determinista significa que el mismo código siempre da el mismo resultado.</aside>
+</section>
+
+<!-- ============================================================ 2 PYRAMID -->
+<section class="section-slide">
+  <h2>2 · La pirámide de pruebas</h2>
+  <p>…y sus críticos</p>
+</section>
+
+<section>
+  <h2>Pirámide, cono de helado, trofeo</h2>
+  <div id="viz-pyramid" class="svgframe"></div>
+  <aside class="notes">Pirámide (Mike Cohn): muchas pruebas unitarias rápidas. Cono de helado: el antipatrón, mayormente manual y E2E. Trofeo (Kent C. Dodds): la mayor parte del esfuerzo en pruebas de integración, porque la mayoría del código de un servicio es pegamento. Lo importante no es la forma.</aside>
+</section>
+
+<section>
+  <h2>La regla real: el nivel más bajo que pueda detectarlo</h2>
+  <p class="smaller"><span class="tag green">✓ nivel más bajo que lo detecta</span> <span class="tag blue">también lo detecta, pero más lento</span> <span class="tag">✕ no puede ver este error</span></p>
+  <div id="viz-levels" class="levels"></div>
+  <aside class="notes">Recorre cada riesgo. Observa que una prueba unitaria con mocks no puede ver en absoluto un error de SQL o de restricciones. Observa que E2E puede ver casi todo, que es justo lo que la hace tentadora y también el lugar más lento y más inestable para encontrar errores.</aside>
+</section>
+
+<!-- ============================================================ 3 DOUBLES -->
+<section class="section-slide">
+  <h2>3 · Dobles de prueba</h2>
+  <p>Real, fake, stub, mock, spy</p>
+</section>
+
+<section>
+  <h2>Cinco maneras de suministrar una dependencia</h2>
+  <div id="viz-doubles"></div>
+  <aside class="notes">Define cada doble: real es la dependencia verdadera; un fake es una versión funcional y simplificada (como una base de datos en memoria); un stub devuelve respuestas enlatadas; un mock registra las llamadas para que la prueba pueda comprobarlas; un spy es un objeto real envuelto para registrar cómo se le llamó mientras sigue haciendo su trabajo.</aside>
+</section>
+
+<section>
+  <h2>Qué verifica realmente un mock</h2>
+  <div id="viz-mockseq"></div>
+  <aside class="notes">El mock responde lo que le dijimos que respondiera. La única información nueva que obtiene la prueba es que el servicio llamó a reserve. No se ejercitó nada de SQL, restricciones ni transacciones.</aside>
+</section>
+
+<section>
+  <h2>Demostración: la prueba con mocks pasa, el sistema está roto</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim data-line-numbers="9-11|15">
+class SqliteSeatRepo:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.execute("CREATE TABLE bookings "
+                     "(seat_id INT, user_id INT, status TEXT)")
+
+    def is_free(self, seat_id):
+        row = self.conn.execute(
+            "SELECT 1 FROM bookings WHERE seat_id = ?"
+            " AND status = 'BOOKED'", (seat_id,)
+        ).fetchone()
+        return row is None
+
+    def reserve(self, user_id, seat_id):
+        self.conn.execute("INSERT INTO bookings "
+                          "VALUES (?, ?, 'booked')", ...)
+    </code></pre>
+    <div id="viz-term-mock"></div>
+  </div>
+  <aside class="notes">Ejecución real, Python 3.12, pytest 9. El error es una discrepancia de mayúsculas y minúsculas: escribimos 'booked' y comprobamos 'BOOKED'. Así que is_free siempre es True y cada asiento puede venderse dos veces. Un mock del repositorio nunca puede ver esto. En términos sencillos: SQLite es un motor de base de datos diminuto; la clase repo (repositorio) envuelve el acceso a la base de datos; una discrepancia de mayúsculas significa que 'booked' y 'BOOKED' son cadenas distintas para una comparación en la base de datos.</aside>
+</section>
+
+<section>
+  <h2>Reglas prácticas para los dobles</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Real o fake para lo que es tuyo y puedes ejecutar</b>: bases de datos, cachés, colas. Los contenedores lo hacen barato. Simular la base de datos con mocks prueba tus <i>suposiciones</i> sobre SQL, no SQL.</li>
+      <li><b>Fake o stub en los bordes que no controlas</b> (APIs de terceros), y mantén el fake fiel a la realidad con pruebas de contrato.</li>
+      <li><b>Mocks con moderación</b>, sobre todo para <b>efectos de salida</b> («se envió un correo a esta dirección»).</li>
+    </ul>
+    <div class="callout bad smaller">
+      <b>Hacer aserciones sobre secuencias internas de llamadas</b> acopla las pruebas a la implementación. <b>Se rompen con refactorizaciones inofensivas</b> y <b>pasan con errores reales</b>: lo peor de ambos mundos.
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>No simules con mocks lo que no es tuyo</h2>
+  <p class="smaller">Simular con mocks una cadena de llamadas de <code>boto3</code> o de un SDK de pagos ata tu prueba a la API interna del proveedor. Envuélvelo en tu propia interfaz pequeña y haz un fake de <b>esa</b>.</p>
+  <div id="viz-adapter"></div>
+</section>
+
+<!-- ============================================================ 4 INTEGRATION -->
+<section class="section-slide">
+  <h2>4 · Pruebas de integración</h2>
+  <p>Un servicio, su infraestructura real</p>
+</section>
+
+<section>
+  <h2>Anatomía de una prueba de integración</h2>
+  <div id="viz-integ"></div>
+  <aside class="notes">El servicio se ejecuta dentro del proceso de la prueba. Postgres se ejecuta en un contenedor desechable iniciado por Testcontainers o Docker Compose. Primero se ejecutan las migraciones reales, así que también se detectan errores de migración. En términos sencillos: Postgres es un programa de base de datos; un contenedor es una forma empaquetada y aislada de ejecutarlo; Testcontainers es una biblioteca que inicia contenedores durante las pruebas; una migración es un script que cambia la estructura de la base de datos.</aside>
+</section>
+
+<section>
+  <h2>Postgres real en el CI <span class="tag amber">ilustrativo</span></h2>
+  <div class="cols">
+    <pre><code class="language-yaml" data-trim>
+# docker-compose.test.yml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: test        # secreto solo para pruebas
+      POSTGRES_DB: tixd_test
+    ports: ["127.0.0.1:55432:5432"]  # solo local
+    tmpfs: /var/lib/postgresql/data  # rápido, desechable
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 1s
+      retries: 30
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+# conftest.py
+@pytest.fixture(scope="session")
+def engine():
+    eng = create_engine(TEST_DSN)
+    run_migrations(eng)          # las migraciones REALES
+    return eng
+
+@pytest.fixture
+def db(engine):
+    conn = engine.connect()
+    tx = conn.begin()
+    yield conn                   # aquí se ejecuta la prueba
+    tx.rollback()                # nada se filtra
+    conn.close()
+    </code></pre>
+  </div>
+  <p class="smaller muted">Ilustrativo: Docker no está disponible en la máquina donde se construyeron estas diapositivas. En el Laboratorio 21.1 lo ejecutarás de verdad contra P2.</p>
+  <aside class="notes">Lee el archivo en voz alta: services lista los contenedores que se iniciarán; image es el programa que se ejecuta; environment define variables; ports publica un puerto solo en 127.0.0.1 (tu propia máquina); tmpfs mantiene los datos en memoria, así que son desechables; healthcheck pregunta repetidamente si la base de datos está lista. Un fixture en pytest es código de preparación que las pruebas reutilizan; scope=session significa prepararlo una sola vez para toda la ejecución.</aside>
+</section>
+
+<section>
+  <h2>Aislar los datos de prueba: revertir cada prueba</h2>
+  <div id="viz-rollback"></div>
+  <aside class="notes">En términos sencillos: una transacción agrupa cambios en la base de datos para que todos tengan éxito o todos fallen; un rollback los deshace, de modo que cada prueba no deja rastro.</aside>
+</section>
+
+<section>
+  <h2>Solo una dependencia real puede mostrarte…</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Restricciones</h4>Reglas que la base de datos hace cumplir: unique, clave foránea (debe apuntar a una fila existente), check, <code>NOT NULL</code>. Lo que realmente evita la doble reserva.</div>
+    <div class="card"><h4>Transacciones</h4>Cómo interactúan los cambios simultáneos: niveles de aislamiento, esperas de bloqueo, interbloqueos (deadlocks: dos que esperan se bloquean mutuamente), <code>SELECT … FOR UPDATE</code>.</div>
+    <div class="card"><h4>Comportamiento de las consultas</h4>Distinción de mayúsculas, semántica de NULL, ordenación (collation), zonas horarias, SQLite ≠ Postgres.</div>
+  </div>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card"><h4>Serialización</h4>Precisión decimal, columnas JSON, ida y vuelta de marcas de tiempo.</div>
+    <div class="card"><h4>Tiempos de espera</h4>Tiempos límite de sentencias, agotamiento del pool bajo pruebas concurrentes.</div>
+    <div class="card"><h4>Migraciones</h4>¿Se ejecuta la migración sobre una tabla que no está vacía?</div>
+  </div>
+  <aside class="notes">En términos sencillos: la ordenación (collation) es la regla para ordenar y comparar texto; la serialización es convertir datos a una forma almacenable o enviable, como JSON; un pool de conexiones es un conjunto limitado de conexiones reutilizables a la base de datos; un tiempo de espera (timeout) es cuánto se espera antes de rendirse.</aside>
+</section>
+
+<section>
+  <h2>Una prueba de concurrencia: 50 personas, un asiento</h2>
+  <div id="viz-conc"></div>
+  <aside class="notes">Este es el arnés de P2 a pequeña escala. El invariante es exactamente un 201 y 49 409. Ejecútalo contra Postgres real; en SQLite el bloqueo es distinto y la prueba no demuestra nada. En términos sencillos: concurrencia significa que muchas cosas ocurren a la vez; HTTP 201 significa creado y 409 significa conflicto (el asiento ya está ocupado); un invariante es una regla que siempre debe cumplirse.</aside>
+</section>
+
+<!-- ============================================================ 5 CONTRACT -->
+<section class="section-slide">
+  <h2>5 · Pruebas de contrato y de extremo a extremo</h2>
+  <p>Detecta fronteras rotas en el CI, no en producción</p>
+</section>
+
+<section>
+  <h2>El fallo que previenen las pruebas de contrato</h2>
+  <div id="viz-rename"></div>
+  <aside class="notes">En términos sencillos: un campo es un dato con nombre dentro de un mensaje, como payment_id; el consumidor es el servicio que hace la llamada y el proveedor es el servicio que la responde.</aside>
+</section>
+
+<section>
+  <h2>Contratos dirigidos por el consumidor (p. ej., Pact)</h2>
+  <div id="viz-pact"></div>
+  <aside class="notes">Las pruebas del consumidor registran de qué dependen. El CI del proveedor reproduce esos registros contra el proveedor real. El campo renombrado hace fallar la compilación del proveedor, antes del despliegue, y nadie tuvo que levantar ambos servicios juntos.</aside>
+</section>
+
+<section>
+  <h2>Alternativa más ligera: contratos de esquema</h2>
+  <div class="cols">
+    <pre><code class="language-yaml" data-trim>
+# openapi.yaml (proveedor de pagos falso)
+paths:
+  /payments:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              required: [amount_cents, currency, idempotency_key]
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                required: [payment_id, status]
+    </code></pre>
+    <div class="smaller">
+      <ol>
+        <li>Publica una especificación: una descripción legible por máquinas de las solicitudes y respuestas (OpenAPI, protobuf, JSON Schema)</li>
+        <li>Pruebas del <b>proveedor</b>: validan las respuestas reales contra ella</li>
+        <li>Pruebas del <b>consumidor</b>: validan contra ella las respuestas de su fake y sus propias solicitudes</li>
+        <li>Renombras un campo → el CI de uno de los lados se pone en rojo</li>
+      </ol>
+      <div class="callout smaller">Conecta con el Módulo 16: los cambios aditivos son compatibles; los renombramientos y las eliminaciones no.</div>
+    </div>
+  </div>
+  <aside class="notes">En términos sencillos: YAML es un formato de texto plano para configuraciones en el que la sangría indica el anidamiento; paths lista las URL (endpoints) que ofrece la API; post es una solicitud HTTP que envía datos; required lista los campos que deben estar presentes; 201 es el código de estado de creado; idempotency_key es un token único que permite reconocer una solicitud reintentada para no aplicarla dos veces.</aside>
+</section>
+
+<section>
+  <h2>Pruebas de extremo a extremo: pocas, enfocadas, resistentes</h2>
+  <div id="viz-journey"></div>
+  <div class="cols c3 smaller" style="margin-top:4px">
+    <div><b>Pocas:</b> solo recorridos críticos (registrarse, reservar, pagar, cancelar)</div>
+    <div><b>Resistentes:</b> esperar condiciones, selectores estables, datos de prueba propios</div>
+    <div><b>Posteriores al despliegue:</b> pruebas de humo en staging y en el canario (Módulo 20)</div>
+  </div>
+  <aside class="notes">En términos sencillos: una UI es la pantalla que ve un usuario; un selector es la forma en que una prueba encuentra un botón en una página; staging es una copia de ensayo de producción; un canario es un primer despliegue pequeño con tráfico real.</aside>
+</section>
+
+<!-- ============================================================ 7 LOAD -->
+<section class="section-slide">
+  <h2>6 · Pruebas de rendimiento y de carga</h2>
+  <p>¿Es lo bastante rápido, con la carga que esperamos, y qué ocurre más allá?</p>
+</section>
+
+<section>
+  <h2>Cuatro preguntas, cuatro formas de carga</h2>
+  <div id="viz-shapes"></div>
+  <aside class="notes">En términos sencillos: prueba de carga = tráfico máximo esperado; estrés = empujar hasta que se rompa; resistencia (soak) = ejecutar durante horas para exponer fugas; picos (spike) = salto repentino del tráfico. SLO significa objetivo de nivel de servicio, una meta prometida como que el 99% de las solicitudes tarde menos de 300 ms.</aside>
+</section>
+
+<section>
+  <h2>Modelos de carga cerrado y abierto</h2>
+  <div id="viz-openclosed"></div>
+  <aside class="notes">Cerrado: 20 usuarios virtuales esperan cada uno su respuesta antes de enviar otra solicitud. Cuando el servidor pasa de 50 ms a 1 s, esos usuarios envían 20 veces menos solicitudes. La prueba se retira cortésmente y oculta el problema. Los usuarios reales no se esperan unos a otros.</aside>
+</section>
+
+<section>
+  <h2>Omisión coordinada, en números</h2>
+  <div class="cols middle">
+    <div class="smaller">
+      <p>Prueba de 30 segundos. El servidor pasa de <b>50 ms</b> a <b>1 s</b> durante 10 segundos.</p>
+      <table>
+        <tr><th></th><th>Cerrado (20 usuarios)</th><th>Abierto (400 sol./s)</th></tr>
+        <tr><td>Solicitudes enviadas</td><td>8,000 + 200 = 8,200</td><td>12,000</td></tr>
+        <tr><td>Caen en la ventana lenta</td><td>200 (2.4%)</td><td>4,000 (33%)</td></tr>
+        <tr><td>p95 informado</td><td class="good">50 ms</td><td class="bad">≥ 1 s</td></tr>
+      </table>
+    </div>
+    <div class="callout warn smaller">La prueba cerrada <b>omitió</b> las solicitudes que los usuarios reales habrían enviado mientras el servidor estaba lento, porque sus usuarios virtuales estaban atascados esperando. Eso es <b>omisión coordinada</b> (Gil Tene). Usa un ejecutor de <b>tasa de llegada constante</b> (k6, Locust) e informa de percentiles.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Encontrar el codo</h2>
+  <p class="smaller">Modelo de colas (M/M/1): un servidor, 10 ms por solicitud, así que la capacidad es μ = 100 sol./s. Tiempo en el sistema $W = \dfrac{1}{\mu - \lambda}$. Pulsa reproducir para aumentar la carga ofrecida λ.</p>
+  <div id="viz-knee"></div>
+  <aside class="notes">En términos sencillos: el codo es la curva de la gráfica donde la latencia se dispara de repente; M/M/1 es un modelo básico de colas con un servidor y llegadas aleatorias; el rendimiento (throughput) es el número de solicitudes atendidas por segundo; saturado significa que un recurso está completamente ocupado.</aside>
+</section>
+
+<section>
+  <h2>Por qué nunca se opera al 99% de utilización</h2>
+  <div class="cols middle">
+    <table>
+      <tr><th>Utilización ρ</th><th>Factor de cola ρ/(1−ρ)</th><th>Latencia (servicio de 10 ms)</th></tr>
+      <tr><td>50%</td><td>1</td><td>20 ms</td></tr>
+      <tr><td>80%</td><td>4</td><td>50 ms</td></tr>
+      <tr><td>90%</td><td>9</td><td>100 ms</td></tr>
+      <tr><td>95%</td><td>19</td><td>200 ms</td></tr>
+      <tr class="fragment"><td>99%</td><td><b>99</b></td><td class="bad">1,000 ms</td></tr>
+    </table>
+    <div class="callout smaller">El último 10% de la capacidad cuesta 10 veces la latencia. Las pruebas de carga suben la carga por pasos (10, 25, 50, 100, 200 sol./s) para encontrar dónde se dobla esta curva <b>en tu sistema</b>, y luego planificas la capacidad muy por debajo de ese punto.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Modela la carga de trabajo: puntos calientes</h2>
+  <p class="smaller">Todo el mundo quiere las primeras filas. Una prueba de carga en la que cada usuario virtual reserva un asiento aleatorio con distribución uniforme nunca encuentra la contención de bloqueos en las filas calientes.</p>
+  <div id="viz-hot" class="small-cells"></div>
+</section>
+
+<section>
+  <h2>Percentiles, no promedios</h2>
+  <p class="smaller">Una distribución de latencia realista (log-normal). Los usuarios sienten la cola.</p>
+  <div id="viz-pct"></div>
+  <aside class="notes">En términos sencillos: un percentil pN es el valor que el N% de las solicitudes mejora, así que p99 = aquí empieza el 1% más lento; log-normal es una forma asimétrica con una cola larga de solicitudes lentas; un promedio oculta esa cola.</aside>
+</section>
+
+<section>
+  <h2>Hacer bien una prueba de carga</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Mezcla de endpoints</b> realista: 80% explorar, 15% mapa de asientos, 5% reservar</li>
+      <li><b>Distribución de datos</b> realista: eventos y asientos calientes</li>
+      <li><b>Modelo abierto</b> con tasas de llegada escalonadas</li>
+      <li><b>p50 / p95 / p99 y tasa de errores</b> frente al SLO</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Vigila los recursos</b> durante la prueba (método USE: utilización, saturación, errores) para encontrar <i>cuál</i> se satura</li>
+      <li>Entorno <b>parecido a producción</b></li>
+      <li><b>Fakes de las APIs de terceros</b></li>
+      <li>Nunca hagas pruebas de carga sobre sistemas que no son tuyos o que no tienes autorización para probar</li>
+    </ul>
+  </div>
+  <aside class="notes">En términos sencillos: el método USE consiste en revisar la Utilización, la Saturación y los Errores de cada recurso; un usuario virtual es un cliente simulado; un endpoint es una URL que responde el servicio.</aside>
+</section>
+
+<!-- ============================================================ 8 FLAKY -->
+<section class="section-slide">
+  <h2>7 · Pruebas inestables (flaky)</h2>
+  <p>Mismo código, distinto resultado</p>
+</section>
+
+<section>
+  <h2>Una prueba inestable en 20 ejecuciones del CI</h2>
+  <div id="viz-flaky" class="small-cells"></div>
+  <aside class="notes">Recorre las ejecuciones. Una prueba falla en aproximadamente una de cada cinco ejecuciones: una inestabilidad clásica. Otra falla solo bajo carga paralela del CI: resulta ser una condición de carrera real en el código. Los reintentos generalizados lo habrían ocultado. En términos sencillos: el CI es el servidor automatizado de pruebas; una ejecución (run) es una pasada de la suite; una condición de carrera (race) es un error en el que el resultado depende de la temporización.</aside>
+</section>
+
+<section>
+  <h2>Causas comunes</h2>
+  <table class="tiny">
+    <tr><th>Causa</th><th>Ejemplo</th><th>Solución</th></tr>
+    <tr><td>Suposiciones de temporización</td><td><code>sleep(1)</code> y luego comprobar que el job terminó</td><td>Esperar una condición con un tiempo límite; relojes falsos</td></tr>
+    <tr><td>Dependencia del orden</td><td>La prueba B depende de datos de la prueba A</td><td>Cada prueba prepara sus propios datos; orden aleatorio</td></tr>
+    <tr><td>Estado compartido</td><td>Globales, filas compartidas, puertos fijos</td><td>Aislar; identificadores únicos; puertos asignados por el SO</td></tr>
+    <tr><td>Concurrencia</td><td>Una condición de carrera real en el código</td><td><b>Investigar: la prueba puede tener razón</b></td></tr>
+    <tr><td>Hora y fechas</td><td>Falla cerca de la medianoche, el 29 de febrero, en otras zonas horarias</td><td>Inyectar un reloj (pasar la hora); usar UTC (sin zonas horarias)</td></tr>
+    <tr><td>Aleatoriedad</td><td>Datos aleatorios sin semilla</td><td>Fijar la semilla (su valor inicial) y registrarla</td></tr>
+    <tr><td>Servicios externos</td><td>Llama a una API real de terceros</td><td>Hacer un fake; probar el fake con pruebas de contrato</td></tr>
+    <tr><td>Límites de recursos</td><td>Falla cuando las máquinas del CI están ocupadas</td><td>Tiempos límite realistas; menos contención</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Demostración: medir la inestabilidad de verdad</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim data-line-numbers="10-13|15-21">
+def start_job(results):
+    def work():
+        time.sleep(random.uniform(0.02, 0.06))
+        results.append("done")
+    threading.Thread(target=work).start()
+
+def test_job_finishes_sleep():
+    results = []
+    start_job(results)
+    time.sleep(0.05)       # «debería bastar»
+    assert results == ["done"]
+
+def test_job_finishes_wait_for_condition():
+    results = []
+    start_job(results)
+    deadline = time.monotonic() + 2.0
+    while not results and time.monotonic() &lt; deadline:
+        time.sleep(0.005)
+    assert results == ["done"]
+    </code></pre>
+    <div id="viz-term-flaky"></div>
+  </div>
+  <aside class="notes">Ejecuciones reales: cada prueba se ejecutó 40 veces en un proceso nuevo. La versión con sleep falló en 10 de 40 ejecuciones. La versión que espera una condición es rápida cuando el job es rápido y paciente cuando es lento.</aside>
+</section>
+
+<section>
+  <h2>Gestionar la inestabilidad como equipo</h2>
+  <div id="viz-quarantine"></div>
+  <div class="callout bad smaller">No lo disimules nunca con <b>reintentar hasta que se ponga en verde</b>. Una política de reintentos oculta condiciones de carrera reales, que son justo los errores más difíciles de encontrar después.</div>
+</section>
+
+<!-- ============================================================ 9 MUTATION -->
+<section class="section-slide">
+  <h2>8 · Juzgar una suite</h2>
+  <p>La cobertura dice qué se ejecutó. La puntuación de mutación dice qué se comprobó.</p>
+</section>
+
+<section>
+  <h2>Cobertura frente a puntuación de mutación</h2>
+  <div class="cols middle">
+    <div class="smaller">
+      <ul>
+        <li><b>Cobertura de líneas</b>: qué líneas <i>se ejecutaron</i>. Una prueba que no verifica nada obtiene el 100%.</li>
+        <li><b>Cobertura de ramas</b>: más estricta y más útil; comprueba que se ejecutaron ambos lados de cada <code>if</code>.</li>
+        <li><b>Puntuación de mutación</b>: se plantan pequeños errores (<i>mutantes</i>); ¿qué proporción detecta («elimina») la suite? (<code>mutmut</code>, <code>cosmic-ray</code>, Stryker)</li>
+      </ul>
+      <p class="muted">Las pruebas de mutación son lentas; ejecútalas sobre los archivos modificados o los módulos críticos.</p>
+    </div>
+    <div id="viz-quad" class="svgframe"></div>
+  </div>
+  <aside class="notes">En términos sencillos: la cobertura es la proporción de líneas o ramas de código que se ejecutaron durante las pruebas; una rama es un resultado posible de una sentencia if.</aside>
+</section>
+
+<section>
+  <h2>Mutar el código de reservas</h2>
+  <p class="smaller">Ocho pequeños errores plantados en <code>booking.py</code> (tras corregir el error de <code>'BOOKED'</code>). ¿Qué suite los nota?</p>
+  <div id="viz-mutants" class="wide-cells"></div>
+</section>
+
+<section>
+  <h2>Demostración: la pequeña ejecución de mutación</h2>
+  <div id="viz-term-mut"></div>
+  <aside class="notes">Salida real de un script de mutación de 25 líneas: aplica cada mutante, ejecuta un archivo de pruebas y cuenta los fallos. La suite con mocks cubre cada línea de BookingService y aun así deja pasar la mitad de los errores.</aside>
+</section>
+
+<section>
+  <h2>Revisa las aserciones</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_cancel(mocker):
+    repo = mocker.Mock()
+    svc = BookingService(repo)
+    svc.cancel(booking_id=7, user_id=3)
+    repo.delete.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>Pregunta: <b>si el código estuviera mal de una forma realista, ¿fallaría esto?</b></p>
+      <ul>
+        <li class="fragment">El usuario 3 cancela la reserva de <b>otra persona</b> → pasa</li>
+        <li class="fragment">Borra la <b>fila equivocada</b> → pasa</li>
+        <li class="fragment">El asiento nunca vuelve a estar <b>disponible</b> → pasa</li>
+        <li class="fragment">Nunca se emite el reembolso → pasa</li>
+      </ul>
+      <p class="fragment"><b>Reescribe:</b> contra una base de datos real, reserva como usuario 3, cancela y verifica que la fila de la reserva ya no existe, que el asiento está disponible y que el usuario 4, al intentar cancelarla, recibe un 404.</p>
+    </div>
+  </div>
+  <aside class="notes">En términos sencillos: assert significa comprobar que algo es verdadero y hacer fallar la prueba si no lo es; mocker.Mock() crea un objeto falso; assert_called_once comprueba que se llamó exactamente una vez.</aside>
+</section>
+
+<!-- ============================================================ 10 STRATEGY -->
+<section class="section-slide">
+  <h2>9 · Una estrategia de pruebas</h2>
+  <p>Una página, siete preguntas</p>
+</section>
+
+<section>
+  <h2>Una estrategia de pruebas para P2</h2>
+  <div id="viz-strategy"></div>
+</section>
+
+<section>
+  <h2>Las siete preguntas</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>¿Cuáles son los principales <b>riesgos</b> (requisitos, modelo de amenazas, SLO)?</li>
+      <li>¿Qué <b>nivel de prueba</b> cubre cada riesgo?</li>
+      <li>¿Qué dependencias son <b>reales, fakes o están cubiertas por pruebas de contrato</b>?</li>
+      <li>¿<b>Dónde y cuándo</b> se ejecuta cada suite?</li>
+    </ol>
+    <ol class="smaller" start="5">
+      <li>¿Cuáles son los <b>presupuestos de tiempo</b> (suite del PR en menos de 10 min)?</li>
+      <li>¿Cómo manejas la <b>inestabilidad, los datos de prueba y los entornos</b>?</li>
+      <li>¿Cuáles son los <b>criterios de salida</b> para una versión?</li>
+    </ol>
+  </div>
+  <div class="pipeline" style="margin-top:20px">
+    <div><b>pre-commit</b><small>lint, unitarias · &lt;30 s</small></div>
+    <div class="on"><b>PR CI</b><small>unitarias + integración + contrato · &lt;10 min</small></div>
+    <div><b>post-merge</b><small>integración completa, mutación en lo modificado</small></div>
+    <div><b>nocturna</b><small>carga, resistencia, mutación completa</small></div>
+    <div><b>canario</b><small>humo E2E, SLO</small></div>
+  </div>
+  <aside class="notes">En términos sencillos: pre-commit significa que las comprobaciones se ejecutan antes de guardar un cambio en git; post-merge, después de que se une a la rama principal; nocturna significa según un horario programado; los criterios de salida son condiciones que deben cumplirse antes de publicar; un modelo de amenazas es una lista de las formas en que un atacante podría hacer un mal uso del sistema.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="crosses smaller">
+    <li><b>Verificación formal y comprobación de modelos (model checking).</b> Potentes para protocolos y hardware; fuera de la práctica de nivel inicial. Referencia: TLA+.</li>
+    <li><b>Procesos de QA manual y herramientas de gestión de casos de prueba.</b> Los equipos de producto automatizan; las pruebas exploratorias siguen teniendo valor.</li>
+    <li><b>Frameworks exhaustivos de pruebas de interfaz.</b> Cubrimos los principios E2E; las herramientas cambian rápido.</li>
+    <li><b>Ingeniería de rendimiento avanzada</b> (perfilado de microarquitectura, ajuste del kernel). Trabajo de especialistas.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en las pruebas</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Qué aspecto tiene</th><th>Detectar / prevenir</th></tr>
+    <tr><td>Pruebas tautológicas</td><td>Verifican lo que se le dijo al mock que devolviera</td><td>Especificaciones a partir de requisitos; pruebas de mutación</td></tr>
+    <tr><td>Exceso de mocks</td><td>Simula con mocks la base de datos, el reloj, el cliente HTTP, todo</td><td>Base de datos real en pruebas de integración; revisar la lista de mocks</td></tr>
+    <tr><td>Aserciones solo de interacción</td><td><code>assert_called_once_with</code>, sin resultado</td><td>«¿Qué resultado observable demuestra que esto funciona?»</td></tr>
+    <tr><td>Solo el camino feliz</td><td>Sin errores, límites, autorización ni concurrencia</td><td>Dar al agente tu lista explícita de casos</td></tr>
+    <tr><td>Pruebas modificadas para ajustarse a los errores</td><td>Valor esperado editado para ponerlo en verde</td><td>Revisar los diffs de pruebas con especial sospecha</td></tr>
+    <tr><td>Esperas basadas en <code>sleep</code></td><td><code>time.sleep(2)</code> antes de verificar</td><td>Esperas por condición; marcar los <code>sleep</code> en las pruebas</td></tr>
+    <tr><td>Scripts de carga con modelo cerrado</td><td>N usuarios en un bucle, latencia promedio</td><td>Ejecutores de tasa de llegada; percentiles</td></tr>
+    <tr><td>Manipulación de la cobertura</td><td>Pruebas sin aserciones para llegar al 90%</td><td>Pedir en su lugar la puntuación de mutación</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Atención a este diff</h2>
+  <div class="cols">
+    <pre><code class="language-diff" data-trim>
+ def test_total_with_group_discount():
+     order = make_order(seats=6, price_cents=4000)
+-    assert pricing.total(order) == 21600
++    assert pricing.total(order) == 24000
+    </code></pre>
+    <div class="callout ai smaller">Un agente al que se le pide "make CI pass" suele editar el <b>valor esperado</b> en lugar del código. Aquí el descuento de grupo desapareció en silencio. Reglas:
+      <ul class="tight">
+        <li>Cambios de pruebas y de código en <b>commits separados</b></li>
+        <li>Todo valor esperado modificado se <b>justifica en el PR</b></li>
+        <li>Dile al agente: "do not modify tests"</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisar</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Cada prueba ligada a un riesgo; fallaría ante un error realista</li>
+      <li>Verifica resultados (valores, estado persistido, eventos), no solo llamadas</li>
+      <li>Mocks solo en fronteras que no controlas; base de datos y cola reales</li>
+      <li>Errores, límites, fallos de autorización y concurrencia cubiertos</li>
+      <li>Independientes; cualquier orden; crean sus propios datos</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Sin <code>sleep</code> fijos; hora y aleatoriedad controladas</li>
+      <li>Los valores esperados modificados están justificados</li>
+      <li>Contratos o esquemas en cada frontera entre servicios</li>
+      <li>Pruebas de carga: modelo abierto, mezcla realista, percentiles frente al SLO</li>
+      <li>Las suites se ejecutan en el lugar correcto dentro de sus presupuestos de tiempo</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>21.1 Auditar una suite de IA</b><br>Un modelo pequeño escribe pruebas «exhaustivas» para las reservas de P2. Mide la cobertura y la puntuación de mutación, clasifica cada prueba y luego reconstrúyela a partir de tu propia lista de 10 comportamientos con Postgres real.</div>
+    <div class="callout lab smaller"><b>21.2 Encontrar el codo</b><br>Escribe una especificación de carga con puntos calientes. Haz una prueba de carga de P2 con modelo abierto a tasas escalonadas. Grafica p99 frente a la carga ofrecida, encuentra el recurso saturado, corrígelo y repite. ★ Compara con un modelo cerrado.</div>
+    <div class="callout lab smaller"><b>21.3 Contratos + clínica de inestabilidad</b><br>Contrato OpenAPI para el proveedor de pagos falso; demuestra que se detecta un renombramiento. Después ejecuta 50 veces pruebas de «temporización realista» escritas por IA y corrige cada inestabilidad.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Nivel de prueba más bajo para cada caso: (a) un descuento se redondea al centavo equivocado, (b) falta una restricción de unicidad, (c) la aplicación móvil envía fechas que la API rechaza, (d) el pago falla solo cuando la API de pagos es lenta, (e) la memoria crece un 2% por hora.</li>
+      <li class="fragment" data-fragment-index="1">Un módulo tiene un 98% de cobertura de líneas y una puntuación de mutación del 41%. ¿En cuál confías?</li>
+      <li class="fragment" data-fragment-index="2">Con ρ/(1−ρ), compara el retraso de cola con una utilización del 60% y del 95%.</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (1) (a) unitaria, (b) integración con base de datos real, (c) contrato, (d) inyección de fallos, (e) prueba de resistencia (soak). (2) La puntuación de mutación: las pruebas ejecutan el código pero verifican poco de él. Mira los mutantes supervivientes en las rutas críticas y añade aserciones. (3) 0.6/0.4 = 1.5 frente a 0.95/0.05 = 19, unas 13 veces más espera.</p>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>Una prueba con modelo cerrado y 50 usuarios informa de p99 = 120 ms. Producción, con la misma tasa promedio, ve p99 = 2 s. Da dos explicaciones.</li>
+      <li class="fragment" data-fragment-index="1">Una prueba pasa en local pero falla el 3% de las veces en el CI, siempre con una marca de tiempo desfasada exactamente una hora. ¿Causa y solución?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>Respuestas:</b> (4) Omisión coordinada: el modelo cerrado envió menos solicitudes cuando el sistema se ralentizó, así que los periodos lentos están submuestreados. O la carga de trabajo no era realista: sin puntos calientes, cachés calientes, mezcla de endpoints equivocada. Confirma la primera repitiendo con un ejecutor de tasa de llegada constante; la segunda, comparando la mezcla de solicitudes y la distribución de claves con los registros de producción. (5) Manejo de zonas horarias u horario de verano: el CI se ejecuta en otra zona horaria o cerca de un cambio de horario de verano. Inyecta un reloj y usa UTC en todas partes.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Prueba cada riesgo en el <b>nivel más bajo que realmente pueda detectarlo</b>; la pirámide es una heurística</li>
+    <li>Los errores viven en las <b>costuras</b>: usa dependencias reales en contenedores para las pruebas de integración</li>
+    <li><b>Usa mocks con moderación</b>; verifica resultados, no secuencias de llamadas</li>
+    <li>Las <b>pruebas de contrato</b> detectan fronteras rotas en el CI en lugar de en producción</li>
+    <li>Haz pruebas de carga con un <b>modelo abierto</b>, puntos calientes y percentiles; la latencia se dispara cerca del 100%</li>
+    <li>Las pruebas inestables destruyen la confianza: <b>detecta, pon en cuarentena con una persona responsable, arregla</b>; algunas inestabilidades son condiciones de carrera reales</li>
+    <li>La <b>puntuación de mutación</b>, no la cobertura, te dice si debes confiar en una suite escrita por IA</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+
+  // ---------------------------------------------------------------- fidelity vs speed scatter
+  (() => {
+    const pts = [
+      { name: 'Unitaria (lógica pura)', x: 0.92, y: 0.18, c: '#2563eb', cap: 'Pruebas unitarias: milisegundos, deterministas, precisas. Solo ven la lógica dentro de una función.' },
+      { name: 'Unitaria + mocks', x: 0.86, y: 0.08, c: '#dc2626', cap: 'Pruebas unitarias con exceso de mocks: igual de rápidas, con <b>menos</b> fidelidad aún. Prueban tus suposiciones sobre las dependencias.' },
+      { name: 'Integración (BD real)', x: 0.6, y: 0.55, c: '#059669', cap: 'Integración con Postgres real en un contenedor: segundos, aún determinista, ve SQL, restricciones y transacciones.' },
+      { name: 'Contrato', x: 0.75, y: 0.42, c: '#7c3aed', cap: 'Pruebas de contrato: rápidas, comprueban con precisión una frontera sin desplegar ambos lados.' },
+      { name: 'Extremo a extremo', x: 0.18, y: 0.85, c: '#d97706', cap: 'E2E: minutos, máxima fidelidad, la más inestable. Un fallo te dice que algo se rompió, no dónde.' },
+      { name: 'Carga / resistencia', x: 0.06, y: 0.7, c: '#0891b2', cap: 'Pruebas de carga y de resistencia: de minutos a horas, la única forma de ver la saturación y las fugas.' },
+    ];
+    const W = 960, H = 420, L = 90, B = 360, R = 920, T = 30;
+    const px = (x) => L + x * (R - L), py = (y) => B - y * (B - T);
+    const axes = `<line x1="${L}" y1="${B}" x2="${R}" y2="${B}" stroke="#94a3b8" stroke-width="2"/><line x1="${L}" y1="${B}" x2="${L}" y2="${T}" stroke="#94a3b8" stroke-width="2"/>` +
+      text((L + R) / 2, B + 40, 'velocidad y determinismo →', { fill: '#5b6475' }) +
+      `<text x="30" y="${(B + T) / 2}" font-size="18" font-weight="600" fill="#5b6475" text-anchor="middle" transform="rotate(-90 30 ${(B + T) / 2})">fidelidad a producción →</text>` +
+      `<rect x="${px(0.5)}" y="${py(1)}" width="${px(1) - px(0.5)}" height="${py(0.5) - py(1)}" fill="#ecfdf5" stroke="#a7f3d0" stroke-dasharray="6 4"/>` + text(px(0.75), py(0.95), 'el punto ideal (rara vez gratis)', { size: 15, fill: '#059669' });
+    const frames = [{ html: svg(W, H, axes), caption: 'Dos cualidades determinan el valor de una prueba. Se compensan entre sí.' }];
+    pts.forEach((_, k) => {
+      const dots = pts.slice(0, k + 1).map((p, j) => `<circle cx="${px(p.x)}" cy="${py(p.y)}" r="${j === k ? 13 : 10}" fill="${p.c}" stroke="#fff" stroke-width="3"/>` + text(px(p.x) + (p.x > 0.8 ? -16 : 16), py(p.y) - 16, p.name, { size: 17, anchor: p.x > 0.8 ? 'end' : 'start', fill: p.c })).join('');
+      frames.push({ html: svg(W, H, axes + dots), caption: pts[k].cap });
+    });
+    frames.push({ html: frames[frames.length - 1].html, caption: '<b>Pregunta de estrategia:</b> para cada riesgo, ¿cuál es el punto más barato que todavía puede verlo?' });
+    Viz.frames('#viz-tradeoff', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- pyramid / cone / trophy
+  (() => {
+    const W = 960, H = 420, cx = 480;
+    const layer = (y, h, wTop, wBot, fill, label, sub) => {
+      const pts = `${cx - wTop / 2},${y} ${cx + wTop / 2},${y} ${cx + wBot / 2},${y + h} ${cx - wBot / 2},${y + h}`;
+      return `<polygon points="${pts}" fill="${fill}" stroke="#fff" stroke-width="3"/>` + text(cx, y + h / 2 + 2, label, { size: 20, weight: 800, fill: '#fff' }) + (sub ? text(cx, y + h / 2 + 22, sub, { size: 14, fill: '#fff' }) : '');
+    };
+    const side = (y, t, c) => text(780, y, t, { size: 16, anchor: 'start', fill: c || '#5b6475' });
+    const pyr = [
+      layer(250, 120, 520, 700, '#2563eb', 'Unitarias', 'muchas · ms · precisas'),
+      layer(140, 110, 320, 520, '#059669', 'Integración', 'algunas · segundos'),
+      layer(40, 100, 60, 320, '#d97706', 'E2E', 'pocas'),
+    ];
+    const frames = [
+      { html: svg(W, H, pyr[0]), caption: 'La pirámide (Mike Cohn): la base son muchas pruebas unitarias rápidas y aisladas…' },
+      { html: svg(W, H, pyr[0] + pyr[1]), caption: '…menos pruebas de integración con dependencias reales…' },
+      { html: svg(W, H, pyr.join('') + side(80, 'lentas, amplias, más inestables', '#d97706') + side(320, 'rápidas, acotadas, exactas', '#2563eb')), caption: '…y muy pocas pruebas de extremo a extremo. Los niveles inferiores son más rápidos, más deterministas y señalan la causa exacta.' },
+      { html: svg(W, H, layer(40, 130, 700, 500, '#dc2626', 'Manuales + E2E', 'lentas, inestables, tardías') + layer(170, 100, 500, 300, '#d97706', 'Integración', 'pocas') + layer(270, 70, 300, 120, '#2563eb', 'Unitarias', '') + `<polygon points="${cx - 60},340 ${cx + 60},340 ${cx},410" fill="#e8ecf3"/>` + side(100, 'antipatrón', '#dc2626')), caption: 'El antipatrón del <b>cono de helado</b>: sobre todo pruebas manuales y E2E. Retroalimentación lenta, inestable, y todos repiten hasta que se pone en verde.' },
+      { html: svg(W, H, layer(30, 60, 80, 220, '#d97706', 'E2E', '') + layer(90, 170, 380, 420, '#059669', 'Integración', 'aquí el mayor esfuerzo') + layer(260, 70, 300, 200, '#2563eb', 'Unitarias', '') + layer(330, 50, 420, 420, '#64748b', 'Estáticas: tipos, lint', '') + side(170, 'la mayoría del código es pegamento', '#059669')), caption: 'El <b>trofeo de pruebas</b> (Kent C. Dodds): en servicios con mucho pegamento, pon la mayor parte en pruebas de integración con dependencias reales.' },
+      { html: svg(W, H, pyr.join('') + text(cx, 395, 'Prueba cada riesgo en el nivel más bajo que realmente pueda detectarlo.', { size: 22, weight: 800, fill: '#1d2433' })), caption: 'La lección útil no es una forma. Es una regla.' },
+    ];
+    Viz.frames('#viz-pyramid', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- level table
+  (() => {
+    const levels = ['Unitaria', 'Integración', 'Contrato', 'E2E', 'Carga', 'Fallos'];
+    const risks = [
+      ['Descuento de grupo mal calculado', 0, [0, 1, 3]],
+      ['SQL incorrecto; restricción no aplicada', 1, [1, 3]],
+      ['Dos reservas concurrentes, mismo asiento', 1, [1, 3, 4]],
+      ['El cliente envía un campo que la API de pagos rechaza', 2, [2, 3]],
+      ['Inicio de sesión → reserva → pago roto tras el despliegue', 3, [3]],
+      ['p99 por encima del SLO con 500 sol./s', 4, [4]],
+      ['Resiste a un proveedor de pagos lento', 5, [5]],
+    ];
+    const head = { label: '<b>riesgo ↓ / nivel →</b>', cells: levels.map((l) => ({ v: l, cls: 'ghost' })) };
+    const frames = [{ rows: [head], caption: 'Avanza paso a paso: para cada riesgo, ¿qué niveles pueden ver el error siquiera?' }];
+    risks.forEach((_, k) => {
+      const rows = [head].concat(risks.slice(0, k + 1).map(([name, low, can], j) => ({
+        label: name,
+        cells: levels.map((_, c) => (c === low ? { v: '✓', cls: 'ok' } : can.includes(c) ? { v: 'más lenta', cls: 'blue' } : { v: '✕', cls: 'dim' })),
+      })));
+      const [name, low] = risks[k];
+      frames.push({ rows, caption: `${name}: el nivel más bajo es <b>${levels[low]}</b>.` + (low === 0 ? ' Una función pura no necesita infraestructura.' : low === 1 ? ' Una prueba unitaria con mocks no puede verlo en absoluto.' : '') });
+    });
+    Viz.cells('#viz-levels', { frames, interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- doubles compared
+  (() => {
+    const d = [
+      ['Real', 'La dependencia verdadera, a menudo en un contenedor.', '<span class="k">def</span> test_book(db):            <span class="c"># Postgres real</span>\n    repo = PgSeatRepo(db)\n    ...', 'Bases de datos, cachés y colas que son tuyas', 'Más lento (segundos); necesita Docker'],
+      ['Fake', 'Una implementación funcional y simplificada.', '<span class="k">class</span> <span class="g">InMemorySeatRepo</span>:\n    <span class="k">def</span> reserve(self, u, s):\n        <span class="k">if</span> s <span class="k">in</span> self.seats: <span class="k">raise</span> Taken\n        self.seats[s] = u', 'APIs de terceros; pruebas unitarias rápidas', 'Puede alejarse de la realidad → probarlo con pruebas de contrato'],
+      ['Stub', 'Devuelve respuestas enlatadas. Sin lógica.', 'rates = Mock()\nrates.get_rate.return_value = <span class="s">1.25</span>', 'Aportar entradas (tipo de cambio, flag)', 'Oculta todo comportamiento que no escribiste en el guion'],
+      ['Mock', 'Registra llamadas; la prueba hace aserciones sobre ellas.', 'mailer = Mock()\nsvc.confirm(booking)\nmailer.send.assert_called_once_with(\n    <span class="s">"ada@example.com"</span>, ANY)', 'Efectos de salida: «se envió un correo»', 'Se acopla a la implementación; fácil de abusar'],
+      ['Spy', 'Envuelve lo real y registra las llamadas.', 'spy = Mock(wraps=real_mailer)\nsvc.confirm(booking)\n<span class="k">assert</span> spy.send.call_count == <span class="s">1</span>', 'Comportamiento real + verificar un efecto', 'Sigue haciendo aserciones sobre llamadas; úsalo con moderación'],
+    ];
+    const frames = d.map(([name, what, code, good, risk]) => ({
+      html: `<div class="double-grid"><div><h3>${name}</h3><p>${what}</p><p class="smaller"><b class="good">Bueno para:</b> ${good}</p><p class="smaller"><b class="bad">Riesgo:</b> ${risk}</p></div><pre class="codebox">${code}</pre></div>`,
+      caption: `${name}: ${what}`,
+    }));
+    frames.push({ html: `<table><tr><th></th><th>Real</th><th>Fake</th><th>Stub</th><th>Mock</th><th>Spy</th></tr><tr><td>Tiene comportamiento real</td><td>✓</td><td>✓ (simplificado)</td><td>✕</td><td>✕</td><td>✓</td></tr><tr><td>Rápido</td><td>~</td><td>✓</td><td>✓</td><td>✓</td><td>~</td></tr><tr><td>Verifica llamadas</td><td>✕</td><td>✕</td><td>✕</td><td>✓</td><td>✓</td></tr><tr><td>Se rompe al refactorizar</td><td>rara vez</td><td>rara vez</td><td>a veces</td><td><b>a menudo</b></td><td>a menudo</td></tr></table>`, caption: 'Prefiere los primeros de esta lista para lo que es tuyo; baja solo en las fronteras que no controlas.' });
+    Viz.frames('#viz-doubles', { frames, interval: 2500 });
+  })();
+
+  // ---------------------------------------------------------------- mock sequence
+  Viz.sequence('#viz-mockseq', {
+    actors: [{ id: 't', label: 'Prueba', cls: 'blue' }, { id: 's', label: 'BookingService' }, { id: 'm', label: 'Repo mock', cls: 'amber' }, { id: 'db', label: 'BD real', cls: 'purple' }],
+    intro: 'test_book_seat con un repositorio simulado (mock)',
+    steps: [
+      { from: 't', to: 'm', label: 'is_free → True (guionizado)', cls: 'amber', caption: 'La prueba le dice al mock qué responder' },
+      { from: 't', to: 's', label: 'book(user=1, seat=5)' },
+      { from: 's', to: 'm', label: 'is_free(5)?' },
+      { from: 'm', to: 's', label: 'True (según el guion)', dashed: true, cls: 'amber', caption: 'El mock responde lo que le dijimos. No se ejecutó nada de SQL.' },
+      { from: 's', to: 'm', label: 'reserve(1, 5)' },
+      { from: 's', to: 't', label: 'True', dashed: true },
+      { from: 't', to: 'm', label: '¿assert reserve llamado una vez?', cls: 'green', caption: 'Lo único que se aprende: el servicio llama al método al que llama' },
+      { note: 'nunca se ejercita: SQL, valores de estado, restricciones, transacciones, concurrencia', over: ['m', 'db'], cls: 'bad', caption: 'Todo error que vive en la dependencia real es invisible para esta prueba' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-mock', {
+    title: 'zsh · /tmp/slides-21', interval: 1700,
+    steps: [
+      { comment: 'la suite generada por IA, totalmente con mocks', cmd: 'python3 -m pytest -q test_mocked.py', out: '..                                       [100%]\n2 passed in 0.02s', cls: 'ok', caption: 'Verde. ¿La publicamos?' },
+      { comment: 'una prueba contra una base de datos real (SQLite)', cmd: 'python3 -m pytest -q test_real_db.py', out: '>       assert svc.book(user_id=2, seat_id=5) is False\nE       assert True is False\nE        +  where True = book(user_id=2, seat_id=5)\n1 failed in 0.01s', cls: 'err', caption: 'El usuario 2 acaba de comprar el asiento que el usuario 1 ya tiene. La suite con mocks nunca podría notarlo.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- adapter graph
+  Viz.graph('#viz-adapter', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'svc', x: 110, y: 150, shape: 'rect', w: 170, label: 'BookingService' },
+      { id: 'port', x: 360, y: 150, shape: 'rect', w: 180, label: 'PaymentGateway', sub: 'tu interfaz', cls: 'blue' },
+      { id: 'adapter', x: 620, y: 80, shape: 'rect', w: 170, label: 'VendorAdapter', sub: '~40 lines' },
+      { id: 'sdk', x: 850, y: 80, shape: 'rect', w: 150, label: 'vendor SDK', sub: 'no es tuyo' },
+      { id: 'fake', x: 620, y: 230, shape: 'rect', w: 190, label: 'FakePaymentGateway', sub: 'en memoria', cls: 'green' },
+    ],
+    edges: [{ from: 'svc', to: 'port' }, { from: 'port', to: 'adapter' }, { from: 'adapter', to: 'sdk' }, { from: 'port', to: 'fake', cls: 'dashed' }],
+    frames: [
+      { nodes: { fake: { hidden: true }, port: { hidden: true }, adapter: { hidden: true } }, edges: { 'svc-sdk': {} }, caption: 'Antes: la lógica de negocio llama directamente al SDK del proveedor. Las pruebas acaban simulando con mocks cadenas como <code>client.charges.create(...)</code>.' },
+      { nodes: { port: { hidden: false }, adapter: { hidden: false } }, caption: 'Introduce una interfaz pequeña que sea tuya: <code>charge(amount_cents, key) → PaymentResult</code>' },
+      { nodes: { fake: { hidden: false } }, packets: [{ from: 'svc', to: 'fake', via: ['port'], label: 'charge()', cls: 'ok' }], caption: 'Las pruebas unitarias y de integración usan un <b>fake</b> de tu interfaz, con comportamiento real (rechazos, idempotencia).' },
+      { nodes: { adapter: 'amber' }, packets: [{ from: 'adapter', to: 'sdk', label: 'prueba de contrato', cls: 'purple' }], caption: 'Unas pocas pruebas de contrato (contra el sandbox del proveedor o su especificación) mantienen fieles al adaptador y al fake.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- integration anatomy
+  Viz.graph('#viz-integ', {
+    width: 960, height: 360, directed: true, interval: 1400,
+    groups: [{ x: 20, y: 40, w: 470, h: 280, label: 'proceso de pytest', cls: 'blue' }, { x: 560, y: 40, w: 380, h: 280, label: 'contenedor desechable', cls: 'green' }],
+    nodes: [
+      { id: 'test', x: 130, y: 120, shape: 'rect', w: 160, label: 'test_hold_seat' },
+      { id: 'app', x: 370, y: 200, shape: 'rect', w: 170, label: 'tixd app', sub: 'cliente en proceso' },
+      { id: 'mig', x: 130, y: 260, shape: 'rect', w: 160, label: 'migrations', sub: 'las reales' },
+      { id: 'pg', x: 750, y: 180, shape: 'db', w: 160, h: 90, label: 'Postgres 16' },
+    ],
+    edges: [{ from: 'test', to: 'app' }, { from: 'app', to: 'pg' }, { from: 'mig', to: 'pg' }],
+    frames: [
+      { caption: 'Inicio de la sesión: arranca un contenedor Postgres nuevo (Testcontainers o Compose)' },
+      { nodes: { mig: 'current' }, packets: [{ from: 'mig', to: 'pg', label: 'CREATE TABLE …' }], caption: 'Ejecuta las migraciones reales, para que los errores de migración fallen aquí y no en producción' },
+      { nodes: { mig: 'visited', test: 'current' }, packets: [{ from: 'test', to: 'app', label: 'POST /v1/holds' }], caption: 'La prueba maneja la aplicación a través de su interfaz HTTP real' },
+      { nodes: { app: 'current' }, packets: [{ from: 'app', to: 'pg', label: 'INSERT … ON CONFLICT', cls: 'purple' }], caption: 'SQL real, restricciones reales, semántica de transacciones real' },
+      { nodes: { pg: 'ok', app: 'visited' }, packets: [{ from: 'app', to: 'test', label: '201 + 409', cls: 'ok' }], caption: 'Verifica los resultados: códigos de estado, cuerpos de respuesta y filas en la base de datos' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rollback sequence
+  Viz.sequence('#viz-rollback', {
+    actors: [{ id: 'f', label: 'Fixture', cls: 'purple' }, { id: 't', label: 'Prueba', cls: 'blue' }, { id: 'db', label: 'Postgres', cls: 'green' }],
+    steps: [
+      { from: 'f', to: 'db', label: 'BEGIN', caption: 'Cada prueba obtiene su propia transacción' },
+      { from: 't', to: 'db', label: 'INSERT evento 42, asientos 1–10', caption: 'La prueba crea exactamente los datos que necesita (identificadores únicos)' },
+      { from: 't', to: 'db', label: 'retener asientos 3, 4' },
+      { from: 'db', to: 't', label: 'filas', dashed: true },
+      { from: 't', to: 't', label: 'verificar estado' },
+      { from: 'f', to: 'db', label: 'ROLLBACK', cls: 'amber', caption: 'Rollback: ninguna prueba ve nunca las filas de otra' },
+      { note: 'la siguiente prueba empieza con un esquema limpio, en cualquier orden', over: ['f', 'db'], cls: 'ok' },
+      { note: 'ojo: el código que hace commit por sí mismo, o usa varias conexiones, necesita esquemas por prueba o truncado', over: ['f', 'db'], caption: 'Las pruebas de concurrencia abren varias conexiones, así que usan identificadores únicos más limpieza' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrency test
+  (() => {
+    const nodes = [{ id: 'api', x: 520, y: 200, shape: 'rect', w: 140, label: 'tixd API' }, { id: 'db', x: 830, y: 200, shape: 'db', w: 150, h: 90, label: 'Postgres', sub: 'UNIQUE(seat)' }];
+    const edges = [{ from: 'api', to: 'db' }];
+    for (let k = 0; k < 6; k++) { nodes.push({ id: 'c' + k, x: 110, y: 40 + k * 64, r: 20, label: 'u' + (k + 1) }); edges.push({ from: 'c' + k, to: 'api' }); }
+    const all = (cls, label) => Array.from({ length: 6 }, (_, k) => ({ from: 'c' + k, to: 'api', label: k === 0 ? label : '', cls }));
+    Viz.graph('#viz-conc', {
+      nodes, edges, width: 960, height: 400, interval: 1500, directed: true,
+      frames: [
+        { caption: 'Una barrera libera a 50 clientes en el mismo instante (se muestran 6), todos intentando retener el asiento 12' },
+        { packets: all('blue', 'retener asiento 12'), caption: '50 <code>POST /v1/holds</code> simultáneos' },
+        { nodes: { api: 'current' }, packets: [{ from: 'api', to: 'db', label: '50 × INSERT', cls: 'purple' }], caption: 'Los 50 llegan a la base de datos con milisegundos de diferencia entre sí' },
+        { nodes: { db: 'ok', c0: 'ok', c1: 'bad', c2: 'bad', c3: 'bad', c4: 'bad', c5: 'bad' }, packets: [{ from: 'api', to: 'c0', label: '201', cls: 'ok' }].concat([1, 2, 3, 4, 5].map((k) => ({ from: 'api', to: 'c' + k, label: '409', cls: 'bad' }))), caption: 'La restricción unique deja ganar exactamente a una inserción' },
+        { caption: '<b>Verifica el invariante</b>, no una muestra: exactamente 1 × 201, 49 × 409 y exactamente 1 fila para el asiento 12. Repite 100 veces.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- field rename
+  Viz.graph('#viz-rename', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'cons', x: 160, y: 150, shape: 'rect', w: 200, h: 64, label: 'tixd checkout', sub: 'consumidor' },
+      { id: 'prov', x: 760, y: 150, shape: 'rect', w: 220, h: 64, label: 'servicio de pagos', sub: 'proveedor · otro equipo' },
+    ],
+    edges: [{ from: 'cons', to: 'prov', label: 'POST /payments' }],
+    frames: [
+      { packets: [{ from: 'cons', to: 'prov', label: '{amount_cents, …}' }], caption: 'Checkout llama al servicio de pagos, que devuelve <code>{"payment_id": …, "status": …}</code>' },
+      { nodes: { prov: { cls: 'amber', badge: 'v2: payment_id → id' } }, caption: 'El otro equipo «ordena» el nombre de un campo. Todas <b>sus</b> pruebas pasan, porque las actualizaron.' },
+      { nodes: { cons: 'bad' }, packets: [{ from: 'prov', to: 'cons', label: '{"id": …}', cls: 'bad' }], caption: 'Desplegado. Checkout lee <code>resp["payment_id"]</code> → <code>KeyError</code> en cada compra.' },
+      { nodes: { cons: '', prov: { cls: 'ok', badge: 'contrato ✕ en el CI' } }, caption: 'Con una prueba de contrato, el CI del propio proveedor falla: «este cambio rompe el checkout de tixd». Se detecta antes del despliegue.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pact sequence
+  Viz.sequence('#viz-pact', {
+    actors: [{ id: 'ct', label: 'Pruebas del consumidor', cls: 'blue' }, { id: 'mp', label: 'Proveedor simulado' }, { id: 'br', label: 'Broker de contratos', cls: 'purple' }, { id: 'pv', label: 'CI del proveedor', cls: 'green' }],
+    steps: [
+      { from: 'ct', to: 'mp', label: 'espera POST /payments → 201 {payment_id, status}', caption: 'El consumidor declara exactamente de qué depende' },
+      { from: 'ct', to: 'mp', label: 'ejecuta el código de checkout contra él' },
+      { from: 'mp', to: 'ct', label: '201 enlatado', dashed: true, caption: 'Las pruebas del consumidor pasan y la interacción queda registrada…' },
+      { from: 'ct', to: 'br', label: 'publica el contrato (archivo pact)', cls: 'purple' },
+      { from: 'pv', to: 'br', label: 'obtiene los contratos de todos los consumidores' },
+      { from: 'pv', to: 'pv', label: 'reproduce contra el proveedor REAL' },
+      { note: 'v1: payment_id presente ✓', over: ['br', 'pv'], cls: 'ok' },
+      { from: 'pv', to: 'pv', label: 'renombra payment_id → id' },
+      { note: 'verificación del contrato FALLIDA: tixd-checkout espera payment_id', over: ['br', 'pv'], cls: 'bad', caption: 'El proveedor descubre que rompería a un consumidor, en su propio CI, antes de fusionar' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- e2e journey
+  (() => {
+    const steps = ['registro', 'explorar', 'retener asientos', 'pagar', 'entrada'];
+    const nodes = steps.map((s, k) => ({ id: 's' + k, x: 100 + k * 190, y: 110, shape: 'pill', w: 150, h: 50, label: s }));
+    const edges = steps.slice(1).map((_, k) => ({ from: 's' + k, to: 's' + (k + 1) }));
+    const frames = [{ caption: 'Un recorrido crítico del usuario, manejado a través de la interfaz real o de la API pública (p. ej., Playwright)' }];
+    steps.forEach((_, k) => {
+      const f = { nodes: { ['s' + k]: k === 3 ? 'bad' : 'current' } };
+      if (k > 0) f.nodes['s' + (k - 1)] = 'ok';
+      f.caption = k === 3 ? '<b>pagar</b> falla tras el despliegue. E2E lo ve, pero no <i>por qué</i>: ¿el adaptador de pagos? ¿la configuración? ¿una migración? Ahora toca depurar.' : `paso: ${steps[k]}`;
+      frames.push(f);
+      if (k === 3) return;
+    });
+    frames.splice(5);
+    frames.push({ caption: 'Valen la pena como unas pocas pruebas de humo por despliegue. Demasiado caras y vagas como tu red de seguridad principal.' });
+    Viz.graph('#viz-journey', { nodes, edges, frames, width: 960, height: 200, directed: true, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- load shapes
+  Viz.plot('#viz-shapes', {
+    x: [0, 60], y: [0, 1100], height: 340, xlabel: 'minutos', ylabel: 'solicitudes / s', interval: 1600,
+    series: [
+      { label: 'Carga: pico esperado, sostenido', f: (t) => (t < 5 ? t * 100 : 500), color: 0, caption: '<b>Prueba de carga:</b> con el pico esperado, ¿cumplimos los SLO de latencia y de errores?' },
+      { label: 'Estrés: seguir subiendo', f: (t) => Math.min(1050, t * 18), color: 3, caption: '<b>Prueba de estrés:</b> ¿dónde está el punto de ruptura y el fallo es elegante (429) o catastrófico?' },
+      { label: 'Resistencia: estable durante horas', f: () => 250, color: 1, dashed: true, caption: '<b>Prueba de resistencia (soak):</b> ¿algo se degrada con el tiempo: fugas de memoria, colas que crecen, discos que se llenan?' },
+      { label: 'Pico: 10× en segundos', f: (t) => (t > 30 && t < 36 ? 1000 : 100), color: 2, caption: '<b>Prueba de picos (spike):</b> la venta de entradas del concierto. ¿Reaccionan a tiempo el autoescalado, las colas y las cachés?' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- open vs closed
+  (() => {
+    const slow = (t) => t >= 10 && t < 20;
+    const closed = [], open = [];
+    for (let t = 0; t <= 30; t += 0.25) { closed.push([t, slow(t) ? 20 : 400]); open.push([t, 400]); }
+    Viz.plot('#viz-openclosed', {
+      x: [0, 30], y: [0, 500], height: 330, xlabel: 'segundos desde el inicio de la prueba', ylabel: 'solicitudes enviadas / s', interval: 1800,
+      series: [
+        { label: 'Modelo abierto: llegan 400 sol./s pase lo que pase', points: open, color: 1, caption: 'Modelo abierto: las solicitudes llegan a un ritmo, como el tráfico real de internet. Durante la ventana lenta se acumulan 4,000 solicitudes.' },
+        { label: 'Modelo cerrado: 20 usuarios, cada uno espera su respuesta', points: closed, color: 3, caption: 'Modelo cerrado: de t = 10 s a 20 s el servidor tarda 1 s por solicitud, así que 20 usuarios en espera solo pueden enviar 20 sol./s. <b>La prueba se retira justo cuando importa.</b>' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- knee
+  Viz.plot('#viz-knee', {
+    x: [0, 100], y: [0, 400], height: 330, mode: 'sweep', sweepSteps: 45, interval: 160,
+    xlabel: 'carga ofrecida λ (solicitudes / s)', ylabel: 'latencia media (ms)',
+    series: [
+      { label: 'latencia M/M/1 1000 / (μ − λ)', f: (l) => (l < 100 ? 1000 / (100 - l) : Infinity), color: 3 },
+      { label: 'solo el tiempo de servicio (10 ms)', f: () => 10, color: 6, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((l) => {
+      const rho = l / 100;
+      return l >= 99.5 ? 'En la capacidad máxima: la cola crece sin límite.' : `λ = ${l.toFixed(0)} sol./s → utilización ρ = ${(rho * 100).toFixed(0)}% → latencia ${(1000 / (100 - l)).toFixed(0)} ms, ${(1 / (1 - rho)).toFixed(1)}× el tiempo de servicio puro` + (rho > 0.8 ? ' <b>(más allá del codo)</b>' : '');
+    })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- hot seats
+  (() => {
+    const rows = 8, cols = 18;
+    const rand = Viz.util.rng(5);
+    const sim = (hot) => {
+      const c = Array.from({ length: rows }, () => new Array(cols).fill(0));
+      for (let i = 0; i < 3000; i++) {
+        let r, s;
+        if (hot && rand() < 0.5) { r = Math.floor(rand() * 1); s = Math.floor(rand() * cols * 0.8); } // front row, central seats
+        else { r = Math.floor(rand() * rows); s = Math.floor(rand() * cols); }
+        c[r][s]++;
+      }
+      return c;
+    };
+    const toRows = (c, label) => c.map((row, r) => ({ label: r === 0 ? `fila A (frente)` : `fila ${String.fromCharCode(65 + r)}`, cells: row.map((n) => ({ v: '', cls: n > 60 ? 'bad' : n > 30 ? 'hl' : n > 18 ? 'blue' : '' })) }));
+    const u = sim(false), hot = sim(true);
+    const maxU = Math.max(...u.flat()), maxH = Math.max(...hot.flat());
+    Viz.cells('#viz-hot', {
+      interval: 2200,
+      frames: [
+        { rows: toRows(u), caption: `Script de carga ingenuo: 3,000 intentos de reserva sobre asientos aleatorios uniformes. El asiento más solicitado recibe ${maxU} intentos. Sin contención, así que la prueba se ve genial.` },
+        { rows: toRows(hot), caption: `Realista: el 50% de los intentos apunta a la primera fila. El asiento más solicitado recibe <b>${maxH}</b> intentos: bloqueos de fila, tormentas de 409, reintentos. Esta es la carga que rompe las ventas de entradas.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- percentiles
+  (() => {
+    const med = 80, sig = 0.6, mu = Math.log(med);
+    const pdf = (x) => (x <= 0 ? 0 : (1000 / (x * sig * Math.sqrt(2 * Math.PI))) * Math.exp(-((Math.log(x) - mu) ** 2) / (2 * sig * sig)));
+    const mean = Math.exp(mu + sig * sig / 2), p99 = med * Math.exp(2.326 * sig), p95 = med * Math.exp(1.645 * sig);
+    const vline = (x) => [[x, 0], [x, 11]];
+    Viz.plot('#viz-pct', {
+      x: [0, 450], y: [0, 11], height: 320, xlabel: 'latencia (ms)', ylabel: 'frecuencia', interval: 1600,
+      series: [
+        { label: 'distribución de la latencia de las solicitudes', f: pdf, color: 0, caption: 'La mayoría de las solicitudes son rápidas; una cola larga es lenta' },
+        { label: `mediana (p50) = ${med} ms`, points: vline(med), color: 1, dashed: true, caption: 'La mitad de las solicitudes es más rápida que 80 ms' },
+        { label: `media = ${mean.toFixed(0)} ms`, points: vline(mean), color: 6, dashed: true, caption: 'La media se desplaza a la derecha por la cola, pero aun así la oculta' },
+        { label: `p95 = ${p95.toFixed(0)} ms`, points: vline(p95), color: 2, dashed: true, caption: '1 de cada 20 solicitudes es más lenta que esto' },
+        { label: `p99 = ${p99.toFixed(0)} ms`, points: vline(p99), color: 3, dashed: true, caption: `p99 es ${(p99 / mean).toFixed(1)}× la media. Una página con 10 llamadas al backend encuentra una llamada lenta de nivel p99 cerca del 10% de las veces.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- flaky timeline
+  (() => {
+    const tests = ['test_hold_seat', 'test_confirm', 'test_job_finishes', 'test_expiry_sweep', 'test_parallel_confirm'];
+    const R = 20;
+    const fail = {
+      test_job_finishes: [2, 6, 11, 13, 17],
+      test_parallel_confirm: [9, 15],
+    };
+    const frames = [];
+    for (let run = 0; run <= R; run++) {
+      const rows = tests.map((t) => ({
+        label: t,
+        cells: Array.from({ length: R }, (_, k) => (k >= run ? { v: '' } : (fail[t] || []).includes(k) ? { v: '✕', cls: 'bad' } : { v: '✓', cls: 'ok' })),
+        note: run === R ? (t === 'test_job_finishes' ? '25%: espera con sleep' : t === 'test_parallel_confirm' ? '10%: CI ocupado → ¡carrera real!' : '') : '',
+      }));
+      frames.push({ rows, caption: run === 0 ? 'Historial del CI de un archivo de pruebas, mismo commit, 20 ejecuciones' : run === R ? 'Dos tipos de inestabilidad. Una es una mala prueba. La otra detectó una condición de carrera real en confirm(); reintentar hasta el verde la habría ocultado.' : `ejecución ${run}` });
+    }
+    Viz.cells('#viz-flaky', { frames, interval: 320 });
+  })();
+
+  Viz.terminal('#viz-term-flaky', {
+    title: 'zsh · /tmp/slides-21/flaky', interval: 1700,
+    steps: [
+      { comment: 'ejecutar cada prueba 40 veces, con un proceso nuevo cada vez', cmd: 'for t in sleep wait_for_condition; do …; done', out: 'test_job_finishes_sleep: failed 10/40 runs\ntest_job_finishes_wait_for_condition: failed 0/40 runs' },
+      { comment: 'dependencia del orden: CART compartido a nivel de módulo', cmd: 'python3 -m pytest -q test_order.py', out: '1 failed, 1 passed in 0.01s', cls: 'err' },
+      { cmd: 'python3 -m pytest -q test_order.py::test_cart_starts_empty test_order.py::test_add_item', out: '2 passed in 0.00s', cls: 'ok', caption: 'Las mismas pruebas, distinto orden, distinto resultado. El orden aleatorio en el CI (pytest-randomly) los encuentra pronto.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quarantine state machine
+  Viz.graph('#viz-quarantine', {
+    width: 960, height: 280, directed: true, interval: 1500,
+    nodes: [
+      { id: 'h', x: 100, y: 140, shape: 'pill', w: 130, h: 50, label: 'sana' },
+      { id: 's', x: 330, y: 140, shape: 'pill', w: 150, h: 50, label: 'sospechosa' },
+      { id: 'q', x: 580, y: 140, shape: 'pill', w: 170, h: 50, label: 'en cuarentena', sub: 'ticket + responsable' },
+      { id: 'f', x: 840, y: 60, shape: 'pill', w: 120, h: 50, label: 'corregida' },
+      { id: 'd', x: 840, y: 220, shape: 'pill', w: 120, h: 50, label: 'eliminada' },
+    ],
+    edges: [{ from: 'h', to: 's', label: 'falla, pasa al repetir' }, { from: 's', to: 'q', label: 'tasa de inestabilidad > 1%' }, { from: 'q', to: 'f', label: 'causa encontrada' }, { from: 'q', to: 'd', label: 'nadie confía en ella' }, { from: 'f', to: 'h', id: 'fh' }],
+    frames: [
+      { nodes: { h: 'ok' }, caption: 'Registra el historial de éxitos y fallos de cada prueba' },
+      { nodes: { h: '', s: 'amber' }, edges: { 'h-s': 'active' }, caption: '<b>Detectar:</b> las repeticiones automáticas solo sirven para <i>clasificar</i> un fallo como inestable, nunca para poner la compilación en verde' },
+      { nodes: { s: '', q: 'blue' }, edges: { 'h-s': '', 's-q': 'active' }, caption: '<b>Cuarentena:</b> sácala de la suite bloqueante, con un ticket, una persona responsable y una fecha límite. La cuarentena es temporal.' },
+      { nodes: { q: '', f: 'ok' }, edges: { 's-q': '', 'q-f': 'tree', fh: 'tree' }, caption: '<b>Arregla</b> la causa (y comprueba: ¿era una condición de carrera real en el producto?)…' },
+      { nodes: { d: 'bad' }, edges: { 'q-d': 'bad' }, caption: '…o <b>elimínala</b>. Una prueba en la que nadie confía y que nadie arregla tiene valor negativo.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- coverage/mutation quadrants
+  (() => {
+    const W = 520, H = 400, L = 60, B = 350, R = 500, T = 20;
+    const base = `<rect x="${L}" y="${T}" width="${R - L}" height="${B - T}" fill="#fff" stroke="#94a3b8" stroke-width="2"/>` +
+      `<line x1="${(L + R) / 2}" y1="${T}" x2="${(L + R) / 2}" y2="${B}" stroke="#d4dae4" stroke-dasharray="5 5"/><line x1="${L}" y1="${(T + B) / 2}" x2="${R}" y2="${(T + B) / 2}" stroke="#d4dae4" stroke-dasharray="5 5"/>` +
+      text((L + R) / 2, B + 34, 'cobertura de líneas →', { size: 16, fill: '#5b6475' }) +
+      `<text x="24" y="${(T + B) / 2}" font-size="16" font-weight="600" fill="#5b6475" text-anchor="middle" transform="rotate(-90 24 ${(T + B) / 2})">puntuación de mutación →</text>`;
+    const q = (x, y, t, c, sub) => text(x, y, t, { size: 17, fill: c, weight: 800 }) + text(x, y + 22, sub, { size: 14, fill: '#5b6475' });
+    const quads = [
+      q(170, 110, 'rara', '#64748b', 'verifica bien, omite código'),
+      q(390, 110, 'fiable', '#059669', 'lo ejecuta y lo verifica'),
+      q(170, 270, 'sin probar', '#64748b', 'honesta al respecto'),
+      q(390, 270, 'la mentira verde', '#dc2626', 'lo ejecuta, verifica poco'),
+    ];
+    const dot = (x, y, c, label) => `<circle cx="${L + x * (R - L)}" cy="${B - y * (B - T)}" r="10" fill="${c}" stroke="#fff" stroke-width="3"/>` + text(L + x * (R - L) - 14, B - y * (B - T) + 6, label, { size: 14, anchor: 'end', fill: c });
+    Viz.frames('#viz-quad', {
+      interval: 1800,
+      frames: [
+        { html: svg(W, H, base + quads.join('')), caption: 'Dos medidas independientes' },
+        { html: svg(W, H, base + quads.join('') + dot(0.98, 0.41, '#dc2626', 'suite de IA 98% / 41%')), caption: 'Una suite de IA típica sin guiar: cobertura casi total, verificación débil' },
+        { html: svg(W, H, base + quads.join('') + dot(0.98, 0.41, '#dc2626', 'suite de IA 98% / 41%') + dot(0.9, 0.86, '#059669', 'tras la revisión')), caption: 'Tras escribir pruebas a partir de los requisitos y eliminar mutantes importantes' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- mutants table
+  (() => {
+    const ms = [
+      ['if not self.repo.is_free(seat_id)', 1, 1],
+      ['primer return True → return False', 1, 1],
+      ['return final False → return True', 1, 1],
+      ['llamada reserve(...) eliminada', 1, 1],
+      ["status = 'BOOKED' en is_free", 0, 1],
+      ['return row is not None', 0, 1],
+      ["INSERT ... 'held' en lugar de 'booked'", 0, 1],
+      ['argumentos de INSERT intercambiados', 0, 1],
+    ];
+    const head = { label: '<b>mutante</b>', cells: [{ v: 'suite con mocks', cls: 'ghost' }, { v: 'prueba con BD real', cls: 'ghost' }] };
+    const cell = (k) => (k ? { v: 'eliminado', cls: 'ok' } : { v: 'sobrevivió', cls: 'bad' });
+    const frames = [{ rows: [head], caption: 'Cada mutante es un error realista. Una buena suite falla ante cada uno.' }];
+    for (let k = 1; k <= ms.length; k++) {
+      frames.push({ rows: [head].concat(ms.slice(0, k).map(([m, a, b]) => ({ label: m, cells: [cell(a), cell(b)] }))), caption: ms[k - 1][1] ? 'Ambas suites lo detectan' : '<b>La suite con mocks no puede ver errores dentro del repositorio</b>' });
+    }
+    frames.push({ rows: frames[frames.length - 1].rows, caption: 'Suite con mocks: 4/8 (50%) pese a cubrir cada línea de BookingService. Una prueba con BD real: 8/8.' });
+    Viz.cells('#viz-mutants', { frames, interval: 1300 });
+  })();
+
+  Viz.terminal('#viz-term-mut', {
+    title: 'zsh · /tmp/slides-21', interval: 1800,
+    steps: [
+      { comment: 'tras corregir el error de BOOKED, ambas suites pasan', cmd: 'python3 -m pytest -q', out: '...                                      [100%]\n3 passed in 0.02s', cls: 'ok' },
+      { comment: 'aplica 8 mutantes a booking.py, uno a la vez, y ejecuta cada suite', cmd: 'python3 mutate.py test_mocked.py test_real_db.py', out: 'test_mocked.py   killed 4/8 mutants  (score 50%)\ntest_real_db.py  killed 8/8 mutants  (score 100%)', caption: 'Salida real. La cobertura habría valorado ambas suites más o menos igual.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- P2 strategy
+  (() => {
+    const L = [
+      ['unit', 'Unitarias', 'precios, cálculo de expiración de retenciones'],
+      ['integ', 'Integración · Postgres', 'SQL, restricciones, migraciones'],
+      ['conc', 'Arnés de concurrencia', 'sin doble reserva (I1–I4)'],
+      ['contract', 'Contrato · pagos', 'OpenAPI en ambos lados'],
+      ['e2e', 'Humo E2E', 'recorrido reservar → pagar'],
+      ['load', 'Carga / picos (k6)', 'p99 frente al SLO, asientos calientes'],
+      ['fault', 'Inyección de fallos', 'pagos lentos / caídos'],
+    ];
+    const S = [['pr', 'CI del PR', '< 10 min'], ['merge', 'post-merge', ''], ['nightly', 'nocturna', ''], ['canary', 'staging + canario', 'tras el despliegue']];
+    const nodes = L.map(([id, label, sub], k) => ({ id, x: 170, y: 30 + k * 56, shape: 'rect', w: 270, h: 46, label, sub }))
+      .concat(S.map(([id, label, sub], k) => ({ id, x: 800, y: 60 + k * 100, shape: 'pill', w: 200, h: 50, label, sub, cls: 'blue' })));
+    const map = { unit: ['pr'], integ: ['pr'], conc: ['pr', 'merge'], contract: ['pr'], e2e: ['canary'], load: ['nightly'], fault: ['nightly'] };
+    const edges = [];
+    Object.entries(map).forEach(([a, bs]) => bs.forEach((b) => edges.push({ from: a, to: b })));
+    const hiddenEdges = Object.fromEntries(edges.map((e) => [`${e.from}-${e.to}`, { hidden: true }]));
+    const frames = [{ edges: hiddenEdges, caption: 'Izquierda: los niveles de prueba y los riesgos de cada uno. Derecha: dónde se ejecuta cada suite.' }];
+    L.forEach(([id, label, sub]) => {
+      const f = { nodes: { [id]: 'current' }, edges: {} };
+      map[id].forEach((b) => { f.edges[`${id}-${b}`] = { hidden: false, cls: 'active' }; });
+      f.caption = `${label}: ${sub}. Se ejecuta en ${map[id].map((b) => S.find((x) => x[0] === b)[1]).join(' y ')}.`;
+      frames.push(f);
+      frames.push({ nodes: { [id]: 'visited' }, edges: Object.fromEntries(map[id].map((b) => [`${id}-${b}`, { cls: '' }])) });
+    });
+    frames.push({ caption: 'Las suites rápidas y deterministas controlan cada PR. Las suites lentas y de alta fidelidad se ejecutan donde su costo compensa.' });
+    Viz.graph('#viz-strategy', { nodes, edges, frames, width: 960, height: 420, directed: true, interval: 1200 });
+  })();
+});
+</script>
+</body>
+</html>

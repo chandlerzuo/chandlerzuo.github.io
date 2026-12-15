@@ -1,0 +1,897 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>T3 · Recuperación y herramientas avanzadas de Git</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+#cells-danger .cell { min-height: 40px; padding: 0 6px; } #cells-danger .cells-stage { gap: 4px; }
+
+  .reveal .cmdgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; font-size: 0.62em; }
+  .reveal .cmdgrid .card code { font-size: 0.95em; }
+  .reveal .bigq { font-size: 1.1em; font-weight: 700; }
+  .reveal .timeline-note { font-size: 0.6em; color: var(--muted); }
+  #cells-bisect .cell { min-width: 44px; min-height: 50px; }
+  #cells-bisect .cells-label { width: 0; }
+  #graph-reflog .node-label, #graph-cherry .node-label, #graph-secret .node-label, #graph-amend .node-label { font-size: 13px; }
+  .viz .term-body { height: 330px; }
+  .viz.term-tall .term-body { height: 400px; }
+  .viz.term-short .term-body { height: 250px; }
+</style>
+</head>
+<body data-footer="Herramientas T3 · Recuperación y herramientas avanzadas de Git">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Ruta de herramientas · T3 · Semestre 1, semana 11</div>
+  <h1>Recuperación y herramientas avanzadas de Git</h1>
+  <p class="subtitle">Deshaz cualquier cosa. Recupera lo que parece perdido. Descubre dónde y por qué cambiaron las cosas.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Se apoya en el Módulo 04, T1 y T2</p>
+  <aside class="notes">Este es el taller que convierte a Git de algo que el estudiantado teme en una red de seguridad. Toda la salida de terminal de esta presentación es real, capturada de los scripts de escenario de los laboratorios con una identidad genérica Student. Repaso de vocabulario antes de empezar: un repositorio es la carpeta del proyecto más su historial registrado; un commit es una instantánea guardada; una rama es una etiqueta movible sobre un commit; HEAD es el commit en el que estás ahora; el índice (área de preparación) guarda los cambios seleccionados para el siguiente commit; el árbol de trabajo son los archivos normales del disco; un remoto es una copia compartida en un servidor; un diff es la lista de cambios de línea entre dos versiones; un comando de shell es una línea que se escribe en la terminal, y una opción (flag) como --hard cambia lo que hace.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>04</b><small>Nociones básicas de Git</small></div>
+    <div><b>T1</b><small>Grafo de commits, ramas</small></div>
+    <div><b>T2</b><small>Remotos, PR, rebase</small></div>
+    <div class="on"><b>T3</b><small>Recuperación y herramientas avanzadas</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Los tres lugares donde vive tu trabajo</li>
+        <li>Elegir la forma correcta de deshacer</li>
+        <li>La red de seguridad del reflog</li>
+        <li>Stash y cherry-pick</li>
+        <li>Limpiar el historial antes de una PR</li>
+        <li>bisect, blame, pickaxe</li>
+        <li>Worktrees para agentes en paralelo</li>
+        <li>Hooks y secretos con commit</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">Todas las salidas provienen de los scripts de escenario de <code>toolkit/T3-…/lab/</code>. Usan marcas de tiempo fijas y una identidad genérica, así que <b>tus hashes coincidirán con los de estas diapositivas</b>.</div>
+      <div class="callout smaller">Animaciones: <b>▶</b> reproducir, <b>▶|</b> un paso. Teclas: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols c3" style="margin-top:16px">
+    <div class="card fragment"><h4>Los agentes escriben rápido</h4><code>git reset --hard</code> o <code>git clean -fdx</code> se ejecuta antes de que lo hayas leído. Necesitas saber qué destruyó y qué se puede recuperar.</div>
+    <div class="card fragment"><h4>El miedo frena la productividad</h4>Si le tienes miedo a Git, nunca dejas que un agente se acerque al repositorio, o pierdes una tarde de trabajo que se podía recuperar desde el principio.</div>
+    <div class="card fragment"><h4>Las herramientas avanzadas ahorran horas</h4><code>bisect</code> encuentra el commit que rompe en log₂ n pasos. Los worktrees ejecutan tres agentes a la vez. Los hooks detienen los secretos en la puerta.</div>
+  </div>
+  <p class="fragment" style="margin-top:20px"><b>Casi nada de lo que ya pasó por un commit se pierde de verdad.</b> Aprende las redes de seguridad y Git se convierte en la razón por la que puedes dejar trabajar libremente a los agentes.</p>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks">
+    <li><b>Elegir</b> la forma correcta de deshacer según lo que deshaces y si ya se hizo push</li>
+    <li><b>Recuperar</b> commits perdidos y ramas borradas con el reflog</li>
+    <li><b>Limpiar</b> el historial de una rama antes de la revisión; <b>mover</b> un commit con cherry-pick</li>
+    <li><b>Localizar</b> los commits que rompen con bisect, y el origen de una línea con blame y el pickaxe</li>
+    <li><b>Ejecutar</b> agentes en paralelo con seguridad usando worktrees</li>
+    <li><b>Evitar</b> que se haga commit de secretos mediante hooks, y <b>responder</b> correctamente cuando se cuela uno</li>
+    <li><b>Rechazar</b> los comandos de Git destructivos que proponga un agente</li>
+  </ul>
+</section>
+
+<!-- ============================================================ THREE PLACES -->
+<section class="section-slide">
+  <h2>1 · Los tres lugares donde vive tu trabajo</h2>
+  <p>Todo comando de deshacer se define por cuál de ellos cambia</p>
+  <aside class="notes">En lenguaje sencillo: árbol de trabajo = los archivos que editas; índice (área de preparación) = los cambios que has marcado con git add para el siguiente commit; rama/HEAD = el historial guardado, y HEAD es el commit sobre el que estás parado. HEAD~1 significa el commit justo anterior a HEAD. Un puntero es simplemente una etiqueta que nombra un commit.</aside>
+</section>
+
+<section>
+  <h2>Árbol de trabajo, índice, rama</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card"><h4>Árbol de trabajo</h4>Los archivos que hay ahora en el disco.<br><code>git status</code>, <code>git diff</code></div>
+    <div class="card"><h4>Índice (área de preparación)</h4>Lo que contendrá el siguiente commit.<br><code>git diff --staged</code></div>
+    <div class="card"><h4>HEAD → rama → commit</h4>El commit al que apunta tu rama.<br><code>git log</code></div>
+  </div>
+  <table style="margin-top:20px">
+    <tr><th><code>git reset &lt;commit&gt;</code></th><th>Puntero de la rama</th><th>Índice</th><th>Árbol de trabajo</th></tr>
+    <tr><td><code>--soft</code></td><td>movido</td><td>se conserva</td><td>se conserva</td></tr>
+    <tr><td><code>--mixed</code> (por defecto)</td><td>movido</td><td>restablecido</td><td>se conserva</td></tr>
+    <tr><td><code>--hard</code></td><td>movido</td><td>restablecido</td><td class="bad">restablecido: ediciones destruidas</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Qué mueve cada modo de reset</h2>
+  <p class="smaller">Estamos en el commit C3, que cambió <code>pricing.py</code> de v2 a v3. Lo deshacemos con <code>git reset --&lt;modo&gt; HEAD~1</code>.</p>
+  <div id="cells-reset"></div>
+  <aside class="notes">Avanza paso a paso: soft mueve solo la rama, así que el cambio de C3 sigue preparado. Mixed también restablece el índice, así que el cambio es ahora solo una edición en el árbol de trabajo. Hard lo restablece todo, y el contenido de v3 desaparece del disco, aunque el propio C3 sigue en el reflog.</aside>
+</section>
+
+<section>
+  <h2>Salida real: los tres modos</h2>
+  <div id="term-reset" class="term-short"></div>
+  <aside class="notes">Salida real del escenario del commit perdido. M en la columna izquierda de status significa preparado; en la columna derecha, sin preparar.</aside>
+</section>
+
+<!-- ============================================================ UNDO MATRIX -->
+<section class="section-slide">
+  <h2>2 · Elegir la forma correcta de deshacer</h2>
+  <p>Pregunta primero: ¿ya se hizo push?</p>
+  <aside class="notes">Push significa subido a un remoto, una copia compartida en un servidor, por lo que los compañeros podrían tener ya esos commits. Amend reemplaza el último commit; revert añade un commit nuevo que hace lo contrario de uno antiguo; restore sobrescribe un archivo con la versión de su último commit o con la preparada; ORIG_HEAD es donde estaba HEAD justo antes de una fusión o un reset.</aside>
+</section>
+
+<section>
+  <h2>La matriz de deshacer</h2>
+  <table class="smaller">
+    <tr><th>Quiero deshacer…</th><th>Sin push todavía</th><th>Con push / compartido</th></tr>
+    <tr><td>Ediciones sin commit en un archivo</td><td><code>git restore archivo</code> <span class="bad">(las destruye)</span></td><td>n/a</td></tr>
+    <tr><td>La preparación de un archivo</td><td><code>git restore --staged archivo</code></td><td>n/a</td></tr>
+    <tr><td>El mensaje del último commit, o un archivo olvidado</td><td><code>git commit --amend</code></td><td>Un commit nuevo en su lugar</td></tr>
+    <tr><td>Los últimos N commits, conservando los cambios</td><td><code>git reset --soft</code> / <code>--mixed HEAD~N</code></td><td><code>git revert</code> de cada uno</td></tr>
+    <tr><td>Los últimos N commits y sus cambios</td><td><code>git reset --hard HEAD~N</code></td><td><code>git revert</code> de cada uno</td></tr>
+    <tr><td>Un commit antiguo concreto</td><td><code>git revert &lt;hash&gt;</code> o <code>rebase -i</code></td><td><code>git revert &lt;hash&gt;</code></td></tr>
+    <tr><td>Una fusión</td><td><code>git reset --hard ORIG_HEAD</code></td><td><code>git revert -m 1 &lt;fusión&gt;</code></td></tr>
+  </table>
+  <div class="callout warn smaller">La regla: <b>nunca reescribas commits sobre los que otros pueden haber construido.</b> En la columna de la derecha, el historial solo crece.</div>
+</section>
+
+<section>
+  <h2>Reset frente a revert en un historial compartido</h2>
+  <div id="graph-revert"></div>
+  <aside class="notes">Primera mitad: reset más force-push mueve tu main hacia atrás, pero tu compañero todavía tiene D. Su siguiente push o pull es un desastre. Segunda mitad: revert añade D′, que deshace D. El historial solo crece, así que el compañero simplemente hace pull.</aside>
+</section>
+
+<section>
+  <h2>Salida real: <code>git revert</code></h2>
+  <div id="term-revert" class="term-short"></div>
+  <div class="callout ok smaller">El commit malo sigue ahí, y eso es bueno. El registro muestra qué ocurrió y cómo se deshizo, y cualquiera puede hacer pull sin conflictos.</div>
+</section>
+
+<section>
+  <h2><code>--amend</code> reemplaza el commit</h2>
+  <div class="cols w60">
+    <div id="graph-amend"></div>
+    <div class="smaller">
+      <p>Amend no edita un commit. Crea uno <b>nuevo</b> con un hash nuevo y mueve la rama a él.</p>
+      <p>Hashes reales: <code>71dafef</code> → <code>989b875</code>.</p>
+      <div class="callout warn">Correcto en un commit sin push. En uno con push, es una reescritura como cualquier otra.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ REFLOG -->
+<section class="section-slide">
+  <h2>3 · El reflog</h2>
+  <p>La caja negra de Git</p>
+</section>
+
+<section>
+  <h2>Un agente «limpió»</h2>
+  <p class="smaller">Ejecutó <code>git reset --hard HEAD~2</code> en <code>feature/discounts</code> y <code>git branch -D experiment/caching</code>. Observa adónde van los commits.</p>
+  <div id="graph-reflog"></div>
+  <aside class="notes">Inalcanzable significa que ninguna rama apunta a él. No significa borrado. Los objetos permanecen hasta la recolección de basura, y gc no elimina nada que el reflog siga referenciando (por defecto, de 30 a 90 días). La recolección de basura (git gc) es la limpieza periódica de Git que borra los datos a los que nada hace referencia. Un blob colgante es contenido de archivo que Git guardó y al que ningún commit hace referencia; git fsck --lost-found los lista. WIP significa trabajo en curso (work in progress).</aside>
+</section>
+
+<section>
+  <h2>Salida real: el rescate</h2>
+  <div id="term-reflog" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>Lo que el reflog <i>no puede</i> salvar</h2>
+  <div id="term-lose"></div>
+  <div class="callout bad smaller">El reflog registra <b>commits</b>. Las ediciones sin preparar destruidas por <code>reset --hard</code>, <code>restore</code> o <code>checkout .</code> se pierden. El contenido preparado sobrevive un breve tiempo como blob colgante.</div>
+</section>
+
+<section>
+  <h2>El hábito que hace que todo esto funcione</h2>
+  <div class="cols middle">
+    <div>
+      <p class="bigq">Haz commit antes de soltar a un agente.</p>
+      <pre><code class="language-bash" data-trim>
+git switch -c ai/try-caching
+git add -A &amp;&amp; git commit -m "WIP before agent session"
+# … el agente trabaja …
+git diff HEAD~1          # revisa todo lo que hizo
+      </code></pre>
+    </div>
+    <div class="callout ok">Un commit WIP no cuesta nada: lo limpiarás antes de la PR (sección 5). El trabajo sin commit <b>no</b> tiene red de seguridad.</div>
+  </div>
+</section>
+
+<!-- ============================================================ STASH & CHERRY-PICK -->
+<section class="section-slide">
+  <h2>4 · Stash y cherry-pick</h2>
+  <p>Guardar trabajo a un lado, y mover commits sueltos</p>
+</section>
+
+<section>
+  <h2><code>git stash</code>: un estante para el trabajo sin commit</h2>
+  <div id="cells-stash"></div>
+  <div class="callout warn smaller">Los stashes son fáciles de olvidar, y <code>git stash drop</code> o <code>clear</code> los descarta. Para algo más largo que un cambio rápido, usa un commit WIP en una rama.</div>
+</section>
+
+<section>
+  <h2>Cherry-pick: copiar un commit</h2>
+  <p class="smaller">Un arreglo en <code>util.py</code> se hizo commit en la rama de funcionalidad, pero <code>main</code> lo necesita ya.</p>
+  <div id="graph-cherry"></div>
+</section>
+
+<section>
+  <h2>Salida real: cherry-pick y luego rebase</h2>
+  <div id="term-cherry" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ CLEAN HISTORY -->
+<section class="section-slide">
+  <h2>5 · Limpiar el historial antes de una PR</h2>
+  <p>Solo en tu propia rama no compartida</p>
+</section>
+
+<section>
+  <h2>Quienes revisan leen tu historial</h2>
+  <div id="cells-messy"></div>
+  <aside class="notes">Cada commit final debería tener sentido por sí solo y pasar las pruebas. Eso es lo que mantiene útiles revert y bisect meses después.</aside>
+</section>
+
+<section>
+  <h2>Un rebase interactivo real</h2>
+  <div id="term-rebase" class="term-tall"></div>
+  <aside class="notes">En el uso real el plan se abre en tu editor. Aquí la edición se automatizó para que la salida sea reproducible. Las líneas exec fijan los mensajes finales de los commits; reword también funciona.</aside>
+</section>
+
+<section>
+  <h2>Commits fixup y autosquash</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>¿Encontraste un problema en un commit anterior? No hagas un commit «fix typo». Márcalo como fixup <b>de ese commit</b>:</p>
+      <pre><code class="language-bash" data-trim>
+git commit --fixup=&lt;hash&gt;
+git rebase -i --autosquash main
+      </code></pre>
+      <p>Git reordena e incorpora cada commit <code>fixup!</code> en su destino.</p>
+    </div>
+    <div id="term-fixup"></div>
+  </div>
+</section>
+
+<section>
+  <div class="callout ai">
+    <ul class="tight">
+      <li>Sugiere <code>rebase</code> o <code>--amend</code> en una rama que ya tiene push y es compartida, seguido de <code>push --force</code></li>
+      <li>Lo junta todo con squash en un único commit de 2,000 líneas, imposible de revisar y de revertir parcialmente</li>
+      <li>«Resuelve» los conflictos de rebase quedándose con un lado entero, descartando en silencio el cambio de un compañero</li>
+    </ul>
+  </div>
+  <div class="callout review">
+    <ul class="tight">
+      <li>¿Esta rama es solo mía? ¿Alguien la ha bajado?</li>
+      <li>¿Cada commit resultante compila y pasa las pruebas? <code>git rebase -x "pytest -q" main</code></li>
+      <li>Si debo hacer force-push de mi propia rama: <code>--force-with-lease</code>, nunca <code>--force</code> a secas</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================================================ FINDING CHANGES -->
+<section class="section-slide">
+  <h2>6 · Descubrir cuándo y por qué cambiaron las cosas</h2>
+  <p>bisect, blame y el pickaxe</p>
+  <aside class="notes">Términos: una búsqueda binaria prueba la mitad de un rango y descarta la mitad que no puede contener la respuesta. Una regex (expresión regular) es un patrón de texto, por ejemplo cents.*percent, donde .* significa cualquier cosa. Un hash es el código corto, como 44134c6, que nombra un commit. Un código de salida es el número que devuelve un programa al terminar: 0 significa éxito, cualquier otro valor significa fallo; bisect run depende de él.</aside>
+</section>
+
+<section>
+  <h2>Cinco preguntas, cinco herramientas</h2>
+  <table>
+    <tr><th>Pregunta</th><th>Herramienta</th></tr>
+    <tr><td>¿Qué commit rompió este comportamiento?</td><td><code>git bisect run &lt;comprobación&gt;</code></td></tr>
+    <tr><td>¿Quién cambió esta línea por última vez y en qué commit?</td><td><code>git blame -L 10,20 archivo</code></td></tr>
+    <tr><td>¿Qué commits añadieron o eliminaron exactamente esta cadena?</td><td><code>git log -S "texto"</code></td></tr>
+    <tr><td>¿Qué commits cambiaron líneas que coinciden con una regex?</td><td><code>git log -G "regex"</code></td></tr>
+    <tr><td>¿Cómo era el archivo en aquel momento?</td><td><code>git show &lt;hash&gt;:ruta</code></td></tr>
+  </table>
+  <div class="callout smaller"><b>Blame sirve para entender, no para culpar.</b> Antes de que tú o una IA «simplifiquen» una línea extraña, encuentra el commit y la PR que explican por qué existe.</div>
+</section>
+
+<section>
+  <h2>Bisect: búsqueda binaria sobre el historial</h2>
+  <p class="smaller">20 commits. <code>check.py</code> pasa en el primero y falla en HEAD. Estos son los commits que git probó realmente, en el orden en que los probó.</p>
+  <div id="cells-bisect"></div>
+  <aside class="notes">Esta es la secuencia real de git bisect run en el escenario del laboratorio: commits 9, 14, 11, 13, 12. Cinco ejecuciones en lugar de hasta veinte. Es el mismo invariante que lower_bound en el Módulo 08: todo lo que queda a la izquierda del rango es bueno, todo lo que queda a la derecha es malo.</aside>
+</section>
+
+<section>
+  <h2>Salida real: <code>git bisect run</code></h2>
+  <div id="term-bisect" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>Por qué bisect escala</h2>
+  <div class="cols w60 middle">
+    <div id="plot-bisect"></div>
+    <div class="smaller">
+      <table>
+        <tr><th>Commits</th><th>Ejecuciones de la prueba</th></tr>
+        <tr><td>20</td><td>≈ 5</td></tr>
+        <tr><td>1,000</td><td>≈ 10</td></tr>
+        <tr><td>1,000,000</td><td>≈ 20</td></tr>
+      </table>
+      <div class="callout warn">Solo si cada commit se puede probar. Los commits enormes con squash y los commits intermedios rotos inutilizan bisect. <code>exit 125</code> significa «omite este».</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Salida real: blame y el pickaxe</h2>
+  <div id="term-blame"></div>
+  <aside class="notes">El prefijo ^ en la primera línea de blame marca el commit límite (raíz). -S cuenta las apariciones de la cadena exacta; -G compara las líneas cambiadas con una regex, así que también encuentra el commit original que escribió «cents * percent».</aside>
+</section>
+
+<!-- ============================================================ WORKTREES -->
+<section class="section-slide">
+  <h2>7 · Worktrees</h2>
+  <p>Una copia de trabajo por agente</p>
+</section>
+
+<section>
+  <h2>Tres agentes, tres worktrees, un historial</h2>
+  <div id="graph-worktree"></div>
+  <aside class="notes">Cada worktree es un directorio separado con su propia rama activa (checked out), que comparte un único almacén de objetos .git. Los agentes no pueden sobrescribirse los archivos entre sí, y el diff de cada rama queda aislado, así que revisas y fusionas de uno en uno.</aside>
+</section>
+
+<section>
+  <h2>Salida real: <code>git worktree</code></h2>
+  <div id="term-worktree"></div>
+  <div class="callout ok smaller">Git se niega a activar (check out) la misma rama dos veces. Esa negativa evita que dos agentes editen en silencio la misma rama.</div>
+</section>
+
+<!-- ============================================================ HOOKS & SECRETS -->
+<section class="section-slide">
+  <h2>8 · Hooks y secretos</h2>
+  <p>Detén los errores en la puerta y responde cuando se cuele uno</p>
+  <aside class="notes">Un hook es un pequeño script que Git ejecuta automáticamente en un momento determinado; un hook pre-commit que termina con un código distinto de cero cancela el commit. Un secreto es una credencial, como una contraseña o una clave de API (una cadena que identifica y autoriza a tu programa ante un servicio). Rotar un secreto significa revocarlo para que el valor antiguo deje de funcionar y emitir uno nuevo. CI es un servidor que ejecuta automáticamente comprobaciones en cada push.</aside>
+</section>
+
+<section>
+  <h2>Un hook pre-commit</h2>
+  <div id="seq-hook"></div>
+  <aside class="notes">Los hooks viven en .git/hooks y no están bajo control de versiones, y --no-verify los omite. Los equipos los comparten con el framework pre-commit y repiten las comprobaciones en la CI y con el escaneo de secretos del lado del servidor.</aside>
+</section>
+
+<section>
+  <h2>Salida real: el hook bloquea una clave (falsa)</h2>
+  <div id="term-hook" class="term-short"></div>
+</section>
+
+<section>
+  <h2>«Borrar la clave» no la borra</h2>
+  <div id="graph-secret"></div>
+  <aside class="notes">Esta es la diapositiva más importante de la parte de seguridad. Los bots escanean los push públicos en minutos. Reescribir el historial después limpia tu repositorio, pero no puede recuperar las copias ya hechas.</aside>
+</section>
+
+<section>
+  <h2>Salida real: demostrarlo y luego eliminarlo</h2>
+  <div id="term-secret" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>La respuesta, en orden</h2>
+  <ol>
+    <li class="fragment"><b>Rota el secreto ya.</b> Revócalo y emite uno nuevo. Si llegó a enviarse con push, da por hecho que ha sido copiado.</li>
+    <li class="fragment"><b>Reescribe el historial</b> con git filter-repo (o BFG); rebase interactivo para unos pocos commits sin push. Luego caduca el reflog y ejecuta gc.</li>
+    <li class="fragment"><b>Coordina</b> el force-push con todas las personas que clonaron; pide al proveedor que purgue las vistas en caché.</li>
+    <li class="fragment"><b>Evita que se repita:</b> escáner pre-commit, <code>.env</code> en <code>.gitignore</code>, secretos tomados del entorno o de un gestor de secretos (Módulo 18).</li>
+  </ol>
+  <div class="callout bad smaller fragment">El paso 2 sin el paso 1 es el error clásico, y es exactamente lo que hará un agente si le pides que «elimine la clave».</div>
+</section>
+
+<section>
+  <h2>Archivos grandes</h2>
+  <aside class="notes">Un clon es una copia completa del repositorio, con todo su historial. .gitignore es un archivo que lista las rutas que Git nunca debe rastrear. node_modules es una carpeta de bibliotecas de JavaScript descargadas, y los pesos de los modelos son archivos enormes de números aprendidos. Git LFS guarda punteros pequeños en Git y el contenido grande en un servidor aparte.</aside>
+  <div class="cols middle">
+    <div>
+      <p>Git guarda <b>cada versión de cada archivo para siempre</b>, en cada clon.</p>
+      <p class="smaller">Un conjunto de datos de 200 MB con 10 commits ≈ <b>2 GB</b> en cada clon, y eliminarlo exige reescribir el historial.</p>
+      <ul class="smaller">
+        <li>Pon en <code>.gitignore</code> los conjuntos de datos, pesos de modelos, salida de compilación, <code>node_modules/</code>, <code>.venv/</code></li>
+        <li>Usa almacenamiento de objetos, o <b>Git LFS</b> (punteros en Git, contenido en otro lugar)</li>
+      </ul>
+    </div>
+    <div class="callout ai">Los agentes ejecutan sin problema <code>git add -A</code> después de descargar un modelo o instalar paquetes. Revisa <code>git status</code> y <code>git diff --staged --stat</code> antes de cada commit.</div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lista de comprobación para recuperarse de un desastre con Git</h2>
+  <ol class="smaller">
+    <li><b>Detente.</b> No ejecutes todavía más comandos para «arreglarlo».</li>
+    <li><code>git status</code>: ¿en mitad de un rebase? ¿de una fusión? ¿HEAD desacoplado?</li>
+    <li>¿Dudas en mitad de una operación? <code>git rebase --abort</code> / <code>merge --abort</code> / <code>cherry-pick --abort</code></li>
+    <li>Haz una copia de seguridad: <code>git branch backup/before-fix</code> o copia el directorio</li>
+    <li><code>git reflog</code> → encuentra la última posición buena → <code>git branch rescue/x &lt;hash&gt;</code>, y luego inspecciona con <code>git log</code> y <code>git show</code></li>
+    <li>Contenido preparado pero perdido: <code>git fsck --lost-found</code></li>
+    <li>¿Tocó una rama con push? <b>Avisa a tu equipo</b> antes de cualquier force-push</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Revisar los comandos que propone un agente</h2>
+  <div id="cells-danger"></div>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en la recuperación con Git</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Detectar / evitar</th></tr>
+    <tr><td>«Limpieza» destructiva</td><td><code>reset --hard</code>, <code>checkout .</code>, <code>clean -fdx</code> para «empezar de cero» (borra también <code>.env</code>)</td><td>Haz commit antes; exige aprobación para estos comandos</td></tr>
+    <tr><td>Reescribir el historial compartido</td><td><code>--amend</code> / rebase en una rama con push, y luego <code>push --force</code></td><td>Pregunta «¿con push?»; prefiere revert; <code>--force-with-lease</code></td></tr>
+    <tr><td>Conflictos «resueltos» borrando</td><td>Elige un lado, o ninguno, y las pruebas pasan porque la funcionalidad ya no existe</td><td>Revisa el diff fusionado frente a ambos padres</td></tr>
+    <tr><td>Consejos falsos de recuperación</td><td>«Recupera los cambios sin commit desde el reflog»</td><td>Recuerda: el reflog solo registra commits</td></tr>
+    <tr><td>Secreto «arreglado» borrándolo</td><td>Elimina la clave en un commit nuevo e informa de éxito</td><td><code>git log -S</code>; rota primero</td></tr>
+    <tr><td>Hacer commit de basura</td><td><code>.venv/</code>, <code>node_modules/</code>, pesos, <code>.env</code></td><td><code>git status</code>; un buen <code>.gitignore</code></td></tr>
+    <tr><td>Opciones alucinadas</td><td><code>git undo</code>, <code>git reset --safe</code>; confunde soft con hard</td><td><code>git help</code>; prueba en una copia</td></tr>
+    <tr><td>Bisect con una mala comprobación</td><td>La comprobación falla en commits antiguos por motivos ajenos</td><td>Valídala en commits buenos y malos conocidos; <code>exit 125</code> para omitir</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Lista de comprobación de revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>¿Algún comando descarta trabajo sin commit? ¿Hay una copia de seguridad?</li>
+      <li>¿Reescribe commits? ¿Se les hizo push?</li>
+      <li>¿Hay un <code>push --force</code>? ¿Podría ser <code>--force-with-lease</code>, o un revert?</li>
+      <li>Tras los conflictos: ¿el diff conserva la intención de <b>ambos</b> lados?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Antes de hacer commit: ¿secretos, entornos, salida de compilación, archivos grandes?</li>
+      <li>Si se hizo commit de un secreto: ¿se rotó <b>primero</b>?</li>
+      <li>¿Cada commit pasa las pruebas por sí solo?</li>
+      <li>¿Un agente por worktree y rama?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T3.1 Recupera lo que destruyó el agente</b><br>Rescate con reflog de commits descartados con reset y de una rama borrada. Compáralo con el consejo de un modelo local.</div>
+    <div class="callout lab smaller"><b>T3.2 Limpia el historial y haz cherry-pick</b><br>Seis commits desordenados → dos buenos; lleva un arreglo a main.</div>
+    <div class="callout lab smaller"><b>T3.3 Bisect, blame, pickaxe</b><br>Encuentra la «simplificación» que rompió el cálculo de descuentos. ¿La detectó el modelo solo con el diff?</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="callout lab smaller"><b>T3.4 Secretos y hooks</b><br>Demuestra que la clave falsa está en el historial, elimínala, instala el hook y escribe la nota de incidente.</div>
+    <div class="callout lab smaller"><b>T3.5 (opcional) Tres worktrees</b><br>Tres sesiones de Aider en tres ramas; revisa y fusiona de una en una.</div>
+  </div>
+  <p class="tiny muted">Ejecuta los scripts de escenario fuera de cualquier repositorio: <code>./make_lost_commit_scenario.sh /tmp/t3-lost</code></p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>El commit de un compañero en <code>main</code> rompió producción ayer, y otros han hecho pull desde entonces. ¿Qué comando lo deshace?</li>
+      <li class="fragment" data-fragment-index="1">Un agente ejecutó <code>git checkout .</code> sobre dos horas de ediciones sin preparar. ¿Puede Git recuperarlas?</li>
+      <li class="fragment" data-fragment-index="2">Bisect sobre 1,000,000 de commits: ¿aproximadamente cuántas ejecuciones de la prueba?</li>
+      <li class="fragment" data-fragment-index="3">Se hizo push de una clave a un repositorio público hace 10 minutos y se borró en un commit nuevo 2 minutos después. ¿Cuál es el primer paso?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) <code>git revert &lt;hash&gt;</code>: el historial solo crece, así que la copia de nadie se rompe. (2) No. Nunca se hizo commit ni se prepararon, así que el reflog y <code>fsck</code> no tienen nada. Haz commit WIP antes de las sesiones con agentes. (3) Unas 20 (log₂ 10⁶ ≈ 19.9). (4) <b>Rotar la clave.</b> Da por hecho que se copió en el momento en que se envió.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Árbol de trabajo, índice, rama: todo comando de deshacer se define por cuál cambia</li>
+    <li><b>¿Con push? Revert.</b> ¿Sin push? Reset, amend o rebase.</li>
+    <li>El <b>reflog</b> conserva el trabajo que ya tiene commit; <b>haz commit antes de las sesiones con agentes</b></li>
+    <li>Limpia <i>tu</i> rama antes de la revisión; nunca reescribas un historial compartido</li>
+    <li><b>bisect</b> encuentra el fallo en log₂ n pasos; <b>blame</b> y <b>log -S</b> explican por qué</li>
+    <li>Un agente, un <b>worktree</b>, una rama</li>
+    <li>Un secreto que llega a un commit es un secreto filtrado: <b>rota primero</b>, luego reescribe y luego añade un hook</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  // ---------------------------------------------------------------- reset modes
+  (() => {
+    const commits = (at, dimC3) => ({ label: 'commits', cells: [{ v: 'C1', sub: 'v1', w: 1 }, { v: 'C2', sub: 'v2', w: 1 }, { v: 'C3', sub: 'v3', w: 1, cls: dimC3 ? 'dim' : '' }] });
+    const place = (label, v, cls, note) => ({ label, cells: [{ v: `pricing.py ${v}`, w: 3, cls }], note });
+    const st = (at, idx, wt, opts = {}) => ({
+      rows: [commits(at, opts.dim), place('índice', idx, opts.ic, opts.inote), place('árbol de trabajo', wt, opts.wc, opts.wnote)],
+      pointers: [{ row: 0, col: at, label: 'HEAD → feature' }],
+    });
+    const frames = [
+      Object.assign(st(2, 'v3', 'v3'), { caption: 'Inicio: la rama apunta a C3. El índice y el árbol de trabajo coinciden con C3 (v3).' }),
+      Object.assign(st(1, 'v3', 'v3', { dim: true, ic: 'blue', inote: 'preparado: v2 → v3' }), { caption: '<b>--soft</b>: solo el puntero de la rama pasa a C2. El índice aún guarda v3, así que el cambio de C3 queda <b>preparado</b>, listo para volver a hacer commit.' }),
+      Object.assign(st(2, 'v3', 'v3'), { caption: 'Volvemos al inicio…' }),
+      Object.assign(st(1, 'v2', 'v3', { dim: true, ic: 'hl', wc: 'blue', wnote: 'edición sin preparar: v3' }), { caption: '<b>--mixed</b> (el valor por defecto): el puntero se mueve y el índice se restablece a C2. El cambio sobrevive solo como una edición <b>sin preparar</b>.' }),
+      Object.assign(st(2, 'v3', 'v3'), { caption: 'Volvemos al inicio…' }),
+      Object.assign(st(1, 'v2', 'v2', { dim: true, ic: 'hl', wc: 'bad', wnote: 'v3 borrado del disco' }), { caption: '<b>--hard</b>: el puntero, el índice <b>y</b> el árbol de trabajo se restablecen. v3 desaparece del disco; C3 sobrevive solo en el reflog. Cualquier edición sin commit se destruiría.' }),
+    ];
+    Viz.cells('#cells-reset', { frames, interval: 2200 });
+  })();
+
+  Viz.terminal('#term-reset', {
+    title: 'zsh: escenario del commit perdido', interval: 1600,
+    steps: [
+      { cmd: 'git reset --soft HEAD~1 && git status --short', out: 'M  pricing.py', caption: '«M » en la primera columna: preparado' },
+      { cmd: 'git log --oneline -1', out: '44134c6 Support a percentage discount in total()' },
+      { comment: 'copia nueva del escenario', cmd: 'git reset --mixed HEAD~1 && git status --short', out: 'Unstaged changes after reset:\nM\tpricing.py\n M pricing.py', caption: '« M» en la segunda columna: edición sin preparar' },
+      { comment: 'copia nueva del escenario', cmd: 'git reset --hard HEAD~1 && git status --short', out: 'HEAD is now at 44134c6 Support a percentage discount in total()', cls: 'err', caption: 'Nada que mostrar: el cambio desapareció del árbol de trabajo' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- revert vs reset
+  (() => {
+    const X = [120, 280, 440, 600, 760];
+    const nodes = [], edges = [];
+    ['A', 'B', 'C', 'D', 'D′'].forEach((c, k) => {
+      nodes.push({ id: 'y' + k, x: X[k], y: 120, label: c });
+      nodes.push({ id: 't' + k, x: X[k], y: 320, label: c });
+      if (k) { edges.push({ from: 'y' + (k - 1), to: 'y' + k, directed: true }); edges.push({ from: 't' + (k - 1), to: 't' + k, directed: true }); }
+    });
+    const groups = [{ x: 30, y: 50, w: 900, h: 140, label: 'Tu repositorio (y origin tras el push)', cls: 'blue' }, { x: 30, y: 250, w: 900, h: 140, label: "Clon del compañero", cls: 'amber' }];
+    const hide = { y4: { hidden: true }, t4: { hidden: true } };
+    Viz.graph('#graph-revert', {
+      nodes, edges, groups, width: 960, height: 410, interval: 1700,
+      frames: [
+        { nodes: Object.assign({}, hide, { y3: { cls: 'bad', badge: 'main' }, t3: { cls: 'bad', badge: 'main' } }), caption: 'El commit D es malo y ya se hizo push. Tu compañero lo ha bajado.' },
+        { nodes: { y3: { cls: 'down', badge: '' }, y2: { badge: 'main' } }, caption: '<b>Opción 1: reset.</b> <code>git reset --hard C</code> mueve tu main de vuelta a C. D queda huérfano en tu repositorio…' },
+        { packets: [{ from: 'y2', to: 't2', label: 'push --force' }], caption: '…y <code>git push --force</code> hace que origin coincida. Pero el compañero todavía tiene D, y construye sobre él.' },
+        { nodes: { t3: { cls: 'bad', badge: '¡divergido!' } }, caption: 'Su historial y el de origin han divergido. Su siguiente pull muestra conflictos o, peor, vuelve a introducir D. <b>Reescribir un historial compartido rompe las copias de los demás.</b>' },
+        { reset: true, nodes: Object.assign({}, hide, { y3: { cls: 'bad' }, t3: { cls: 'bad', badge: 'main' }, y2: {} }), caption: '<b>Opción 2: revert.</b> El mismo punto de partida.' },
+        { nodes: { y4: { hidden: false, cls: 'ok', badge: 'main', sub: 'deshace D' }, y3: { cls: 'bad', badge: '' } }, caption: '<code>git revert D</code> añade un commit <b>nuevo</b> D′ que aplica la inversa de D. El historial solo crece.' },
+        { nodes: { t4: { hidden: false, cls: 'ok', badge: 'main' }, t3: { badge: '' } }, packets: [{ from: 'y4', to: 't4', label: 'pull' }], caption: 'El compañero simplemente hace pull: un avance rápido sin conflictos. <b>Revert es la forma segura de deshacer en un historial compartido.</b>' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-revert', {
+    title: 'zsh', interval: 1600,
+    steps: [
+      { cmd: 'git revert --no-edit HEAD', out: '[feature/discounts 9d1185a] Revert "Add student_discount helper"\n Date: Sat Jan 3 00:26:40 2026 +0000\n 1 file changed, 4 deletions(-)' },
+      { cmd: 'git log --oneline', out: '9d1185a Revert "Add student_discount helper"\na4b664e Add student_discount helper\n44134c6 Support a percentage discount in total()\n189df98 Add pricing.total', cls: 'ok', caption: 'El commit original permanece; el revert queda encima' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- amend
+  Viz.graph('#graph-amend', {
+    width: 760, height: 300, interval: 1500,
+    nodes: [{ id: 'i', x: 110, y: 150, label: 'ec40c4', r: 34 }, { id: 'a', x: 330, y: 150, label: '71dafe', r: 34, sub: '"Bump v"' }, { id: 'b', x: 330, y: 150, label: '989b87', r: 34, sub: '"Bump v" + c.py' }],
+    edges: [{ from: 'i', to: 'a', directed: true }, { from: 'i', to: 'b', directed: true, id: 'ib' }],
+    frames: [
+      { nodes: { b: { hidden: true }, a: { badge: 'main' } }, caption: 'Commit 71dafef «Bump v». Luego notas que falta c.py.' },
+      { nodes: { a: { cls: 'current' } }, caption: '<code>git add c.py &amp;&amp; git commit --amend --no-edit</code>' },
+      { nodes: { a: { hidden: true }, b: { hidden: false, cls: 'ok', badge: 'main' } }, caption: 'Un commit <b>nuevo</b>, 989b875, lo reemplaza. El antiguo es ahora inalcanzable (pero sigue en el reflog).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- reflog rescue
+  Viz.graph('#graph-reflog', {
+    width: 960, height: 380, side: true, interval: 1800,
+    nodes: [
+      { id: 'A', x: 100, y: 200, label: '189df9', r: 34, sub: 'pricing.total' },
+      { id: 'B', x: 290, y: 200, label: '44134c', r: 34, sub: 'discount' },
+      { id: 'C', x: 480, y: 200, label: 'a4b664', r: 34, sub: 'student_discount' },
+      { id: 'E', x: 680, y: 90, label: '4b728d', r: 34, sub: 'memoize totals' },
+    ],
+    edges: [{ from: 'A', to: 'B', directed: true }, { from: 'B', to: 'C', directed: true }, { from: 'C', to: 'E', directed: true }],
+    frames: [
+      { nodes: { A: { badge: 'main' }, C: { badge: 'feature/discounts' }, E: { badge: 'experiment/caching' } }, side: Viz.util.sideList('Ramas', ['main', 'feature/discounts', 'experiment/caching']), caption: 'Antes: dos ramas con trabajo real encima de main.' },
+      { nodes: { B: 'down', C: { cls: 'down', badge: '' }, A: { badge: 'main, feature' } }, side: Viz.util.sideList('Ramas', ['main', 'feature/discounts', 'experiment/caching']), caption: '<code>git reset --hard HEAD~2</code>: feature/discounts apunta ahora a 189df98. B y C son <b>inalcanzables</b>: ninguna rama apunta a ellos.' },
+      { nodes: { E: { cls: 'down', badge: '' } }, side: Viz.util.sideList('Ramas', ['main', 'feature/discounts']), caption: '<code>git branch -D experiment/caching</code>: E también es inalcanzable. <code>git log --all</code> muestra solo 189df98.' },
+      { side: '<div class="side-title">git reflog</div><div style="font-family:var(--mono);font-size:13px;line-height:1.5">189df98 HEAD@{0} reset<br><b>a4b664e HEAD@{1}</b> checkout<br><b>4b728d2 HEAD@{2}</b> commit: memoize<br>a4b664e HEAD@{3} checkout<br>a4b664e HEAD@{4} commit<br>44134c6 HEAD@{5} commit</div>', caption: 'Pero los objetos siguen en el repositorio, y el <b>reflog</b> recuerda cada posición en la que ha estado HEAD.' },
+      { nodes: { B: 'ok', C: { cls: 'ok', badge: 'rescue/discounts' } }, side: Viz.util.sideList('Ramas', ['main', 'feature/discounts', 'rescue/discounts']), caption: '<code>git branch rescue/discounts HEAD@{1}</code>: una rama apunta otra vez a C, así que B y C son alcanzables.' },
+      { nodes: { E: { cls: 'ok', badge: 'rescue/caching' } }, side: Viz.util.sideList('Ramas', ['main', 'feature/discounts', 'rescue/discounts', 'rescue/caching']), caption: '<code>git branch rescue/caching 4b728d2</code>: el trabajo de la rama borrada también ha vuelto. <b>No se perdió nada de lo que tenía commit.</b>' },
+    ],
+  });
+
+  Viz.terminal('#term-reflog', {
+    title: 'zsh: /tmp/t3-lost', interval: 1700,
+    steps: [
+      { cmd: 'git log --oneline --all', out: '189df98 Add pricing.total', cls: 'err', caption: 'El trabajo parece haber desaparecido' },
+      { cmd: 'git reflog', outHtml: '189df98 HEAD@{0}: reset: moving to HEAD~2\n<span class="y">a4b664e HEAD@{1}</span>: checkout: moving from experiment/caching to feature/discounts\n<span class="y">4b728d2 HEAD@{2}</span>: commit: Experiment: memoize totals\na4b664e HEAD@{3}: checkout: moving from feature/discounts to experiment/caching\na4b664e HEAD@{4}: commit: Add student_discount helper\n44134c6 HEAD@{5}: commit: Support a percentage discount in total()\n189df98 HEAD@{6}: checkout: moving from main to feature/discounts\n189df98 HEAD@{7}: commit (initial): Add pricing.total' },
+      { cmd: 'git branch rescue/discounts HEAD@{1}', out: '' },
+      { cmd: 'git log --oneline rescue/discounts', out: 'a4b664e Add student_discount helper\n44134c6 Support a percentage discount in total()\n189df98 Add pricing.total', cls: 'ok' },
+      { cmd: 'git fsck --no-reflogs --unreachable', out: 'unreachable blob ab27595cda04a364d58c72e8cf571f3fccfd4427\nunreachable commit 4b728d2a051f63b12091a7a42b2d3452ce17bbef\nunreachable tree fdc698bdfac42185dbfa927aae3cf32a86392e1c', caption: 'El commit de caché sigue presente. <code>git branch rescue/caching 4b728d2</code> lo recupera.' },
+    ],
+  });
+
+  Viz.terminal('#term-lose', {
+    title: 'zsh', interval: 1700,
+    steps: [
+      { cmd: 'git status --short', out: ' M a.py\nM  b.py', caption: 'a.py: edición sin preparar (dos horas de trabajo). b.py: preparado, sin commit.' },
+      { cmd: 'git reset --hard', out: 'HEAD is now at ec40c46 init', cls: 'err' },
+      { cmd: 'git reflog', out: 'ec40c46 HEAD@{0}: reset: moving to HEAD\nec40c46 HEAD@{1}: commit (initial): init', caption: 'Nunca se hizo ningún commit, así que el reflog no tiene nada que ofrecer' },
+      { cmd: 'git fsck --lost-found', out: 'dangling blob 40900a52700718ce9130c16238882fd94f845ecc' },
+      { cmd: 'git show 40900a5', out: 'w = 2  # staged but not committed', cls: 'ok', caption: 'El contenido <b>preparado</b> de b.py es recuperable. La edición sin preparar de a.py se perdió para siempre.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stash
+  Viz.cells('#cells-stash', {
+    interval: 1700,
+    frames: [
+      { rows: [{ label: 'árbol de trabajo', cells: [{ v: 'pricing.py + TAX = 0.08', w: 3, cls: 'blue' }], note: 'cambio a medias' }, { label: 'stash', cells: [{ v: '', w: 3 }] }, { label: 'rama', cells: [{ v: 'feature/discounts @ a4b664e', w: 3 }] }], caption: 'Estás a mitad de un cambio cuando llega un informe urgente de un error.' },
+      { rows: [{ label: 'árbol de trabajo', cells: [{ v: 'limpio', w: 3, cls: 'ok' }] }, { label: 'stash', cells: [{ v: 'stash@{0}: cambio de impuestos a medias', w: 3, cls: 'blue' }] }, { label: 'rama', cells: [{ v: 'feature/discounts @ a4b664e', w: 3 }] }], caption: '<code>git stash push -m "cambio de impuestos a medias"</code>: la edición pasa a la pila de stash; el árbol de trabajo queda limpio.' },
+      { rows: [{ label: 'árbol de trabajo', cells: [{ v: 'trabajo del hotfix…', w: 3, cls: 'hl' }] }, { label: 'stash', cells: [{ v: 'stash@{0}: cambio de impuestos a medias', w: 3, cls: 'blue' }] }, { label: 'rama', cells: [{ v: 'main (corrigiendo el error)', w: 3, cls: 'hl' }] }], caption: 'Cambia de rama, corrige, haz commit.' },
+      { rows: [{ label: 'árbol de trabajo', cells: [{ v: 'pricing.py + TAX = 0.08', w: 3, cls: 'blue' }] }, { label: 'stash', cells: [{ v: '', w: 3 }] }, { label: 'rama', cells: [{ v: 'feature/discounts @ a4b664e', w: 3 }] }], caption: 'De vuelta en la rama de funcionalidad, <code>git stash pop</code> reaplica la edición y la quita de la pila (salida real: «Dropped refs/stash@{0}»).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- cherry-pick
+  Viz.graph('#graph-cherry', {
+    width: 960, height: 360, interval: 1700,
+    nodes: [
+      { id: 'm', x: 90, y: 270, label: 'bf5bd9', r: 30 },
+      { id: 'mp', x: 300, y: 270, label: 'b76046', r: 34, sub: 'arreglo (copia)' },
+      { id: 'w1', x: 230, y: 90, label: '186125', r: 34, sub: 'wip' },
+      { id: 'w2', x: 370, y: 90, label: '6bc2fa', r: 34, sub: 'more wip' },
+      { id: 'f', x: 510, y: 90, label: '10be16', r: 34, sub: 'parse_amount fix' },
+      { id: 'w3', x: 650, y: 90, label: '…', r: 34, sub: 'oops, tests, review' },
+      { id: 'r1', x: 450, y: 270, label: '325e7a', r: 34, sub: 'wip' },
+      { id: 'r2', x: 590, y: 270, label: 'c16ba9', r: 34, sub: 'more wip' },
+      { id: 'r3', x: 730, y: 270, label: '…', r: 34, sub: 'oops, tests, review' },
+    ],
+    edges: [
+      { from: 'm', to: 'w1', directed: true }, { from: 'w1', to: 'w2', directed: true }, { from: 'w2', to: 'f', directed: true }, { from: 'f', to: 'w3', directed: true },
+      { from: 'm', to: 'mp', directed: true }, { from: 'mp', to: 'r1', directed: true }, { from: 'r1', to: 'r2', directed: true }, { from: 'r2', to: 'r3', directed: true },
+    ],
+    frames: [
+      { nodes: { mp: { hidden: true }, r1: { hidden: true }, r2: { hidden: true }, r3: { hidden: true }, m: { badge: 'main' }, w3: { badge: 'feature' }, f: 'amber' }, caption: 'El arreglo de <code>parse_amount</code> (10be163) está en medio de la rama de funcionalidad.' },
+      { nodes: { mp: { hidden: false, cls: 'ok', badge: 'main' }, m: { badge: '' } }, packets: [{ from: 'f', to: 'mp', label: 'cherry-pick', cls: 'amber' }], caption: '<code>git switch main &amp;&amp; git cherry-pick 10be163</code> crea una <b>copia</b> con un hash nuevo, b760461, en main.' },
+      { nodes: { r1: { hidden: false, cls: 'frontier' }, r2: { hidden: false, cls: 'frontier' }, r3: { hidden: false, cls: 'frontier', badge: 'feature' }, w3: { badge: '' }, w1: 'down', w2: 'down', f: 'down' }, caption: 'Más tarde, <code>git rebase main</code> reproduce los commits de la funcionalidad sobre main, y <b>omite</b> el arreglo porque su parche ya está ahí.' },
+    ],
+  });
+
+  Viz.terminal('#term-cherry', {
+    title: 'zsh: /tmp/t3-messy', interval: 1700,
+    steps: [
+      { cmd: 'git switch main', out: "Switched to branch 'main'" },
+      { cmd: 'git cherry-pick 10be163', out: '[main b760461] parse_amount: accept thousands separators (main needs this too!)\n Date: Thu Jan 1 16:00:00 2026 +0000\n 1 file changed, 2 insertions(+), 1 deletion(-)', cls: 'ok' },
+      { cmd: 'git switch feature/report-totals && git rebase main', out: 'warning: skipped previously applied commit 10be163\nhint: use --reapply-cherry-picks to include skipped commits\nSuccessfully rebased and updated refs/heads/feature/report-totals.', caption: 'Git reconoció el parche duplicado y lo descartó' },
+      { cmd: 'git log --oneline main..', out: 'a4d878b address review\nfdce102 tests\n1367752 oops fix typo\nc16ba9e more wip\n325e7a0 wip', caption: 'Sigue desordenado, que es lo que veremos en la siguiente sección' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- messy history cells
+  (() => {
+    const before = [['325e7a0', 'wip'], ['c16ba9e', 'more wip'], ['1367752', 'oops fix typo'], ['fdce102', 'tests'], ['a4d878b', 'address review']];
+    const row = (label, list, clsFn) => ({ label, cells: list.map(([h, m], k) => ({ v: m, top: h, cls: clsFn ? clsFn(k) : '', w: 2 })) });
+    Viz.cells('#cells-messy', {
+      interval: 1900,
+      frames: [
+        { rows: [row('antes', before)], caption: 'Cinco commits, del más antiguo al más nuevo. Quien revisa no puede saber qué hace cada uno, y «more wip» ni siquiera se ejecuta (tiene un error tipográfico).' },
+        { rows: [row('antes', before, (k) => (k < 3 ? 'blue' : 'purple'))], caption: 'Agrúpalos por intención: tres commits construyen la funcionalidad (azul), dos añaden sus pruebas (morado).' },
+        { rows: [row('antes', before, (k) => (k < 3 ? 'blue' : 'purple')), row('plan', [['pick', 'wip'], ['fixup', 'more wip'], ['fixup', 'oops fix typo'], ['pick', 'tests'], ['fixup', 'address review']], (k) => (k === 0 || k === 3 ? 'ok' : 'hl'))], caption: 'En el plan del rebase: <b>pick</b> del primero de cada grupo, y <b>fixup</b> del resto hacia él.' },
+        { rows: [row('antes', before, () => 'dim'), { label: 'después', cells: [{ v: 'Add total amount to report.summarize; treat None rows as empty', top: 'f621ad0', w: 6, cls: 'ok' }, { v: 'Test summarize totals and None rows', top: '6a4ad24', w: 4, cls: 'ok' }] }], caption: 'Dos commits, cada uno con sentido y cada uno ejecutable. Hashes reales del laboratorio.' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-rebase', {
+    title: 'zsh: /tmp/t3-messy', interval: 1800,
+    steps: [
+      { comment: 'el plan que git abre en tu editor (sin los comentarios)', cmd: 'git rebase -i main', out: 'pick 325e7a0 # wip\npick c16ba9e # more wip\npick 1367752 # oops fix typo\npick fdce102 # tests\npick a4d878b # address review' },
+      { comment: 'lo que pones en su lugar', outHtml: '<span class="g">pick</span>  325e7a0 wip\n<span class="y">fixup</span> c16ba9e more wip\n<span class="y">fixup</span> 1367752 oops fix typo\n<span class="m">exec</span>  git commit --amend -q -m "Add total amount to report.summarize; treat None rows as empty"\n<span class="g">pick</span>  fdce102 tests\n<span class="y">fixup</span> a4d878b address review\n<span class="m">exec</span>  git commit --amend -q -m "Test summarize totals and None rows"' },
+      { comment: 'guarda y cierra el editor', outHtml: 'Executing: git commit --amend -q -m "Add total amount …"\nExecuting: git commit --amend -q -m "Test summarize totals and None rows"\n<span class="g">Successfully rebased and updated refs/heads/feature/report-totals.</span>' },
+      { cmd: 'git log --oneline main..', out: '6a4ad24 Test summarize totals and None rows\nf621ad0 Add total amount to report.summarize; treat None rows as empty', cls: 'ok' },
+      { cmd: 'python3 -m pytest -q', out: '2 passed in 0.00s', cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#term-fixup', {
+    title: 'zsh', interval: 1700,
+    steps: [
+      { cmd: 'git commit --fixup=f621ad0', out: '[feature/report-totals 397f211] fixup! Add total amount to report.summarize; treat None rows as empty\n 1 file changed, 1 insertion(+)' },
+      { cmd: 'git log --oneline main..', out: '397f211 fixup! Add total amount to report.summarize; …\n6a4ad24 Test summarize totals and None rows\nf621ad0 Add total amount to report.summarize; …' },
+      { cmd: 'git rebase -i --autosquash main', out: 'Successfully rebased and updated refs/heads/feature/report-totals.', caption: 'Acepta tal cual el plan ya rellenado' },
+      { cmd: 'git log --oneline main..', out: '0b62d02 Test summarize totals and None rows\n7ff02d4 Add total amount to report.summarize; treat None rows as empty', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bisect cells (real sequence)
+  (() => {
+    const n = 20, bad = 13;
+    const tested = [[9, true], [14, false], [11, true], [13, false], [12, true]];
+    const known = {};
+    const frames = [];
+    const row = (cur) => ({
+      label: '',
+      cells: Array.from({ length: n }, (_, k) => ({
+        v: k === bad && known[k] === false && frames.final ? '✕' : k,
+        cls: k === cur ? 'hl' : known[k] === true ? 'ok' : known[k] === false ? 'bad' : '',
+        sub: '',
+      })),
+    });
+    known[0] = true; known[n - 1] = false;
+    frames.push({ rows: [row()], caption: 'Se sabe: el commit 0 es bueno, el commit 19 (HEAD) es malo. En algún punto intermedio está el primer commit malo.' });
+    let lo = 0, hi = n - 1, step = 0;
+    for (const [c, good] of tested) {
+      step++;
+      frames.push({ rows: [row(c)], pointers: [{ col: c, label: `prueba ${step}` }], caption: `Ejecución ${step}: haz checkout del commit ${c} y ejecuta <code>python3 check.py</code>…` });
+      if (good) { for (let k = lo; k <= c; k++) known[k] = true; lo = c; } else { for (let k = c; k <= hi; k++) known[k] = false; hi = c; }
+      frames.push({ rows: [row()], caption: good ? `El commit ${c} es <b>bueno</b> ⇒ todo lo anterior es bueno. Rango restante: ${c + 1}–${hi}.` : `El commit ${c} es <b>malo</b> ⇒ todo lo posterior es malo. Rango restante: ${lo + 1}–${c}.` });
+    }
+    frames.push({ rows: [{ label: '', cells: Array.from({ length: n }, (_, k) => ({ v: k, cls: k < bad ? 'ok' : k === bad ? 'purple' : 'bad', sub: '' })) }], pointers: [{ col: bad, label: 'Simplify…', cls: 'purple' }], caption: `12 bueno, 13 malo ⇒ <b>el commit 13 es el primer commit malo</b>. Encontrado en 5 ejecuciones en lugar de hasta 19.`, hold: 2 });
+    Viz.cells('#cells-bisect', { frames, interval: 1300, cellWidth: 40 });
+  })();
+
+  Viz.terminal('#term-bisect', {
+    title: 'zsh: /tmp/t3-bisect', interval: 1500,
+    steps: [
+      { cmd: 'python3 check.py; echo $?', out: '1', cls: 'err', caption: 'HEAD está roto (exit 1)' },
+      { cmd: 'git bisect start HEAD $(git rev-list --max-parents=0 HEAD)', out: 'Bisecting: 9 revisions left to test after this (roughly 3 steps)\n[366ff8b72763f9a21eaef73850c7a5d7c907170a] Update changelog (9)' },
+      { cmd: 'git bisect run python3 check.py', outHtml: "running 'python3' 'check.py'\nBisecting: 4 revisions left to test after this (roughly 2 steps)\n[4424bfa…] Update changelog (14)\nrunning 'python3' 'check.py'\nBisecting: 2 revisions left to test after this (roughly 1 step)\n[c78d6a7…] Update changelog (11)\nrunning 'python3' 'check.py'\nBisecting: 0 revisions left to test after this (roughly 1 step)\n[4476e8b…] Simplify discount arithmetic\nrunning 'python3' 'check.py'\nBisecting: 0 revisions left to test after this (roughly 0 steps)\n[3052ad0…] Update changelog (12)\nrunning 'python3' 'check.py'\n<span class=\"y\">4476e8bd6c3c37cecd7e00a24c13ee8792717ecb is the first bad commit</span>\n    Simplify discount arithmetic\n CHANGELOG.md | 1 +\n shop.py      | 3 ++-\n<span class=\"g\">bisect found first bad commit</span>", caption: 'Hashes largos abreviados con …' },
+      { cmd: 'git bisect reset', out: "Previous HEAD position was 3052ad0 Update changelog (12)\nSwitched to branch 'main'" },
+    ],
+  });
+
+  Viz.plot('#plot-bisect', {
+    x: [1, 1000000], y: [0, 22], logX: true, mode: 'reveal', interval: 1600, height: 360,
+    xlabel: 'commits en el rango (escala logarítmica)', ylabel: 'ejecuciones de la prueba',
+    series: [{ label: 'bisect: ⌈log₂ n⌉ ejecuciones', f: (n) => Math.ceil(Math.log2(Math.max(1, n))), color: 1, caption: 'Cada ejecución reduce el rango a la mitad. Duplicar el historial añade solo una ejecución.' }],
+  });
+
+  Viz.terminal('#term-blame', {
+    title: 'zsh: /tmp/t3-bisect', interval: 1600,
+    steps: [
+      { cmd: 'git blame -L 1,4 shop.py', out: '^6b6ce04 (Student 2026-01-01 13:00:00 +0000 1) def apply_discount(cents, percent):\n4476e8bd (Student 2026-01-02 02:00:00 +0000 2)     # simplified\n4476e8bd (Student 2026-01-02 02:00:00 +0000 3)     return int(cents * (1 - percent / 100))', caption: 'Las líneas 2–3 vienen de 4476e8b' },
+      { cmd: 'git log -S "percent / 100" --oneline', out: '4476e8b Simplify discount arithmetic', caption: '-S: commits que cambiaron cuántas veces aparece esta cadena exacta' },
+      { cmd: 'git log -G "cents \\* percent" --oneline', out: '4476e8b Simplify discount arithmetic\n6b6ce04 Add apply_discount and its check', caption: '-G: commits cuyas líneas cambiadas coinciden con la regex, incluida la versión original' },
+      { cmd: 'git show 6b6ce04:shop.py', out: 'def apply_discount(cents, percent):\n    return cents - cents * percent // 100', cls: 'ok', caption: 'Aritmética de centavos con enteros. La «simplificación» introdujo números de coma flotante: int(1999 × 0.85) = 1699, no 1700.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- worktrees
+  Viz.graph('#graph-worktree', {
+    width: 960, height: 400, interval: 1500,
+    nodes: [
+      { id: 'git', x: 480, y: 330, shape: 'db', w: 180, h: 70, label: 'shop/.git', sub: 'un historial compartido' },
+      { id: 'w0', x: 140, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop', sub: '[main] (tú)' },
+      { id: 'w1', x: 370, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop-fix', sub: '[agent/fix-discount]' },
+      { id: 'w2', x: 600, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop-tests', sub: '[agent/add-tests]' },
+      { id: 'w3', x: 830, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop-docs', sub: '[agent/docs]' },
+      { id: 'a1', x: 370, y: 55, shape: 'pill', w: 120, h: 40, label: 'Agente 1', cls: 'purple' },
+      { id: 'a2', x: 600, y: 55, shape: 'pill', w: 120, h: 40, label: 'Agente 2', cls: 'purple' },
+      { id: 'a3', x: 830, y: 55, shape: 'pill', w: 120, h: 40, label: 'Agente 3', cls: 'purple' },
+    ],
+    edges: [
+      { from: 'w0', to: 'git' }, { from: 'w1', to: 'git' }, { from: 'w2', to: 'git' }, { from: 'w3', to: 'git' },
+      { from: 'a1', to: 'w1', directed: true }, { from: 'a2', to: 'w2', directed: true }, { from: 'a3', to: 'w3', directed: true },
+    ],
+    frames: [
+      { nodes: { w1: { hidden: true }, w2: { hidden: true }, w3: { hidden: true }, a1: { hidden: true }, a2: { hidden: true }, a3: { hidden: true } }, caption: 'Un repositorio, una copia de trabajo: tú en main.' },
+      { nodes: { w1: { hidden: false, cls: 'blue' }, w2: { hidden: false, cls: 'blue' }, w3: { hidden: false, cls: 'blue' } }, caption: '<code>git worktree add -b agent/&lt;tarea&gt; ../shop-&lt;tarea&gt;</code> tres veces: tres directorios, tres ramas, un solo <code>.git</code>.' },
+      { nodes: { a1: { hidden: false }, a2: { hidden: false }, a3: { hidden: false } }, packets: [{ from: 'a1', to: 'w1', label: 'edita', cls: 'purple' }, { from: 'a2', to: 'w2', label: 'edita', cls: 'purple' }, { from: 'a3', to: 'w3', label: 'edita', cls: 'purple' }], caption: 'Cada agente trabaja en su propio directorio. No pueden sobrescribirse los archivos ni cambiarse de rama entre sí.' },
+      { packets: [{ from: 'w1', to: 'git', label: 'commit' }, { from: 'w2', to: 'git', label: 'commit' }, { from: 'w3', to: 'git', label: 'commit' }], caption: 'Los commits de cada worktree llegan al historial compartido, cada uno en su propia rama.' },
+      { nodes: { w1: 'ok' }, edges: { 'w1-git': 'ok' }, caption: 'Revisas el diff de una rama cada vez (<code>git diff main...agent/fix-discount</code>) y luego la fusionas. Repite.' },
+      { nodes: { w3: { hidden: true }, a3: { hidden: true } }, caption: '<code>git worktree remove ../shop-docs</code> cuando una tarea termina o se abandona.' },
+    ],
+  });
+
+  Viz.terminal('#term-worktree', {
+    title: 'zsh: ~/work/shop', interval: 1500,
+    steps: [
+      { cmd: 'git worktree add -b agent/fix-discount ../shop-fix', out: "Preparing worktree (new branch 'agent/fix-discount')\nHEAD is now at 51921d2 Update changelog (19)" },
+      { cmd: 'git worktree add -b agent/add-tests ../shop-tests', out: "Preparing worktree (new branch 'agent/add-tests')\nHEAD is now at 51921d2 Update changelog (19)" },
+      { cmd: 'git worktree add -b agent/docs ../shop-docs', out: "Preparing worktree (new branch 'agent/docs')\nHEAD is now at 51921d2 Update changelog (19)" },
+      { cmd: 'git worktree list', out: '~/work/shop       51921d2 [main]\n~/work/shop-docs  51921d2 [agent/docs]\n~/work/shop-fix   51921d2 [agent/fix-discount]\n~/work/shop-tests 51921d2 [agent/add-tests]' },
+      { cmd: 'git switch agent/docs', out: "fatal: 'agent/docs' is already used by worktree at '~/work/shop-docs'", cls: 'err', caption: 'Git te protege de dos copias de trabajo de una misma rama' },
+      { cmd: 'git worktree remove ../shop-docs && git worktree list', out: '~/work/shop       51921d2 [main]\n~/work/shop-fix   51921d2 [agent/fix-discount]\n~/work/shop-tests 51921d2 [agent/add-tests]' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hook sequence
+  Viz.sequence('#seq-hook', {
+    actors: [{ id: 'a', label: 'Tú / agente', cls: 'purple' }, { id: 'g', label: 'git commit' }, { id: 'h', label: '.git/hooks/pre-commit', cls: 'amber' }, { id: 'r', label: 'Repositorio', cls: 'green' }],
+    intro: 'Un hook pre-commit se ejecuta antes de crear el commit. Una salida distinta de cero lo bloquea.',
+    steps: [
+      { from: 'a', to: 'g', label: 'git commit -m "Add settings"' },
+      { from: 'g', to: 'h', label: 'ejecutar hook' },
+      { from: 'h', to: 'h', label: 'escanear las líneas «+» preparadas' },
+      { from: 'h', to: 'g', label: 'exit 1: secreto encontrado', cls: 'red', dashed: true },
+      { from: 'g', to: 'a', label: 'commit bloqueado', cls: 'red', dashed: true, caption: 'Nada llega al repositorio' },
+      { note: 'mueve la clave a una variable de entorno', over: ['a'] },
+      { from: 'a', to: 'g', label: 'git commit (de nuevo)' },
+      { from: 'g', to: 'h', label: 'ejecutar hook' },
+      { from: 'h', to: 'g', label: 'exit 0', cls: 'green', dashed: true },
+      { from: 'g', to: 'r', label: 'commit ce03e3f', cls: 'green' },
+    ],
+  });
+
+  Viz.terminal('#term-hook', {
+    title: 'zsh: /tmp/hookdemo', interval: 1600,
+    steps: [
+      { cmd: 'cp lab/hooks/pre-commit .git/hooks/ && chmod +x .git/hooks/pre-commit', out: '' },
+      { cmd: 'git commit -m "Add settings"', out: 'pre-commit: possible secret in staged changes:\n+API_KEY = "FAKE_API_KEY_0000_not_real"\nMove it to an environment variable or secrets manager. (Bypass: git commit --no-verify, only if you\'re sure.)', cls: 'err' },
+      { comment: 'settings.py ahora lee os.environ["API_KEY"]', cmd: 'git add settings.py && git commit -m "Add settings"', out: '[main ce03e3f] Add settings\n 1 file changed, 2 insertions(+)\n create mode 100644 settings.py', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- secret timeline
+  Viz.graph('#graph-secret', {
+    width: 960, height: 400, interval: 1800,
+    groups: [{ x: 20, y: 30, w: 920, h: 150, label: 'Tu repositorio', cls: 'blue' }, { x: 20, y: 240, w: 920, h: 150, label: 'Fuera de tu control tras un push', cls: 'red' }],
+    nodes: [
+      { id: 'c1', x: 100, y: 110, label: '11c26c', r: 34, sub: 'env var' },
+      { id: 'c2', x: 270, y: 110, label: 'e0de3b', r: 34, sub: 'KEY añadida' },
+      { id: 'c3', x: 440, y: 110, label: 'bdb140', r: 34, sub: 'aún tiene KEY' },
+      { id: 'c4', x: 610, y: 110, label: '8ad589', r: 34, sub: 'KEY «eliminada»' },
+      { id: 'c5', x: 780, y: 110, label: 'b2200a', r: 34, sub: 'notas' },
+      { id: 'o', x: 250, y: 320, shape: 'db', w: 140, h: 60, label: 'origin', sub: 'host público' },
+      { id: 'bot', x: 520, y: 320, shape: 'rect', w: 150, h: 54, label: 'bots de escaneo', sub: 'minutos' },
+      { id: 'fork', x: 780, y: 320, shape: 'rect', w: 170, h: 54, label: 'forks, logs de CI', sub: 'cachés' },
+    ],
+    edges: [{ from: 'c1', to: 'c2', directed: true }, { from: 'c2', to: 'c3', directed: true }, { from: 'c3', to: 'c4', directed: true }, { from: 'c4', to: 'c5', directed: true }, { from: 'o', to: 'bot', directed: true }, { from: 'o', to: 'fork', directed: true, id: 'ofork' }],
+    frames: [
+      { nodes: { c3: { hidden: true }, c4: { hidden: true }, c5: { hidden: true }, o: { hidden: true }, bot: { hidden: true }, fork: { hidden: true }, c2: 'bad' }, caption: 'Un agente escribe a mano <code>API_KEY = "FAKE_API_KEY_0000_not_real"</code> en el código para «hacer que funcione en local».' },
+      { nodes: { c3: { hidden: false, cls: 'bad' }, c4: { hidden: false, cls: 'ok' }, c5: { hidden: false, cls: 'ok', badge: 'main' } }, caption: 'Más tarde se «arregla»: un commit elimina la línea. Los archivos actuales están limpios…' },
+      { nodes: { c2: { cls: 'bad', badge: 'KEY' }, c3: { cls: 'bad', badge: 'KEY' } }, caption: '…pero cada commit es una instantánea completa. <code>git log -S</code> encuentra los commits que la añadieron y la eliminaron (e0de3bf, 8ad589a). Cada instantánea intermedia la sigue conteniendo, <b>para siempre</b>.' },
+      { nodes: { o: { hidden: false, cls: 'bad' } }, packets: [{ from: 'c5', to: 'o', label: 'git push' }], caption: 'Luego se envía con push. Todo el historial va con ella.' },
+      { nodes: { bot: { hidden: false, cls: 'bad' }, fork: { hidden: false, cls: 'bad' } }, packets: [{ from: 'o', to: 'bot', label: 'KEY', cls: 'bad' }, { from: 'o', to: 'fork', label: 'KEY', cls: 'bad' }], caption: 'Los bots escanean los push públicos en minutos. Los forks, los registros de CI y las cachés guardan copias. <b>Reescribir tu historial ahora no puede recuperarlas. Rota la clave.</b>' },
+    ],
+  });
+
+  Viz.terminal('#term-secret', {
+    title: 'zsh: /tmp/t3-secret', interval: 1600,
+    steps: [
+      { cmd: 'grep -r FAKE_API_KEY . --exclude-dir=.git', out: '(sin salida: los archivos actuales están limpios)', cls: 'dim' },
+      { cmd: 'git log -S FAKE_API_KEY --oneline', out: '8ad589a Remove hard-coded key\ne0de3bf Make client work locally', cls: 'err' },
+      { comment: 'sin push, así que reescribir es correcto: en el plan, cambia «pick e0de3bf» por «drop e0de3bf»', cmd: 'git rebase -i --empty=drop e0de3bf~1', out: 'dropping 8ad589a… Remove hard-coded key -- patch contents already upstream\nSuccessfully rebased and updated refs/heads/main.' },
+      { cmd: 'git log -S FAKE_API_KEY --oneline --all', out: '(sin salida)', cls: 'ok' },
+      { cmd: 'git rev-list --all --reflog | xargs git grep -l FAKE_API_KEY', out: 'bdb1406f454fce9acfdc3b9f4ab8b365b6de669a:app.py\ne0de3bfa1d1bcb8d92cf716c4a17fd7a5c7807b1:app.py', cls: 'err', caption: 'Los commits antiguos siguen en el repositorio, alcanzables desde el reflog' },
+      { cmd: 'git reflog expire --expire=now --all && git gc --prune=now -q', out: '' },
+      { cmd: 'git rev-list --all --reflog | xargs git grep -l FAKE_API_KEY', out: '(sin salida: desaparecida de este repositorio)', cls: 'ok', caption: 'Desaparecida en local. Si se hubiera enviado con push, seguirían existiendo copias en otros sitios.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dangerous commands
+  (() => {
+    const cmds = [
+      ['git status / diff / log / reflog', 'ok', 'solo lectura: siempre es seguro'],
+      ['git switch -c ai/task', 'ok', 'seguro: rama nueva'],
+      ['git stash push', 'ok', 'seguro; fácil de olvidar'],
+      ['git revert &lt;hash&gt;', 'ok', 'seguro en ramas compartidas'],
+      ['git commit --amend', 'hl', 'solo si no se hizo push'],
+      ['git rebase -i main', 'hl', 'solo en tu propia rama'],
+      ['git reset --hard HEAD~2', 'bad', 'destruye el trabajo sin commit'],
+      ['git clean -fdx', 'bad', 'borra los archivos sin seguimiento E ignorados (¡.env!)'],
+      ['git checkout . / git restore .', 'bad', 'descarta todas las ediciones sin preparar'],
+      ['git push --force', 'bad', 'reescribe el remoto para todos'],
+    ];
+    const frames = [];
+    for (let k = 1; k <= cmds.length; k++) {
+      frames.push({
+        rows: cmds.slice(0, k).map(([c, cls, note]) => ({ cells: [{ v: `<code style="font-size:15px">${c}</code>`, w: 3, cls }, { v: `<span style="font-size:14px;font-weight:500">${note}</span>`, w: 2, cls }] })),
+        caption: k === cmds.length ? '<b>Verde:</b> déjalo ejecutarse. <b>Ámbar:</b> comprueba si ya se hizo push. <b>Rojo:</b> detente y confirma que hay una copia de seguridad o que es intencionado.' : '',
+      });
+    }
+    Viz.cells('#cells-danger', { frames, interval: 900 });
+  })();
+});
+</script>
+</body>
+</html>

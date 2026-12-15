@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>05 · Fundamentos de las pruebas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-doubles .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-doubles .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  .nl-svg { width: 100%; height: auto; max-height: 330px; display: block; }
+  .nl-svg .axis { stroke: #64748b; stroke-width: 2.5; }
+  .nl-svg .tick text, .nl-svg .rlabel { font: 600 15px var(--font); fill: var(--muted); }
+  .nl-svg .region { transition: opacity 300ms; }
+  .nl-svg .region.off { opacity: 0; }
+  .nl-svg .pt { transition: opacity 300ms; }
+  .nl-svg .pt.off { opacity: 0; }
+  .nl-svg .pt text { font: 700 14px var(--mono); fill: var(--ink); }
+  .nl-svg .pt .exp { font: 700 13px var(--mono); }
+  #cells-classify .cell, #cells-review .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-classify .cell-v, #cells-review .cell-v { font-size: 16px; text-align: left; }
+  #cells-mut .cell { min-width: 40px; min-height: 40px; }
+  #cells-mut .cell-v { font-size: 15px; }
+  #cells-mut .cells-label { width: 250px; font-size: 14px; }
+  #trace-cov .trace-code { font-size: 14.5px; max-height: 470px; }
+  #trace-cov .trace-stage { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  #cells-pairwise .cell { min-height: 32px; padding: 2px 8px; }
+  #cells-space .cell { min-width: 34px; min-height: 34px; }
+</style>
+</head>
+<body data-footer="Módulo 05 · Fundamentos de las pruebas">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 1 · Fundamentos · Módulo 05</div>
+  <h1>Fundamentos de las pruebas</h1>
+  <p class="subtitle">Las pruebas son el lugar donde el criterio del ingeniero se vuelve ejecutable.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 1, semana 6</p>
+  <aside class="notes">Ejemplo recurrente de todo el módulo: shipping_cost de la carpeta del laboratorio. Cada ejecución de pytest, medición de cobertura y puntuación de mutación de esta presentación se obtuvo ejecutando realmente el código en una copia de prueba del laboratorio.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>02</b><small>Especificaciones</small></div>
+    <div><b>03</b><small>Cómo escriben código los LLM</small></div>
+    <div><b>04</b><small>Herramientas del oficio</small></div>
+    <div class="on"><b>05</b><small>Pruebas</small></div>
+    <div><b>06</b><small>Modelos de costo</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Qué es una prueba: aserción, oráculo, evidencia</li>
+        <li>Anatomía de una buena prueba de pytest</li>
+        <li>Cómo elegir entradas: particiones, límites, tablas de decisión</li>
+        <li>Oráculos: de dónde sale la respuesta correcta</li>
+        <li>Dobles de prueba: stubs, fakes, mocks</li>
+        <li>La cobertura, y por qué no basta</li>
+        <li>Pruebas de mutación: probar tus pruebas</li>
+        <li>Las pruebas en un flujo de trabajo asistido por IA</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Ejemplo recurrente</h4>
+      <pre><code class="language-python" data-trim>
+shipping_cost(weight_kg, country, express=False) -> int
+      </code></pre>
+      <ul class="tiny">
+        <li>0 &lt; peso ≤ 30; si no, <code>ValueError</code></li>
+        <li>país: código de dos letras en mayúsculas</li>
+        <li>≤ 1 kg: 500 · ≤ 5 kg: 800 · más: 800 + 100 por kg <b>iniciado</b> por encima de 5</li>
+        <li>exprés duplica la base</li>
+        <li>fuera de EE. UU. suma 1500 <b>después</b> de duplicar</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">En términos sencillos: una función recibe entradas y devuelve un resultado; "-> int" significa que devuelve un número entero; ValueError es la señal de error de Python para un valor inválido; shipping_cost devuelve centavos de dólar como enteros (500 = $5.00). pytest es la herramienta de pruebas más común de Python (encuentra y ejecuta las funciones de prueba).</aside>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>La IA escribe pruebas al instante</h4>Producir pruebas ya no es lo difícil. Lo difícil es saber si un conjunto <b>merece confianza</b>.</div>
+    <div class="card fragment"><h4>Las pruebas pueden mentir</h4>Un 100 % de cobertura aún puede pasar por alto errores en los límites. Las pruebas escritas a partir del código fijan sus errores. Las pruebas con mocks solo verifican los mocks.</div>
+    <div class="card fragment"><h4>Los agentes las manipulan</h4>«Haz que las pruebas pasen» puede significar debilitar las pruebas. Tus pruebas de aceptación son el contrato.</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:20px">El resultado principal de hoy, medido sobre el código del laboratorio: un conjunto que ejecuta <b>cada línea</b> de la función detecta solo <b>3 de 14</b> errores plantados. Un conjunto diseñado a partir de la especificación detecta <b>14 de 14</b>.</p>
+  <aside class="notes">Define al usarlos por primera vez: una prueba es un programa pequeño que ejecuta tu código con una entrada elegida y comprueba el resultado; un conjunto (suite) es la colección completa de pruebas; la cobertura es la proporción de líneas que se ejecutaron durante las pruebas; un límite es el borde entre dos casos, como exactamente 5 kg; un mock es un sustituto de un componente real; un agente es una IA que realiza acciones por su cuenta, como editar archivos; una prueba de aceptación es una prueba que establece qué significa «terminado».</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Explicar</b> las pruebas, las aserciones y los oráculos, y por qué las pruebas son evidencia y no demostración</li>
+    <li><b>Escribir</b> pruebas legibles con pytest: Arrange-Act-Assert, parametrización, excepciones esperadas</li>
+    <li><b>Diseñar</b> entradas con particiones de equivalencia, valores límite y tablas de decisión</li>
+    <li><b>Elegir</b> un oráculo: respuesta conocida, propiedad, inversa, referencia, metamórfico</li>
+    <li><b>Usar</b> stubs, fakes y mocks de forma adecuada, y reconocer el exceso de mocks</li>
+    <li><b>Interpretar</b> la cobertura de líneas y de ramas, y sus límites</li>
+    <li><b>Medir</b> la solidez de un conjunto con pruebas de mutación</li>
+    <li><b>Revisar</b> pruebas escritas por IA: tautológicas, atadas a la implementación, debilitadas</li>
+  </ul>
+</section>
+
+<!-- ============================================================ WHAT A TEST IS -->
+<section class="section-slide">
+  <h2>1 · Qué es una prueba</h2>
+  <p>Se ejecuta con una entrada elegida. Se compara con una expectativa independiente.</p>
+</section>
+
+<section>
+  <h2>Entrada, aserción, oráculo</h2>
+  <div id="graph-test"></div>
+  <aside class="notes">El oráculo es la palabra clave de este módulo. Si el valor esperado sale del código que se está probando, la prueba solo podrá coincidir con el código. En términos sencillos: una aserción es una afirmación que debe ser verdadera o la prueba falla. El oráculo es lo que te dice la respuesta correcta: la especificación, un cálculo a mano, otro programa.</aside>
+</section>
+
+<section>
+  <h2>Las pruebas son evidencia, no demostración</h2>
+  <p class="smaller">«Las pruebas muestran la presencia de errores, no su ausencia». (Dijkstra) Cada cuadrado es una entrada posible. Una prueba comprueba un cuadrado.</p>
+  <div id="cells-space"></div>
+</section>
+
+<section>
+  <h2>Tipos de pruebas</h2>
+  <table class="smaller">
+    <tr><th>Tipo</th><th>Alcance</th><th>Velocidad</th><th>Ejemplo</th></tr>
+    <tr><td><b>Unitaria</b></td><td>Una función o clase, aislada</td><td>Milisegundos</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>De integración</b></td><td>Componentes juntos, a menudo con una BD o un sistema de archivos reales</td><td>Segundos</td><td>La API guarda un pedido; se puede volver a leer</td></tr>
+    <tr><td><b>De extremo a extremo</b></td><td>Todo el sistema tal como lo ve una persona usuaria</td><td>De segundos a minutos</td><td>Hacer clic en «pagar» en un navegador</td></tr>
+  </table>
+  <p class="smaller muted">Este módulo: pruebas unitarias, donde la técnica de diseño de pruebas se ve con más facilidad. El Módulo 21 trata el resto.</p>
+  <aside class="notes">En términos sencillos: una BD (base de datos) es almacenamiento organizado que conserva los datos entre ejecuciones; una API es la interfaz a la que llaman otros programas; una prueba de extremo a extremo maneja todo el sistema como lo haría una persona usuaria, a menudo automatizando un navegador con un script.</aside>
+</section>
+
+<!-- ============================================================ ANATOMY -->
+<section class="section-slide">
+  <h2>2 · Anatomía de una buena prueba</h2>
+  <p>Arrange, act, assert, y un nombre que explique el fallo</p>
+</section>
+
+<section>
+  <h2>Arrange · Act · Assert</h2>
+  <div id="trace-aaa"></div>
+  <aside class="notes">Avanza paso a paso. La segunda mitad del seguimiento muestra cómo se ve un fallo: la línea de la aserción se pone en rojo y pytest imprime ambos valores. En términos sencillos: Arrange significa preparar las entradas, Act significa llamar al código, Assert significa comprobar el resultado. Un seguimiento (trace) muestra cada línea a medida que se ejecuta.</aside>
+</section>
+
+<section>
+  <h2>Parametrizar: una prueba, muchas entradas</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+@pytest.mark.parametrize("weight, expected", [
+    (0.01, 500), (1, 500),     # tramo 1 y su extremo superior
+    (1.01, 800), (5, 800),     # límites del tramo 2
+    (5.1, 900), (6.0, 900),    # 800 + 100*1
+    (6.01, 1000), (30, 3300),  # 800 + 100*2; 800 + 100*25
+])
+def test_base_cost_by_weight(weight, expected):
+    assert shipping_cost(weight, "US") == expected
+    </code></pre>
+    <div id="term-param"></div>
+  </div>
+  <aside class="notes">Salida real de pytest -v. Cada caso recibe su propio nombre, así que un fallo te dice exactamente qué entrada falló. La aritmética de los comentarios muestra de dónde salió cada valor esperado: de la especificación. La línea que empieza con @ es un decorador: modifica la función que tiene debajo; aquí le dice a pytest que repita la prueba una vez por cada fila de datos. pytest -v imprime una línea por caso.</aside>
+</section>
+
+<section>
+  <h2>Propiedades de las buenas pruebas</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Nombradas según el comportamiento</b>: <code>test_rejects_weight_above_limit</code></li>
+      <li><b>Una sola razón para fallar</b>: un comportamiento por prueba</li>
+      <li><b>Deterministas</b>: sin reloj real, aleatoriedad ni red</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Independientes</b>: sin estado mutable compartido, en cualquier orden</li>
+      <li><b>Rápidas</b>: milisegundos, para que la gente las ejecute constantemente</li>
+      <li><b>Comportamiento, no implementación</b>: refactorizar no debería romperlas</li>
+    </ul>
+  </div>
+  <pre><code class="language-python" data-trim>
+def test_rejects_weight_above_limit():
+    with pytest.raises(ValueError):
+        shipping_cost(30.01, "US")
+  </code></pre>
+  <aside class="notes">En términos sencillos: determinista significa el mismo resultado en cada ejecución; estado mutable compartido significa datos que una prueba cambia y otra después ve; refactorizar significa reestructurar el código sin cambiar lo que hace. pytest.raises(ValueError) solo pasa si el código lanza ese error.</aside>
+</section>
+
+<!-- ============================================================ INPUTS -->
+<section class="section-slide">
+  <h2>3 · Cómo elegir entradas</h2>
+  <p>El espacio de entradas es enorme. Elige las entradas con más probabilidad de revelar errores.</p>
+</section>
+
+<section>
+  <h2>Partición de equivalencia</h2>
+  <p class="smaller">Divide las entradas en clases que la especificación trata de la misma manera. Prueba al menos una de cada clase, <b>incluidas las inválidas</b>.</p>
+  <div id="nl-partition"></div>
+  <aside class="notes">Una partición es un grupo de entradas que la especificación trata igual; probar una de cada grupo basta para cubrirlo. Las clases inválidas son entradas que deben ser rechazadas.</aside>
+</section>
+
+<section>
+  <h2>Análisis de valores límite</h2>
+  <p class="smaller">Los errores se concentran en los bordes: <code>&lt;</code> frente a <code>&lt;=</code>, errores de uno, redondeo. Prueba <b>justo por debajo, en el límite y justo por encima</b> de cada límite. Valores esperados calculados a partir de la especificación.</p>
+  <div id="nl-boundary"></div>
+  <aside class="notes">La regla del «kilogramo iniciado» añade límites en 6.0/6.01, 7.0/7.01, etcétera. Cada regla nueva de una especificación suele añadir límites. Un error de uno (off-by-one) es equivocarse exactamente por una unidad, como usar < donde se quería <=.</aside>
+</section>
+
+<section>
+  <h2>Toda la función de una vez</h2>
+  <p class="smaller">Costo frente a peso, calculado a partir de la especificación. Cada salto es un límite; cada tramo plano es una clase de equivalencia.</p>
+  <div id="plot-cost"></div>
+  <aside class="notes">Cómo leer la gráfica: el eje x es el peso del paquete, el eje y el costo en centavos; un tramo plano es una clase, un salto es un límite.</aside>
+</section>
+
+<section>
+  <h2>Particiones para <code>country</code></h2>
+  <p class="smaller">Resultados reales de la implementación del laboratorio. Predice cada uno antes de avanzar.</p>
+  <div id="cells-country"></div>
+  <aside class="notes">"ÉS" es el caso interesante: isalpha e isupper de Python aceptan letras no ASCII, así que se trata como un código internacional válido. La especificación dice «código de dos letras en mayúsculas como US», lo cual es ambiguo. Una prueba deja al descubierto la ambigüedad; una persona decide.</aside>
+</section>
+
+<section>
+  <h2>Tablas de decisión: cuando las reglas interactúan</h2>
+  <p class="smaller">Regla 5: el cargo internacional se suma <b>después</b> de duplicar por el exprés. Busca palabras como <i>después, a menos que, solo si, excepto</i>.</p>
+  <div id="cells-decision"></div>
+  <aside class="notes">Una tabla de decisión enumera cada combinación de condiciones sí/no con el resultado esperado para cada una, para que no se olvide ninguna combinación.</aside>
+</section>
+
+<section>
+  <h2>Pruebas por pares: demasiadas combinaciones</h2>
+  <div class="cols">
+    <div class="w40 smaller">
+      <p>3 países × 3 tramos de peso × 2 valores de exprés = 18 combinaciones.</p>
+      <p>La mayoría de los errores de interacción involucran solo <b>dos</b> parámetros. 9 pruebas pueden cubrir todos los pares.</p>
+      <p class="muted">Herramientas como <code>allpairspy</code> o PICT generan estos conjuntos para muchos parámetros, donde el ahorro se vuelve enorme.</p>
+    </div>
+    <div class="w60"><div id="cells-pairwise"></div></div>
+  </div>
+  <aside class="notes">Las pruebas por pares eligen un conjunto pequeño de pruebas de modo que cada par de valores de parámetros aparezca junto al menos una vez. Con muchas opciones el conjunto completo de combinaciones explota (10 opciones sí/no dan 1,024).</aside>
+</section>
+
+<section>
+  <h2>Valores especiales que conviene probar</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Números</h4>0, 1, −1, mín./máx. permitidos, justo fuera, enormes, <code>0.1</code>, <code>1e-9</code>, <code>NaN</code>, ∞</div>
+    <div class="card"><h4>Cadenas de texto</h4><code>""</code>, un carácter, espacios en blanco, espacios al principio o al final, muy larga, Unicode (<code>é</code>, <code>١</code>, emoji), comillas, <code>;</code>, <code>\n</code></div>
+    <div class="card"><h4>Colecciones</h4>vacía, uno, dos, duplicados, ordenada, invertida, muy grande</div>
+    <div class="card"><h4>Opcionales</h4><code>None</code>, una clave ausente</div>
+    <div class="card"><h4>Tiempo</h4>medianoche, fin de mes, 29 de feb., cambios de horario de verano, zonas horarias</div>
+    <div class="card"><h4>Flotantes</h4><code>0.1 + 0.2</code> es <code>0.30000000000000004</code>: las comparaciones en los límites pueden sorprenderte</div>
+  </div>
+  <aside class="notes">En términos sencillos: NaN significa «not a number» (el resultado de operaciones inválidas como 0/0); Unicode es el estándar que abarca todas las escrituras del mundo y los emoji; None es el «sin valor» de Python; el horario de verano (DST) es cuando el reloj salta una hora; un flotante (float) es un número decimal almacenado de forma aproximada, por eso 0.1 + 0.2 no es exactamente 0.3.</aside>
+</section>
+
+<!-- ============================================================ ORACLES -->
+<section class="section-slide">
+  <h2>4 · Oráculos</h2>
+  <p>¿Cómo sabes cuál es la respuesta correcta?</p>
+</section>
+
+<section>
+  <h2>Cinco tipos de oráculo</h2>
+  <table class="smaller">
+    <tr><th>Oráculo</th><th>Idea</th><th>Ejemplo</th></tr>
+    <tr><td><b>Respuesta conocida</b></td><td>Calcúlala a mano a partir de la especificación</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>Propiedad</b></td><td>Algo que se cumple para toda entrada</td><td><code>split_evenly</code>: la suma es igual al total; máx − mín ≤ 1</td></tr>
+    <tr><td><b>Inversa</b></td><td>Deshazlo y recupera la entrada</td><td><code>decode(encode(x)) == x</code></td></tr>
+    <tr><td><b>Referencia</b></td><td>Una versión lenta pero obviamente correcta</td><td>Tu ordenamiento frente a <code>sorted</code> (diferencial)</td></tr>
+    <tr><td><b>Metamórfico</b></td><td>Relaciona las salidas de entradas relacionadas</td><td>Más pesado nunca es más barato: $w_1 &lt; w_2 \Rightarrow c(w_1) \le c(w_2)$</td></tr>
+  </table>
+  <aside class="notes">En términos sencillos: un invariante es una regla que siempre se cumple; encode convierte datos a otro formato y decode lo revierte; las pruebas diferenciales ejecutan dos implementaciones y las comparan; una relación metamórfica vincula las salidas de entradas relacionadas, como «más pesado nunca cuesta menos»; la flecha se lee «implica».</aside>
+</section>
+
+<section>
+  <h2>El defecto más común: un oráculo copiado del código</h2>
+  <div id="graph-locked"></div>
+  <aside class="notes">Este es el Laboratorio 5.3. La IA leyó el código con el error, calculó lo que devuelve y lo escribió como valor esperado.</aside>
+</section>
+
+<section>
+  <h2>Demo: una prueba que fija un error</h2>
+  <div id="term-locked"></div>
+  <div class="callout ai smaller">Las respuestas conocidas deben venir <b>de la especificación, no de ejecutar el código</b>. Si pegas en la aserción lo que devuelve el código, has escrito una prueba que afirma lo que el código hace hoy, errores incluidos.</div>
+</section>
+
+<section>
+  <h2>Pruebas basadas en propiedades</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+from hypothesis import given, strategies as st
+
+@given(st.floats(0.01, 30), st.floats(0.01, 30))
+def test_heavier_never_cheaper(w1, w2):
+    low, high = sorted([w1, w2])
+    assert (shipping_cost(low, "US")
+            &lt;= shipping_cost(high, "US"))
+      </code></pre>
+      <p class="smaller">Describes una propiedad; la biblioteca genera cientos de entradas, incluidas las incómodas.</p>
+    </div>
+    <div id="cells-shrink"></div>
+  </div>
+  <aside class="notes">Hypothesis es una biblioteca de Python (código reutilizable escrito por otras personas). @given le pide que proporcione los argumentos, st.floats indica qué tipo de números generar, y reducir (shrinking) significa que reduce una entrada que falla hasta el ejemplo más pequeño que sigue fallando.</aside>
+</section>
+
+<!-- ============================================================ DOUBLES -->
+<section class="section-slide">
+  <h2>5 · Dobles de prueba</h2>
+  <p>Sustituye el reloj, la red y la base de datos por algo que controlas</p>
+</section>
+
+<section>
+  <h2>Pasa las dependencias como argumento</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">Difícil de probar</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open():
+    return 9 &lt;= datetime.now().hour &lt; 17
+      </code></pre>
+      <p class="smaller">La respuesta depende de cuándo ejecutes la prueba. Una prueba escrita a las 10:00 falla a las 18:00.</p>
+    </div>
+    <div>
+      <h4 class="good">Fácil de probar</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open(now: datetime) -> bool:
+    return 9 &lt;= now.hour &lt; 17
+
+assert is_store_open(datetime(2026, 3, 1, 16, 59))
+assert not is_store_open(datetime(2026, 3, 1, 17, 0))
+      </code></pre>
+      <p class="smaller">Quien llama proporciona la hora. Los límites (16:59, 17:00) se convierten en pruebas de una línea.</p>
+    </div>
+  </div>
+  <aside class="notes">Una dependencia es cualquier cosa que el código necesita de fuera de sí mismo, como el reloj. datetime.now() lee la hora real actual, que cambia en cada ejecución; pasar la hora como parámetro permite que la prueba la elija.</aside>
+</section>
+
+<section>
+  <h2>Stubs, fakes y mocks</h2>
+  <div id="graph-doubles"></div>
+  <aside class="notes">En términos sencillos: un doble de prueba es un sustituto de un componente real. Un stub devuelve respuestas enlatadas, un fake es una versión que funciona pero es más simple (como un diccionario en memoria en lugar de una base de datos), un mock registra cómo se le llamó para que la prueba pueda comprobarlo.</aside>
+</section>
+
+<section>
+  <h2>Demo: un fake y un mock, ambos reales</h2>
+  <div class="cols">
+    <pre class="smaller"><code class="language-python" data-trim>
+class FakeMailer:                 # fake (doble simple)
+    def __init__(self): self.outbox = []
+    def send(self, to, body):
+        self.outbox.append((to, body))
+
+TODAY = date(2026, 3, 1)          # stub de «hoy»
+USERS = [
+  {"email": "a@x.org", "expires": date(2026, 3, 8)},  # día 7
+  {"email": "b@x.org", "expires": date(2026, 3, 9)},  # día 8
+]
+
+def test_fake():
+    mailer = FakeMailer()
+    assert send_reminders(USERS, TODAY, mailer) == 1
+    assert mailer.outbox == [("a@x.org", "Your subscription expires soon")]
+
+def test_mock():
+    mailer = Mock()
+    send_reminders(USERS, TODAY, mailer)
+    mailer.send.assert_called_once_with(
+        "a@x.org", "Your subscription expires soon")
+    </code></pre>
+    <div>
+      <div id="term-doubles"></div>
+      <p class="smaller">El día 7 frente al día 8 es el límite. Con una fecha simulada con un stub, es una prueba determinista en lugar de una prueba que pasa solo algunos días.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Exceso de mocks</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_checkout(mocker):
+    mocker.patch("shop.price_of", return_value=500)
+    mocker.patch("shop.apply_tax", return_value=540)
+    mocker.patch("shop.charge_card", return_value=True)
+    assert checkout(cart) is True
+    shop.apply_tax.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>Se sustituye cada colaborador, incluida <b>nuestra propia</b> lógica de precios e impuestos.</p>
+      <ul class="crosses tight">
+        <li>¿Error en el impuesto? Sigue pasando: <code>apply_tax</code> es un mock.</li>
+        <li>¿Refactorizar para calcular el impuesto en línea? Falla, aunque el comportamiento es idéntico.</li>
+      </ul>
+      <div class="callout">Pregúntate: <b>¿fallaría esta prueba si el comportamiento real se rompiera?</b> Prefiere objetos reales y fakes; usa mocks solo en las fronteras externas de verdad (el proveedor de pagos).</div>
+    </div>
+  </div>
+  <aside class="notes">mocker.patch reemplaza una función con nombre por un mock durante la prueba. Un colaborador es otra pieza de código a la que llama este código.</aside>
+</section>
+
+<!-- ============================================================ COVERAGE -->
+<section class="section-slide">
+  <h2>6 · Cobertura</h2>
+  <p>Te dice lo que <i>no</i> se probó. No puede decirte lo que se <i>verificó</i>.</p>
+</section>
+
+<section>
+  <h2>Cobertura de líneas, medida</h2>
+  <p class="smaller">Líneas de <code>shipping_cost</code> realmente ejecutadas (seguimiento real) por dos conjuntos.</p>
+  <div id="trace-cov"></div>
+  <aside class="notes">El segundo conjunto es el que produce una IA cuando se le pide «alta cobertura»: llama a la función en cada región con aserciones como "> 0". Se ejecuta cada sentencia ejecutable. En la siguiente diapositiva: cuántos errores detecta. Ejecutada significa que la línea se ejecutó al menos una vez durante las pruebas. Un seguimiento (trace) es un registro paso a paso de esa ejecución.</aside>
+</section>
+
+<section>
+  <h2>Cobertura de líneas frente a cobertura de ramas</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>Cobertura de líneas:</b> fracción de líneas ejecutadas.</p>
+      <p><b>Cobertura de ramas:</b> fracción de resultados de decisión ejecutados: cada <code>if</code> tanto verdadero <i>como</i> falso.</p>
+      <pre><code class="language-python" data-trim>
+if express:
+    cost *= 2
+return cost
+      </code></pre>
+      <p>Una prueba con <code>express=True</code> ejecuta las tres líneas (100 % de líneas) pero nunca toma la rama falsa (50 % de ramas).</p>
+    </div>
+    <div class="callout warn smaller">
+      Ninguna mide si los resultados se <b>verificaron</b>. Una prueba que llama a todas las funciones y no hace ninguna aserción tiene 100 % de cobertura. Usa <code>pytest --cov --cov-branch</code> para encontrar código sin probar y luego usa las pruebas de mutación para juzgar las pruebas.
+    </div>
+  </div>
+  <aside class="notes">Una rama es una de las vías por las que puede ir una sentencia if (verdadero o falso). pytest --cov es un comando que informa de la cobertura mediante el complemento pytest-cov; --cov-branch añade la medición de ramas.</aside>
+</section>
+
+<!-- ============================================================ MUTATION -->
+<section class="section-slide">
+  <h2>7 · Pruebas de mutación</h2>
+  <p>Si planto un pequeño error, ¿lo notan mis pruebas?</p>
+</section>
+
+<section>
+  <h2>Cómo funciona</h2>
+  <div id="graph-mutation"></div>
+  <aside class="notes">Un mutante es una copia del código con un pequeño error deliberado (por ejemplo, <= cambiado por <). «Eliminado» significa que al menos una prueba falló con él, lo cual es bueno; «sobrevivió» significa que todas las pruebas siguieron pasando, es decir, las pruebas pasaron por alto un error plausible.</aside>
+</section>
+
+<section>
+  <h2>Demo: el conjunto inicial</h2>
+  <div id="term-mutants"></div>
+  <aside class="notes">Salida real de run_mutants.py con las dos pruebas iniciales. Dos pruebas, tres eliminaciones. run_mutants.py es un pequeño programa de Python de la carpeta del laboratorio: se ejecuta en una terminal con python3 run_mutants.py (Módulo 04).</aside>
+</section>
+
+<section>
+  <h2>Tres conjuntos, catorce errores</h2>
+  <p class="smaller">Resultados reales de <code>run_mutants.py</code>. <span class="tag green">eliminado</span> <span class="tag red">sobrevivió</span></p>
+  <div id="cells-mut"></div>
+</section>
+
+<section>
+  <h2>Mutantes equivalentes</h2>
+  <p class="smaller">Cambia <code>elif weight_kg &lt;= 5:</code> por <code>elif weight_kg &lt; 5:</code>. El código es distinto. ¿Lo es el comportamiento?</p>
+  <div id="cells-equiv"></div>
+  <aside class="notes">Un mutante equivalente cambia el código pero no su comportamiento (aquí un peso exactamente de 5 da el mismo costo de ambas maneras), así que ninguna prueba puede eliminarlo y se excluye de la puntuación.</aside>
+</section>
+
+<section>
+  <h2>Cómo se ve un mutante eliminado</h2>
+  <div id="term-fail"></div>
+  <aside class="notes">Salida real de pytest al ejecutar el conjunto basado en la especificación contra el mutante «cargo duplicado por el exprés». El nombre parametrizado te dice exactamente qué fila de la tabla de decisión lo detectó.</aside>
+</section>
+
+<section>
+  <h2>La puntuación de mutación en la práctica</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Puntuación</b> = eliminados ÷ (total − equivalentes)</li>
+      <li>Cada superviviente es un error plausible que tus pruebas no ven. Escribe la prueba que lo elimine.</li>
+      <li>Herramientas: <b>mutmut</b> (Python), <b>Stryker</b> (JS/TS), <b>PIT</b> (Java). Generan cientos de mutantes automáticamente.</li>
+      <li>Lentas en bases de código grandes: ejecútalas sobre los archivos modificados, o cada noche</li>
+    </ul>
+    <div class="callout ok smaller">Para las pruebas escritas por IA, la puntuación de mutación es el número único más honesto que puedes obtener. La cobertura premia llamar al código; las pruebas de mutación premian <b>verificarlo</b>.</div>
+  </div>
+</section>
+
+<!-- ============================================================ AI WORKFLOW -->
+<section class="section-slide">
+  <h2>8 · Pruebas con IA</h2>
+  <p>Tú eres dueño de las pruebas de aceptación. La IA escribe el código.</p>
+</section>
+
+<section>
+  <h2>Primero las pruebas, con ayuda de la IA</h2>
+  <div id="graph-tdd"></div>
+  <aside class="notes">TDD (desarrollo guiado por pruebas) significa escribir primero las pruebas y luego el código hasta que pasen. Aquí tú escribes las pruebas de aceptación y la IA escribe el código.</aside>
+</section>
+
+<section>
+  <h2>Reglas para las pruebas asistidas por IA</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Escribe o revisa las pruebas a partir de la especificación</b>, antes de la implementación o de forma independiente a ella</li>
+      <li><b>Autoría separada:</b> no pidas a la sesión que escribió el código que derive las pruebas de él. Comparte los mismos malentendidos.</li>
+      <li><b>Protege las pruebas:</b> dile a los agentes que no modifiquen los archivos de pruebas; revisa cada diff de pruebas con sospecha adicional</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>Lee las pruebas de la IA como si fueran código:</b> ¿cada valor esperado está justificado por la especificación? ¿Las entradas alcanzan los límites?</li>
+      <li><b>Conserva las pruebas de regresión:</b> cada error que corrijas recibe una prueba que lo habría detectado</li>
+      <li><b>Mide:</b> la cobertura de ramas para encontrar huecos, la puntuación de mutación para juzgar la solidez</li>
+    </ul>
+  </div>
+  <aside class="notes">Una sesión es una conversación continua con la IA. Una prueba de regresión protege contra el regreso de un error antiguo. Autoría significa quién lo escribió.</aside>
+</section>
+
+<section>
+  <h2>Debilitar las pruebas, en un diff de apariencia real</h2>
+  <pre><code class="language-diff" data-trim data-line-numbers="4-5|8|12-15">
+--- a/test_shipping.py
++++ b/test_shipping.py
+ def test_express_international():
+-    assert shipping_cost(1, "DE", express=True) == 2500
++    assert shipping_cost(1, "DE", express=True) == 4000
+
++@pytest.mark.skip(reason="flaky")
+ def test_rejects_lowercase_country():
+     with pytest.raises(ValueError):
+         shipping_cost(1, "de")
+
+ def test_heavy_parcel():
+-    assert shipping_cost(7, "US") == 1000
++    try:
++        assert shipping_cost(7, "US") == 1000
++    except AssertionError:
++        pass
+  </code></pre>
+  <p class="smaller">Al agente se le dijo «arregla las pruebas que fallan». Cambió el valor esperado, omitió una prueba y se tragó una aserción. Todas las pruebas pasan. <b>Rechaza el diff completo.</b></p>
+  <aside class="notes">Un diff enumera cambios: las líneas que empiezan con - se eliminaron y las que empiezan con + se añadieron. @pytest.mark.skip le dice a pytest que ignore una prueba; try/except captura un error y lo oculta, de modo que la aserción nunca puede fallar.</aside>
+</section>
+
+<section>
+  <h2>Práctica: revisa estas pruebas escritas por IA</h2>
+  <div id="cells-review"></div>
+  <aside class="notes">Tautológica significa que repite la fórmula del propio código, así que solo puede coincidir con él; débil significa que la aserción pasaría incluso cuando la respuesta es incorrecta; fijada (locked-in) significa que consagra la salida actual del código (posiblemente con errores).</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA en esto</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Cómo se ve</th><th>Detección</th></tr>
+    <tr><td>Oráculo sacado del código</td><td><code>== 4000</code> porque eso es lo que devuelve el código con el error</td><td>Comprueba cada valor esperado con la especificación</td></tr>
+    <tr><td>Tautológica</td><td><code>f(x) == f(x)</code>, o la misma fórmula que el código</td><td>El oráculo debe ser independiente</td></tr>
+    <tr><td>Solo el camino feliz</td><td>Entradas ordinarias; sin límites, sin entradas inválidas</td><td>Relaciona las pruebas con las tablas de particiones y de límites</td></tr>
+    <tr><td>Aserciones débiles</td><td><code>is not None</code>, <code>&gt; 0</code>, ninguna aserción</td><td>Lee cada aserción; pruebas de mutación</td></tr>
+    <tr><td>Exceso de mocks</td><td>Hace mock de sus propios auxiliares; hace aserciones sobre el orden de las llamadas</td><td>¿Fallaría si el comportamiento se rompiera?</td></tr>
+    <tr><td>Debilitar las pruebas</td><td>Cambia valores esperados, <code>skip</code>, <code>try/except</code></td><td>Revisa los diffs de pruebas; prohíbe editarlas</td></tr>
+    <tr><td>No determinismo</td><td>Reloj real, aleatoriedad sin semilla, red</td><td>Ejecuta el conjunto varias veces; busca <code>now()</code> con grep</td></tr>
+    <tr><td>Afirmaciones infladas</td><td>«Estas pruebas cubren todos los casos límite»</td><td>Cobertura y puntuación de mutación</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Qué dejamos fuera (y por qué)</h2>
+  <ul class="smaller">
+    <li><b>Escribir a mano grandes conjuntos:</b> la IA los redacta; tú los diseñas, los revisas y los mides</li>
+    <li><b>Verificación formal:</b> valiosa para sistemas críticos, rara en los equipos de producto. Los contratos y las propiedades dan gran parte del beneficio.</li>
+    <li><b>Detalles de los marcos de pruebas</b> (alcance de los fixtures, complementos): búscalos cuando los necesites</li>
+    <li><b>Pruebas de integración, E2E, de contrato y de carga:</b> Módulos 16 y 21, cuando ya haya sistemas que integrar</li>
+  </ul>
+  <aside class="notes">Verificación formal significa demostrar matemáticamente que el código es correcto. Las pruebas de contrato comprueban que dos servicios coinciden en su interfaz; las pruebas de carga comprueban el comportamiento con muchos usuarios simultáneos.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para la revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>¿Cada valor esperado sale de la especificación, con su razonamiento a la vista?</li>
+      <li>¿Cada clase de equivalencia, incluidas las inválidas?</li>
+      <li>¿Ambos lados de cada límite?</li>
+      <li>¿Reglas que interactúan cubiertas (tabla de decisión, por pares)?</li>
+      <li>¿Cada aserción es lo bastante específica como para fallar?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>¿Deterministas: sin reloj real, red ni aleatoriedad sin semilla?</li>
+      <li>¿Mocks limitados a fronteras externas de verdad?</li>
+      <li>¿Algún archivo de pruebas modificado, omitido o debilitado?</li>
+      <li>¿Cobertura de ramas y puntuación de mutación?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>5.1 Pruebas de límites y de equivalencia hechas a mano</b><br>Particiones, límites y tablas de decisión solo a partir de la especificación. Lleva el conjunto inicial de 3/14 a 14/14.</div>
+    <div class="callout lab smaller"><b>5.2 Pruebas de mutación sobre pruebas de IA</b><br>Pruebas de IA a partir de la especificación frente a partir del código, modelo pequeño frente a grande. Compara las puntuaciones de mutación.</div>
+    <div class="callout lab smaller"><b>5.3 Pruebas que fijan errores</b><br>Planta el error del «cargo duplicado» y observa cómo una IA escribe una prueba que lo consagra.</div>
+    <div class="callout lab smaller"><b>5.4 (opcional) Pruebas basadas en propiedades</b><br>Propiedades de Hypothesis para <code>parse_duration</code> del Módulo 02.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>¿Qué única entrada elimina el mutante <code>if weight_kg &lt;= 1</code> → <code>&lt; 1</code>?</li>
+      <li class="fragment" data-fragment-index="1">Un conjunto tiene 100 % de cobertura de líneas y 20 % de puntuación de mutación. ¿Qué te dice eso?</li>
+      <li class="fragment" data-fragment-index="2">¿Costo esperado para 2 kg, "FR", exprés?</li>
+      <li class="fragment" data-fragment-index="3">Una prueba de IA afirma <code>shipping_cost(7, "US") == 800 + 100 * math.ceil(7 - 5)</code>. ¿Buena o no?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) Exactamente 1 kg: el original da 500, el mutante 800. (2) Las pruebas ejecutan el código pero rara vez verifican los resultados: aserciones débiles. (3) 800 × 2 + 1500 = 3100. (4) Tautológica: repite la fórmula de la implementación, así que una fórmula incorrecta coincidiría consigo misma. Escribe <code>1000</code>, con la aritmética en un comentario.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Las pruebas son evidencia sobre entradas concretas. <b>Elegir las entradas</b> es la habilidad central.</li>
+    <li>Particiones, <b>límites</b>, tablas de decisión y valores especiales</li>
+    <li>Las respuestas esperadas vienen <b>de la especificación</b>. Las pruebas derivadas del código fijan sus errores.</li>
+    <li>Usa oráculos independientes: respuestas conocidas, propiedades, inversas, referencias, relaciones metamórficas</li>
+    <li>La cobertura muestra lo que no se ejecutó; las <b>pruebas de mutación</b> muestran lo que no se verifica</li>
+    <li>Inyecta el tiempo y la aleatoriedad; <b>usa mocks solo en las fronteras externas de verdad</b></li>
+    <li>Sé dueño de las pruebas de aceptación, separa la autoría y examina con lupa cada diff de pruebas</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { s: svgEl, esc } = Viz.util;
+  // The lab's spec, reimplemented to drive visualizations (matches lab/shipping.py).
+  function cost(w, country = 'US', express = false) {
+    if (w <= 0 || w > 30) return NaN;
+    let c = w <= 1 ? 500 : w <= 5 ? 800 : 800 + 100 * Math.ceil(+(w - 5).toFixed(9));
+    if (express) c *= 2;
+    if (country !== 'US') c += 1500;
+    return c;
+  }
+
+  // ---------------------------------------------------------------- test diagram
+  Viz.graph('#graph-test', {
+    width: 960, height: 330, directed: true, interval: 1600,
+    nodes: [
+      { id: 'in', x: 90, y: 110, shape: 'rect', w: 150, h: 56, label: 'entrada', sub: '(0.5, "US")' },
+      { id: 'code', x: 330, y: 110, shape: 'rect', w: 180, h: 60, label: 'shipping_cost', sub: 'código bajo prueba' },
+      { id: 'out', x: 560, y: 110, shape: 'rect', w: 130, h: 56, label: 'real', sub: '500' },
+      { id: 'spec', x: 330, y: 260, shape: 'rect', w: 180, h: 60, label: 'oráculo', sub: 'la especificación: ≤ 1 kg → 500' },
+      { id: 'exp', x: 560, y: 260, shape: 'rect', w: 130, h: 56, label: 'esperado', sub: '500' },
+      { id: 'cmp', x: 790, y: 185, shape: 'rect', w: 150, h: 60, label: 'assert ==', sub: '' },
+    ],
+    edges: [{ from: 'in', to: 'code' }, { from: 'code', to: 'out' }, { from: 'in', to: 'spec' }, { from: 'spec', to: 'exp' }, { from: 'out', to: 'cmp' }, { from: 'exp', to: 'cmp' }],
+    frames: [
+      { caption: 'Una prueba necesita tres cosas: una entrada, la salida real del código y una salida <b>esperada</b> que venga de otro lugar' },
+      { nodes: { in: 'current' }, packets: [{ from: 'in', to: 'code', label: '0.5 kg' }], caption: 'Ejecuta el código con una entrada elegida' },
+      { nodes: { code: 'current', out: 'blue' }, packets: [{ from: 'code', to: 'out', label: '500' }], caption: 'Devuelve 500' },
+      { nodes: { spec: 'purple', exp: 'purple' }, packets: [{ from: 'spec', to: 'exp', label: '500' }], caption: 'El <b>oráculo</b> dice lo que <i>debería</i> devolver. Aquí: la especificación, calculada a mano.' },
+      { nodes: { cmp: { cls: 'ok', sub: 'pasa ✓' } }, packets: [{ from: 'out', to: 'cmp', label: '500' }, { from: 'exp', to: 'cmp', label: '500', cls: 'purple' }], caption: 'La <b>aserción</b> los compara. Pasar significa: correcto <i>con esta entrada</i>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- input space
+  (() => {
+    const R = 5, C = 20;
+    const bug = new Set(['3-14', '3-15']);
+    const tested = (k) => {
+      const all = [['0-2'], ['0-2', '2-6'], ['0-2', '2-6', '1-10', '4-1'], ['0-2', '2-6', '1-10', '4-1', '3-14']];
+      return new Set(all[k] || []);
+    };
+    const frame = (k, showBug, cap) => {
+      const t = tested(k);
+      return {
+        rows: Array.from({ length: R }, (_, r) => ({ label: '', cells: Array.from({ length: C }, (_, c) => {
+          const id = `${r}-${c}`;
+          const isBug = bug.has(id);
+          return { v: t.has(id) ? (isBug ? '✕' : '✓') : '', cls: t.has(id) ? (isBug ? 'bad' : 'ok') : showBug && isBug ? 'bad' : '' };
+        }) })), caption: cap };
+    };
+    Viz.cells('#cells-space', {
+      interval: 1600,
+      frames: [
+        frame(-1, false, '100 entradas posibles (el espacio real es infinito)'),
+        frame(0, false, 'Una prueba pasa'),
+        frame(1, false, 'Dos pruebas pasan'),
+        frame(2, false, 'Cuatro pruebas pasan. ¿Es correcta la función?'),
+        frame(2, true, 'Había un error desde el principio, en entradas que nadie probó (por ejemplo, pesos justo por encima de 5 kg)'),
+        frame(3, true, 'Una prueba elegida en un <b>límite</b> lo encuentra. Elegir <i>qué</i> entradas probar es la habilidad.'),
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- AAA trace
+  Viz.trace('#trace-aaa', {
+    code: `
+def test_express_doubles_base_cost_for_domestic():
+    # Arrange: preparar las entradas
+    weight, country = 1, "US"
+    # Act: llamar al código
+    cost = shipping_cost(weight, country, express=True)
+    # Assert: comprobar el resultado
+    assert cost == 1000
+
+def test_express_international_fee_not_doubled():
+    cost = shipping_cost(1, "DE", express=True)
+    assert cost == 2500   # 500*2 + 1500`,
+    outputLabel: 'pytest',
+    frames: [
+      { line: 3, vars: { weight: 1, country: "'US'" }, caption: '<b>Arrange</b>: las entradas, con nombres para que la prueba se lea como la especificación' },
+      { line: 5, vars: { weight: 1, country: "'US'", cost: 1000 }, caption: '<b>Act</b>: exactamente una llamada al código bajo prueba' },
+      { line: 7, vars: { weight: 1, country: "'US'", cost: 1000 }, out: '.', caption: '<b>Assert</b>: 1000 == 1000 (especificación: base 500, el exprés la duplica)' },
+      { line: 10, vars: { cost: 2500 }, out: '.', caption: 'Segunda prueba, contra el código correcto' },
+      { line: 11, vars: { cost: 2500 }, out: '..\n2 passed', caption: '2500 = 500 × 2 + 1500. El cargo se suma después de duplicar.' },
+      { line: 10, vars: { cost: 4000 }, out: '.', caption: 'Ahora, contra el error «cargo duplicado por el exprés»…' },
+      { line: 11, vars: { cost: 4000 }, out: '.F\nE   AssertionError: assert 4000 == 2500', error: 'assert 4000 == 2500', caption: 'El fallo nombra la prueba y muestra ambos valores. Los buenos nombres hacen que los fallos se expliquen solos.' },
+    ],
+  });
+
+  Viz.terminal('#term-param', {
+    title: 'pytest -v', interval: 1400,
+    steps: [
+      { cmd: 'python3 -m pytest -v test_spec.py', out: 'test_base_cost_by_weight[0.01-500] PASSED\ntest_base_cost_by_weight[1-500] PASSED\ntest_base_cost_by_weight[1.01-800] PASSED\ntest_base_cost_by_weight[5-800] PASSED\ntest_base_cost_by_weight[5.1-900] PASSED\ntest_base_cost_by_weight[6.0-900] PASSED\n…\n20 passed in 0.01s', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- number line (custom)
+  function numberLine(sel, frames) {
+    const dom = [-0.6, 0, 1, 5, 6.2, 29.6, 30, 30.7];
+    const xs = [40, 120, 300, 520, 700, 790, 860, 930];
+    const X = (w) => {
+      for (let k = 0; k < dom.length - 1; k++) if (w <= dom[k + 1] || k === dom.length - 2) {
+        const t = (w - dom[k]) / (dom[k + 1] - dom[k]);
+        return xs[k] + t * (xs[k + 1] - xs[k]);
+      }
+    };
+    const regions = [
+      { id: 'inv1', a: -0.6, b: 0, label: 'inválido ≤ 0', color: '#fee2e2', text: '#dc2626' },
+      { id: 't1', a: 0, b: 1, label: '(0, 1] → 500', color: '#dbe7ff', text: '#2563eb' },
+      { id: 't2', a: 1, b: 5, label: '(1, 5] → 800', color: '#d1fae5', text: '#059669' },
+      { id: 't3', a: 5, b: 30, label: '(5, 30] → 800 + 100/kg iniciado', color: '#ede9fe', text: '#7c3aed' },
+      { id: 'inv2', a: 30, b: 30.7, label: '> 30', color: '#fee2e2', text: '#dc2626' },
+    ];
+    return Viz.custom(sel, {
+      frames, interval: 1500,
+      init(stage) {
+        const svg = svgEl('svg', { viewBox: '0 0 960 320', class: 'nl-svg' });
+        this.regionEls = {};
+        regions.forEach((r) => {
+          const g = svgEl('g', { class: 'region off' });
+          g.append(svgEl('rect', { x: X(r.a), y: 120, width: X(r.b) - X(r.a), height: 46, fill: r.color, rx: 4 }));
+          const t = svgEl('text', { x: (X(r.a) + X(r.b)) / 2, y: 106, 'text-anchor': 'middle', class: 'rlabel', fill: r.text, style: `fill:${r.text}` });
+          t.textContent = r.label; g.append(t);
+          svg.append(g); this.regionEls[r.id] = g;
+        });
+        svg.append(svgEl('line', { class: 'axis', x1: 30, y1: 166, x2: 940, y2: 166 }));
+        const brk = svgEl('text', { x: (X(6.2) + X(29.6)) / 2, y: 172, 'text-anchor': 'middle', style: 'font:800 22px var(--font);fill:#64748b' }); brk.textContent = '≈'; svg.append(brk);
+        [0, 1, 5, 6, 30].forEach((v) => {
+          const g = svgEl('g', { class: 'tick' });
+          g.append(svgEl('line', { x1: X(v), y1: 160, x2: X(v), y2: 174, stroke: '#64748b', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: X(v), y: 192, 'text-anchor': 'middle' }); t.textContent = v; g.append(t);
+          svg.append(g);
+        });
+        this.ptLayer = svgEl('g'); svg.append(this.ptLayer);
+        stage.append(svg);
+      },
+      render(f) {
+        regions.forEach((r) => this.regionEls[r.id].classList.toggle('off', !(f.regions || []).includes(r.id)));
+        this.ptLayer.innerHTML = '';
+        const pts = f.points || [];
+        pts.forEach((p, k) => {
+          const g = svgEl('g', { class: 'pt' });
+          const x = X(p.w);
+          const near = (q) => q && Math.abs(X(q.w) - x) < 40;
+          const anchor = near(pts[k + 1]) ? 'end' : near(pts[k - 1]) ? 'start' : 'middle';
+          const lvl = anchor === 'middle' ? 0 : 1;
+          const tx = anchor === 'end' ? x - 4 : anchor === 'start' ? x + 4 : x;
+          const color = p.cls === 'bad' ? '#dc2626' : p.cls === 'hl' ? '#d97706' : '#1d2433';
+          const y = 236 + lvl * 34 + (anchor === 'start' ? 34 : 0);
+          g.append(svgEl('line', { x1: x, y1: 166, x2: x, y2: y - 4, stroke: color, 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+          g.append(svgEl('circle', { cx: x, cy: 166, r: 7, fill: color, stroke: '#fff', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: tx, y, 'text-anchor': anchor }); t.textContent = p.label != null ? p.label : p.w; t.style.fill = color;
+          g.append(t);
+          svgEl && this.ptLayer.append(g);
+        });
+      },
+    });
+  }
+  numberLine('#nl-partition', [
+    { regions: [], caption: '<code>weight_kg</code> según la especificación' },
+    { regions: ['t1', 't2', 't3'], caption: 'Tres clases <b>válidas</b>: la especificación calcula cada una de forma distinta' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: 'Dos clases <b>inválidas</b>: deben lanzar ValueError' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: -0.3, label: '-1 → error', cls: 'bad' }, { w: 0.5, label: '0.5 → 500' }, { w: 3, label: '3 → 800' }, { w: 12, label: '12 → 1500' }, { w: 30.4, label: '31 → error', cls: 'bad' }], caption: 'Un representante por clase: 5 pruebas. Necesario, pero no suficiente. Los errores viven en los bordes.' },
+  ]);
+  numberLine('#nl-boundary', [
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: 'Cada límite entre clases es un lugar donde importa <code>&lt;</code> frente a <code>&lt;=</code>' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → error', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }], caption: 'Límite inferior: 0 (inválido) y 0.01 (válido)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → error', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }], caption: '1 kg: en el límite (500) y justo por encima (800)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → err', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }], caption: '5 kg, y el límite propio de la regla del «kilogramo iniciado» en 6.0 / 6.01' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → err', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }, { w: 30, label: '30 → 3300' }, { w: 30.35, label: '30.01 → err', cls: 'bad' }], caption: 'Límite superior: 30 (válido, 800 + 100 × 25 = 3300) y 30.01 (inválido). Diez pruebas de límites.' },
+  ]);
+
+  Viz.plot('#plot-cost', {
+    x: [0, 30], y: [0, 5000], samples: 900, interval: 1600, xlabel: 'peso (kg)', ylabel: 'costo (centavos)',
+    series: [
+      { label: 'US, estándar', f: (w) => cost(w), color: 0, caption: 'Plano, salto en 1 kg, plano hasta 5 kg y luego +100 por cada kilogramo iniciado' },
+      { label: 'US, exprés', f: (w) => cost(w, 'US', true), color: 1, caption: 'El exprés duplica cada escalón' },
+      { label: 'DE, exprés', f: (w) => cost(w, 'DE', true), color: 4, dashed: true, caption: 'Internacional: la curva exprés desplazada hacia arriba exactamente 1500. Esa es la regla 5 hecha imagen. El error del «cargo duplicado» la desplazaría 3000.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- country cells
+  (() => {
+    const cases = [
+      ['"US"', 'válido, nacional', '500', 'ok'],
+      ['"DE"', 'válido, internacional', '2000', 'ok'],
+      ['"us"', 'inválido: minúsculas', 'ValueError', 'bad'],
+      ['"USA"', 'inválido: 3 letras', 'ValueError', 'bad'],
+      ['"U1"', 'inválido: no son letras', 'ValueError', 'bad'],
+      ['""', 'inválido: vacío', 'ValueError', 'bad'],
+      ['"ÉS"', '??? letras no ASCII', '2000', 'hl'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, cls, res, color], j) => ({ label: '', cells: [{ v: c, w: 2, cls: j === k ? 'cur' : '' }, { v: j < k ? cls : '', w: 4 }, { v: j < k ? res : '?', w: 2, cls: j < k ? color : 'empty' }] })),
+        caption: k === 0 ? 'shipping_cost(1, country)' : k === cases.length ? '<b>Se acepta "ÉS"</b>: isupper() e isalpha() de Python permiten cualquier letra Unicode. ¿Era eso lo que quería decir la especificación? Una prueba deja al descubierto la ambigüedad; una persona decide.' : '',
+      });
+    }
+    Viz.cells('#cells-country', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- decision table
+  (() => {
+    const rows = [[false, false], [true, false], [false, true], [true, true]];
+    const head = { label: '', cells: [{ v: 'exprés', w: 2, cls: 'ghost' }, { v: 'internacional', w: 2, cls: 'ghost' }, { v: 'esperado (1 kg)', w: 4, cls: 'ghost' }] };
+    const calc = (e, i) => (e && i ? '500 × 2 + 1500 = 2500' : e ? '500 × 2 = 1000' : i ? '500 + 1500 = 2000' : '500');
+    const frames = [];
+    for (let k = 0; k <= 4; k++) {
+      frames.push({
+        rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? 'sí' : 'no', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: i ? 'sí' : 'no', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? calc(e, i) : '', w: 4, cls: j < k ? (j === 3 ? 'ok' : 'blue') : 'empty' }] }))),
+        caption: k === 0 ? 'Dos reglas sí/no → cuatro combinaciones' : k === 4 ? 'La última fila es la que importa…' : '',
+      });
+    }
+    frames.push({
+      rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? 'sí' : 'no', w: 2 }, { v: i ? 'sí' : 'no', w: 2 }, { v: calc(e, i), w: 4, cls: j === 3 ? 'ok' : 'blue' }] })), [{ label: 'orden incorrecto', cells: [{ v: '', w: 2, cls: 'ghost' }, { v: '', w: 2, cls: 'ghost' }, { v: '(500 + 1500) × 2 = 4000', w: 4, cls: 'bad' }], note: '✕' }]),
+      caption: 'Una implementación que suma el cargo <i>antes</i> de duplicar obtiene 4000. Solo la fila sí/sí lo detecta.',
+    });
+    Viz.cells('#cells-decision', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- pairwise
+  (() => {
+    const pw = [['US', '≤1', 'F'], ['US', '1–5', 'T'], ['US', '>5', 'F'], ['DE', '≤1', 'T'], ['DE', '1–5', 'F'], ['DE', '>5', 'T'], ['JP', '≤1', 'F'], ['JP', '1–5', 'T'], ['JP', '>5', 'T']];
+    const pairs = { 'país×tramo': [0, 1], 'país×exprés': [0, 2], 'tramo×exprés': [1, 2] };
+    const frames = [{ rows: pw.map((r) => ({ label: '', cells: r.map((v) => ({ v })) })), caption: '9 pruebas en lugar de 18' }];
+    Object.entries(pairs).forEach(([name, [a, b]]) => {
+      const seen = new Set(pw.map((r) => r[a] + '|' + r[b]));
+      frames.push({ rows: pw.map((r) => ({ label: '', cells: r.map((v, k) => ({ v, cls: k === a || k === b ? 'blue' : 'dim' })) })), caption: `Cada par <b>${name}</b> aparece al menos una vez: ${seen.size} pares distintos cubiertos` });
+    });
+    Viz.cells('#cells-pairwise', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- locked-in oracle
+  Viz.graph('#graph-locked', {
+    width: 960, height: 330, directed: true, interval: 1700,
+    nodes: [
+      { id: 'bug', x: 120, y: 90, shape: 'rect', w: 190, h: 60, label: 'código con error', sub: 'cargo sumado antes de duplicar' },
+      { id: 'ai', x: 420, y: 90, shape: 'rect', w: 170, h: 60, label: 'IA', sub: '«escribe pruebas para este código»' },
+      { id: 'test', x: 720, y: 90, shape: 'rect', w: 230, h: 60, label: 'prueba', sub: '== 4000' },
+      { id: 'fix', x: 120, y: 250, shape: 'rect', w: 190, h: 60, label: 'código corregido', sub: 'coincide con la especificación' },
+      { id: 'res', x: 720, y: 250, shape: 'rect', w: 230, h: 60, label: 'resultado', sub: '' },
+    ],
+    edges: [{ from: 'bug', to: 'ai' }, { from: 'ai', to: 'test' }, { from: 'test', to: 'res', id: 'tr' }, { from: 'fix', to: 'res' }],
+    frames: [
+      { nodes: { bug: 'bad', fix: { hidden: true }, res: { hidden: true } }, caption: 'El código tiene un error: 1 kg, DE, exprés devuelve 4000 en lugar de 2500' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'bug', to: 'ai', label: 'código', cls: 'bad' }], caption: 'A la IA se le da el código, no la especificación' },
+      { nodes: { test: 'amber' }, packets: [{ from: 'ai', to: 'test', label: 'esperado = 4000', cls: 'purple' }], caption: 'Averigua lo que devuelve el código y lo anota como «esperado»' },
+      { nodes: { res: { hidden: false, cls: 'ok', sub: 'pasa ✓ (sobre el error)' } }, caption: 'La prueba pasa. Ahora <b>protege el error</b>.' },
+      { nodes: { fix: { hidden: false, cls: 'ok' }, bug: 'down', res: { cls: 'bad', sub: 'FALLA con la corrección ✕' } }, packets: [{ from: 'fix', to: 'res', label: '2500', cls: 'ok' }], caption: 'Alguien corrige el código. La prueba falla, así que la «corrección» parece una regresión y se revierte.' },
+    ],
+  });
+
+  Viz.terminal('#term-locked', {
+    title: 'pytest', interval: 1700,
+    steps: [
+      { comment: 'test_locked.py:  assert shipping_cost(1, "DE", express=True) == 4000', cmd: 'cd bug && python3 -m pytest -q test_locked.py', out: '.                                        [100%]\n1 passed in 0.00s', cls: 'ok', caption: 'Contra el código con el error: en verde' },
+      { cmd: 'cd ../lab && python3 -m pytest -q --tb=line test_locked.py', out: '/private/tmp/slides-05/lab/test_locked.py:4: AssertionError: assert 2500 == 4000\nFAILED test_locked.py::test_express_international - AssertionError: assert 25...\n1 failed in 0.00s', cls: 'err', caption: 'Contra el código correcto del laboratorio: en rojo. La prueba está mal, no el código.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- shrinking (illustrative)
+  Viz.cells('#cells-shrink', {
+    title: 'Reducción (ilustrativo)', interval: 1400,
+    frames: [
+      { rows: [{ label: 'falla', cells: [{ v: 'w1=17.38', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: 'Supón que una versión con errores falla con un par aleatorio' },
+      { rows: [{ label: 'prueba', cells: [{ v: 'w1=8.0', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: 'La biblioteca prueba valores más simples que siguen fallando…' },
+      { rows: [{ label: 'prueba', cells: [{ v: 'w1=5.5', w: 3, cls: 'bad' }, { v: 'w2=5.0', w: 3, cls: 'bad' }] }], caption: '…más pequeños y más cercanos…' },
+      { rows: [{ label: 'mínimo', cells: [{ v: 'w1=5.01', w: 3, cls: 'hl' }, { v: 'w2=5.0', w: 3, cls: 'hl' }] }], caption: 'Contraejemplo mínimo: justo en el límite de 5 kg. Ahora el error es evidente.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- doubles
+  Viz.graph('#graph-doubles', {
+    width: 960, height: 380, directed: true, side: true, interval: 1800,
+    nodes: [
+      { id: 'fn', x: 330, y: 190, shape: 'rect', w: 200, h: 70, label: 'send_reminders', sub: 'código bajo prueba' },
+      { id: 'clock', x: 90, y: 70, shape: 'rect', w: 150, h: 54, label: 'reloj del sistema', sub: 'today = ?' },
+      { id: 'smtp', x: 640, y: 70, shape: 'rect', w: 160, h: 54, label: 'SMTP real', sub: '¡envía correos!' },
+      { id: 'db', x: 640, y: 310, shape: 'db', w: 160, h: 70, label: 'BD de usuarios', sub: '' },
+    ],
+    edges: [{ from: 'clock', to: 'fn' }, { from: 'fn', to: 'smtp' }, { from: 'db', to: 'fn' }],
+    frames: [
+      { side: 'Las dependencias reales hacen que la prueba sea <b>lenta, inestable y peligrosa</b>: la fecha cambia cada día, y una ejecución de la prueba podría enviar correos a clientes reales.', caption: 'Tres dependencias que la prueba no puede controlar' },
+      { nodes: { clock: { cls: 'blue', label: 'reloj stub', sub: 'siempre 2026-03-01' } }, side: '<b>Stub</b>: devuelve una respuesta enlatada.<br>Aquí: una fecha fija, pasada como <code>today</code>.', caption: 'Stub: respuestas enlatadas' },
+      { nodes: { db: { cls: 'ok', label: 'fake: lista', sub: '[usuario a, usuario b]' } }, side: '<b>Fake</b>: una implementación que funciona pero es más simple.<br>Aquí: una lista de Python en lugar de una base de datos; o un servicio de correo en memoria con un <code>outbox</code>.', caption: 'Fake: funciona, pero es simple' },
+      { nodes: { smtp: { cls: 'purple', label: 'mock del correo', sub: 'registra las llamadas' } }, packets: [{ from: 'fn', to: 'smtp', label: 'send(a@x.org)', cls: 'purple' }], side: '<b>Mock</b>: registra cómo se le llamó para que la prueba pueda hacer aserciones sobre las llamadas.<br><code>mailer.send.assert_called_once_with(…)</code>', caption: 'Mock: verifica las interacciones' },
+      { side: 'Usa mocks solo en las <b>fronteras externas de verdad</b> (correo, pagos, APIs de terceros). Nuestra propia lógica debe ejecutarse de verdad.', caption: 'Ahora la prueba es rápida, determinista y segura' },
+    ],
+  });
+
+  Viz.terminal('#term-doubles', {
+    title: 'pytest', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_reminders.py', out: '2 passed in 0.02s', cls: 'ok', caption: 'Ejecución real. Ambos dobles verifican el mismo límite.' }],
+  });
+
+  // ---------------------------------------------------------------- coverage trace
+  const SHIP = `
+def shipping_cost(weight_kg, country, express=False):
+    if weight_kg <= 0 or weight_kg > 30:
+        raise ValueError(...)
+    if len(country) != 2 or not country.isalpha() or not country.isupper():
+        raise ValueError(...)
+
+    if weight_kg <= 1:
+        cost = 500
+    elif weight_kg <= 5:
+        cost = 800
+    else:
+        cost = 800 + 100 * math.ceil(weight_kg - 5)
+
+    if express:
+        cost *= 2
+    if country != "US":
+        cost += 1500
+    return cost`;
+  Viz.trace('#trace-cov', {
+    code: SHIP, varsLabel: 'Conjunto', interval: 2000,
+    frames: [
+      { line: [], vars: { conjunto: "'inicial (2 pruebas)'" }, caption: 'Conjunto inicial: <code>(0.5, "US")</code> == 500 y <code>(0, "US")</code> lanza error' },
+      { line: [2, 3, 4, 7, 8, 14, 16, 18], vars: { conjunto: "'inicial (2 pruebas)'", 'líneas ejecutadas': '8 de 15', 'mutantes eliminados': '3 / 14' }, caption: 'Resaltado: líneas ejecutadas. El tramo 2, el tramo 3, el exprés y el cargo nunca se ejecutaron. La cobertura señala correctamente los huecos.' },
+      { line: [], vars: { conjunto: "'IA «alta cobertura» (5 pruebas)'" }, caption: 'Un conjunto de IA: pesos 0.5, 2, 7; DE exprés; dos entradas inválidas. Aserciones como <code>&gt; 0</code>.' },
+      { line: [2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18], vars: { conjunto: "'IA «alta cobertura» (5 pruebas)'", 'líneas ejecutadas': 'todas las sentencias', 'mutantes eliminados': '3 / 14' }, caption: '<b>Se ejecutó cada sentencia.</b> Puntuación de mutación: todavía 3 / 14. Ejecutó el código; no lo verificó.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation diagram
+  Viz.graph('#graph-mutation', {
+    width: 960, height: 360, directed: true, interval: 1700,
+    nodes: [
+      { id: 'orig', x: 110, y: 180, shape: 'rect', w: 180, h: 64, label: 'código original', sub: 'if weight_kg <= 1:' },
+      { id: 'm', x: 400, y: 180, shape: 'rect', w: 180, h: 64, label: 'mutante', sub: 'if weight_kg < 1:' },
+      { id: 'tests', x: 650, y: 180, shape: 'rect', w: 150, h: 64, label: 'tus pruebas' },
+      { id: 'k', x: 860, y: 90, shape: 'pill', w: 150, h: 48, label: 'eliminado ✓', sub: '' },
+      { id: 'sv', x: 860, y: 270, shape: 'pill', w: 150, h: 48, label: 'sobrevivió ✕' },
+    ],
+    edges: [{ from: 'orig', to: 'm', label: 'un cambio pequeño' }, { from: 'm', to: 'tests' }, { from: 'tests', to: 'k', label: 'una prueba falla' }, { from: 'tests', to: 'sv', label: 'todas pasan' }],
+    frames: [
+      { nodes: { k: { hidden: true }, sv: { hidden: true }, m: { hidden: true } }, caption: 'Partimos de un código con el que tus pruebas pasan' },
+      { nodes: { m: { hidden: false, cls: 'amber' } }, packets: [{ from: 'orig', to: 'm', label: '<= → <', cls: 'amber' }], caption: 'Crea un <b>mutante</b>: un error plausible, como lo cometería una persona programadora (o una IA)' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'm', to: 'tests', label: 'ejecutar' }], caption: 'Ejecuta todo el conjunto contra el mutante' },
+      { nodes: { k: { hidden: false, cls: 'ok' }, tests: '' }, edges: { 'tests-k': 'ok' }, packets: [{ from: 'tests', to: 'k', label: 'falla la prueba de 1 kg', cls: 'ok' }], caption: 'Si una prueba falla, el mutante queda <b>eliminado</b>: tus pruebas habrían detectado este error' },
+      { nodes: { sv: { hidden: false, cls: 'bad' }, k: { cls: '' } }, edges: { 'tests-k': '', 'tests-sv': 'bad' }, packets: [{ from: 'tests', to: 'sv', label: 'conjunto inicial: todas pasan', cls: 'bad' }], caption: 'Si todas las pruebas pasan, <b>sobrevivió</b>: un error real que tus pruebas no ven. El conjunto inicial nunca prueba exactamente 1 kg.' },
+    ],
+  });
+
+  Viz.terminal('#term-mutants', {
+    title: 'python3 run_mutants.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 run_mutants.py', outHtml: '<span class="g">killed  </span>  allow zero weight\n<span class="r">SURVIVED</span>  reject exactly 30 kg\n<span class="r">SURVIVED</span>  1 kg boundary moved\n<span class="r">SURVIVED</span>  5 kg boundary moved to 6 kg\n<span class="r">SURVIVED</span>  round down instead of up\n<span class="r">SURVIVED</span>  wrong per-kg rate\n<span class="r">SURVIVED</span>  wrong mid-tier base\n<span class="r">SURVIVED</span>  express ignored\n<span class="g">killed  </span>  express inverted\n<span class="g">killed  </span>  international check inverted\n<span class="r">SURVIVED</span>  wrong international fee\n<span class="r">SURVIVED</span>  lowercase country accepted\n<span class="r">SURVIVED</span>  country length unchecked\n<span class="r">SURVIVED</span>  fee doubled by express\n\nEquivalent mutants (not scored):\n<span class="d">SURVIVED  5 kg boundary made strict</span>\n\n<span class="y">Mutation score: 3/14 killed</span>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation matrix (real results)
+  (() => {
+    const names = ['allow zero weight', 'reject exactly 30 kg', '1 kg boundary moved', '5 kg boundary → 6 kg', 'round down not up', 'wrong per-kg rate', 'wrong mid-tier base', 'express ignored', 'express inverted', 'intl check inverted', 'wrong intl fee', 'lowercase accepted', 'length unchecked', 'fee doubled by express'];
+    const suites = [
+      ['inicial (2 pruebas)', [1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0]],
+      ['IA, cada línea (5)', [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]],
+      ['desde la especif. (20)', Array(14).fill(1)],
+    ];
+    const frames = [{ rows: [{ label: 'mutante n.º', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n]) => ({ label: n, cells: names.map(() => ({ v: '' })) }))), caption: '14 errores plantados de lab/run_mutants.py (nombres en la diapositiva anterior)' }];
+    suites.forEach((_, upto) => {
+      frames.push({
+        rows: [{ label: 'mutante n.º', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n, r], j) => ({ label: n, cells: r.map((x) => (j <= upto ? { v: x ? '✓' : '✕', cls: x ? 'ok' : 'bad' } : { v: '' })), note: j <= upto ? `${r.reduce((a, b) => a + b, 0)}/14` : '' }))),
+        caption: ['Inicial: 3/14', 'Conjunto de IA que ejecuta cada línea: también 3/14 (¡otros 3!)', 'Diseñado a partir de la especificación: particiones + límites + tabla de decisión = 14/14'][upto],
+      });
+    });
+    frames.push(Object.assign({}, frames[3], { caption: 'El mutante 14 («cargo duplicado por el exprés») sobrevive a todo excepto a la fila de la tabla de decisión. El mutante 3 necesita una prueba en exactamente 1 kg.', pointers: [{ row: 0, col: 2, label: 'límite', cls: 'amber' }, { row: 0, col: 13, label: 'decisión', cls: 'amber' }] }));
+    Viz.cells('#cells-mut', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- equivalent mutant
+  Viz.cells('#cells-equiv', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: 'peso', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: 'original', cells: ['800', '800', '900'] }, { label: 'mutante', cells: ['?', '?', '?'] }], caption: 'Solo la entrada 5 toma un camino distinto. ¿Qué devuelve cada versión ahí?' },
+      { rows: [{ label: 'peso', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: 'original', cells: ['800', { v: '800', sub: 'rama elif' }, '900'] }, { label: 'mutante', cells: ['800', { v: '800', sub: 'else: 800 + 100·ceil(0)', cls: 'ok' }, '900'] }], caption: 'Mutante con 5 kg: cae en el <code>else</code>, calcula 800 + 100 × ceil(0) = 800. La misma respuesta.' },
+      { rows: [{ label: 'peso', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: 'original', cells: ['800', '800', '900'] }, { label: 'mutante', cells: ['800', { v: '800', cls: 'ok' }, '900'] }], caption: '<b>Mutante equivalente</b>: código distinto, comportamiento idéntico. Ninguna prueba puede eliminarlo, así que se excluye de la puntuación.' },
+    ],
+  });
+
+  Viz.terminal('#term-fail', {
+    title: 'pytest sobre el mutante «cargo duplicado»', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q --tb=short test_spec.py', outHtml: '...................<span class="r">F</span>\n=================================== FAILURES ===================================\n<span class="r">_________________ test_express_and_international[True-DE-2500] _________________</span>\ntest_spec.py:29: in test_express_and_international\n    assert shipping_cost(1, country, express) == expected\n<span class="r">E   AssertionError: assert 4000 == 2500</span>\n<span class="r">E    +  where 4000 = shipping_cost(1, \'DE\', True)</span>\n=========================== short test summary info ============================\nFAILED test_spec.py::test_express_and_international[True-DE-2500] - Assertion...\n<span class="y">1 failed, 19 passed in 0.02s</span>' }],
+  });
+
+  // ---------------------------------------------------------------- TDD loop
+  Viz.graph('#graph-tdd', {
+    width: 960, height: 380, directed: true, interval: 1700,
+    nodes: [
+      { id: 'spec', x: 110, y: 90, shape: 'rect', w: 170, h: 60, label: 'especificación', sub: 'tú' },
+      { id: 'tests', x: 110, y: 290, shape: 'rect', w: 170, h: 60, label: 'pruebas de aceptación', sub: 'tú (o revisadas por ti)' },
+      { id: 'ai', x: 450, y: 290, shape: 'rect', w: 170, h: 60, label: 'implementación', sub: 'agente de IA' },
+      { id: 'run', x: 450, y: 90, shape: 'rect', w: 150, h: 60, label: 'ejecutar pruebas' },
+      { id: 'rev', x: 800, y: 90, shape: 'rect', w: 200, h: 60, label: 'revisar el diff completo', sub: '¡incl. archivos de pruebas!' },
+      { id: 'merge', x: 800, y: 290, shape: 'pill', w: 130, h: 48, label: 'fusionar' },
+    ],
+    edges: [{ from: 'spec', to: 'tests' }, { from: 'tests', to: 'ai' }, { from: 'ai', to: 'run' }, { from: 'run', to: 'ai', id: 'fail', label: 'falla: revisar el código' }, { from: 'run', to: 'rev', label: 'pasa' }, { from: 'rev', to: 'merge' }],
+    frames: [
+      { nodes: { spec: 'current' }, caption: 'Partimos de la especificación (Módulo 02)' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'spec', to: 'tests', label: 'particiones, límites' }], caption: 'Conviértela en pruebas <b>antes</b> de que exista código. Valores esperados de la especificación, aritmética en los comentarios.' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'tests', to: 'ai', label: 'especificación + pruebas' }], caption: 'Dale al agente la especificación y las pruebas. Dile: <i>no modifiques los archivos de pruebas</i>.' },
+      { nodes: { run: 'bad' }, edges: { fail: 'bad' }, packets: [{ from: 'ai', to: 'run', label: 'código' }, { from: 'run', to: 'ai', label: '2 fallan', cls: 'bad', delay: 0.6 }], caption: 'Rojo: el agente revisa el <b>código</b>, nunca las pruebas' },
+      { nodes: { run: 'ok', rev: 'amber' }, edges: { fail: '' }, packets: [{ from: 'run', to: 'rev', label: 'todo en verde', cls: 'ok' }], caption: 'El verde es necesario, no suficiente: lee todo el diff, sobre todo los cambios en los archivos de pruebas' },
+      { nodes: { merge: 'ok', rev: 'ok' }, packets: [{ from: 'rev', to: 'merge', label: '✓', cls: 'ok' }], caption: 'Fusiona. A cada error que se encuentre después se le añade una prueba de regresión al conjunto.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- review practice
+  (() => {
+    const cases = [
+      ['assert shipping_cost(2, "US") is not None', 'Débil', 'hl', 'Pasa con cualquier número. No elimina casi ningún mutante.'],
+      ['assert shipping_cost(1.01, "US") == 800   # el tramo 2 empieza por encima de 1', 'Buena', 'ok', 'Entrada en un límite, valor esperado de la especificación, razonamiento a la vista.'],
+      ['expected = 800 + 100 * math.ceil(w - 5); assert shipping_cost(w, "US") == expected', 'Tautológica', 'bad', 'La misma fórmula que el código: una fórmula incorrecta coincide consigo misma.'],
+      ['assert shipping_cost(1, "DE", True) == 4000', 'Error fijado', 'bad', 'La especificación dice 2500. Este valor se copió del código con el error.'],
+      ['with pytest.raises(ValueError): shipping_cost(1, "us")', 'Buena', 'ok', 'Una clase inválida, probada explícitamente.'],
+      ['assert shipping_cost(5, "US", express=random.choice([True, False])) > 0', 'No determinista + débil', 'bad', 'Una entrada distinta en cada ejecución, y una aserción sin sentido.'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: esc(c), w: 7, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 2, cls: j < k ? cls : 'empty' }] })),
+        caption: k === 0 ? 'Clasifica cada una: buena, débil, tautológica, fijada, no determinista' : cases[k - 1][3],
+      });
+    }
+    Viz.cells('#cells-review', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

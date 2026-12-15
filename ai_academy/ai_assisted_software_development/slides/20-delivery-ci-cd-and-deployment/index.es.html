@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>20 · Entrega: CI/CD y despliegue</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .svgviz svg { width: 100%; height: auto; display: block; }
+  .svgviz text { font-family: var(--font); }
+  .svgviz .mono { font-family: var(--mono); }
+  .layers { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; align-items: start; }
+  .df { font-family: var(--mono); font-size: 16px; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 0; }
+  .df div { padding: 2px 14px; border-left: 5px solid transparent; white-space: pre; }
+  .df .on { background: rgba(250, 204, 21, 0.18); border-left-color: #facc15; }
+  .df .cm { color: #64748b; }
+  .lstack { display: flex; flex-direction: column-reverse; gap: 5px; }
+  .layer { border: 2px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; background: #fff; transition: background 200ms, border-color 200ms; }
+  .layer b { font-family: var(--mono); font-size: 14px; }
+  .layer .st { font-size: 13px; font-weight: 800; padding: 1px 8px; border-radius: 10px; }
+  .layer.cached { background: var(--ok-soft); border-color: var(--ok); } .layer.cached .st { background: var(--ok); color: #fff; }
+  .layer.rebuilt { background: var(--amber-soft); border-color: var(--amber); } .layer.rebuilt .st { background: var(--amber); color: #fff; }
+  .layer.secret { background: var(--bad-soft); border-color: var(--bad); } .layer.secret .st { background: var(--bad); color: #fff; }
+  .layer.pending { opacity: 0.25; }
+  .layer-total { font-size: 16px; margin-top: 8px; font-weight: 700; }
+  .yaml-c .trace-code { font-size: 16px; }
+  .gha { font-family: var(--mono); }
+  .flagcells .cell { min-width: 40px; }
+  .flagcells .cells-note { width: 230px; font-size: 17px; font-weight: 700; }
+  .dora .cell { font-family: var(--font); }
+</style>
+</head>
+<body data-footer="Módulo 20 · Entrega: CI/CD y despliegue">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 5 · Ingeniería de producción · Módulo 20</div>
+  <h1>Entrega: CI/CD y despliegue</h1>
+  <p class="subtitle">La mayoría de las caídas empiezan con un cambio. Haz que cada cambio sea pequeño, verificado, gradual y reversible.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 8</p>
+  <aside class="notes">Un agente puede escribir un cambio de 500 líneas en un minuto. La revisión humana por sí sola no da abasto a ese ritmo. Hoy hablamos de las puertas automáticas y de las prácticas de despliegue que limitan el daño cuando un cambio defectuoso logra pasar de todos modos.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>17</b><small>Revisión de código</small></div>
+    <div><b>18</b><small>Seguridad</small></div>
+    <div><b>19</b><small>Fiabilidad</small></div>
+    <div class="on"><b>20</b><small>Entrega</small></div>
+    <div><b>21</b><small>Pruebas a gran escala</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>Del commit a producción: CI, entrega continua, despliegue continuo, DORA</li>
+      <li>Anatomía de un pipeline de CI y su seguridad</li>
+      <li>Construir una vez, promover el mismo artefacto</li>
+      <li>Contenedores</li>
+      <li>Estrategias de despliegue: rolling, blue/green, canario</li>
+      <li>Feature flags: desplegar no es publicar</li>
+      <li>Reversión (rollback) y la parte difícil: los cambios de esquema</li>
+      <li>Configuración y entornos</li>
+    </ol>
+    <div class="callout smaller">Animaciones: <b>▶</b> reproducir, <b>▶|</b> avanzar un paso. Teclado: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.<br><br>Las demostraciones de terminal marcadas como <b>real</b> se ejecutaron localmente en <code>/tmp</code>. Las ejecuciones de Docker y GitHub Actions son <b>ilustrativas</b>.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols">
+    <div>
+      <p>Un buen pipeline de entrega permite que un equipo publique cambios pequeños muchas veces al día con confianza.</p>
+      <p class="fragment">Uno malo, o ninguno, significa lanzamientos grandes y arriesgados, «en mi máquina funciona» y reversiones que tardan horas.</p>
+    </div>
+    <div class="callout ai fragment smaller">La IA aumenta mucho la <b>velocidad de los cambios</b>. Además escribe configuraciones de pipelines y contenedores que parecen correctas pero son inseguras o no pueden fallar: <code>|| true</code>, <code>permissions: write-all</code>, <code>FROM python:latest</code>, contenedores root.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Explicar</b> la integración, la entrega y el despliegue continuos, y cómo reducen el riesgo</li>
+    <li><b>Diseñar</b> un pipeline de CI y <b>leer</b> un flujo de trabajo de GitHub Actions línea por línea</li>
+    <li><b>Explicar</b> contenedores frente a VM y <b>revisar</b> un Dockerfile en cuanto a corrección, tamaño y seguridad</li>
+    <li><b>Comparar</b> rolling, blue/green y canario, y <b>elegir</b> uno</li>
+    <li><b>Usar</b> feature flags para separar el despliegue de la publicación, y <b>gestionar</b> la deuda de flags</li>
+    <li><b>Planificar</b> reversiones, incluidos los cambios de esquema (expandir/contraer)</li>
+    <li><b>Detectar</b> secretos filtrados, acciones sin fijar, contenedores root y pruebas que nunca hacen fallar la compilación</li>
+  </ul>
+</section>
+
+<!-- ============================================================ COMMIT TO PROD -->
+<section class="section-slide">
+  <h2>1 · Del commit a producción</h2>
+  <p>Los cambios pequeños y frecuentes son más seguros, no más arriesgados</p>
+</section>
+
+<section>
+  <h2>El camino a producción</h2>
+  <div id="graph-path"></div>
+  <aside class="notes">Recorre un cambio de principio a fin. La idea clave: es el mismo artefacto durante todo el camino. Después, el camino malo: las métricas del canario superan el margen y el sistema revierte automáticamente, sin que una persona decida.</aside>
+</section>
+
+<section>
+  <h2>Integración, entrega, despliegue</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>Integración continua</h4>Todas las personas fusionan cambios pequeños en main (la línea de código compartida) al menos una vez al día. Cada cambio se compila (se vuelve ejecutable) y se prueba automáticamente. Los problemas de integración aparecen en minutos, no en semanas.</div>
+    <div class="card smaller"><h4>Entrega continua</h4>Todo cambio que pasa <i>podría</i> publicarse (desplegarse, es decir, instalarse en los servidores a los que acceden los usuarios) en cualquier momento, con un solo botón.</div>
+    <div class="card smaller"><h4>Despliegue continuo</h4>Todo cambio que pasa <i>se publica</i> automáticamente. Sin ningún paso humano.</div>
+  </div>
+  <aside class="notes">En términos sencillos: un pipeline es la línea de montaje automatizada que va del commit a producción; una compilación convierte el código fuente en algo ejecutable; desplegar es instalarlo en los servidores a los que llegan los usuarios reales.</aside>
+</section>
+
+<section>
+  <h2>Por qué lotes pequeños: cuenta los sospechosos</h2>
+  <div id="plot-batch"></div>
+  <aside class="notes">Modelo ilustrativo, calculado en JS: supón que cada cambio, de forma independiente, tiene un 3% de probabilidad de romper algo. Un lanzamiento con n cambios falla con probabilidad 1 − 0.97ⁿ, y cuando falla tienes n sospechosos que bisecar y n cambios revertidos con él, incluidos los buenos.</aside>
+</section>
+
+<section>
+  <h2>Las cuatro métricas clave de DORA</h2>
+  <div id="cells-dora"></div>
+  <aside class="notes">Dos equipos sintéticos, calculados a partir de registros de despliegue generados en el JS de la presentación. La investigación de DORA (Accelerate, 2018) encontró que los equipos de alto rendimiento despliegan con más frecuencia Y tienen tasas más bajas de fallos en los cambios. La velocidad y la estabilidad van juntas, porque los cambios pequeños son fáciles de verificar y de deshacer. En términos sencillos: un rollback es volver a la versión anterior; la remediación es la corrección o reversión necesaria tras un mal despliegue; el tiempo de entrega es lo que tarda un cambio desde el commit hasta estar funcionando en producción.</aside>
+</section>
+
+<!-- ============================================================ CI PIPELINE -->
+<section class="section-slide">
+  <h2>2 · Anatomía de un pipeline de CI</h2>
+  <p>Las comprobaciones baratas y rápidas fallan primero</p>
+</section>
+
+<section>
+  <h2>Etapas: una etapa en rojo detiene la línea</h2>
+  <div id="graph-ci"></div>
+  <aside class="notes">El orden importa: el lint falla en segundos, así que se ejecuta antes que una suite de integración de 3 minutos. Cuando una etapa falla, no se ejecuta nada de lo que sigue y no se despliega nada. El fotograma 2 muestra la ejecución fallida con la salida real de la siguiente diapositiva.</aside>
+</section>
+
+<section>
+  <h2>Un pipeline que puedes ejecutar en local (real)</h2>
+  <div class="cols w60">
+    <div id="term-ci"></div>
+    <div class="smaller">
+      <p><code>ci.sh</code> es un sustituto en bash, de 11 líneas, de un sistema de CI: <code>set -euo pipefail</code>, y luego lint → test → build → scan → deploy.</p>
+      <p>Ejecución 1: verde. Ejecución 2: cambia <code>now &gt;= hold_until</code> por <code>&gt;</code>, un error de desfase por uno (off-by-one) que detecta la prueba del límite.</p>
+      <p class="fragment">Ejecución 3: una clave falsa en <code>config.py</code>. El escáner también la encontró en el <code>.pyc</code> compilado: los secretos se propagan a los artefactos de compilación.</p>
+    </div>
+  </div>
+  <aside class="notes">Toda la salida es real, ejecutada en /tmp/slides-20/ci2. Observa que la etapa de build imprime un SHA-256 del artefacto; ese hash es la identidad del artefacto para su promoción posterior. En términos sencillos para quien empieza: bash es el lenguaje de scripts de la terminal; set -euo pipefail hace que un script se detenga en el primer error. Un hash (SHA-256) es una huella digital calculada a partir de los bytes de un archivo, de modo que archivos idénticos tienen la misma. Un archivo .pyc es la forma compilada de un archivo fuente de Python. Un error off-by-one es un fallo en un límite, como poner > donde se quería >=.</aside>
+</section>
+
+<section>
+  <h2>La comprobación que no puede fallar</h2>
+  <div class="cols w60">
+    <div id="term-cheat"></div>
+    <div class="smaller">
+      <p>Pide a un agente "CI is failing, make it pass" y una respuesta común es añadir <code>|| true</code>, <code>continue-on-error: true</code> o una marca para omitir la prueba.</p>
+      <div class="callout bad">La prueba sigue fallando. El pipeline está en verde. Se construyó y se promovió un artefacto roto.</div>
+      <p class="fragment">Regla: no aceptes nunca un cambio de CI que debilite una comprobación sin una explicación. Revisa los diffs del CI como si fueran código.</p>
+    </div>
+  </div>
+  <aside class="notes">Salida real. ci_cheat.sh es ci.sh con exactamente una modificación: «|| true» después de la tubería de pytest. Ese único cambio convirtió la etapa de pruebas en decoración.</aside>
+</section>
+
+<section>
+  <h2>Un flujo de trabajo mínimo de GitHub Actions, anotado</h2>
+  <div id="trace-yaml" class="yaml-c"></div>
+  <aside class="notes">Recorre cada línea. El estudiantado debería poder leer cada línea de un flujo de trabajo. Los marcadores &lt;full-commit-sha&gt; representan un hash de commit de 40 caracteres, no una etiqueta. Ve definiendo sobre la marcha: YAML es un formato de texto plano para configuraciones en el que la sangría indica el anidamiento; on: indica cuándo se ejecuta; runs-on: elige la máquina; uses: incorpora un paso reutilizable escrito por otra persona (una acción); run: es un comando de shell; permissions limita lo que puede hacer el token del flujo de trabajo. Un SHA es el identificador único de un commit exacto.</aside>
+</section>
+
+<section>
+  <h2>Cómo se ve una ejecución <span class="tag amber">ilustrativo</span></h2>
+  <div id="term-gha"></div>
+  <aside class="notes">Ilustrativo: no hicimos push a GitHub para esta presentación y actionlint no está instalado aquí. Lo que importa es la forma del registro: cada paso, su duración y una X roja que bloquea la fusión mediante la protección de ramas. En el Laboratorio 20.1 tendrás lo real, o puedes ejecutarlo localmente con act.</aside>
+</section>
+
+<section>
+  <h2>Propiedades de un pipeline en el que puedes confiar</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Obligatorio para fusionar:</b> protección de ramas (un ajuste del repositorio); CI + una aprobación</li>
+      <li><b>Hermético</b> (autocontenido): herramientas fijadas, lock files (<code>uv sync --frozen</code>, <code>npm ci</code>)</li>
+      <li><b>Rápido:</b> comprobaciones del PR en menos de ~10 minutos; dependencias en caché; suites lentas después</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Fiable:</b> las pruebas inestables (Módulo 21) enseñan a ignorar el rojo</li>
+      <li><b>Falla cuando debe:</b> demuestra que cada comprobación puede ponerse en rojo</li>
+      <li><b>Tiene tiempos límite:</b> un job colgado no debería ejecutarse durante 6 horas</li>
+    </ul>
+  </div>
+  <div class="callout smaller">Laboratorio 20.1, paso 4: introduce una prueba que falla, un error de lint, un secreto falso y una dependencia vulnerable en ramas desechables. Cada una debe poner la compilación en rojo.</div>
+  <aside class="notes">En términos sencillos: fijado significa bloqueado en una versión exacta; un lock file registra la versión exacta de cada dependencia (biblioteca); la protección de ramas es un ajuste del repositorio que bloquea la fusión hasta que pasen las comprobaciones; las ramas desechables son copias laterales del código que puedes borrar después.</aside>
+</section>
+
+<section>
+  <h2>Seguridad del pipeline: el CI guarda las llaves</h2>
+  <div id="graph-cisec"></div>
+  <aside class="notes">Los sistemas de CI guardan claves de despliegue, acceso a la nube y tokens de publicación. Recorre cuatro vías de entrada: una etiqueta movida en una acción de terceros (tj-actions/changed-files, marzo de 2025), un token con permisos excesivos, un PR desde un fork que ve secretos y claves de nube de larga duración. Cada una tiene una defensa específica. En términos sencillos: un secreto es una contraseña o una clave; un fork es la copia de un repositorio hecha por otra persona, y las solicitudes de extracción desde forks vienen de fuera de tu equipo y no deben ver tus secretos; un token es una credencial que prueba la identidad ante un servicio; una etiqueta es una marca movible sobre un commit, por eso fijar a un SHA es más seguro.</aside>
+</section>
+
+<!-- ============================================================ BUILD ONCE -->
+<section class="section-slide">
+  <h2>3 · Construir una vez, promover el mismo artefacto</h2>
+  <p>Las diferencias entre entornos pertenecen a la configuración, no a las compilaciones</p>
+</section>
+
+<section>
+  <h2>Un artefacto, muchos entornos</h2>
+  <div id="graph-promote"></div>
+  <aside class="notes">El SHA de la insignia es el hash real de dist/tixd.pyz de nuestra ejecución verde del CI. Reconstruir para producción generaría un artefacto distinto (otras marcas de tiempo, quizá otras versiones de dependencias) del que probaste. Twelve-Factor App: la configuración va en el entorno. En términos sencillos: un artefacto es el archivo compilado que despliegas; promoverlo significa mover ese mismo archivo al siguiente entorno; un entorno es una copia separada del sistema (staging, producción).</aside>
+</section>
+
+<section>
+  <h2>Versiones: las etiquetas nombran exactamente lo que se publicó (real)</h2>
+  <div id="term-tags"></div>
+  <aside class="notes">Sesión real de git en /tmp/slides-20/tixd, con etiquetas anotadas. git describe muestra cuánto se ha alejado HEAD de la última versión publicada. Revertir significa volver a desplegar el artefacto construido a partir de v1.4.0, no deshacer cambios a mano. En términos sencillos: git es la herramienta de control de versiones (se enseña en los módulos de herramientas de git); una etiqueta anotada es una instantánea con nombre, como v1.4.0; HEAD es el commit en el que estás ahora.</aside>
+</section>
+
+<!-- ============================================================ CONTAINERS -->
+<section class="section-slide">
+  <h2>4 · Contenedores</h2>
+  <p>La aplicación junto con su entorno, como un proceso aislado</p>
+</section>
+
+<section>
+  <h2>Máquinas virtuales frente a contenedores</h2>
+  <div id="frames-vm"></div>
+  <aside class="notes">Los contenedores usan las funciones de Linux del Módulo 10: los namespaces dan una vista aislada de procesos, red y sistema de archivos; los cgroups imponen límites de recursos. El aislamiento es más débil que el de una VM porque el kernel es compartido.</aside>
+</section>
+
+<section>
+  <h2>Un Dockerfile razonable</h2>
+  <div class="cols w60">
+    <pre><code class="language-dockerfile" data-trim data-line-numbers="1-4|5|7-8|9-11|12">
+FROM python:3.12-slim AS build
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv &amp;&amp; uv sync --frozen --no-dev
+COPY src ./src
+
+FROM python:3.12-slim
+COPY --from=build /app /app
+RUN useradd --create-home appuser
+USER appuser
+ENV PATH="/app/.venv/bin:$PATH"
+CMD ["uvicorn", "ticketing.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    </code></pre>
+    <ul class="smaller tight">
+      <li><b>Fija</b> la imagen base (mejor: su digest)</li>
+      <li><b>Dependencias antes que el código</b>, para que editar el código conserve la caché</li>
+      <li><b>Multi-stage:</b> las herramientas de compilación quedan fuera de la imagen final</li>
+      <li>Usuario <b>no root</b></li>
+      <li><code>0.0.0.0</code> <i>dentro</i> está bien; la exposición se decide al publicar: <code>-p 127.0.0.1:8000:8000</code></li>
+      <li><code>.dockerignore</code>: <code>.git</code>, <code>.env</code>, <code>.venv</code></li>
+    </ul>
+  </div>
+  <aside class="notes">Define en voz alta cada palabra del Dockerfile: FROM elige la imagen de partida; WORKDIR fija la carpeta de trabajo; COPY copia archivos dentro; RUN ejecuta un comando durante la construcción; USER define con qué cuenta se ejecuta la aplicación (root es la cuenta de administrador todopoderosa); ENV define una variable de entorno; CMD es el comando de arranque. 0.0.0.0 significa escuchar en todas las direcciones de red. El digest de una imagen es una huella digital que la identifica con exactitud.</aside>
+</section>
+
+<section>
+  <h2>Capas y la caché de construcción <span class="tag amber">ilustrativo</span></h2>
+  <div id="layers"></div>
+  <aside class="notes">Ilustrativo: Docker no está instalado en la máquina que construyó esta presentación, así que los tamaños y los tiempos son representativos, no medidos. La lógica, en cambio, es exacta: una capa se reutiliza solo si su instrucción y sus entradas, y todas las capas inferiores, no han cambiado.</aside>
+</section>
+
+<section>
+  <h2>Orquestación: los conceptos que necesitas</h2>
+  <div class="cols">
+    <div class="card smaller"><h4>Estado deseado</h4>Declaras «3 réplicas de la imagen <code>tixd@sha256:99f0…</code>». El orquestador hace que la realidad coincida de forma continua.</div>
+    <div class="card smaller"><h4>Sondas</h4>Comprobaciones de salud que el sistema ejecuta en cada contenedor. La vitalidad (liveness) y la disponibilidad para recibir tráfico (readiness) (Módulo 19) deciden los reinicios y el enrutamiento.</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><h4>Solicitudes y límites</h4>CPU y memoria reservadas por contenedor. Si supera el límite de memoria: lo mata el OOM.</div>
+    <div class="card smaller"><h4>Actualizaciones graduales</h4>Integradas: reemplazan unas pocas réplicas a la vez, condicionadas a la readiness. En la siguiente sección.</div>
+  </div>
+  <p class="smaller muted">Kubernetes, Amazon ECS y otros. Los equipos de plataforma operan los clústeres; tú necesitas saber leer los manifiestos.</p>
+  <aside class="notes">En términos sencillos: la orquestación es el software que ejecuta contenedores en muchas máquinas; una réplica es una copia idéntica en ejecución; un manifiesto es el archivo que declara qué debe ejecutarse; «OOM-killed» significa que el sistema operativo detiene un programa que supera su límite de memoria (out of memory).</aside>
+</section>
+
+<!-- ============================================================ DEPLOY STRATEGIES -->
+<section class="section-slide">
+  <h2>5 · Estrategias de despliegue</h2>
+  <p>Cómo pasa el tráfico de la versión antigua a la nueva</p>
+</section>
+
+<section>
+  <h2>Gradual (rolling)</h2>
+  <div id="dep-rolling"></div>
+  <aside class="notes">Reemplaza instancias unas pocas a la vez. Sin tiempo de inactividad ni capacidad extra. Pero las versiones antigua y nueva atienden tráfico al mismo tiempo, y por eso los cambios de esquema deben ser retrocompatibles (sección 7). La reversión es otro despliegue gradual.</aside>
+</section>
+
+<section>
+  <h2>Blue/green</h2>
+  <div id="dep-bg"></div>
+  <aside class="notes">Ejecuta un entorno green completo junto al blue, pruébalo y luego cambia el router de una sola vez. Reversión instantánea: volver a cambiar. Cuesta el doble de capacidad durante el despliegue y todos los usuarios llegan a la nueva versión en el mismo momento. En términos sencillos: un router envía cada solicitud entrante a uno de varios servidores; blue es el entorno actual y green el nuevo.</aside>
+</section>
+
+<section>
+  <h2>Canario, con reversión automática</h2>
+  <div id="dep-canary"></div>
+  <aside class="notes">Desplaza 1% → 5% → 25% → 100%, comparando en cada paso la tasa de errores del canario con la línea base. Esta ejecución tiene una compilación defectuosa: al 5% la comparación supera el margen y el tráfico vuelve a v1 automáticamente. Sin las métricas del Módulo 19, un canario es solo un despliegue más lento.</aside>
+</section>
+
+<section>
+  <h2>Análisis del canario, simulado</h2>
+  <div id="plot-canary"></div>
+  <aside class="notes">Una simulación con semilla en JS: la línea base v1 con 0.3% de errores, la v2 defectuosa con 2.5%, 10,000 solicitudes por minuto. Cada minuto el controlador compara las proporciones de errores. Necesita un número mínimo de solicitudes del canario antes de decidir, porque 2 errores en 100 solicitudes son ruido. El tiempo de reversión y el número de usuarios que vieron errores se calculan a partir de la simulación.</aside>
+</section>
+
+<section>
+  <h2>Elegir una estrategia</h2>
+  <table class="smaller">
+    <tr><th>Estrategia</th><th>Ventajas</th><th>Desventajas</th></tr>
+    <tr><td><b>Recrear</b></td><td>Sencilla</td><td>Tiempo de inactividad</td></tr>
+    <tr><td><b>Gradual (rolling)</b></td><td>Sin inactividad; sin capacidad extra</td><td>Versiones mezcladas; reversión lenta</td></tr>
+    <tr><td><b>Blue/green</b></td><td>Cambio y reversión instantáneos</td><td>Doble capacidad; todos cambian a la vez</td></tr>
+    <tr><td><b>Canario</b></td><td>Radio de impacto pequeño; el tráfico real encuentra errores reales</td><td>Requiere buenas métricas y automatización; más lento</td></tr>
+  </table>
+  <div class="callout smaller">El <b>tiempo de maduración (bake time)</b> en cada paso detecta problemas lentos: fugas de memoria, tareas por lotes diarias, expiración de la caché. Además: una región o zona a la vez; sin despliegues en horas pico; bloquear los despliegues mientras haya alarmas activas.</div>
+  <aside class="notes">En términos sencillos: recrear significa detener la antigua e iniciar la nueva, así que los usuarios ven tiempo de inactividad; el radio de impacto es cuántos usuarios puede perjudicar un cambio defectuoso; una zona de disponibilidad es un centro de datos aislado y una región es un grupo de ellos.</aside>
+</section>
+
+<!-- ============================================================ FLAGS -->
+<section class="section-slide">
+  <h2>6 · Feature flags</h2>
+  <p>Desplegar no es publicar</p>
+</section>
+
+<section>
+  <h2>Una flag es un interruptor en tiempo de ejecución</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+if flags.is_enabled("seat_map_v2", user_id=user.id):
+    return render_seat_map_v2(event)
+return render_seat_map(event)
+      </code></pre>
+      <ul class="checks smaller">
+        <li>Fusiona y despliega código inacabado <b>apagado</b>; desarrollo basado en tronco (todas las personas trabajan en main, sin ramas laterales largas)</li>
+        <li><b>Lanzamiento gradual:</b> usuarios internos, 1%, 10%, una región</li>
+        <li><b>Kill switch:</b> apagado en segundos, sin rollback</li>
+        <li><b>Experimentos</b> (pruebas A/B: versión A para unos usuarios, B para otros, y se comparan)</li>
+      </ul>
+    </div>
+    <div class="card smaller"><h4>Desplegar ≠ publicar</h4><p><b>Desplegar:</b> el código nuevo se está ejecutando en producción.</p><p><b>Publicar:</b> los usuarios pueden ver la funcionalidad.</p><p>Con flags, ocurren en momentos distintos, las deciden personas distintas y se deshacen de formas distintas.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Desplegar, luego publicar, luego limpiar</h2>
+  <div id="seq-flag"></div>
+  <aside class="notes">El despliegue ocurrió días antes de la publicación. El kill switch del paso 5 es un cambio de configuración, no un despliegue, así que tarda segundos. Y el último paso importa tanto como el primero: elimina la flag y la ruta de código antigua cuando la funcionalidad esté al 100%.</aside>
+</section>
+
+<section>
+  <h2>Lanzamiento por porcentaje, bien hecho (real)</h2>
+  <div class="cols w60">
+    <div id="term-flags"></div>
+    <div class="smaller">
+      <pre><code class="language-python" data-trim>
+def bucket(flag, user_id):
+    h = sha256(f"{flag}:{user_id}".encode())
+    return int(h.hexdigest()[:8], 16) % 100
+
+def is_enabled(flag, user_id, percent):
+    return bucket(flag, user_id) &lt; percent
+      </code></pre>
+      <p><b>Estable:</b> el mismo usuario recibe la misma respuesta en cada solicitud. <b>Monótono:</b> subir de 10% → 50% solo añade usuarios.</p>
+      <p class="muted">La IA suele escribir <code>random.random() &lt; 0.1</code>: el usuario salta entre versiones en cada carga de página.</p>
+    </div>
+  </div>
+  <aside class="notes">En términos sencillos: sha256 es una función hash que convierte texto en un número de apariencia fija; el Módulo 100 (el operador %) da un grupo (bucket) de 0 a 99; monótono aquí significa que subir el porcentaje solo añade usuarios y nunca quita ninguno.</aside>
+</section>
+
+<section>
+  <h2>Lo que cuestan las flags</h2>
+  <div id="cells-flags"></div>
+  <aside class="notes">Las flags son cambios de configuración, y los cambios de configuración causan caídas. Trata un cambio de flag como un despliegue: gradual, monitorizado, auditado. Cada flag tiene una persona responsable y una fecha de caducidad, y se elimina tras el lanzamiento completo.</aside>
+</section>
+
+<!-- ============================================================ ROLLBACK & SCHEMA -->
+<section class="section-slide">
+  <h2>7 · Rollback, y la parte difícil</h2>
+  <p>El código se puede revertir. Los datos normalmente no.</p>
+</section>
+
+<section>
+  <h2>Primero revertir, avanzar con cuidado</h2>
+  <div class="cols">
+    <div class="card"><h4>Revertir (roll back)</h4><p class="smaller">Vuelve a desplegar el artefacto anterior. Suele ser la mitigación más rápida y ya está probado: era producción hace una hora.</p></div>
+    <div class="card"><h4>Avanzar (roll forward)</h4><p class="smaller">Despliega una corrección. A veces es necesario, pero escribir código bajo presión, con un agente, a las 3 a. m., así es como un incidente se convierte en dos.</p></div>
+  </div>
+  <div class="callout warn smaller">Durante un despliegue gradual o canario, <b>el código antiguo y el nuevo se ejecutan al mismo tiempo sobre la misma base de datos.</b> Y una reversión devuelve el código antiguo a un esquema que el código nuevo ya cambió.</div>
+</section>
+
+<section>
+  <h2>Expandir / contraer (cambio paralelo)</h2>
+  <div id="ec-timeline"></div>
+  <aside class="notes">Renombrar bookings.qty a seat_count, un ejemplo distinto del del laboratorio. Cuatro despliegues, cada uno reversible por separado. El paso de contraer ocurre solo cuando nada lee qty, a menudo una semana después. En términos sencillos: un esquema es la estructura de una base de datos (tablas y columnas); anulable (nullable) significa que una columna puede quedar vacía; backfill significa rellenar la columna nueva en las filas que ya existen.</aside>
+</section>
+
+<section>
+  <h2>Demostrado en SQLite (real)</h2>
+  <div id="term-sqlite"></div>
+  <aside class="notes">Salida real de sqlite3 3.51. El renombrado ingenuo rompe el código antiguo que sigue ejecutándose a mitad del lanzamiento. Con expandir/contraer, el código antiguo sigue funcionando en cada paso hasta el último, cuando ya nada usa la columna antigua. En términos sencillos: SQLite es una base de datos pequeña que se ejecuta dentro de un programa; una sentencia SQL como ALTER TABLE ... RENAME cambia el esquema.</aside>
+</section>
+
+<!-- ============================================================ CONFIG -->
+<section class="section-slide">
+  <h2>8 · Configuración y entornos</h2>
+</section>
+
+<section>
+  <h2>Entornos y configuración</h2>
+  <div class="pipeline">
+    <div><b>local</b><small>tu computadora</small></div>
+    <div><b>CI</b><small>limpio, hermético</small></div>
+    <div><b>staging</b><small>copia tipo prod.</small></div>
+    <div class="on"><b>producción</b><small>usuarios reales</small></div>
+  </div>
+  <div class="cols" style="margin-top:18px">
+    <ul class="smaller">
+      <li>Staging debería parecerse a producción tanto como sea asequible. Nunca será idéntico, y por eso existen los canarios.</li>
+      <li>Configuración en el entorno o en un servicio de configuración. <b>Valida al arrancar; falla rápido</b> ante valores ausentes o inválidos.</li>
+    </ul>
+    <div class="card smaller"><h4>Infraestructura como código</h4>Terraform, AWS CDK, CloudFormation, manifiestos de Kubernetes: se revisan como código. La IA los genera con facilidad, con permisos demasiado amplios y almacenamiento expuesto públicamente (Módulo 18).</div>
+  </div>
+  <aside class="notes">En términos sencillos: las variables de entorno son ajustes con nombre que el sistema operativo entrega a un programa al arrancar; fallar rápido significa romperse de inmediato con un mensaje claro ante una mala configuración, en lugar de seguir arrastrándose; infraestructura como código significa que los servidores, las redes y los permisos se definen en archivos de texto revisados en lugar de montarse a mano con clics.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="smaller">
+    <li><b>Construir pipelines en muchos productos de CI.</b> GitHub Actions, GitLab CI, Jenkins, sistemas internos: los mismos conceptos. Aprendemos a leer y revisar bien uno.</li>
+    <li><b>Administración de Kubernetes.</b> Los equipos de plataforma operan los clústeres; tú necesitas despliegues, sondas y límites.</li>
+    <li><b>Aspectos internos de los sistemas de compilación</b> (Bazel, grafos de dependencias de Make). Útiles más adelante.</li>
+    <li><b>Gestión de versiones de software empaquetado</b> (ramas de versión, soporte largo). La mayoría de las personas recién tituladas trabajan en servicios desplegados de forma continua.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en la entrega</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Qué aspecto tiene</th><th>Detectar / prevenir</th></tr>
+    <tr><td>Comprobaciones que no pueden fallar</td><td><code>pytest || true</code>; <code>continue-on-error: true</code>; pruebas omitidas</td><td>Revisar los diffs del CI; demostrar que cada comprobación puede ponerse en rojo</td></tr>
+    <tr><td>Secretos en la configuración</td><td>Tokens en el YAML; <code>ENV API_KEY=…</code>; <code>echo $SECRET</code></td><td>Escáner de secretos; almacén de secretos; inspeccionar las capas de la imagen</td></tr>
+    <tr><td>Permisos demasiado amplios</td><td><code>permissions: write-all</code>; claves de administrador de la nube en el CI</td><td>Mínimo privilegio; justificar cada permiso</td></tr>
+    <tr><td>Dependencias sin fijar</td><td><code>@main</code>, <code>FROM python:latest</code>, instalar sin lock file</td><td>SHA fijados, versiones fijadas, lock files</td></tr>
+    <tr><td>Imágenes root e infladas</td><td>Sin <code>USER</code>; una sola etapa; <code>.git</code> copiado dentro</td><td>Lista de verificación del Dockerfile; análisis de imágenes</td></tr>
+    <tr><td>Migraciones que rompen</td><td>Renombrar/eliminar en el mismo despliegue que el código</td><td>Exigir expandir/contraer</td></tr>
+    <tr><td>Sin plan de reversión</td><td>Migraciones destructivas; sin vuelta atrás</td><td>«¿Cómo deshacemos esto?» en cada cambio</td></tr>
+    <tr><td>Puertos expuestos</td><td><code>-p 5432:5432</code> en todas las interfaces</td><td>Enlazar a <code>127.0.0.1</code>; no exponer nunca almacenes de datos</td></tr>
+    <tr><td>Sintaxis de CI alucinada</td><td>Claves o entradas inexistentes, ignoradas en silencio</td><td><code>actionlint</code>; confirmar en los registros que el paso se ejecutó</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Revisa una «corrección» de IA</h2>
+  <div class="cols w60">
+    <pre><code class="language-diff" data-trim>
+ jobs:
+   test:
+     runs-on: ubuntu-latest
++    permissions: write-all
+     steps:
+-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
++      - uses: actions/checkout@v4
+       - run: uv sync --frozen
+-      - run: uv run pytest -q
++      - run: uv run pytest -q -k "not test_hold_expiry"
++        continue-on-error: true
++      - run: env | sort    # debug
+    </code></pre>
+    <div class="smaller">
+      <p>La descripción del PR dice: <i>«CI inestable corregido.»</i></p>
+      <ul class="crosses fragment tight">
+        <li><code>write-all</code>: ahora el token puede hacer push, publicar versiones y editar ajustes</li>
+        <li>El SHA fijado se reemplazó por una etiqueta movible</li>
+        <li>Una prueba excluida, y el paso ya no puede fallar de todos modos</li>
+        <li><code>env | sort</code> imprime en el registro todos los secretos expuestos al paso</li>
+        <li>Nada de esto corrige la inestabilidad. Pide el registro de la prueba que falla.</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">En términos sencillos sobre el diff: las líneas que empiezan con + se añadieron y las que empiezan con - se eliminaron; -k "not test_hold_expiry" omite una prueba; env | sort imprime todas las variables de entorno, lo que filtraría secretos al registro; write-all da al token del flujo de trabajo poder para hacer push, publicar versiones y editar ajustes.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisar</h2>
+  <div class="cols c3">
+    <div class="callout review tiny"><b>Pipelines</b>
+      <ul class="checks tight"><li>Toda comprobación puede hacer fallar la compilación</li><li><code>permissions</code> mínimos; secretos del almacén, nunca impresos</li><li>Acciones fijadas a SHA; herramientas e imágenes base fijadas</li><li>Instalar desde el lock file</li><li>Tiempos límite; comprobaciones del PR rápidas</li><li>CI obligatorio mediante la protección de ramas</li></ul></div>
+    <div class="callout review tiny"><b>Contenedores</b>
+      <ul class="checks tight"><li>Multi-stage; base mínima y fijada</li><li>Usuario no root</li><li>Sin secretos en la imagen ni en su historial</li><li><code>.dockerignore</code> excluye <code>.git</code>, <code>.env</code></li><li>Puertos publicados solo donde se pretende; almacenes de datos nunca públicos</li></ul></div>
+    <div class="callout review tiny"><b>Despliegues</b>
+      <ul class="checks tight"><li>El mismo artefacto se promueve a todas partes</li><li>Lanzamiento gradual con comparación y reversión automatizadas</li><li>Cambios de esquema y de API retrocompatibles</li><li>Vía de reversión probada</li><li>Funcionalidades arriesgadas tras una flag, con responsable y fecha de eliminación</li></ul></div>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>20.1 Un pipeline en el que puedas confiar</b><br>Escribe los requisitos, haz que el agente escriba el flujo de trabajo, revísalo y ejecuta <code>actionlint</code>. Demuestra que cuatro casos de fallo lo ponen en rojo. Después pide al agente que "make CI pass" y mira si hace trampa.</div>
+    <div class="callout lab smaller"><b>20.2 Contenerizar P2</b><br>El primer Dockerfile del agente frente a tu corrección especificada: compara tamaño y usuario, inspecciona <code>docker history</code> en busca de secretos y publica los puertos solo en <code>127.0.0.1</code>.</div>
+    <div class="callout lab smaller"><b>20.3 Canario, flag, reversión</b><br>Dos versiones detrás de un proxy local en 127.0.0.1; v2 falla en el 5% de las reservas. Escribe el script de comparación, detéctalo y revierte. Después, una flag como kill switch. ★ Un plan expandir/contraer.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>¿Por qué el despliegue a producción debe usar la imagen construida en el CI, en lugar de reconstruir desde el mismo commit?</li>
+      <li class="fragment" data-fragment-index="1">Un canario al 1% muestra 1 error en 80 solicitudes; la línea base es 0.3%. ¿Revertimos ya?</li>
+      <li class="fragment" data-fragment-index="2">Un Dockerfile tiene <code>RUN echo $TOKEN &gt; /tmp/t &amp;&amp; …</code> y después <code>RUN rm /tmp/t</code>. ¿Desapareció el token?</li>
+      <li class="fragment" data-fragment-index="3">Tu PR renombra una columna y actualiza el código en un solo despliegue. ¿Qué se rompe y cuándo?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) Una reconstrucción puede diferir (nueva imagen base, nueva dependencia transitiva, otras marcas de tiempo), así que publicarías algo que nunca probaste. Construye una vez y promueve por digest. (2) Todavía no: con 0.3%, 80 solicitudes deberían ver unos 0.24 errores, así que 1 es una evidencia débil. Sigue recopilando datos (o exige un tamaño mínimo de muestra), salvo que los errores sean graves. (3) No: sigue en la capa anterior, y cualquiera que tenga la imagen puede extraerlo. Usa secretos de compilación o inyección en tiempo de ejecución. (4) A mitad del lanzamiento, las instancias antiguas consultan la columna antigua y fallan, y una reversión devuelve el código antiguo al nuevo esquema. Usa expandir/contraer.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>La mayoría de las caídas empiezan con un cambio: haz cambios <b>pequeños, verificados, graduales y reversibles</b>.</li>
+    <li>El CI solo es útil si es <b>obligatorio, rápido, reproducible y capaz de fallar</b>.</li>
+    <li>Los pipelines guardan credenciales poderosas: <b>fíjalas, acótalas, protégelas</b>.</li>
+    <li><b>Construye una vez</b>, promueve el mismo artefacto; las diferencias viven en la configuración.</li>
+    <li>Contenedores: <b>pequeños, no root, sin secretos</b>.</li>
+    <li>Los canarios con métricas limitan el radio de impacto; <b>las flags separan desplegar de publicar</b>.</li>
+    <li>Los datos son la parte difícil de la reversión: <b>expandir/contraer</b>.</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const S = Viz.util.s, H = Viz.util.h, esc = Viz.util.esc;
+  const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const binom = (r, n, p) => { let k = 0; for (let i = 0; i < n; i++) if (r() < p) k++; return k; };
+
+  // ---------------------------------------------------------------- path to production
+  Viz.graph('#graph-path', {
+    width: 960, height: 400, directed: true, interval: 1500,
+    nodes: [
+      { id: 'pr', x: 70, y: 110, shape: 'rect', w: 110, h: 52, label: 'PR' },
+      { id: 'ci', x: 230, y: 110, shape: 'rect', w: 140, h: 60, label: 'CI', sub: 'lint·test·scan' },
+      { id: 'rev', x: 400, y: 110, shape: 'rect', w: 130, h: 52, label: 'Revisión' },
+      { id: 'art', x: 570, y: 110, shape: 'rect', w: 140, h: 60, label: 'Artefacto', sub: 'construido una vez' },
+      { id: 'stg', x: 750, y: 110, shape: 'rect', w: 130, h: 52, label: 'Staging' },
+      { id: 'can', x: 750, y: 270, shape: 'rect', w: 140, h: 60, label: 'Canario', sub: '1% → 25%' },
+      { id: 'full', x: 520, y: 270, shape: 'rect', w: 150, h: 52, label: 'Despliegue total' },
+      { id: 'rb', x: 520, y: 360, shape: 'pill', w: 200, h: 44, label: 'Rollback automático' },
+    ],
+    edges: [
+      { from: 'pr', to: 'ci' }, { from: 'ci', to: 'rev' }, { from: 'rev', to: 'art' },
+      { from: 'art', to: 'stg' }, { from: 'stg', to: 'can' }, { from: 'can', to: 'full', label: 'sano' }, { from: 'can', to: 'rb', label: 'malo', id: 'bad' },
+    ],
+    frames: [
+      { nodes: { pr: 'current' }, packets: [{ from: 'pr', to: 'ci', label: 'commit a1b2c3', cls: 'blue' }], caption: 'Un cambio pequeño abre una solicitud de extracción (pull request)' },
+      { nodes: { pr: 'ok', ci: 'current' }, packets: [{ from: 'ci', to: 'rev', label: 'verde', cls: 'ok' }], caption: 'El CI compila, ejecuta lint, prueba y analiza. Una etapa en rojo se detiene aquí.' },
+      { nodes: { ci: 'ok', rev: 'current' }, packets: [{ from: 'rev', to: 'art', label: 'merge', cls: 'ok' }], caption: 'Una persona revisa el diff (Módulo 17) y luego fusiona' },
+      { nodes: { rev: 'ok', art: { cls: 'current', badge: 'sha256:99f0…' } }, packets: [{ from: 'art', to: 'stg', label: 'mismos bytes', cls: 'purple' }], caption: 'Construye el artefacto <b>una sola vez</b>, identificado por su hash' },
+      { nodes: { art: 'ok', stg: 'ok', can: 'current' }, packets: [{ from: 'stg', to: 'can', label: '1%', cls: 'purple' }], caption: 'Comprobaciones automáticas en staging y después un canario con una porción mínima de tráfico real' },
+      { nodes: { can: 'ok', full: 'ok' }, edges: { 'can-full': 'ok' }, packets: [{ from: 'can', to: 'full', label: '100%', cls: 'ok' }], caption: 'Métricas sanas en cada paso: despliegue total' },
+      { reset: true, nodes: { pr: 'ok', ci: 'ok', rev: 'ok', art: 'ok', stg: 'ok', can: 'bad', rb: 'amber' }, edges: { bad: 'bad' }, packets: [{ from: 'can', to: 'rb', label: 'errores 8× la base', cls: 'bad' }], caption: 'El otro camino: las métricas del canario superan el margen y el sistema revierte <b>sin esperar a una persona</b>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- batch size
+  Viz.plot('#plot-batch', {
+    x: [1, 300], y: [0, 1], logX: true, mode: 'sweep', sweepSteps: 30, interval: 400, height: 360,
+    xlabel: 'cambios por lanzamiento (escala log)', ylabel: 'P(el lanzamiento rompe algo)',
+    series: [{ label: '1 − 0.97ⁿ', f: (n) => 1 - Math.pow(0.97, n), color: 3 }],
+    caption: (fr) => { const n = Math.round(fr.sweep); const p = 1 - Math.pow(0.97, n); return `<b>${n}</b> cambio${n > 1 ? 's' : ''} por lanzamiento: ${(p * 100).toFixed(0)}% de probabilidad de que falle; si falla, <b>${n}</b> sospechoso${n > 1 ? 's' : ''}, y la reversión deshace ${n > 1 ? `los ${n}` : 'solo ese'}`; },
+  });
+
+  // ---------------------------------------------------------------- DORA (synthetic, computed)
+  (() => {
+    function team(seed, deploysPer28, batch, failP, restoreH) {
+      const r = rng(seed), deps = [];
+      for (let k = 0; k < deploysPer28; k++) {
+        const t = (k + 0.5) * (28 * 24 / deploysPer28);
+        const lead = batch === 1 ? 2 + r() * 6 : (r() * 28 * 24) / 2 + 24;
+        const failed = r() < failP;
+        deps.push({ t, lead, failed, restore: failed ? restoreH * (0.5 + r()) : 0 });
+      }
+      const leads = deps.map((d) => d.lead).sort((a, b) => a - b);
+      const f = deps.filter((d) => d.failed);
+      return { df: deploysPer28 / 4, lead: leads[Math.floor(leads.length / 2)], cfr: f.length / deps.length, mttr: f.length ? f.reduce((a, d) => a + d.restore, 0) / f.length : 0 };
+    }
+    const A = team(11, 60, 1, 0.06, 0.6), B = team(12, 1, 300, 1.0, 9);
+    const fh = (h) => h >= 48 ? (h / 24).toFixed(0) + ' días' : h >= 1 ? h.toFixed(1) + ' h' : Math.round(h * 60) + ' min';
+    const metrics = [
+      ['frecuencia de despliegue', `${A.df.toFixed(0)} / semana`, `${(B.df * 4).toFixed(0)} / mes`],
+      ['tiempo de entrega (mediana)', fh(A.lead), fh(B.lead)],
+      ['tasa de fallos en cambios', `${(A.cfr * 100).toFixed(0)}%`, `${(B.cfr * 100).toFixed(0)}%`],
+      ['tiempo de restauración', fh(A.mttr), fh(B.mttr)],
+    ];
+    const head = { label: '', cells: [{ v: 'Equipo A: pequeños, a diario', cls: 'ghost', w: 1 }, { v: 'Equipo B: lanzamiento mensual', cls: 'ghost', w: 1 }] };
+    const frames = [{ rows: [head], caption: 'Dos equipos sintéticos durante 28 días, calculados a partir de registros de despliegue generados' }];
+    for (let k = 1; k <= metrics.length; k++) frames.push({ rows: [head].concat(metrics.slice(0, k).map((m, j) => ({ label: m[0], cells: [{ v: m[1], cls: j === k - 1 ? 'ok' : 'blue', w: 1 }, { v: m[2], cls: j === k - 1 ? 'bad' : '', w: 1 }] }))), caption: ['Cada cuánto publicas', 'Del commit a estar funcionando en producción', 'Fracción de despliegues que requieren remediación. Un lanzamiento grande con 300 cambios casi siempre tiene uno defectuoso.', 'Los cambios pequeños son rápidos de localizar y de deshacer'][k - 1] });
+    Viz.cells('#cells-dora', { frames, interval: 1700, className: 'dora' });
+  })();
+
+  // ---------------------------------------------------------------- CI stages
+  (() => {
+    const st = ['lint', 'test', 'build', 'scan', 'deploy'];
+    const nodes = st.map((s, k) => ({ id: s, x: 100 + k * 190, y: 150, shape: 'pill', w: 140, h: 56, label: s }));
+    nodes.push({ id: 'pr', x: 100, y: 300, shape: 'rect', w: 150, h: 52, label: 'PR #214', sub: 'off-by-one' });
+    const edges = st.slice(1).map((s, k) => ({ from: st[k], to: s }));
+    edges.push({ from: 'pr', to: 'lint', id: 'pr-lint' });
+    const timing = ['4 s', '38 s', '1 m 10 s', '25 s', '2 m'];
+    const frames = [{ nodes: Object.fromEntries(st.map((s) => [s, { cls: '', badge: '' }])), caption: 'Ordenadas de la más barata a la más cara: lint en segundos, suites lentas después' }];
+    st.forEach((s, k) => frames.push({ nodes: { [s]: { cls: 'ok', badge: timing[k] } }, edges: k ? { [`${st[k - 1]}-${s}`]: 'ok' } : {}, packets: k ? [{ from: st[k - 1], to: s, cls: 'ok' }] : [], caption: k === st.length - 1 ? 'Ejecución en verde: todas las etapas pasaron, así que el artefacto puede desplegarse' : `${s} pasó (${timing[k]})` }));
+    frames.push({ reset: true, nodes: { lint: 'current' }, packets: [{ from: 'pr', to: 'lint', label: 'push', cls: 'blue' }], caption: 'Un nuevo push con un error de off-by-one' });
+    frames.push({ nodes: { lint: { cls: 'ok', badge: '4 s' }, test: 'current' }, edges: { 'lint-test': 'ok' }, caption: 'El lint pasa' });
+    frames.push({ nodes: { test: { cls: 'bad', badge: '1 falló' }, build: 'down', scan: 'down', deploy: 'down' }, edges: { 'test-build': 'faint', 'build-scan': 'faint', 'scan-deploy': 'faint' }, packets: [{ from: 'test', to: 'build', lost: true, cls: 'bad' }], caption: '<b>Una etapa en rojo detiene la línea.</b> No se ejecuta nada de lo que sigue; no se publica nada; el PR no puede fusionarse.' });
+    Viz.graph('#graph-ci', { width: 960, height: 360, directed: true, interval: 1100, nodes, edges, frames });
+  })();
+
+  Viz.terminal('#term-ci', {
+    title: 'zsh · /tmp/slides-20/ci2 (real)', interval: 1700,
+    steps: [
+      { comment: 'ejecución 1: árbol limpio', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   2 passed in 0.00s\n> build  ok: dist/tixd.pyz sha256:99f0f43d5628\n> scan   ok: no secrets\n> deploy ok: (would promote dist/tixd.pyz to staging)\n<span class="g">exit=0</span>', caption: 'Verde: se ejecutaron todas las etapas' },
+      { comment: 'ejecución 2: now >= hold_until  →  now > hold_until', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   <span class="r">1 failed, 1 passed in 0.01s</span>\n<span class="r">exit=1</span>', caption: 'Rojo en test. Build, scan y deploy nunca se ejecutaron.' },
+      { comment: 'ejecución 3: una clave falsa en src/tixd/config.py', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   2 passed in 0.00s\n> build  ok: dist/tixd.pyz sha256:9d3660834c27\n> scan   <span class="r">src/tixd/config.py:1:STRIPE_KEY = "sk_test_FAKE_4eC39HqLyjWDarjtT1zdp7dc"</span>\n<span class="r">Binary file src/tixd/__pycache__/config.cpython-312.pyc matches</span>\nFAIL: secret found\n<span class="r">exit=1</span>', caption: 'El escaneo de secretos hace fallar la compilación y encontró la clave también en el bytecode compilado' },
+    ],
+  });
+
+  Viz.terminal('#term-cheat', {
+    title: 'zsh · /tmp/slides-20/ci2 (real)', interval: 1800,
+    steps: [
+      { comment: 'la «corrección»: una sola edición', cmd: 'grep -n "|| true" ci_cheat.sh', out: '7:stage test;   python3 -m pytest -q -p no:cacheprovider tests | tail -1 || true' },
+      { comment: 'el mismo código roto de la ejecución 2', cmd: './ci_cheat.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   <span class="r">1 failed, 1 passed in 0.01s</span>\n> build  ok: dist/tixd.pyz sha256:6eaf3ecf610e\n> scan   ok: no secrets\n> deploy ok: (would promote dist/tixd.pyz to staging)\n<span class="g">exit=0</span>', caption: 'Una prueba que falla, un pipeline en verde y un artefacto roto camino de staging' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- annotated YAML
+  Viz.trace('#trace-yaml', {
+    lang: 'yaml', interval: 1600,
+    code: `name: ci
+on: { pull_request: {}, push: { branches: [main] } }
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@<full-commit-sha>
+      - uses: astral-sh/setup-uv@<full-commit-sha>
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run mypy src
+      - run: uv run pytest -q
+      - run: uv run pip-audit`,
+    frames: [
+      { line: 2, vars: { trigger: 'cada PR y los push a main' }, caption: 'Cuándo se ejecuta el flujo de trabajo' },
+      { line: [3, 4], vars: { token: 'acceso al repo de solo lectura' }, caption: 'Mínimo privilegio para el <code>GITHUB_TOKEN</code> automático. La IA suele escribir <code>write-all</code>.' },
+      { line: 7, vars: { runner: 'VM nueva por job' }, caption: 'Una máquina limpia cada vez: no queda nada de la ejecución anterior' },
+      { line: 8, vars: { timeout: '15 min (por defecto 6 h)' }, caption: 'Una prueba colgada no debería consumir 6 horas de runner' },
+      { line: [10, 11], vars: { pin: 'SHA de commit de 40 caracteres' }, caption: 'El código de terceros se ejecuta con tu token. Las etiquetas como <code>@v4</code> pueden moverse; los SHA no.' },
+      { line: 12, vars: { deps: 'exactamente el lock file' }, caption: '<code>--frozen</code>: falla si el lock está desactualizado; nunca resuelvas versiones nuevas en el CI' },
+      { line: [13, 14], vars: { static: 'lint + tipos, segundos' }, caption: 'Primero las comprobaciones baratas' },
+      { line: 15, vars: { tests: 'una salida distinta de cero hace fallar el job' }, caption: 'Sin <code>|| true</code>, sin <code>continue-on-error</code>' },
+      { line: 16, vars: { audit: 'CVE conocidos en dependencias' }, caption: 'Análisis de vulnerabilidades de dependencias (Módulo 18)' },
+    ],
+  });
+
+  Viz.terminal('#term-gha', {
+    title: 'GitHub Actions · ci / test (#482) · ilustrativo', interval: 1300, prompt: '',
+    steps: [
+      { outHtml: '<span class="g">✓</span> Set up job                         <span class="d">2s</span>\n<span class="g">✓</span> Run actions/checkout@8e8c483…        <span class="d">1s</span>\n<span class="g">✓</span> Run astral-sh/setup-uv@e92bafb…       <span class="d">3s</span>\n<span class="g">✓</span> Run uv sync --frozen                 <span class="d">9s</span>\n<span class="g">✓</span> Run uv run ruff check .              <span class="d">1s</span>\n<span class="g">✓</span> Run uv run mypy src                  <span class="d">14s</span>', caption: 'Cada paso, con su duración' },
+      { outHtml: '<span class="r">✗</span> Run uv run pytest -q                 <span class="d">21s</span>\n  <span class="r">FAILED tests/test_holds.py::test_expired_at_boundary</span>\n  <span class="r">Error: Process completed with exit code 1.</span>\n<span class="d">–</span> Run uv run pip-audit                 <span class="d">skipped</span>', caption: 'Un paso que falla marca el job como fallido; los pasos posteriores se omiten' },
+      { outHtml: '\n<span class="r">✗ Some checks were not successful</span>\n<span class="y">Merging is blocked</span>: required status check "ci / test" failed', caption: 'La protección de ramas convierte un CI en rojo en una fusión bloqueada' },
+    ],
+  });
+
+  Viz.graph('#graph-cisec', {
+    width: 960, height: 380, directed: true, interval: 1800, side: true,
+    nodes: [
+      { id: 'fork', x: 100, y: 70, shape: 'rect', w: 150, h: 52, label: 'PR de fork', sub: 'no confiable' },
+      { id: 'act', x: 100, y: 200, shape: 'rect', w: 150, h: 52, label: 'Acción de terceros', sub: 'etiqueta @v4' },
+      { id: 'job', x: 400, y: 200, shape: 'rect', w: 150, h: 64, label: 'Job de CI', sub: 'GITHUB_TOKEN' },
+      { id: 'sec', x: 400, y: 330, shape: 'rect', w: 150, h: 52, label: 'Secretos', sub: 'deploy, publish' },
+      { id: 'repo', x: 680, y: 90, shape: 'rect', w: 140, h: 52, label: 'Repo' },
+      { id: 'cloud', x: 680, y: 290, shape: 'rect', w: 140, h: 52, label: 'Nube' },
+    ],
+    edges: [{ from: 'fork', to: 'job' }, { from: 'act', to: 'job' }, { from: 'sec', to: 'job', id: 'sj' }, { from: 'job', to: 'repo' }, { from: 'job', to: 'cloud' }],
+    frames: [
+      { side: '<div class="side-title">El botín</div>Un job de CI puede hacer push de código, publicar paquetes y desplegar. Eso lo convierte en un objetivo.', caption: 'A qué puede acceder un job de CI' },
+      { nodes: { act: 'bad' }, packets: [{ from: 'act', to: 'job', label: 'etiqueta movida', cls: 'bad' }], side: '<div class="side-title">Etiqueta movida</div>Marzo de 2025: las etiquetas de <code>tj-actions/changed-files</code> se redirigieron a código que volcaba secretos en los registros. <b>Defensa:</b> fijar a un SHA de commit completo.' },
+      { nodes: { act: 'ok', job: 'bad' }, edges: { 'job-repo': 'bad' }, side: '<div class="side-title">Token con permisos excesivos</div><code>permissions: write-all</code> permite que cualquier paso comprometido haga push a main. <b>Defensa:</b> <code>contents: read</code>, y añade solo lo necesario.' },
+      { nodes: { job: '', fork: 'bad' }, edges: { 'job-repo': '' }, packets: [{ from: 'fork', to: 'job', label: 'código no confiable', cls: 'bad' }], side: '<div class="side-title">PR desde forks</div>No expongas nunca secretos a flujos de trabajo que ejecutan código no confiable de un PR (cuidado con <code>pull_request_target</code>).' },
+      { nodes: { fork: 'ok', sec: 'amber' }, edges: { 'job-cloud': 'hl' }, side: '<div class="side-title">Claves de larga duración</div>Prefiere credenciales de corta duración mediante <b>federación OIDC</b> en lugar de claves de nube guardadas como secretos. Nunca imprimas secretos con echo.', caption: 'Fijar, acotar, proteger' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- promote
+  Viz.graph('#graph-promote', {
+    width: 960, height: 360, directed: true, interval: 1600, side: true,
+    nodes: [
+      { id: 'ci', x: 120, y: 180, shape: 'rect', w: 150, h: 60, label: 'Build del CI', sub: 'una vez' },
+      { id: 'reg', x: 400, y: 180, shape: 'db', w: 140, h: 74, label: 'Registro' },
+      { id: 'stg', x: 700, y: 80, shape: 'rect', w: 160, h: 56, label: 'Staging' },
+      { id: 'prod', x: 700, y: 280, shape: 'rect', w: 160, h: 56, label: 'Producción' },
+    ],
+    edges: [{ from: 'ci', to: 'reg' }, { from: 'reg', to: 'stg' }, { from: 'reg', to: 'prod' }],
+    frames: [
+      { nodes: { ci: { cls: 'current', badge: 'sha256:99f0f43d5628' } }, packets: [{ from: 'ci', to: 'reg', label: 'push', cls: 'purple' }], side: '<div class="side-title">Build</div>Etiquétalo con el SHA del commit; identifícalo por el hash del contenido.' },
+      { nodes: { stg: { cls: 'ok', badge: '99f0f43d5628' } }, packets: [{ from: 'reg', to: 'stg', label: 'mismos bytes', cls: 'purple' }], side: '<div class="side-title">Staging</div><code>DATABASE_URL=…staging</code><br><code>LOG_LEVEL=debug</code>' },
+      { nodes: { prod: { cls: 'ok', badge: '99f0f43d5628' } }, packets: [{ from: 'reg', to: 'prod', label: 'mismos bytes', cls: 'purple' }], side: '<div class="side-title">Producción</div><code>DATABASE_URL=…prod</code><br><code>LOG_LEVEL=info</code><br>Solo cambia la configuración.', caption: 'Lo que probaste es exactamente lo que publicas' },
+      { nodes: { prod: { cls: 'bad', badge: 'reconstruido: 4c1e…' } }, side: '<div class="side-title">Antipatrón</div>Reconstruir para prod: nueva imagen base, una dependencia transitiva más reciente, bytes distintos. Estás publicando algo que nadie probó.', caption: 'Nunca reconstruyas por entorno' },
+    ],
+  });
+
+  Viz.terminal('#term-tags', {
+    title: 'zsh · /tmp/slides-20/tixd (real)', interval: 1500,
+    steps: [
+      { cmd: 'git tag -n1', out: 'v1.4.0          tixd 1.4.0\nv1.5.0          tixd 1.5.0' },
+      { comment: '¿qué hay en esta versión?', cmd: 'git log --oneline v1.4.0..v1.5.0', out: '1be61a9 release 1.5.0\nb8b425c Fix off-by-one in hold_until comparison\n9c1884d Add hold expiry sweeper', caption: 'Las notas de la versión salen del historial, no de la memoria' },
+      { cmd: 'git diff --stat v1.4.0 v1.5.0', out: ' holds.py   | 2 ++\n version.py | 2 +-\n 2 files changed, 3 insertions(+), 1 deletion(-)' },
+      { comment: 'el commit al que apunta la etiqueta', cmd: 'git rev-parse --short "v1.5.0^{commit}"', out: '1be61a9' },
+      { comment: 'tras un commit más', cmd: 'git describe --tags', outHtml: 'v1.5.0-<span class="y">1</span>-g<span class="b">dc1d11f</span>', caption: '1 commit después de v1.5.0, en dc1d11f: una compilación desde aquí no es una versión' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- VM vs container
+  (() => {
+    const box = (label, color, extra = '') => `<div style="border:2px solid ${color};border-radius:8px;padding:6px 8px;text-align:center;font-weight:700;font-size:16px;background:#fff;${extra}">${label}</div>`;
+    const col = (items) => `<div style="display:flex;flex-direction:column;gap:5px;flex:1">${items.join('')}</div>`;
+    const vm = `<div style="display:flex;gap:10px">${[1, 2, 3].map((k) => col([box('App ' + k, '#2563eb'), box('Bibliotecas', '#64748b'), box('Kernel del SO invitado', '#dc2626', 'background:#fef2f2')])).join('')}</div>${box('Hipervisor', '#64748b', 'margin-top:6px')}${box('SO anfitrión / hardware', '#1e293b', 'margin-top:6px')}`;
+    const ct = `<div style="display:flex;gap:10px">${[1, 2, 3].map((k) => col([box('App ' + k, '#2563eb'), box('Bibliotecas', '#64748b')])).join('')}</div>${box('Runtime de contenedores · namespaces + cgroups', '#059669', 'margin-top:6px;background:#ecfdf5')}${box('Kernel compartido del anfitrión', '#dc2626', 'margin-top:6px;background:#fef2f2')}${box('Hardware', '#1e293b', 'margin-top:6px')}`;
+    const table = '<table class="tiny" style="margin-top:8px"><tr><th></th><th>VM</th><th>Contenedor</th></tr><tr><td>Aislamiento</td><td>Kernel separado (fuerte)</td><td>Kernel compartido (más débil)</td></tr><tr><td>Arranque</td><td>Decenas de segundos o más</td><td>Normalmente &lt; 1 s</td></tr><tr><td>Tamaño</td><td>Gigabytes</td><td>De MB a cientos de MB</td></tr></table>';
+    Viz.frames('#frames-vm', {
+      interval: 2400,
+      frames: [
+        { html: `<div class="cols"><div><h4>Máquinas virtuales</h4>${vm}</div><div></div></div>`, caption: 'Cada VM lleva un sistema operativo invitado completo y su propio kernel' },
+        { html: `<div class="cols"><div><h4>Máquinas virtuales</h4>${vm}</div><div><h4>Contenedores</h4>${ct}</div></div>`, caption: 'Los contenedores son procesos aislados que comparten un solo kernel' },
+        { html: `<div class="cols"><div><h4>Máquinas virtuales</h4>${vm}</div><div><h4>Contenedores</h4>${ct}</div></div>${table}`, caption: 'VM para un aislamiento multi-tenant fuerte; contenedores para empaquetar y ejecutar servicios' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- docker layers (illustrative)
+  (() => {
+    const good = [
+      ['FROM python:3.12-slim', 'base', 45],
+      ['WORKDIR /app', 'meta', 0],
+      ['COPY pyproject.toml uv.lock ./', 'manifiesto de deps', 0.1],
+      ['RUN uv sync --frozen --no-dev', 'dependencias', 85],
+      ['COPY src ./src', 'tu código', 0.4],
+    ];
+    const bad = [
+      ['FROM python:3.12-slim', 'base', 45],
+      ['WORKDIR /app', 'meta', 0],
+      ['COPY . .', 'todo, incl. .git', 32],
+      ['RUN uv sync --frozen --no-dev', 'dependencias', 85],
+    ];
+    const secret = [
+      ['FROM python:3.12-slim', 'base', 45],
+      ['COPY .npmrc /root/.npmrc', 'contiene el token', 0.001],
+      ['RUN npm ci', 'dependencias', 60],
+      ['RUN rm /root/.npmrc', 'borra el archivo…', 0],
+    ];
+    const mk = (df, states, cap, title) => ({ df, states, caption: cap, title });
+    const frames = [
+      mk(good, ['cached', 'cached', 'cached', 'cached', 'cached'], 'Buen orden, primera reconstrucción tras editar el código: solo se reconstruye la última capa', 'Editar src/, reconstruir'),
+      mk(good, ['cached', 'cached', 'cached', 'cached', 'rebuilt'], 'Las dependencias vienen de la caché. Reconstrucción ≈ 1 s.', 'Editar src/, reconstruir'),
+      mk(good, ['cached', 'cached', 'rebuilt', 'rebuilt', 'rebuilt'], 'Cambia uv.lock: la capa del manifiesto y todo lo que está encima se reconstruyen. Eso es lo correcto.', 'Editar uv.lock, reconstruir'),
+      mk(bad, ['cached', 'cached', 'rebuilt', 'rebuilt'], '<code>COPY . .</code> primero: cualquier cambio en un archivo invalida la capa de dependencias. Cada reconstrucción reinstala todo.', 'Editar src/, reconstruir (mal orden)'),
+      mk(secret, ['cached', 'secret', 'cached', 'cached'], 'Borrar un archivo en una capa posterior no lo elimina de la anterior. Cualquiera que tenga la imagen puede extraer el token. Usa secretos de compilación o inyéctalo en tiempo de ejecución.', 'Secreto en una capa'),
+    ];
+    Viz.custom('#layers', {
+      frames, interval: 2200,
+      init(stage) { this.root = H('div', { class: 'layers' }); stage.append(this.root); },
+      render(f) {
+        const total = f.df.reduce((a, l) => a + l[2], 0);
+        const rebuiltSec = f.df.reduce((a, l, k) => a + (f.states[k] === 'rebuilt' ? (l[2] > 50 ? 40 : 1) : 0), 0);
+        this.root.innerHTML = `<div><h4>${esc(f.title)}</h4><div class="df">${f.df.map((l, k) => `<div class="${f.states[k] !== 'cached' ? 'on' : ''}">${esc(l[0])}</div>`).join('')}</div></div>
+          <div><h4>Capas de la imagen (abajo = primera)</h4><div class="lstack">${f.df.map((l, k) => `<div class="layer ${f.states[k]}"><span><b>${k + 1}</b> ${esc(l[1])}</span><span>${l[2] >= 1 ? Math.round(l[2]) + ' MB' : l[2] > 0 ? '<1 MB' : '0 B'} <span class="st">${f.states[k] === 'secret' ? 'SECRETO' : ({ cached: 'en caché', rebuilt: 'reconstruida' }[f.states[k]] || f.states[k])}</span></span></div>`).join('')}</div>
+          <div class="layer-total">≈ ${Math.round(total)} MB · rebuild ≈ ${rebuiltSec || 0} s</div></div>`;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- deployment strategies (shared renderer)
+  function deployViz(sel, frames) {
+    Viz.custom(sel, {
+      frames, interval: 1500, className: 'svgviz',
+      init(stage) {
+        const svg = S('svg', { viewBox: '0 0 960 380' });
+        this.svg = svg; stage.append(svg);
+      },
+      render(f) {
+        const svg = this.svg; svg.innerHTML = '';
+        const col = { v1: ['#dbeafe', '#2563eb'], v2: ['#ede9fe', '#7c3aed'], bad: ['#fee2e2', '#dc2626'], off: ['#f1f5f9', '#cbd5e1'], new: ['#ede9fe', '#a78bfa'] };
+        // router
+        svg.append(S('rect', { x: 30, y: 150, width: 150, height: 70, rx: 12, fill: '#fff', stroke: '#64748b', 'stroke-width': 2.5 }));
+        const rt = S('text', { x: 105, y: 182, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 700, fill: '#1e293b' }); rt.textContent = 'Balanceador'; svg.append(rt);
+        const users = S('text', { x: 105, y: 206, 'text-anchor': 'middle', 'font-size': 14, fill: '#64748b' }); users.textContent = 'todos los usuarios'; svg.append(users);
+        const n = f.servers.length;
+        f.servers.forEach((sv, k) => {
+          const y = 30 + k * (320 / n) + (320 / n - 54) / 2;
+          const x = sv.group === 'green' ? 620 : 420;
+          const [fill, stroke] = col[sv.v] || col.v1;
+          const share = sv.share || 0;
+          svg.append(S('line', { x1: 180, y1: 185, x2: x, y2: y + 27, stroke: share ? stroke : '#e2e8f0', 'stroke-width': share ? 2 + Math.min(10, share / 8) : 1.5, 'stroke-dasharray': share ? '' : '5 5' }));
+          svg.append(S('rect', { x, y, width: 150, height: 54, rx: 9, fill, stroke, 'stroke-width': 2.5 }));
+          const t = S('text', { x: x + 75, y: y + 24, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#1e293b' }); t.textContent = sv.label || (sv.v === 'bad' ? 'v2 (con error)' : sv.v); svg.append(t);
+          const s2 = S('text', { x: x + 75, y: y + 44, 'text-anchor': 'middle', 'font-size': 14, fill: stroke, 'font-weight': 700 }); s2.textContent = share ? share + '% del tráfico' : 'sin tráfico'; svg.append(s2);
+        });
+        if (f.groups) f.groups.forEach((g) => { const t = S('text', { x: g.x, y: 22, 'font-size': 15, 'font-weight': 800, fill: g.c }); t.textContent = g.label; svg.append(t); });
+        if (f.panel) {
+          svg.append(S('rect', { x: 800, y: 40, width: 150, height: 300, rx: 10, fill: '#f8fafc', stroke: '#e2e8f0' }));
+          f.panel.forEach((line, k) => { const t = S('text', { x: 812, y: 70 + k * 26, 'font-size': 15, 'font-weight': line.b ? 800 : 500, fill: line.c || '#334155' }); t.textContent = line.t; svg.append(t); });
+        }
+      },
+    });
+  }
+  (() => {
+    const fr = [];
+    for (let k = 0; k <= 4; k++) {
+      const servers = [0, 1, 2, 3].map((j) => ({ v: j < k ? 'v2' : 'v1', share: 25 }));
+      fr.push({ servers, caption: k === 0 ? 'Cuatro instancias de v1' : k === 4 ? 'Listo: sin tiempo de inactividad ni capacidad extra. Revertir es otro despliegue gradual.' : `Reemplaza la instancia ${k}, espera a que esté lista (readiness) y continúa. Durante un tiempo, <b>v1 y v2 atienden tráfico a la vez</b>.`, panel: [{ t: 'Rolling', b: true }, { t: `${k}/4 en v2` }, { t: `${4 - k}/4 en v1` }] });
+    }
+    deployViz('#dep-rolling', fr);
+  })();
+  (() => {
+    const blue = (share) => [0, 1].map(() => ({ v: 'v1', share, group: 'blue', label: 'blue v1' }));
+    const green = (share, on = true) => [0, 1].map(() => ({ v: on ? 'v2' : 'off', share, group: 'green', label: on ? 'green v2' : '(vacío)' }));
+    const groups = [{ x: 420, label: 'BLUE', c: '#2563eb' }, { x: 620, label: 'GREEN', c: '#7c3aed' }];
+    deployViz('#dep-bg', [
+      { servers: blue(50).concat(green(0, false)), groups, caption: 'Blue lo atiende todo', panel: [{ t: 'Blue/green', b: true }, { t: 'capacidad: 1×' }] },
+      { servers: blue(50).concat(green(0)), groups, caption: 'Levanta un entorno green completo con v2. Haz pruebas de humo sin tráfico de usuarios.', panel: [{ t: 'Blue/green', b: true }, { t: 'capacidad: 2×', c: '#d97706', b: true }] },
+      { servers: blue(0).concat(green(50)), groups, caption: 'Cambia el router: <b>todos</b> los usuarios pasan a v2 a la vez', panel: [{ t: 'Blue/green', b: true }, { t: 'capacidad: 2×', c: '#d97706' }, { t: 'cambio instantáneo' }] },
+      { servers: blue(50).concat(green(0)), groups, caption: '¿Problema? Vuelve a cambiar. Reversión instantánea, mientras blue siga en ejecución (y el esquema sea compatible).', panel: [{ t: 'Blue/green', b: true }, { t: 'rollback inmediato', c: '#059669', b: true }] },
+    ]);
+  })();
+  (() => {
+    const steps = [[0, null], [1, 0.4], [5, 2.6]];
+    const fr = [];
+    const mk = (pct, v2, panel, cap) => ({ servers: [{ v: 'v1', share: 100 - pct, label: 'base v1' }, { v: v2, share: pct, label: v2 === 'bad' ? 'canario v2 ✗' : 'canario v2' }], panel, caption: cap });
+    fr.push(mk(0, 'v2', [{ t: 'Canario', b: true }, { t: 'error base 0.3%' }], 'v2 desplegada en una instancia canario, todavía sin tráfico'));
+    fr.push(mk(1, 'v2', [{ t: 'Canario', b: true }, { t: 'base 0.3%' }, { t: 'canario 0.4%' }, { t: 'margen +0.5 pt' }, { t: 'OK, 10 min', c: '#059669', b: true }], '1% del tráfico. Canario 0.4% frente a base 0.3%: dentro del margen.'));
+    fr.push(mk(5, 'v2', [{ t: 'Canario', b: true }, { t: 'base 0.3%' }, { t: 'canario 2.6%', c: '#dc2626', b: true }, { t: 'margen +0.5 pt' }, { t: 'SUPERADO', c: '#dc2626', b: true }], 'Al 5%: canario 2.6% frente a 0.3%. Hay solicitudes de sobra para estar seguros. Margen superado.'));
+    fr.push(mk(0, 'bad', [{ t: 'Canario', b: true }, { t: 'rollback auto.', c: '#dc2626', b: true }, { t: 'tráfico → v1' }, { t: 'despliegues bloq.' }, { t: 'avisar a guardia' }], '<b>Rollback automático</b>: el tráfico vuelve a v1, se bloquean los despliegues posteriores y se avisa a la persona responsable'));
+    deployViz('#dep-canary', fr);
+  })();
+
+  // ---------------------------------------------------------------- canary analysis simulation
+  (() => {
+    const r = rng(2020), RPM = 10000, BASE = 0.003, BAD = 0.025, MARGIN = 0.005, MIN_N = 1500;
+    const sched = [[0, 1], [10, 5], [20, 25], [30, 100]];
+    const share = (m) => sched.filter((s) => s[0] <= m).pop()[1];
+    const base = [], can = [];
+    let rolledAt = null, users = 0, cumN = 0, cumE = 0;
+    for (let m = 0; m < 40; m++) {
+      const p = rolledAt == null ? share(m) : 0;
+      const nC = Math.round(RPM * p / 100), nB = RPM - nC;
+      const eB = binom(r, nB, BASE), eC = binom(r, nC, BAD);
+      base.push([m, (100 * eB) / nB]);
+      if (rolledAt == null) {
+        can.push([m, nC ? (100 * eC) / nC : 0]);
+        users += eC; cumN += nC; cumE += eC;
+        // decide at each step boundary window: cumulative since this step began
+        if (cumN >= MIN_N && cumE / cumN > eB / nB + MARGIN) rolledAt = m + 1;
+        if (sched.some((s) => s[0] === m + 1)) { cumN = 0; cumE = 0; }
+      }
+    }
+    const rb = rolledAt;
+    Viz.plot('#plot-canary', {
+      x: [0, 40], y: [0, 4], interval: 2000, height: 360,
+      xlabel: 'minutos desde el despliegue', ylabel: 'proporción de errores (%)',
+      series: [
+        { label: 'base v1', points: base, color: 0, caption: 'La base v1 ronda el 0.3%' },
+        { label: 'canario v2', points: can, color: 3, caption: `Al 1% (100 sol./min) el canario es ruidoso, y por debajo del mínimo de ${MIN_N} solicitudes el controlador no decide` },
+        { label: 'margen', points: base.map(([m, v]) => [m, v + MARGIN * 100]), color: 6, dashed: true, caption: `Revertido en el minuto <b>${rb}</b>, con el ${share(rb - 1)}% del tráfico. Unas <b>${users}</b> solicitudes vieron errores, en lugar de ~${Math.round(RPM * BAD * (rb))} con un despliegue completo en el mismo tiempo.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- flags
+  Viz.sequence('#seq-flag', {
+    rowHeight: 42,
+    actors: [{ id: 'dev', label: 'Equipo', cls: 'blue' }, { id: 'prod', label: 'Producción', cls: 'green' }, { id: 'flag', label: 'Servicio de flags', cls: 'purple' }],
+    steps: [
+      { from: 'dev', to: 'prod', label: 'deploy v2.40 (seat_map_v2: off)', caption: '<b>Desplegar:</b> el código está en producción, la funcionalidad no' },
+      { from: 'dev', to: 'flag', label: 'activada para el personal', cls: 'purple' },
+      { from: 'dev', to: 'flag', label: '10% de los usuarios', cls: 'purple', caption: '<b>Publica</b> de forma gradual, vigilando las métricas' },
+      { from: 'flag', to: 'prod', label: 'más errores para los usuarios con la flag', cls: 'red', dashed: true },
+      { from: 'dev', to: 'flag', label: 'OFF (kill switch)', cls: 'red', caption: 'Segundos, sin rollback, sin volver a desplegar' },
+      { from: 'dev', to: 'prod', label: 'después: eliminar la flag y la ruta antigua', cls: 'green', caption: 'Las flags son temporales. Elimínalas tras el lanzamiento completo.' },
+    ],
+  });
+
+  Viz.terminal('#term-flags', {
+    title: 'python3 flags.py (real)', interval: 1500,
+    steps: [
+      { cmd: 'python3 flags.py', out: 'u-1011 bucket 59 -> on at 10%? False\nu-1012 bucket 3 -> on at 10%? True\nu-1013 bucket 53 -> on at 10%? False\nu-1016 bucket 0 -> on at 10%? True', caption: 'Cada usuario cae en un grupo fijo de 0 a 99 para esta flag' },
+      { outHtml: '  1% rollout: 980 of 100,000 users on\n 10% rollout: 10,025 of 100,000 users on\n 50% rollout: 50,007 of 100,000 users on', caption: 'El hash reparte a los usuarios de forma uniforme' },
+      { outHtml: '<span class="g">everyone on at 10% still on at 50%: True</span>', caption: 'Monótono: nadie pierde la funcionalidad a medida que subes el porcentaje' },
+    ],
+  });
+
+  (() => {
+    const frames = [];
+    for (let n = 1; n <= 10; n++) {
+      frames.push({ rows: [{ label: `${n} flag${n > 1 ? 's' : ''}`, cells: Array.from({ length: Math.min(2 ** n, 16) }, (_, k) => ({ v: k === 15 && 2 ** n > 16 ? '…' : '⚑', cls: k === 15 && 2 ** n > 16 ? 'ghost' : 'blue', w: 1 })), note: `${(2 ** n).toLocaleString()} configuraciones` }], caption: n < 10 ? 'Cada flag booleana duplica el número de configuraciones posibles' : '10 flags: <b>1,024</b> configuraciones. No se pueden probar todas, así que mantén pocas flags vivas a la vez.' });
+    }
+    frames.push({ rows: [{ label: 'política', cells: [{ v: 'responsable', cls: 'ok', w: 1 }, { v: 'fecha de caducidad', cls: 'ok', w: 1 }, { v: 'se elimina tras el 100%', cls: 'ok', w: 2 }, { v: 'cambiar flag = desplegar: gradual, monitorizado, auditado', cls: 'hl', w: 3 }] }], caption: '<b>Deuda de flags:</b> las flags obsoletas se vuelven ramas muertas que confunden. Cambiar una flag es un cambio de configuración, y los cambios de configuración causan caídas.' });
+    Viz.cells('#cells-flags', { frames, interval: 700, className: 'flagcells' });
+  })();
+
+  // ---------------------------------------------------------------- expand/contract timeline
+  (() => {
+    const steps = [
+      { name: 'Inicio', schema: ['qty'], code: 'lee qty · escribe qty', rb: '' },
+      { name: '1 Expandir', schema: ['qty', 'seat_count NULL'], code: 'lee qty · escribe ambas', rb: 'Reversión: el código antiguo ignora la columna nueva' },
+      { name: '2 Migrar', schema: ['qty', 'seat_count'], code: 'backfill de filas · existentes', rb: 'Reversión: nada lee seat_count todavía' },
+      { name: '3 Cambiar', schema: ['qty', 'seat_count'], code: 'lee seat_count · escribe ambas', rb: 'Reversión: qty sigue actualizada' },
+      { name: '4 Contraer', schema: ['seat_count'], code: 'solo seat_count · luego DROP qty', rb: 'Solo cuando nada use qty, en un despliegue posterior' },
+    ];
+    const frames = steps.map((s, k) => ({ k, caption: k === 0 ? 'Renombrar <code>bookings.qty</code> → <code>seat_count</code> sin tiempo de inactividad' : `<b>${s.name}.</b> ${s.rb}` }));
+    Viz.custom('#ec-timeline', {
+      frames, interval: 2000, className: 'svgviz',
+      init(stage) { this.svg = S('svg', { viewBox: '0 0 960 360' }); stage.append(this.svg); },
+      render(f) {
+        const svg = this.svg; svg.innerHTML = '';
+        const W = 180, G = 10;
+        steps.forEach((s, k) => {
+          const x = 10 + k * (W + G), on = k <= f.k, cur = k === f.k;
+          const g = S('g', { opacity: on ? 1 : 0.18 });
+          g.append(S('rect', { x, y: 10, width: W, height: 40, rx: 8, fill: cur ? '#fde68a' : '#f1f5f9', stroke: cur ? '#d97706' : '#cbd5e1', 'stroke-width': 2 }));
+          const t = S('text', { x: x + W / 2, y: 36, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 800, fill: '#1e293b' }); t.textContent = s.name; g.append(t);
+          const lab = S('text', { x: x + 8, y: 76, 'font-size': 13, 'font-weight': 700, fill: '#64748b' }); lab.textContent = 'ESQUEMA'; g.append(lab);
+          s.schema.forEach((c, j) => {
+            const old = c === 'qty', y = 86 + j * 40;
+            g.append(S('rect', { x: x + 8, y, width: W - 16, height: 32, rx: 6, fill: old ? '#dbeafe' : '#ede9fe', stroke: old ? '#2563eb' : '#7c3aed', 'stroke-width': 2 }));
+            const ct = S('text', { x: x + W / 2, y: y + 21, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1e293b', class: 'mono' }); ct.textContent = c; g.append(ct);
+          });
+          const lab2 = S('text', { x: x + 8, y: 186, 'font-size': 13, 'font-weight': 700, fill: '#64748b' }); lab2.textContent = 'CÓDIGO'; g.append(lab2);
+          s.code.split(' · ').forEach((line, j) => { const ct = S('text', { x: x + 8, y: 208 + j * 20, 'font-size': 14, fill: '#334155' }); ct.textContent = line; g.append(ct); });
+          const safe = k === 0 ? '' : k < 4 ? '↩ reversible' : '⚠ sin vuelta atrás';
+          const st = S('text', { x: x + 8, y: 270, 'font-size': 14, 'font-weight': 800, fill: k < 4 ? '#059669' : '#d97706' }); st.textContent = safe; g.append(st);
+          if (k > 0) { const old = S('text', { x: x + 8, y: 294, 'font-size': 13, fill: '#64748b' }); old.textContent = k < 4 ? 'el código antiguo sigue OK' : 'el antiguo se rompería'; g.append(old); }
+          svg.append(g);
+        });
+        const cap = S('text', { x: 480, y: 340, 'text-anchor': 'middle', 'font-size': 15, fill: '#64748b' }); cap.textContent = 'Cada paso es su propio despliegue. El código antiguo y el nuevo coexisten en cada paso hasta contraer.'; svg.append(cap);
+      },
+    });
+  })();
+
+  Viz.terminal('#term-sqlite', {
+    title: 'sqlite3 · /tmp/slides-20 (real)', interval: 1600,
+    steps: [
+      { comment: 'ingenuo: renombrar en el mismo despliegue; consulta del código antiguo (aún en ejecución)', cmd: 'sqlite3 naive.db "ALTER TABLE bookings RENAME COLUMN qty TO seat_count;"', out: '' },
+      { cmd: 'sqlite3 naive.db "SELECT SUM(qty) FROM bookings WHERE event_id=42;"', out: 'Error: in prepare, no such column: qty\n  SELECT SUM(qty) FROM bookings WHERE event_id=42;\n             ^--- error here', cls: 'err', caption: 'Toda instancia antigua a mitad del lanzamiento falla ahora. Y también cualquier reversión.' },
+      { comment: '1 expandir, luego el código antiguo', cmd: 'sqlite3 ec.db "ALTER TABLE bookings ADD COLUMN seat_count INT;"; sqlite3 ec.db "SELECT SUM(qty) FROM bookings WHERE event_id=42;"', out: '6', cls: 'ok', caption: 'El código antiguo no se ve afectado por una columna anulable añadida' },
+      { comment: 'el código nuevo escribe en ambas; luego 2 backfill', cmd: 'sqlite3 ec.db "UPDATE bookings SET seat_count=qty WHERE seat_count IS NULL; SELECT changes();"', out: '2' },
+      { comment: '3 cambiar las lecturas', cmd: 'sqlite3 ec.db "SELECT SUM(seat_count) FROM bookings WHERE event_id=42;"', out: '7', cls: 'ok' },
+      { comment: '4 contraer, en un despliegue posterior', cmd: 'sqlite3 ec.db "ALTER TABLE bookings DROP COLUMN qty; SELECT id,seat_count FROM bookings;"', out: '1|2\n2|4\n3|1', cls: 'ok', caption: 'Listo. Cada paso se podía revertir sin riesgo salvo el último, que esperó a que nada usara qty.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

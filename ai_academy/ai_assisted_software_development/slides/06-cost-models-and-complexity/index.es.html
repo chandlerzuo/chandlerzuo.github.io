@@ -1,0 +1,1154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>06 · Modelos de costo y complejidad</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-n1 .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-n1 .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  #cells-pairs .cell { min-width: 44px; min-height: 40px; }
+  #cells-ladder .cell, #cells-hours .cell { min-height: 38px; }
+  #cells-ai .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-ai .cell-v { font-size: 16px; text-align: left; }
+  #cells-shift .cell, #cells-grow .cell { min-width: 46px; }
+  #cells-stack .cell { min-height: 34px; padding: 2px 8px; }
+  #cells-stack .cell-v { font-size: 15px; }
+  #term-mem .term-body, #term-deep .term-body, #term-ops .term-body, #term-fib .term-body, #term-lies .term-body, #term-queue .term-body { height: auto; min-height: 60px; }
+</style>
+</head>
+<body data-footer="Módulo 06 · Modelos de costo y complejidad">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 1 · Fundamentos · Módulo 06</div>
+  <h1>Modelos de costo y complejidad</h1>
+  <p class="subtitle">¿Cómo escala esto? ¿Y cómo lo sé?</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 1, semana 7</p>
+  <aside class="notes">Todas las mediciones de tiempo de esta presentación se hicieron en una sola laptop (Python 3.12) en un directorio temporal, con el bench.py del laboratorio y scripts pequeños. Los números absolutos serán distintos en tu máquina. Lo que se mantiene son las razones y las pendientes.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>04</b><small>Herramientas</small></div>
+    <div><b>05</b><small>Pruebas</small></div>
+    <div class="on"><b>06</b><small>Modelos de costo</small></div>
+    <div><b>07</b><small>Estructuras de datos</small></div>
+    <div><b>08</b><small>Algoritmos</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Contar pasos, no segundos</li>
+        <li>Big-O: la forma del crecimiento</li>
+        <li>La escalera de la complejidad</li>
+        <li>Leer la complejidad en el código</li>
+        <li>Costos ocultos en llamadas inocentes</li>
+        <li>Peor caso, promedio, amortizado</li>
+        <li>Espacio</li>
+        <li>Cuando ganan las constantes y la E/S</li>
+        <li>Medir correctamente</li>
+      </ol>
+    </div>
+    <div class="callout q smaller">
+      <b>Las dos preguntas de revisión</b><br>
+      1. ¿Cómo escala esto?<br>
+      2. ¿Cómo lo sé?<br><br>
+      El análisis responde la primera en segundos. La medición resuelve la segunda.
+    </div>
+  </div>
+  <aside class="notes">En palabras sencillas: la complejidad describe cómo crece el costo de un programa (pasos o memoria) a medida que su entrada se hace más grande. n siempre significa el tamaño de la entrada, por ejemplo el número de elementos de una lista. Escalar significa «qué pasa cuando los datos se hacen mucho más grandes».</aside>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>Pasa todas las pruebas</h4>La función de la IA es correcta con tu lista de prueba de 20 elementos…</div>
+    <div class="card fragment"><h4>…inutilizable en producción</h4>…y tarda once minutos con el archivo de 2 millones de filas que suben tus usuarios.</div>
+    <div class="card fragment"><h4>Nada parece estar mal</h4>Un bucle dentro de otro bucle se lee con la misma naturalidad que un solo bucle. <code>x in seen</code> parece un solo paso.</div>
+  </div>
+  <div class="callout warn fragment smaller" style="margin-top:20px">Medido más adelante en esta presentación: reemplazar <code>seen = []</code> por <code>seen = set()</code> llevó una función de <b>2.07 s a 0.004 s</b>. Un diff de una sola palabra.</div>
+  <aside class="notes">Define al usarlos por primera vez: un bucle es código que repite un bloque de pasos; un set es una colección con búsqueda rápida de «¿esto está aquí?» que guarda cada valor una sola vez (Módulo 07); una lista es una secuencia ordenada; x in seen pregunta si x ya está ahí, lo cual en una lista significa revisar los elementos uno por uno.</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Explicar</b> big-O, big-Θ, big-Ω y por qué se descartan las constantes y los términos de menor orden</li>
+    <li><b>Determinar</b> la complejidad temporal y espacial leyendo programas cortos, incluidas las llamadas a bibliotecas</li>
+    <li><b>Reconocer</b> O(1), O(log n), O(n), O(n log n), O(n²), O(2ⁿ) y los tamaños de entrada que soporta cada una</li>
+    <li><b>Identificar</b> costos ocultos: <code>in</code> sobre una lista, concatenación de cadenas, <code>pop(0)</code>, ordenamientos repetidos</li>
+    <li><b>Distinguir</b> el costo en el peor caso, en el caso promedio y amortizado</li>
+    <li><b>Medir</b> el tiempo de ejecución correctamente: repetición, escalado de la entrada, gráficas log-log</li>
+    <li><b>Decidir</b> cuándo importa optimizar y cuándo no</li>
+  </ul>
+  <aside class="notes">En palabras sencillas: big-O, big-Theta y big-Omega son notaciones para la rapidez con que crece el costo (cota superior, cota ajustada, cota inferior). Amortizado significa promediado sobre una secuencia de operaciones. Optimizar significa hacer el código más rápido o más pequeño.</aside>
+</section>
+
+<!-- ============================================================ 1 COUNTING -->
+<section class="section-slide">
+  <h2>1 · Contar pasos, no segundos</h2>
+  <p>Los segundos dependen de la máquina. El número de pasos depende solo del tamaño de la entrada n.</p>
+</section>
+
+<section>
+  <h2>Mejor caso y peor caso</h2>
+  <div id="trace-contains"></div>
+  <aside class="notes">El peor caso es el valor habitual por defecto porque es una garantía. Un atacante, o simplemente la mala suerte, elige tu peor caso. En palabras sencillas: una traza es un registro paso a paso de la ejecución del código; una comparación es verificar si dos valores son iguales o cuál es mayor; return termina la función de inmediato. El mejor caso es la entrada más afortunada; el peor caso, la más desafortunada.</aside>
+</section>
+
+<section>
+  <h2>Bucles anidados: contar comparaciones</h2>
+  <div id="trace-dup"></div>
+  <aside class="notes">Bucles anidados significa un bucle dentro de otro, así que el cuerpo interno se ejecuta (veces del externo) × (veces del interno). range(n) cuenta de 0 a n-1.</aside>
+</section>
+
+<section>
+  <h2>Por qué es n(n−1)/2</h2>
+  <div class="cols">
+    <div id="cells-pairs"></div>
+    <div class="smaller">
+      <p>Cada par (i, j) con i &lt; j se compara una vez: las celdas por encima de la diagonal.</p>
+      <p>$$\underbrace{(n-1) + (n-2) + \dots + 1}_{\text{veces que corre el bucle interno}} = \frac{n(n-1)}{2}$$</p>
+      <table class="tiny">
+        <tr><th>n</th><th>comparaciones</th></tr>
+        <tr><td>6</td><td>15</td></tr>
+        <tr><td>1,000</td><td>499,500 <span class="muted">(contadas al ejecutarlo)</span></td></tr>
+        <tr><td>10⁶</td><td>≈ 5 × 10¹¹: de minutos a horas</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 2 BIG-O -->
+<section class="section-slide">
+  <h2>2 · Big-O</h2>
+  <p>La forma del crecimiento, sin contar las constantes</p>
+</section>
+
+<section>
+  <h2>La definición, en una imagen</h2>
+  <p class="smaller">$f(n) = O(g(n))$ si, para alguna constante $c$ y todo $n$ suficientemente grande: $f(n) \le c \cdot g(n)$.</p>
+  <div id="plot-def"></div>
+  <aside class="notes">Aquí f(n) = n² + 40n + 400 y c·g(n) = 2n². Se cruzan en n ≈ 48. A partir de ahí, f se queda por debajo de 2n² para siempre, así que f es O(n²). El 40n y el 400 importan con n pequeño y son irrelevantes con n grande. Léelo así: «a partir de cierto punto, f nunca supera un múltiplo constante de g». Una constante es un número fijo que no depende de n.</aside>
+</section>
+
+<section>
+  <h2>Por qué descartamos las constantes</h2>
+  <p class="smaller">Un algoritmo lineal con una constante grande (100n) frente a uno cuadrático con una constante pequeña (n²).</p>
+  <div id="plot-const"></div>
+  <aside class="notes">Un factor constante es un multiplicador fijo (como el 100 en 100n). Los cruces ocurren en algún n; después de eso, la curva que crece más rápido pierde para siempre.</aside>
+</section>
+
+<section>
+  <h2>O, Ω, Θ</h2>
+  <table class="smaller">
+    <tr><th>Notación</th><th>Significado</th><th>Informalmente</th><th>Ejemplo</th></tr>
+    <tr><td><b>O(g)</b></td><td>cota superior</td><td>«crece como máximo así de rápido»</td><td>½n² − ½n es O(n²), y también O(n³)</td></tr>
+    <tr><td><b>Ω(g)</b></td><td>cota inferior</td><td>«crece al menos así de rápido»</td><td>Cualquier ordenamiento por comparaciones es Ω(n log n)</td></tr>
+    <tr><td><b>Θ(g)</b></td><td>cota ajustada</td><td>«exactamente esta forma»</td><td>½n² − ½n es Θ(n²), no Θ(n³)</td></tr>
+  </table>
+  <ul class="smaller">
+    <li>3n + 100 es O(n). 5 es O(1). ½n² − ½n es O(n²).</li>
+    <li>Los ingenieros dicen «O(n)» cuando quieren decir Θ(n). Está bien en una conversación; conoce la diferencia cuando alguien hable con precisión.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 3 LADDER -->
+<section class="section-slide">
+  <h2>3 · La escalera de la complejidad</h2>
+  <p>Seis formas cubren casi todo lo que vas a revisar</p>
+</section>
+
+<section>
+  <h2>Curvas de crecimiento, n pequeño</h2>
+  <div id="plot-ladder"></div>
+  <aside class="notes">Recorre despacio. Con n = 5 están todas juntas; por eso las pruebas pequeñas nunca revelan problemas de complejidad. Con n = 20, 2ⁿ se sale de la gráfica (más de un millón).</aside>
+</section>
+
+<section>
+  <h2>Curvas de crecimiento, escala logarítmica</h2>
+  <p class="smaller">Los ejes logarítmicos hacen visibles rangos enormes. En ejes log-log, una ley de potencias $n^k$ es una línea recta con pendiente $k$.</p>
+  <div id="plot-ladder-log"></div>
+  <aside class="notes">En palabras sencillas: un logaritmo responde «¿cuántas veces puedo dividir n a la mitad?»; en una escala logarítmica cada línea de la cuadrícula vale 10 veces la anterior, así que rangos enormes caben en una sola gráfica; log-log significa que ambos ejes son logarítmicos.</aside>
+</section>
+
+<section>
+  <h2>1 segundo ≈ 10⁸ operaciones simples</h2>
+  <div id="cells-ladder"></div>
+  <aside class="notes">10⁸ es generoso para Python y conservador para los lenguajes compilados (10⁹ o más). Memoriza la forma de esta tabla, no los dígitos. En palabras sencillas: una operación simple es una suma, una comparación o la lectura de un elemento. La búsqueda binaria divide repetidamente a la mitad una lista ordenada; un dict (diccionario) asocia claves con valores con búsqueda rápida; un arreglo es una fila numerada de elementos; una matriz es una cuadrícula de números; un lenguaje compilado se traduce a instrucciones de máquina por adelantado, lo que lo hace más rápido que Python.</aside>
+</section>
+
+<section>
+  <h2>Comprueba la regla práctica</h2>
+  <div class="cols">
+    <div id="term-ops"></div>
+    <div class="smaller">
+      <p>Medido: Python puro hace unas <b>6 × 10⁷</b> sumas simples por segundo en esta laptop. «10⁸» es el orden de magnitud correcto, un poco generoso.</p>
+      <p>Misma máquina, n = 10⁶, si cada clase cuesta exactamente su fórmula en operaciones:</p>
+      <div id="cells-hours"></div>
+    </div>
+  </div>
+  <aside class="notes">Orden de magnitud significa «correcto con un factor de diez de margen». Una ventana de terminal (term) muestra los comandos y la salida reales.</aside>
+</section>
+
+<section>
+  <h2>Logaritmos: ¿cuántas veces se puede dividir a la mitad?</h2>
+  <div class="cols">
+    <div id="cells-halve"></div>
+    <div class="smaller">
+      <p>$\log_2 n$ = cuántas veces puedes dividir n a la mitad antes de llegar a 1.</p>
+      <ul>
+        <li>log₂ 1,024 = 10 · log₂ 10⁶ ≈ 20 · log₂ 10⁹ ≈ 30</li>
+        <li>Todo lo que reduce el problema a la mitad en cada paso es O(log n): búsqueda binaria, árboles balanceados</li>
+        <li>La base no importa: $\log_2 n = \log_{10} n / \log_{10} 2$, un factor constante</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 4 READING -->
+<section class="section-slide">
+  <h2>4 · Leer la complejidad en el código</h2>
+  <p>Las llamadas a funciones cuestan lo que cuesta la función. Ahí se esconden los errores.</p>
+</section>
+
+<section>
+  <h2>Reglas prácticas</h2>
+  <div id="cells-rules"></div>
+  <aside class="notes">En palabras sencillas: los bloques secuenciales se ejecutan uno tras otro, así que sus costos se suman; los anidados se multiplican; los bucles que dividen a la mitad (while n > 1: n //= 2, donde //= divide y descarta el resto) dan log n pasos; recursión significa una función que se llama a sí misma.</aside>
+</section>
+
+<section>
+  <h2>Un solo bucle, y aun así cuadrático</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="4|5|1-8">
+def unique_in_order(items):
+    seen = []
+    result = []
+    for x in items:          # n iteraciones
+        if x not in seen:    # recorre seen: O(n)
+            seen.append(x)
+            result.append(x)
+    return result
+    </code></pre>
+    <div id="cells-scan"></div>
+  </div>
+  <aside class="notes">Este es el defecto de rendimiento más común en el código Python generado por IA. La corrección es una palabra: seen = set(). El orden lo conserva result, no seen.</aside>
+</section>
+
+<section>
+  <h2>Recursión: llamadas × trabajo por llamada</h2>
+  <div class="cols">
+    <div id="graph-fib"></div>
+    <div>
+      <pre><code class="language-python" data-trim>
+def fib(n):
+    return n if n &lt; 2 else fib(n-1) + fib(n-2)
+      </code></pre>
+      <div id="term-fib"></div>
+    </div>
+  </div>
+  <aside class="notes">Las llamadas crecen unas 1.6× (la razón áurea φ) por cada paso de n. La memoización lo vuelve O(n): Módulo 08. En palabras sencillas: fib es la función de Fibonacci (cada número es la suma de los dos anteriores); memoización significa guardar cada respuesta la primera vez para no volver a calcularla nunca (Módulo 08); la razón áurea es aproximadamente 1.618.</aside>
+</section>
+
+<section>
+  <h2>Práctica: predice antes de mirar</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+# (b)
+i = 1
+while i &lt; n:
+    i *= 2
+
+# (c)
+for i in range(n):
+    j = i
+    while j &gt; 0:
+        j //= 2
+
+# (e)  b es una lista de longitud m
+for x in a:          # len(a) = n
+    if x in b:
+        print(x)
+    </code></pre>
+    <div class="smaller">
+      <p class="fragment"><b>(b)</b> O(log n): i se duplica en cada paso</p>
+      <p class="fragment"><b>(c)</b> O(n log n): n iteraciones externas; el bucle interno divide j a la mitad (≤ log n pasos)</p>
+      <p class="fragment"><b>(e)</b> O(n · m): <code>in</code> sobre una lista la recorre. Si <code>b</code> es un set: O(n + m) (construir el set cuesta m).</p>
+      <div class="callout ai fragment">Pídele estos a un modelo pequeño. A menudo dice «(c) es O(n²): bucles anidados». Los bucles anidados multiplican <b>números de iteraciones</b>, no palabras clave de bucles.</div>
+    </div>
+  </div>
+  <aside class="notes">En palabras sencillas: while repite mientras se cumpla su condición; *= 2 duplica una variable; print muestra un valor; len(a) es el número de elementos; un comentario después de # lo ignora Python.</aside>
+</section>
+
+<!-- ============================================================ 5 HIDDEN COSTS -->
+<section class="section-slide">
+  <h2>5 · Costos ocultos</h2>
+  <p>Llamadas de apariencia inocente que en secreto son O(n)</p>
+</section>
+
+<section>
+  <h2>Costos de las operaciones en Python</h2>
+  <table class="tiny">
+    <tr><th>Operación</th><th>Costo</th><th>Notas</th></tr>
+    <tr><td><code>lst[i]</code>, <code>lst.append(x)</code>, <code>lst.pop()</code>, <code>len(lst)</code></td><td>O(1)</td><td>append es O(1) <i>amortizado</i></td></tr>
+    <tr><td><code>lst.pop(0)</code>, <code>lst.insert(0, x)</code></td><td class="bad"><b>O(n)</b></td><td>desplaza todos los elementos; usa <code>collections.deque</code></td></tr>
+    <tr><td><code>x in lst</code>, <code>lst.index(x)</code></td><td class="bad"><b>O(n)</b></td><td>recorrido lineal</td></tr>
+    <tr><td><code>x in s</code> (set), <code>d[k]</code> (dict)</td><td>O(1) en promedio</td><td>O(n) en el peor caso: Módulo 07</td></tr>
+    <tr><td><code>lst.sort()</code>, <code>sorted(lst)</code></td><td>O(n log n)</td><td>dentro de un bucle: O(n² log n)</td></tr>
+    <tr><td><code>lst[a:b]</code></td><td>O(b − a)</td><td>el slicing <b>copia</b></td></tr>
+    <tr><td><code>s1 + s2</code> (str, bytes)</td><td>O(len s1 + len s2)</td><td>inmutable: un objeto nuevo cada vez; usa <code>"".join(parts)</code></td></tr>
+    <tr><td><code>min</code>, <code>max</code>, <code>sum</code></td><td>O(n)</td><td>dentro de un bucle: O(n²)</td></tr>
+  </table>
+  <p class="tiny muted">La misma idea se aplica en todos lados: <code>includes</code>, <code>indexOf</code> y <code>shift()</code> de JavaScript son lineales; SQL sin un índice recorre la tabla (Módulo 15).</p>
+  <aside class="notes">En palabras sencillas: lst es una lista de Python; append agrega al final; pop quita (pop() el último, pop(0) el primero); el slicing lst[a:b] toma un subrango; inmutable significa que no se puede cambiar en el sitio, así que se construye una cadena nueva cada vez; un deque (cola de doble extremo) se parece a una lista pero es rápido en ambos extremos; un índice (en SQL) es una estructura de búsqueda que acelera las consultas, como el índice de un libro; SQL es el lenguaje para consultar bases de datos (Módulo 15); JavaScript es otro lenguaje de programación.</aside>
+</section>
+
+<section>
+  <h2><code>in</code> sobre una lista frente a un set (medido)</h2>
+  <p class="smaller">n búsquedas en una colección de tamaño n. Tiempos reales.</p>
+  <div id="plot-member"></div>
+</section>
+
+<section>
+  <h2>Por qué <code>list.pop(0)</code> es O(n)</h2>
+  <div id="cells-shift"></div>
+  <div class="cols smaller" style="margin-top:16px">
+    <div class="card"><h4>list</h4>Espacios contiguos. O(1) al final, O(n) al inicio: todo lo que está después del cambio debe moverse.</div>
+    <div class="card"><h4>collections.deque</h4>Bloques con punteros de cabeza y cola. O(1) en ambos extremos. Compromiso: acceder por índice a la parte media es O(n).</div>
+  </div>
+  <aside class="notes">Contiguo significa almacenado uno al lado del otro en memoria; un puntero es una referencia a dónde vive algo en memoria; una cola es una fila en la que el primero en entrar es el primero en salir (Módulo 07).</aside>
+</section>
+
+<section>
+  <h2>Una cola de tareas: list frente a deque (medido)</h2>
+  <div class="cols">
+    <div id="term-queue"></div>
+    <div class="smaller">
+      <p>Al duplicar n, el tiempo de <code>pop(0)</code> se multiplica por ≈ 4: cuadrático. El de <code>deque.popleft()</code> se duplica: lineal.</p>
+      <p>Con 1 millón de tareas, extrapolando: <code>pop(0)</code> ≈ 60 s; deque ≈ 0.02 s.</p>
+      <pre><code class="language-python" data-trim>
+from collections import deque
+queue = deque()
+queue.append(job)
+job = queue.popleft()   # O(1)
+      </code></pre>
+    </div>
+  </div>
+  <aside class="notes">Una tarea (job) aquí es solo una unidad de trabajo que espera ser procesada; extrapolar significa extender la tendencia medida a un n mayor.</aside>
+</section>
+
+<section>
+  <h2>Construir cadenas: una sorpresa (medido)</h2>
+  <div id="plot-strings"></div>
+  <aside class="notes">CPython tiene una optimización especial: cuando un str tiene una sola referencia, += puede redimensionarlo en el sitio. Eso hace que el bucle común sea lineal en CPython, pero es un detalle de implementación: desaparece si existe otra referencia, en PyPy y con bytes. Medido: bytes += es claramente cuadrático. join es lineal y el más rápido. Enseña la regla y menciona la excepción.</aside>
+</section>
+
+<section>
+  <h2>Recalcular dentro del bucle</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">O(n²)</h4>
+      <pre><code class="language-python" data-trim>
+# «¿cuánto bajo el máximo está cada puntaje?»
+gaps = [max(scores) - s for s in scores]
+      </code></pre>
+    </div>
+    <div>
+      <h4 class="good">O(n)</h4>
+      <pre><code class="language-python" data-trim>
+top = max(scores)            # sacado del bucle
+gaps = [top - s for s in scores]
+      </code></pre>
+    </div>
+  </div>
+  <ul class="smaller">
+    <li>La IA traduce la especificación al pie de la letra: «para cada elemento, compáralo con el máximo» se vuelve un <code>max</code> por elemento</li>
+    <li>Busca <code>max</code>, <code>min</code>, <code>sum</code>, <code>sorted</code>, <code>len</code> recalculado, <code>re.compile</code> y lecturas de archivos en bucles</li>
+  </ul>
+  <aside class="notes">En palabras sencillas: «sacar del bucle» (hoisting) significa mover fuera del bucle un cálculo que no cambia; una lista por comprensión como [top - s for s in scores] construye una lista nueva; re.compile prepara un patrón de búsqueda de texto (expresión regular); una lectura de archivo dentro de un bucle accede al disco cada vez.</aside>
+</section>
+
+<!-- ============================================================ 6 AMORTIZED -->
+<section class="section-slide">
+  <h2>6 · Peor caso, promedio, amortizado</h2>
+  <p>Tres promesas distintas</p>
+</section>
+
+<section>
+  <h2>Tres tipos de costo</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Peor caso</h4>El máximo sobre todas las entradas de tamaño n. Úsalo para garantías y entradas adversarias.<br><br><i>Búsqueda lineal: n comparaciones.</i></div>
+    <div class="card"><h4>Caso promedio</h4>El costo esperado sobre una distribución de entradas. Es tan bueno como el supuesto sobre las entradas.<br><br><i>Búsqueda hash: O(1) en promedio, O(n) en el peor caso.</i></div>
+    <div class="card"><h4>Amortizado</h4>El promedio por operación sobre una <b>secuencia</b>, garantizado. Sin probabilidad de por medio.<br><br><i><code>list.append</code>: a veces O(n), O(1) amortizado.</i></div>
+  </div>
+  <aside class="notes">En palabras sencillas: una búsqueda hash es la búsqueda en un dict/set (Módulo 07); una entrada adversaria es una elegida deliberadamente para ser el peor caso; la capacidad es la memoria que una lista tiene reservada.</aside>
+</section>
+
+<section>
+  <h2>Un arreglo dinámico que se duplica</h2>
+  <div id="cells-grow"></div>
+  <div class="callout smaller" style="margin-top:16px">Copiar es costoso pero raro, y cada copia está el doble de lejos que la anterior. La mayoría de los appends son una sola escritura en capacidad sobrante.</div>
+  <aside class="notes">Las celdas grises con borde discontinuo son capacidad reservada que aún no se usa. Cuando no hay espacio, se reserva el doble y se copia todo. Cuenta las copias. Reservar significa apartar un nuevo bloque de memoria; «copiar todo» significa mover cada elemento existente a ese bloque nuevo.</aside>
+</section>
+
+<section>
+  <h2>Costo por append</h2>
+  <div class="cols">
+    <div class="w60"><div id="plot-amort"></div></div>
+    <div class="w40 smaller">
+      <p>Copias en los tamaños 1, 2, 4, 8, …, n/2 en total</p>
+      <p>$$1 + 2 + 4 + \dots + \tfrac{n}{2} < n$$</p>
+      <p>Una serie geométrica suma menos que el doble de su último término. Así que n appends cuestan &lt; n escrituras + n copias = O(n) en total: <b>O(1) amortizado</b>.</p>
+      <p class="muted">Crecer en una <i>constante</i> (+10 cada vez) da 10 + 20 + 30 + … = O(n²). Lo que lo hace funcionar es el crecimiento geométrico.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Lo que hace realmente CPython (medido)</h2>
+  <div class="cols">
+    <div id="term-grow"></div>
+    <div class="smaller">
+      <p>CPython hace crecer las listas aproximadamente <b>1.125×</b>, no 2×: menos memoria desperdiciada, copias más frecuentes. Sigue siendo geométrico, así que sigue siendo O(1) amortizado.</p>
+      <p>El tiempo por append se mantiene plano aunque n crezca 1000×: la firma del O(1) amortizado.</p>
+    </div>
+  </div>
+  <aside class="notes">CPython es la implementación estándar de Python (el programa que realmente ejecuta tu código Python).</aside>
+</section>
+
+<!-- ============================================================ 7 SPACE -->
+<section class="section-slide">
+  <h2>7 · Complejidad espacial</h2>
+  <p>La memoria también es un costo</p>
+</section>
+
+<section>
+  <h2>¿Leerlo todo o procesarlo en flujo? (medido)</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def read_all(p):                     # memoria O(tamaño del archivo)
+    with open(p) as f:
+        return sum(1 for line in f.read().splitlines()
+                   if 'status=500' in line)
+
+def stream(p):                       # memoria O(una línea)
+    with open(p) as f:
+        return sum(1 for line in f if 'status=500' in line)
+      </code></pre>
+    </div>
+    <div>
+    <div id="term-mem"></div>
+    <ul class="smaller">
+      <li>¿Mantiene toda la entrada en memoria a la vez? <code>f.read()</code>, <code>fetchall()</code>, <code>list(…)</code></li>
+      <li>¿Hace copias? Slices, <code>sorted()</code> frente a <code>.sort()</code>, listas intermedias</li>
+      <li>¿Qué tan profunda llega la recursión? Cada nivel es un marco de pila.</li>
+    </ul>
+    </div>
+  </div>
+  <aside class="notes">En palabras sencillas: la RAM es la memoria de trabajo de la computadora; f.read() carga un archivo completo de una vez, mientras que recorrer f con un bucle lee una línea a la vez; with open(...) abre un archivo y lo cierra después; un marco de pila (stack frame) es el registro en memoria de una llamada a función activa.</aside>
+</section>
+
+<section>
+  <h2>La profundidad de la recursión es espacio</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def total(items):
+    if not items:
+        return 0
+    return items[0] + total(items[1:])
+
+print(total(list(range(500))))
+print(total(list(range(5000))))
+      </code></pre>
+      <div id="term-deep"></div>
+    </div>
+    <div id="cells-stack"></div>
+  </div>
+  <aside class="notes">Dos costos ocultos en una sola función: la profundidad n (el límite predeterminado de Python es de 1,000 marcos) y las copias de items[1:], por lo que el tiempo y la memoria son ambos O(n²). Un bucle o sum(items) arregla las dos cosas. En palabras sencillas: la pila de llamadas es la memoria que registra qué funciones se están ejecutando (Módulo 09); Python se niega a ir mucho más allá de 1,000 llamadas y lanza RecursionError.</aside>
+</section>
+
+<!-- ============================================================ 8 REALITY -->
+<section class="section-slide">
+  <h2>8 · Cuando ganan las constantes y la realidad</h2>
+  <p>Big-O te habla del crecimiento, no de todo</p>
+</section>
+
+<section>
+  <h2>La E/S eclipsa al cómputo</h2>
+  <div id="cells-latency"></div>
+  <aside class="notes">E/S significa entrada/salida: leer un disco, hacer una llamada por la red o consultar una base de datos. Son millones de veces más lentas que las operaciones en memoria.</aside>
+</section>
+
+<section>
+  <h2>El problema de las N+1 consultas</h2>
+  <div id="graph-n1"></div>
+  <aside class="notes">Ejercicio 7 del README. El bucle es O(n) en términos de CPU; nadie lo señalaría en una revisión de complejidad. Aun así son diez segundos por solicitud. En palabras sencillas: una consulta (query) es una petición a una base de datos; N+1 significa una consulta para obtener una lista más una consulta adicional por cada uno de sus N elementos, en lugar de una sola consulta que lo traiga todo; la latencia es el tiempo de espera de una respuesta.</aside>
+</section>
+
+<section>
+  <h2>n pequeño, factores constantes, memoria</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Factores constantes:</b> un ordenamiento O(n log n) bien optimizado en C vence a un bucle ingenuo O(n) en Python con tamaños prácticos</li>
+      <li><b>Jerarquía de memoria:</b> recorrer un arreglo supera a seguir punteros dispersos por la memoria (Módulo 09)</li>
+      <li><b>n pequeño:</b> por debajo de ~50 elementos casi cualquier cosa funciona. No dejes que una IA lo sobrediseñe.</li>
+    </ul>
+    <div class="callout ok smaller"><b>El flujo de trabajo</b><br>1. Analiza para encontrar sospechosos<br>2. Mide para confirmar<br>3. Optimiza solo lo que importa<br><br>Y pon el n esperado en tus prompts: "n is up to 2 million rows".</div>
+  </div>
+  <aside class="notes">Jerarquía de memoria: una computadora guarda los datos usados recientemente en un almacenamiento pequeño y muy rápido cerca del procesador, por lo que el acceso secuencial es más rápido que saltar de un lado a otro. Sobrediseñar significa hacer algo más complicado de lo necesario.</aside>
+</section>
+
+<!-- ============================================================ 9 MEASURING -->
+<section class="section-slide">
+  <h2>9 · Medir correctamente</h2>
+  <p>Varía n geométricamente. Repite. Grafica en ejes log-log.</p>
+</section>
+
+<section>
+  <h2>El código de medición del laboratorio</h2>
+  <div class="cols">
+    <pre class="w60" style="font-size:0.62em"><code class="language-python" data-trim data-line-numbers="1|3-6|8-9|11-12">
+SIZES = [1_000 * 2**k for k in range(7)]  # 1k .. 64k
+
+def make_input(n, seed=0):
+    rng = random.Random(seed)
+    # valores de un rango de n/2: muchas repeticiones
+    return [rng.randrange(max(1, n // 2)) for _ in range(n)]
+
+def measure(fn, data, repeat=3):
+    return min(timeit.repeat(lambda: fn(data), number=1, repeat=repeat))
+
+# pendiente a partir de los dos últimos puntos en ejes log-log
+k = (log(t2) - log(t1)) / (log(n2) - log(n1))
+    </code></pre>
+    <ul class="smaller">
+      <li><b>Tamaños geométricos</b> para que la razón entre ejecuciones tenga sentido</li>
+      <li><b>Entrada con semilla</b>: reproducible</li>
+      <li><b>El mínimo de varias ejecuciones</b> filtra el ruido de otros procesos</li>
+      <li><b>La preparación queda fuera de la región medida</b>: <code>make_input</code> no se mide</li>
+    </ul>
+  </div>
+  <aside class="notes">En palabras sencillas: timeit es el módulo de Python para medir tiempos; lambda: fn(data) es una función diminuta sin nombre que timeit llama; con semilla significa que los números aleatorios son los mismos en cada ejecución; ln o log es el logaritmo natural.</aside>
+</section>
+
+<section>
+  <h2>Laboratorio 6.1: tres implementaciones (ejecución real)</h2>
+  <div id="term-bench"></div>
+  <aside class="notes">count_repeated con un dict, con bucles anidados y con ordenar y luego recorrer. Las tres pasan los cinco casos de prueba del Módulo 05 (vacía, sin repeticiones, todos iguales, negativos, triple). Salida real de lab/bench.py con las dos implementaciones adicionales agregadas. En palabras sencillas: bench.py es el programa de benchmarking del laboratorio (un benchmark mide el tiempo del código con entradas de tamaño creciente); la versión con bucles anidados compara cada par; la versión con ordenamiento ordena primero para que los valores iguales queden juntos.</aside>
+</section>
+
+<section>
+  <h2>Medido frente a predicho</h2>
+  <div id="plot-bench"></div>
+  <aside class="notes">Las curvas discontinuas son ajustes que pasan por el último punto: c·n, c·n log n, c·n². Los puntos medidos siguen las formas predichas en un rango de n de 64×. En ejes log-log, la pendiente 1 frente a la pendiente 2 se distingue a simple vista.</aside>
+</section>
+
+<section>
+  <h2>Lee las razones de duplicación</h2>
+  <div id="cells-ratio"></div>
+</section>
+
+<section>
+  <h2>Pendientes en ejes log-log</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p>Si $t = c \cdot n^k$, toma logaritmos:</p>
+      <p>$$\log t = \log c + k \log n$$</p>
+      <p>Una línea recta con pendiente $k$. Álgebra de preparatoria haciendo un trabajo real.</p>
+      <p>Con los datos reales, bucles anidados, n = 32k → 64k:</p>
+      <p>$$k = \frac{\ln 17.27 - \ln 4.352}{\ln 64000 - \ln 32000} = 1.99$$</p>
+    </div>
+    <div class="callout q smaller">
+      <b>Tu turno (Ejercicio 2)</b><br>2 s con n = 10,000; 8 s con n = 20,000. ¿Complejidad? ¿Tiempo con n = 10⁶?
+      <p class="fragment">Al duplicar n, el tiempo se cuadruplica: cuadrática. 10⁶ es 100× más grande, así que 100² × 2 s = 20,000 s ≈ <b>5.6 horas</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Haz un perfil antes de optimizar (<code>cProfile</code> real)</h2>
+  <div id="term-prof"></div>
+  <aside class="notes">Dos funciones usan «in» sobre una lista. events_by_user revisa listas por usuario de como máximo 40 eventos: inofensivo. first_seen revisa una lista que crece hasta 4,000 usuarios: 2 segundos, el 85% de la ejecución. Leer el código solo no te diría cuál importa. El perfilador sí. Un perfilador mide en qué funciones pasa su tiempo un programa. cProfile es el perfilador integrado de Python; cumtime es el tiempo total, incluidas las funciones que una función llama.</aside>
+</section>
+
+<section>
+  <h2>Benchmarks que mienten</h2>
+  <div class="cols">
+    <div id="term-lies"></div>
+    <ul class="smaller">
+      <li>Medir un <b>generador perezoso</b> que nunca se ejecuta</li>
+      <li><b>Una sola ejecución</b> con <code>time.time()</code>: ruido</li>
+      <li><b>Entrada diminuta</b>: n = 100 no dice nada sobre n = 10⁷</li>
+      <li>Medir la <b>preparación</b> (generación de la entrada, imports) junto con el trabajo</li>
+      <li><b>Forma poco realista</b>: entrada aleatoria cuando los datos de producción están ordenados o llenos de duplicados</li>
+    </ul>
+  </div>
+  <div class="callout review smaller">Revisa el código de los benchmarks con el mismo cuidado que el código del producto. Los benchmarks escritos por IA cometen todos estos errores.</div>
+  <aside class="notes">Un generador produce valores solo cuando se le piden, así que medir su creación no mide nada. time.time() lee el reloj; los imports cargan bibliotecas de código, lo cual toma tiempo.</aside>
+</section>
+
+<section>
+  <h2>Cuándo preocuparse</h2>
+  <table class="smaller">
+    <tr><th>Situación</th><th>¿Importa la complejidad?</th></tr>
+    <tr><td>Un script de una sola vez con 100 filas</td><td>No. Gana la legibilidad.</td></tr>
+    <tr><td>Código dentro de un manejador de solicitudes</td><td class="bad"><b>Sí.</b> Se ejecuta millones de veces.</td></tr>
+    <tr><td>Cualquier cosa sobre datos subidos por usuarios o que crecen</td><td class="bad"><b>Sí.</b> n va a crecer.</td></tr>
+    <tr><td>Bucles anidados sobre dos colecciones provenientes de una base de datos</td><td class="bad"><b>Sí.</b> N+1 o explosión n × m.</td></tr>
+    <tr><td>Código de arranque que se ejecuta una vez</td><td>Rara vez.</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA en esto</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Cómo se ve</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Cuadrático por accidente</td><td><code>in</code> sobre una lista en un bucle; <code>pop(0)</code>; <code>+=</code> sobre bytes</td><td>Calcula el costo de cada llamada en el cuerpo de cada bucle; haz benchmarks con 10× y 100× el n esperado</td></tr>
+    <tr><td>Afirmaciones de complejidad erróneas</td><td>Un comentario dice «O(n)» sobre código O(n²)</td><td>Nunca confíes en los comentarios de complejidad; deduce tú la complejidad</td></tr>
+    <tr><td>Recalcular en bucles</td><td><code>max(lst)</code> o <code>sorted(lst)</code> en cada iteración</td><td>Saca los invariantes del bucle; busca llamadas a la biblioteca dentro de bucles</td></tr>
+    <tr><td>Todo en memoria</td><td><code>f.read()</code>, <code>fetchall()</code> con datos sin límite</td><td>Pregunta «¿cuál es la entrada más grande?»; prueba con un archivo grande</td></tr>
+    <tr><td>Optimización prematura</td><td>Cachés y trucos de bits para n = 30</td><td>Especifica n; prefiere la claridad salvo que lo midas</td></tr>
+    <tr><td>Benchmarks que mienten</td><td>Una sola ejecución, entrada diminuta, generador perezoso</td><td>Revisa el código del benchmark como el código del producto</td></tr>
+    <tr><td>Recursión exponencial</td><td>Conteo / caminos recursivos ingenuos</td><td>Cuenta las llamadas para n pequeño; usa memoización (Módulo 08)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Práctica: verifica las afirmaciones de complejidad de la IA</h2>
+  <div id="cells-ai"></div>
+</section>
+
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="smaller">
+    <li><b>Demostraciones formales con c y n₀ explícitos:</b> los ingenieros necesitan la intuición y las reglas</li>
+    <li><b>El Teorema Maestro y resolver recurrencias a mano:</b> árboles de recursión de forma intuitiva en el Módulo 08; en la práctica reconoces el patrón o mides</li>
+    <li><b>Little-o y little-ω:</b> rara vez se usan fuera de la teoría</li>
+    <li><b>Modelos de máquina detallados (RAM, word-RAM):</b> «una operación básica» más la conciencia de los efectos de la memoria basta</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>¿Cuánto vale n en producción, hoy y dentro de dos años?</li>
+      <li>Para cada bucle: ¿cuánto cuesta el cuerpo, incluida cada llamada?</li>
+      <li>¿Pruebas de pertenencia sobre listas dentro de bucles?</li>
+      <li><code>pop(0)</code>, <code>insert(0, …)</code>, slicing, <code>+=</code> sobre cadenas/bytes en bucles?</li>
+      <li>¿Cálculos invariantes repetidos dentro de bucles?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>¿Entrada sin límite leída por completo en memoria?</li>
+      <li>¿E/S (base de datos, red, disco) dentro de un bucle?</li>
+      <li>¿Profundidad de recursión acotada? ¿Podría ser exponencial?</li>
+      <li>¿Los comentarios de complejidad coinciden con la realidad?</li>
+      <li>Si afirma estar optimizado, ¿hay una medición que muestre que era necesario?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>6.1 Tres implementaciones, un problema</b><br>Listas, ordenamiento, Counter. Predice, prueba, haz el benchmark de 1k a 64k, grafica log-log y estima las pendientes.</div>
+    <div class="callout lab smaller"><b>6.2 Encuentra el cuadrático oculto</b><br>Código de agrupación de CSV escrito por IA con 500,000 filas. Anota los costos, haz un perfil y corrige con <i>tu</i> diagnóstico frente a "make it faster".</div>
+    <div class="callout lab smaller"><b>6.3 Interroga las afirmaciones de complejidad</b><br>Ocho fragmentos. Califica a un modelo pequeño y a uno grande contra tus propias respuestas.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Una gráfica log-log es una línea recta que pasa por (log₁₀ n, log₁₀ t) = (3, −2) y (5, 2). ¿Cuánto vale k? ¿Cuánto vale t con n = 10⁴?</li>
+      <li class="fragment" data-fragment-index="1">Presupuesto de 100 ms, 10⁷ ops/s. ¿Mayor n para O(n), O(n log n), O(n²)?</li>
+      <li class="fragment" data-fragment-index="2">5,000 usuarios, una consulta SQL de 2 ms cada uno. ¿Cuánto tarda? ¿Cómo se corrige?</li>
+      <li class="fragment" data-fragment-index="3">¿Cuál es la complejidad de <code>f(n) = f(n-1) + f(n-1)</code>?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) k = (2 − (−2)) / (5 − 3) = 2; con log n = 4, log t = 0, así que t = 1 s. (2) 10⁶ ops: n ≈ 10⁶; n log n ≈ 6 × 10⁴; n ≈ 1,000. (3) 10 s; una consulta con <code>WHERE id IN (…)</code> o un join. (4) Dos llamadas por nivel, n niveles: O(2ⁿ).</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>La complejidad describe cómo <b>crece</b> el costo. A escala, la clase de crecimiento vence a las constantes.</li>
+    <li>Aprende la escalera (1, log n, n, n log n, n², 2ⁿ) y el n máximo que soporta cada peldaño</li>
+    <li>La mayoría de los errores reales de rendimiento son <b>costos ocultos en llamadas de apariencia inocente</b></li>
+    <li>El O(1) amortizado viene del crecimiento <b>geométrico</b></li>
+    <li>Analiza para encontrar sospechosos y <b>mide</b> para confirmar; las pendientes log-log son exponentes</li>
+    <li>La E/S dentro de bucles suele eclipsar los costos de CPU</li>
+    <li>Optimiza solo lo que importa y pon el n esperado en tus prompts</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const L2 = Math.log2;
+
+  // ---------------------------------------------------------------- contains trace
+  (() => {
+    const code = `
+def contains(items, target):
+    for x in items:
+        if x == target:
+            return True
+    return False`;
+    const items = [7, 3, 9, 4, 1];
+    const frames = [];
+    frames.push({ line: 1, vars: { items: '[7, 3, 9, 4, 1]', target: 7, comparisons: 0 }, caption: '<b>Mejor caso</b>: target = 7, el primer elemento' });
+    frames.push({ line: 2, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 0 } });
+    frames.push({ line: 3, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 1 } });
+    frames.push({ line: 4, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 1 }, out: 'True', caption: 'Mejor caso: 1 comparación, sea cual sea n' });
+    let c = 0;
+    frames.push({ line: 1, vars: { items: '[7, 3, 9, 4, 1]', target: 8, comparisons: 0 }, caption: '<b>Peor caso</b>: target = 8, no está presente' });
+    items.forEach((x) => {
+      frames.push({ line: 2, vars: { items: '[7, 3, 9, 4, 1]', target: 8, x, comparisons: c } });
+      c++;
+      frames.push({ line: 3, vars: { items: '[7, 3, 9, 4, 1]', target: 8, x, comparisons: c } });
+    });
+    frames.push({ line: 5, vars: { items: '[7, 3, 9, 4, 1]', target: 8, comparisons: c }, out: 'False', caption: `Peor caso: ${c} comparaciones = n. Normalmente citamos el peor caso: es una garantía.` });
+    Viz.trace('#trace-contains', { code, frames, interval: 700, outputLabel: 'devuelve' });
+  })();
+
+  // ---------------------------------------------------------------- has_duplicate trace
+  (() => {
+    const code = `
+def has_duplicate(items):
+    n = len(items)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if items[i] == items[j]:
+                return True
+    return False`;
+    const items = [3, 1, 4, 2];
+    const frames = [{ line: 2, vars: { items: '[3, 1, 4, 2]', n: 4, comparisons: 0 }, caption: 'Sin duplicados: el peor caso. Cuenta las comparaciones.' }];
+    let c = 0;
+    for (let i = 0; i < 4; i++) {
+      frames.push({ line: 3, vars: { n: 4, i, comparisons: c }, caption: i === 3 ? 'i = 3: el range(4, 4) interno está vacío' : '' });
+      for (let j = i + 1; j < 4; j++) {
+        c++;
+        frames.push({ line: 5, vars: { n: 4, i, j, [`items[${i}] == items[${j}]`]: `${items[i]} == ${items[j]}`, comparisons: c }, caption: `el bucle interno para i = ${i} se ejecuta ${3 - i} veces` });
+      }
+    }
+    frames.push({ line: 7, vars: { n: 4, comparisons: c }, out: 'False', caption: '3 + 2 + 1 + 0 = 6 = 4·3/2 comparaciones' });
+    Viz.trace('#trace-dup', { code, frames, interval: 800, outputLabel: 'devuelve' });
+  })();
+
+  // ---------------------------------------------------------------- pair grid
+  (() => {
+    const n = 6, frames = [];
+    const grid = (k, cap) => ({
+      rows: Array.from({ length: n }, (_, i) => ({ label: `i=${i}`, cells: Array.from({ length: n }, (_, j) => {
+        const idx = j > i ? (i * (2 * n - i - 1)) / 2 + (j - i - 1) : -1;
+        if (i === j) return { v: '', cls: 'ghost' };
+        if (j < i) return { v: '', cls: 'empty' };
+        return idx < k ? { v: '✓', cls: idx === k - 1 ? 'cur' : 'blue' } : { v: '' };
+      }) })),
+      caption: cap,
+    });
+    frames.push(grid(0, 'n = 6: las filas son i, las columnas son j'));
+    let k = 0;
+    for (let i = 0; i < n - 1; i++) { k += n - i - 1; frames.push(grid(k, `después de i = ${i}: ${k} comparaciones`)); }
+    frames.push(grid(15, 'Triángulo superior: 15 = 6 × 5 / 2. Alrededor de la mitad de la cuadrícula de n²: O(n²).'));
+    Viz.cells('#cells-pairs', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- definition plot
+  Viz.plot('#plot-def', {
+    x: [0, 100], y: [0, 20000], mode: 'sweep', sweepSteps: 50, interval: 220, height: 360,
+    xlabel: 'n', ylabel: 'operaciones',
+    series: [
+      { label: 'f(n) = n² + 40n + 400', f: (n) => n * n + 40 * n + 400, color: 3 },
+      { label: 'c · g(n) = 2n²', f: (n) => 2 * n * n, color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() overwrites sweepCaption with an empty frame caption, so use opts.caption
+
+    caption: (f, _i, n = f.sweep) => (n < 48.3 ? `n = ${n.toFixed(0)}: f(n) sigue por encima de 2n², porque los términos 40n + 400 dominan` : `n = ${n.toFixed(0)}: a partir de n₀ ≈ 48, f(n) ≤ 2n² para siempre. Así que f(n) es O(n²).`),
+  });
+
+  Viz.plot('#plot-const', {
+    x: [0, 200], y: [0, 40000], interval: 1600, height: 360, xlabel: 'n', ylabel: 'operaciones',
+    frames: [{ show: 0, caption: '' }, { show: 1, caption: '100n: arranque empinado, crecimiento lineal' }, { show: 2, caption: 'n²: más barato para n &lt; 100, y luego lo supera para siempre. El cruce se mueve con las constantes; el adelantamiento no.' }],
+    series: [
+      { label: '100n', f: (n) => 100 * n, color: 0 },
+      { label: 'n²', f: (n) => n * n, color: 3 },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ladder
+  const ladder = [
+    { label: 'O(1)', f: () => 1, color: 2 },
+    { label: 'O(log n)', f: (n) => L2(n), color: 6 },
+    { label: 'O(n)', f: (n) => n, color: 0 },
+    { label: 'O(n log n)', f: (n) => n * L2(n), color: 5 },
+    { label: 'O(n²)', f: (n) => n * n, color: 1 },
+    { label: 'O(2ⁿ)', f: (n) => Math.pow(2, n), color: 3 },
+  ];
+  Viz.plot('#plot-ladder', {
+    x: [1, 20], y: [0, 120], mode: 'sweep', sweepSteps: 38, interval: 260, xlabel: 'n', ylabel: 'operaciones',
+    series: ladder,
+    caption: (f, _i, n = f.sweep) => (n < 6 ? `n = ${n.toFixed(1)}: todas juntas. Las pruebas pequeñas nunca revelan la complejidad.` : n < 12 ? `n = ${n.toFixed(1)}: 2ⁿ y n² se separan del grupo` : `n = ${n.toFixed(1)}: 2ⁿ se sale de la gráfica (2²⁰ ≈ un millón); n² también va camino de salirse`),
+  });
+  Viz.plot('#plot-ladder-log', {
+    x: [1, 1e6], y: [1, 1e12], logX: true, logY: true, interval: 1200, xlabel: 'n (escala log)', ylabel: 'operaciones (escala log)', samples: 400,
+    series: ladder.map((s, k) => Object.assign({}, s, { caption: ['Constante: plana', 'log n: casi no sube. log₂ 10⁶ ≈ 20.', 'n: pendiente 1', 'n log n: justo por encima de la pendiente 1', 'n²: pendiente 2. Con n = 10⁶: 10¹²', '2ⁿ: muro vertical en torno a n = 40'][k] })),
+  });
+
+  (() => {
+    const rows = [
+      ['O(1)', 'constante', 'búsqueda en dict, índice de arreglo', 'cualquiera'],
+      ['O(log n)', 'logarítmica', 'búsqueda binaria', 'cualquiera'],
+      ['O(n)', 'lineal', 'recorrer una lista', '~10⁸'],
+      ['O(n log n)', 'linealítmica', 'buenos ordenamientos', '~5 × 10⁶'],
+      ['O(n²)', 'cuadrática', 'todos los pares', '~10⁴'],
+      ['O(n³)', 'cúbica', 'multiplicación ingenua de matrices', '~500'],
+      ['O(2ⁿ)', 'exponencial', 'todos los subconjuntos', '~27'],
+      ['O(n!)', 'factorial', 'todos los ordenamientos posibles', '~11'],
+    ];
+    const cls = ['ok', 'ok', 'ok', 'blue', 'hl', 'hl', 'bad', 'bad'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({
+      rows: [{ label: '', cells: [{ v: 'clase', w: 2, cls: 'ghost' }, { v: 'ejemplo', w: 4, cls: 'ghost' }, { v: 'n máx. en 1 s', w: 3, cls: 'ghost' }] }].concat(rows.map((r, j) => ({ label: '', cells: [{ v: r[0], w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: r[2], w: 4 }, { v: j < k ? r[3] : '?', w: 3, cls: j < k ? cls[j] : 'empty' }] }))),
+      caption: k === 0 ? 'Predice cada fila antes de revelarla' : k === 8 ? 'Cuando veas un diseño, pregunta «¿cuánto vale n en producción?» y busca la fila.' : '',
+    });
+    Viz.cells('#cells-ladder', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-ops', {
+    title: 'ops.py', interval: 1500,
+    steps: [{ cmd: 'python3 ops.py', out: 'python loop of 1e7 additions: 0.172s -> 5.80e+07 ops/s\nhas_duplicate comparisons n=1000: 499500', cls: 'ok' }],
+  });
+  (() => {
+    const rows = [['1', '10 ns'], ['log n', '0.2 µs'], ['n', '10 ms'], ['n log n', '0.2 s'], ['n²', '2.8 horas'], ['2ⁿ', 'más que la edad del universo']];
+    const cl = ['ok', 'ok', 'ok', 'blue', 'hl', 'bad'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({ rows: rows.map((r, j) => ({ label: r[0], cells: [{ v: j < k ? r[1] : '', w: 5, cls: j < k ? cl[j] : 'empty' }] })), caption: k === rows.length ? 'n = 10⁶ a 10⁸ ops/s' : '' });
+    Viz.cells('#cells-hours', { frames, interval: 900 });
+  })();
+
+  // ---------------------------------------------------------------- halving
+  (() => {
+    const frames = [];
+    let v = 1024, steps = 0;
+    const hist = [];
+    while (true) {
+      hist.push(v);
+      frames.push({ rows: [{ label: 'n', cells: hist.map((x, k) => ({ v: x, cls: k === hist.length - 1 ? 'cur' : 'dim' })) }], caption: v === 1 ? `Se llegó a 1 tras <b>${steps}</b> divisiones a la mitad: log₂ 1024 = 10` : `tras ${steps} división${steps === 1 ? '' : 'es'} a la mitad` });
+      if (v === 1) break;
+      v /= 2; steps++;
+    }
+    Viz.cells('#cells-halve', { frames, interval: 700 });
+  })();
+
+  // ---------------------------------------------------------------- rules
+  (() => {
+    const rules = [
+      ['Los bloques secuenciales se suman', 'O(n) y luego O(n²) → O(n + n²) = O(n²)'],
+      ['Los bucles anidados se multiplican', 'bucle sobre n que contiene un bucle sobre m → O(n·m)'],
+      ['Los bucles que dividen a la mitad son logarítmicos', 'while n > 1: n //= 2 → O(log n)'],
+      ['Las llamadas cuestan lo que cuesta lo llamado', 'x in lst dentro de un bucle → O(n) por iteración'],
+      ['Recursión: llamadas × trabajo por llamada', 'fib ingenuo: ≈ 1.6ⁿ llamadas → O(1.6ⁿ)'],
+    ];
+    const frames = [];
+    for (let k = 1; k <= rules.length; k++) frames.push({ rows: rules.map((r, j) => ({ label: '', cells: [{ v: `${j + 1}`, cls: 'ghost' }, { v: j < k ? r[0] : '', w: 4, cls: j === k - 1 ? 'cur' : j < k ? 'blue' : 'empty' }, { v: j < k ? r[1] : '', w: 6, cls: j < k ? '' : 'empty' }] })), caption: k === 4 ? 'En la regla 4 se esconden la mayoría de los errores, tanto de las personas como de la IA' : '' });
+    Viz.cells('#cells-rules', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- scan inside loop
+  (() => {
+    const items = ['a', 'b', 'a', 'c', 'b', 'd'];
+    const frames = [];
+    const seen = [];
+    let total = 0;
+    const row = (lab, arr, hi, cls) => ({ label: lab, cells: arr.length ? arr.map((x, k) => ({ v: x, cls: k < hi ? cls : '' })) : [{ v: '', cls: 'empty' }] });
+    frames.push({ rows: [row('items', items, 0), row('seen', seen, 0)], caption: 'Cada <code>x not in seen</code> recorre seen desde el principio' });
+    items.forEach((x, i) => {
+      const idx = seen.indexOf(x);
+      const scanned = idx === -1 ? seen.length : idx + 1;
+      total += scanned;
+      frames.push({
+        rows: [{ label: 'items', cells: items.map((y, k) => ({ v: y, cls: k === i ? 'cur' : k < i ? 'dim' : '' })) }, row('seen', seen, scanned, idx === -1 ? 'hl' : 'ok')],
+        caption: `x = '${x}': ${scanned} comparaci${scanned === 1 ? 'ón' : 'ones'}${idx === -1 ? ', no encontrado → append' : ', encontrado'} · total ${total}`,
+      });
+      if (idx === -1) seen.push(x);
+    });
+    frames.push({ rows: [row('items', items, 0), row('seen', seen, 0)], caption: `Total: ${total} comparaciones. Con n elementos distintos son 0 + 1 + … + (n−1) = n(n−1)/2: O(n²). Un set hace que cada comprobación sea O(1).` });
+    Viz.cells('#cells-scan', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- fib tree
+  (() => {
+    const nodes = [], edges = [], order = [];
+    let leaf = 0, id = 0;
+    function build(n, depth, parent) {
+      const me = { id: 'f' + id++, n, depth };
+      order.push(me);
+      if (parent) edges.push({ from: parent.id, to: me.id });
+      if (n >= 2) { const a = build(n - 1, depth + 1, me); const b = build(n - 2, depth + 1, me); me.x = (a.x + b.x) / 2; }
+      else { me.x = 40 + leaf++ * 62; }
+      nodes.push(me);
+      return me;
+    }
+    build(5, 0, null);
+    const memo = {};
+    const vnodes = nodes.map((m) => ({ id: m.id, x: m.x, y: 36 + m.depth * 70, r: 22, label: `${m.n}`, hidden: true }));
+    const frames = [{ caption: 'fib(5): cada llamada hace dos más' }];
+    order.forEach((m, k) => {
+      const repeat = memo[m.n]; memo[m.n] = true;
+      frames.push({ nodes: { [m.id]: { hidden: false, cls: repeat && m.n >= 2 ? 'amber' : m.n < 2 ? 'dim' : 'blue' } }, caption: `llamada ${k + 1}: fib(${m.n})${repeat && m.n >= 2 ? ' (¡ya calculado antes!)' : ''}` });
+    });
+    frames.push({ caption: '15 llamadas para fib(5). Ámbar: trabajo repetido. Solo fib(2) se calcula 3 veces.' });
+    Viz.graph('#graph-fib', { width: 600, height: 380, directed: true, nodes: vnodes, edges, frames, interval: 600 });
+  })();
+  Viz.terminal('#term-fib', {
+    title: 'contando llamadas', interval: 1500,
+    steps: [{ cmd: 'python3 fib.py', out: 'fib(10) calls=177\nfib(20) calls=21,891\nfib(25) calls=242,785\nfib(30) calls=2,692,537', caption: '+5 en n → ×11 llamadas: exponencial' }],
+  });
+
+  // ---------------------------------------------------------------- membership plot (real data)
+  Viz.plot('#plot-member', {
+    x: [500, 32000], y: [0.001, 10000], logX: true, logY: true, interval: 1600, height: 380, xlabel: 'n', ylabel: 'ms para n búsquedas',
+    series: [
+      { label: 'x in list (medido)', points: [[1000, 4.76], [2000, 17.14], [4000, 69.16], [8000, 277.67], [16000, 1130.34]], color: 3, caption: 'list: pendiente 2 (n búsquedas × n por recorrido). Al duplicar n, el tiempo se cuadruplica. 1.13 s con n = 16,000.' },
+      { label: 'x in set (medido)', points: [[1000, 0.009], [2000, 0.016], [4000, 0.031], [8000, 0.06], [16000, 0.121]], color: 2, caption: 'set: pendiente 1 (n búsquedas × O(1)). <b>9,329× más rápido</b> con n = 16,000, y la brecha sigue creciendo.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pop(0) shift
+  (() => {
+    const base = ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'];
+    const frames = [{ rows: [{ label: 'list', cells: base.map((v) => ({ v, sub: '' })) }], caption: 'Una lista es un bloque contiguo: el elemento k vive en el espacio k' }];
+    frames.push({ rows: [{ label: 'list', cells: [{ v: 'j1', cls: 'bad' }].concat(base.slice(1).map((v) => ({ v }))) }], caption: '<code>pop(0)</code> quita el espacio 0…' });
+    let moves = 0;
+    for (let k = 1; k < base.length; k++) {
+      moves++;
+      const cells = [];
+      for (let s = 0; s < base.length; s++) {
+        if (s < k - 1) cells.push({ v: base[s + 1], cls: 'ok' });
+        else if (s === k - 1) cells.push({ v: base[k], cls: 'cur' });
+        else if (s === k) cells.push({ v: '', cls: 'empty' });
+        else cells.push({ v: base[s] });
+      }
+      frames.push({ rows: [{ label: 'list', cells }], caption: `…y luego desplaza a la izquierda cada elemento restante · movimientos: ${moves}` });
+    }
+    frames.push({ rows: [{ label: 'list', cells: base.slice(1).map((v) => ({ v, cls: 'ok' })).concat([{ v: '', cls: 'empty' }]) }], caption: `${moves} movimientos para un solo pop: O(n). Vaciar n tareas de este modo: O(n²).` });
+    frames.push({ rows: [{ label: 'deque', cells: base.map((v, k) => ({ v: k === 0 ? '' : v, cls: k === 0 ? 'empty' : '' })) }], pointers: [{ row: 0, col: 1, label: 'cabeza', cls: 'amber' }], caption: '<code>deque.popleft()</code>: nada se mueve; el puntero de cabeza avanza. O(1).' });
+    Viz.cells('#cells-shift', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-queue', {
+    title: 'hidden.py', interval: 1500,
+    steps: [{ cmd: 'python3 hidden.py   # sección de la cola', out: 'n=  25000  list.pop(0)=0.0322s  deque.popleft=0.0004s\nn=  50000  list.pop(0)=0.1485s  deque.popleft=0.0008s\nn= 100000  list.pop(0)=0.6118s  deque.popleft=0.0016s\nn= 200000  list.pop(0)=2.4417s  deque.popleft=0.0035s\nn= 400000  list.pop(0)=9.7758s  deque.popleft=0.0071s' }],
+  });
+
+  Viz.plot('#plot-strings', {
+    x: [10000, 300000], y: [0.01, 10000], logX: true, logY: true, interval: 1700, height: 380, xlabel: 'número de palabras agregadas', ylabel: 'milisegundos',
+    series: [
+      { label: 'bytes +=', points: [[25000, 22.8], [50000, 91.9], [100000, 305.2], [200000, 1107.2]], color: 3, caption: '<code>bytes +=</code>: pendiente 2. Cada += copia todo lo acumulado hasta ahora: cuadrático, como predice la regla.' },
+      { label: 'str += (CPython)', points: [[25000, 0.7], [50000, 1.4], [100000, 2.6], [200000, 5.3]], color: 1, caption: '<code>str +=</code>: ¡pendiente 1! CPython redimensiona en el sitio cuando nada más hace referencia a la cadena. Es un detalle de implementación: desaparece en PyPy o si existe otra referencia.' },
+      { label: '"".join(words)', points: [[25000, 0.07], [50000, 0.15], [100000, 0.3], [200000, 0.58]], color: 2, caption: '<code>join</code>: lineal y 10× más rápido que el += optimizado. La opción portable. Mide y entiende por qué.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dynamic array growth
+  (() => {
+    const frames = [];
+    let cap = 1, arr = [], copies = 0;
+    const show = (cap, arr, cls, cap2) => ({ label: `cap ${cap}`, cells: Array.from({ length: cap }, (_, k) => (k < arr.length ? { v: arr[k], cls: cls ? cls(k) : '' } : { v: '', cls: 'empty' })) });
+    frames.push({ rows: [show(1, [])], caption: 'Inicio: capacidad 1, tamaño 0' });
+    for (let i = 1; i <= 9; i++) {
+      if (arr.length === cap) {
+        const old = arr.slice();
+        cap *= 2; copies += old.length;
+        frames.push({ rows: [show(cap / 2, old, () => 'dim'), show(cap, old, () => 'hl')], caption: `¡Lleno! Se reserva capacidad ${cap} y se copia${old.length === 1 ? '' : 'n'} ${old.length} elemento${old.length === 1 ? '' : 's'} · copias hasta ahora: ${copies}` });
+      }
+      arr.push(i);
+      frames.push({ rows: [show(cap, arr, (k) => (k === arr.length - 1 ? 'cur' : ''))], caption: `append(${i}): 1 escritura · copias totales: ${copies} para ${i} appends` });
+    }
+    frames.push({ rows: [show(cap, arr)], caption: `9 appends, ${copies} copias (1 + 2 + 4 + 8). Las copias se mantienen por debajo de 2n: O(1) por append en promedio.` });
+    Viz.cells('#cells-grow', { frames, interval: 900 });
+  })();
+
+  (() => {
+    const cost = [], avg = [];
+    let cap = 1, size = 0, total = 0;
+    for (let i = 1; i <= 64; i++) {
+      let c = 1;
+      if (size === cap) { c += size; cap *= 2; }
+      size++; total += c;
+      cost.push([i, c]); avg.push([i, total / i]);
+    }
+    const spiky = [];
+    cost.forEach(([i, c]) => { spiky.push([i - 0.5, 1]); spiky.push([i, c]); spiky.push([i + 0.5, 1]); });
+    Viz.plot('#plot-amort', {
+      x: [0, 64], y: [0, 34], interval: 1600, height: 380, width: 640, xlabel: 'número de append i', ylabel: 'costo del append i',
+      series: [
+        { label: 'costo de cada append', points: spiky, color: 0, caption: 'La mayoría de los appends cuestan 1. Picos en 2, 3, 5, 9, 17, 33: una copia de todo el arreglo.' },
+        { label: 'promedio hasta ahora', points: avg, color: 3, caption: 'El promedio acumulado nunca supera 3. O(1) amortizado, garantizado, sin probabilidad de por medio.' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-grow', {
+    title: 'grow.py', interval: 1500,
+    steps: [{ cmd: 'python3 grow.py', out: 'resize at len -> new capacity: [(1, 4), (5, 8), (9, 16),\n  (17, 24), (25, 32), (33, 40), (41, 52), (53, 64), (65, 76),\n  (77, 92), (93, 108), (109, 128), (129, 148), (149, 172), (173, 200)]\nn=    10000  total=0.0001s  per append=13.7 ns\nn=   100000  total=0.0016s  per append=16.3 ns\nn=  1000000  total=0.0144s  per append=14.4 ns\nn= 10000000  total=0.1408s  per append=14.1 ns' }],
+  });
+
+  // ---------------------------------------------------------------- memory
+  Viz.terminal('#term-mem', {
+    title: 'tracemalloc, archivo de registro de 109 MB', interval: 1500,
+    steps: [{ cmd: 'python3 mem.py', out: ' read_all: peak 314,911 KB\n   stream: peak 22 KB' }],
+  });
+  Viz.terminal('#term-deep', {
+    title: 'deep.py', interval: 1500,
+    steps: [{ cmd: 'python3 deep.py', outHtml: '124750\nTraceback (most recent call last):\n  ...\n  [Previous line repeated 996 more times]\n<span class="r">RecursionError: maximum recursion depth exceeded</span>' }],
+  });
+  (() => {
+    const frames = [];
+    const depth = [1, 2, 3, 4, 5];
+    for (let k = 1; k <= 5; k++) {
+      frames.push({ rows: depth.slice(0, k).reverse().map((d) => ({ label: d === k ? 'tope' : '', cells: [{ v: `total(items[${d - 1}:])`, w: 5, cls: d === k ? 'cur' : '' }, { v: `copia de ${5000 - d + 1}`, w: 3, cls: 'dim' }] })), caption: `profundidad ${k}: un marco de pila por elemento, más una copia de slice cada vez` });
+    }
+    frames.push({ rows: [{ label: 'tope', cells: [{ v: '… marco 1000', w: 5, cls: 'bad' }, { v: 'límite', w: 3, cls: 'bad' }] }].concat(depth.slice(0, 4).reverse().map((d) => ({ label: '', cells: [{ v: `total(items[${d - 1}:])`, w: 5 }, { v: `copia de ${5000 - d + 1}`, w: 3, cls: 'dim' }] }))), caption: 'Python se detiene en ~1,000 marcos. Espacio O(n) para la pila, O(n²) para todos los slices. Usa un bucle.' });
+    Viz.cells('#cells-stack', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- latency
+  (() => {
+    const rows = [
+      ['Operación simple de Python', '~15 ns', 'medido: 1 append ≈ 14 ns'],
+      ['búsqueda en dict', '~50 ns', ''],
+      ['leer 1 MB de memoria', '~50 µs', ''],
+      ['lectura aleatoria en SSD', '~100 µs', ''],
+      ['consulta a base de datos en la misma red', '1–5 ms', ''],
+      ['llamada HTTP a otra región', '50–150 ms', ''],
+    ];
+    const ops = ['1', '3', '3,000', '7,000', '70,000–300,000', '3–10 millones'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({
+      rows: [{ label: '', cells: [{ v: 'operación', w: 5, cls: 'ghost' }, { v: 'tiempo', w: 2, cls: 'ghost' }, { v: '≈ ops de Python', w: 3, cls: 'ghost' }] }].concat(rows.map((r, j) => ({ label: '', cells: [{ v: r[0], w: 5, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? r[1] : '', w: 2, cls: j < k ? (j >= 4 ? 'bad' : j >= 2 ? 'hl' : 'ok') : 'empty' }, { v: j < k ? ops[j] : '', w: 3, cls: j < k ? '' : 'empty' }] }))),
+      caption: k === rows.length ? 'Órdenes de magnitud aproximados (la primera fila se midió aquí; el resto son cifras típicas publicadas). Una llamada de red cuesta tanto como millones de pasos en memoria.' : '',
+    });
+    Viz.cells('#cells-latency', { frames, interval: 1200 });
+  })();
+
+  Viz.graph('#graph-n1', {
+    width: 960, height: 340, directed: true, side: true, interval: 1700,
+    nodes: [
+      { id: 'app', x: 130, y: 170, shape: 'rect', w: 180, h: 70, label: 'manejador de solicitudes', sub: 'recorre 5,000 usuarios' },
+      { id: 'db', x: 560, y: 170, shape: 'db', w: 160, h: 90, label: 'base de datos' },
+    ],
+    edges: [{ from: 'app', to: 'db', id: 'q' }],
+    frames: [
+      { side: '<code>for u in users:<br>&nbsp;&nbsp;orders = db.query(<br>&nbsp;&nbsp;&nbsp;&nbsp;"… WHERE user_id = ?", u.id)</code>', caption: 'Parece O(n). Nadie lo señala en una revisión de complejidad.' },
+      { packets: [{ from: 'app', to: 'db', label: 'q1' }, { from: 'app', to: 'db', label: 'q2', delay: 0.3 }, { from: 'app', to: 'db', label: 'q3', delay: 0.6 }], side: 'Un viaje de ida y vuelta por usuario: <b>5,000 × 2 ms = 10 s</b> por solicitud', caption: 'N+1: una consulta para la lista y luego una por elemento' },
+      { nodes: { app: 'bad' }, packets: [{ from: 'app', to: 'db', label: 'q4999', cls: 'bad' }, { from: 'app', to: 'db', label: 'q5000', cls: 'bad', delay: 0.4 }], side: '10 segundos de espera. El trabajo de CPU es despreciable; el costo son los <b>viajes de ida y vuelta</b>.', caption: 'El modelo de costo que importa aquí es el «número de viajes de ida y vuelta»' },
+      { nodes: { app: 'ok', db: 'ok' }, packets: [{ from: 'app', to: 'db', label: 'WHERE user_id IN (…)', cls: 'ok' }, { from: 'db', to: 'app', label: 'todas las filas', cls: 'ok', delay: 0.5 }], side: 'Una consulta (o un JOIN): <b>≈ 2–20 ms</b> en total. Un número fijo de viajes de ida y vuelta, sea cual sea n.', caption: 'Corrección: agrupar la consulta (Módulo 15)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bench
+  const BENCH = {
+    dict: [[1000, 5e-5], [2000, 1e-4], [4000, 1.9e-4], [8000, 3.7e-4], [16000, 7.2e-4], [32000, 1.39e-3], [64000, 2.92e-3]],
+    nested: [[1000, 0.00588], [2000, 0.02098], [4000, 0.0761], [8000, 0.29218], [16000, 1.13248], [32000, 4.35206], [64000, 17.27488]],
+    sorted: [[1000, 9e-5], [2000, 1.9e-4], [4000, 4e-4], [8000, 8.8e-4], [16000, 1.98e-3], [32000, 4.3e-3], [64000, 9.09e-3]],
+  };
+  const MS = (pts) => pts.map(([n, t]) => [n, t * 1000]);
+  const fmt = (name, pts) => pts.map(([n, t]) => `${name.padStart(14)}  n=${String(n).padStart(7)}  t=${t.toFixed(5)}s`).join('\n');
+  Viz.terminal('#term-bench', {
+    title: 'python3 bench.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 bench.py', out: fmt('dict', BENCH.dict) + '\n' + fmt('nested_loops', BENCH.nested) + '\n  nested_loops  stopping: exceeded 10.0s' },
+      { comment: 'últimas líneas de la misma ejecución', out: fmt('sorted', BENCH.sorted.slice(4)) + '\n          dict  estimated exponent k ~= 1.07\n  nested_loops  estimated exponent k ~= 1.99\n        sorted  estimated exponent k ~= 1.08', cls: 'ok' },
+    ],
+  });
+  Viz.plot('#plot-bench', {
+    x: [700, 100000], y: [0.01, 100000], logX: true, logY: true, interval: 1500, height: 400, xlabel: 'n (escala log)', ylabel: 'milisegundos (escala log)',
+    frames: [
+      { show: 0, caption: 'Tiempos reales de bench.py, ejes log-log' },
+      { show: 1, caption: 'bucles anidados (medido)' },
+      { show: 2, caption: 'Predicción c·n², ajustada por el último punto: los puntos medidos caen justo sobre ella. Pendiente 2.' },
+      { show: 3, caption: 'sorted (medido)' },
+      { show: 4, caption: 'Predicción c·n log n. Pendiente algo mayor que 1.' },
+      { show: 5, caption: 'dict (medido)' },
+      { show: 6, caption: 'Predicción c·n. La versión con dict es 3× más rápida que la de ordenamiento aquí y ~6,000× más rápida que la de bucles anidados con 64k.' },
+    ],
+    series: [
+      { label: 'nested (medido)', points: MS(BENCH.nested), color: 3 },
+      { label: 'c·n²', f: (n) => 17274.88 * (n / 64000) ** 2, color: 3, dashed: true },
+      { label: 'sorted (medido)', points: MS(BENCH.sorted), color: 5 },
+      { label: 'c·n log n', f: (n) => 9.09 * (n * L2(n)) / (64000 * L2(64000)), color: 5, dashed: true },
+      { label: 'dict (medido)', points: MS(BENCH.dict), color: 0 },
+      { label: 'c·n', f: (n) => 2.92 * (n / 64000), color: 0, dashed: true },
+    ],
+  });
+  (() => {
+    const names = ['dict', 'sorted', 'nested'];
+    const ratios = names.map((k) => BENCH[k].slice(1).map(([, t], i) => t / BENCH[k][i][1]));
+    const frames = [{ rows: [{ label: 'n se duplica a', cells: BENCH.dict.slice(1).map(([n]) => ({ v: n / 1000 + 'k', cls: 'ghost' })) }].concat(names.map((nm) => ({ label: nm, cells: ratios[0].map(() => ({ v: '' })) }))), caption: 'Cada celda: tiempo(n) ÷ tiempo(n/2), de la ejecución real' }];
+    names.forEach((_, upto) => frames.push({
+      rows: [{ label: 'n se duplica a', cells: BENCH.dict.slice(1).map(([n]) => ({ v: n / 1000 + 'k', cls: 'ghost' })) }].concat(names.map((nm, j) => ({ label: nm, cells: ratios[j].map((r) => (j <= upto ? { v: '×' + r.toFixed(2), cls: r > 3 ? 'bad' : r > 2.05 ? 'hl' : 'ok' } : { v: '' })) }))),
+      caption: ['≈ ×2 cada vez: lineal (1.90 y 2.10 son ruido de medición)', '×2.1–2.25: algo más que el doble, n log n', '×3.6–4.0: cuadrático. Con n pequeño hay más ruido; la razón se estabiliza hacia 4.'][upto],
+    }));
+    Viz.cells('#cells-ratio', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#term-prof', {
+    title: 'python3 -m cProfile -s cumtime dedupe.py', interval: 1800,
+    steps: [
+      { cmd: 'python3 -m cProfile -s cumtime dedupe.py | head', outHtml: '         2448152 function calls (2448120 primitive calls) in 2.357 seconds\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n        1    0.000    0.000    2.349    2.349 dedupe.py:24(main)\n<span class="r">        1    2.005    2.005    2.006    2.006 dedupe.py:15(first_seen)</span>\n        1    0.054    0.054    0.265    0.265 dedupe.py:3(load_rows)\n   400000    0.071    0.000    0.210    0.000 random.py:291(randrange)\n<span class="g">        1    0.057    0.057    0.079    0.079 dedupe.py:7(events_by_user)</span>', caption: 'Ambas funciones usan <code>in</code> sobre una lista. Solo una importa: su lista crece hasta 4,000 entradas.' },
+      { cmd: 'python3 dedupe_fix.py   # seen = set()', out: 'first_seen (list):  2.070s\nfirst_seen (set):   0.004s', cls: 'ok', caption: 'Corrige la línea que encontró el perfilador. Misma salida (verificada con assert), 500× más rápido.' },
+    ],
+  });
+  Viz.terminal('#term-lies', {
+    title: 'lies.py', interval: 1500,
+    steps: [{ cmd: 'python3 lies.py', out: "generator 'computed' in 0.000002s   (nothing ran yet)\nactually consumed:     0.023494s\nsorted() on n=100:     0.0000003s   (tells you nothing about n=10^7)" }],
+  });
+
+  // ---------------------------------------------------------------- AI claims practice
+  (() => {
+    const cases = [
+      ['# O(n)\nfor u in users: if u.email in banned_list: ...', 'Incorrecto: O(n·m)', 'bad', '<code>banned_list</code> es una lista: cada <code>in</code> recorre m elementos. Conviértela en un set.'],
+      ['# O(n log n)\nfor q in queries: results.append(sorted(data)[q])', 'Incorrecto: O(q · n log n)', 'bad', 'El ordenamiento ocurre una vez por consulta. Saca <code>sorted(data)</code> del bucle.'],
+      ['# O(log n)\ni = bisect.bisect_left(sorted_items, x)', 'Correcto', 'ok', 'Búsqueda binaria sobre una lista ya ordenada: O(log n). (Si ordenara primero, sería O(n log n).)'],
+      ['# O(1) amortized\nwhile q: job = q.pop(0)', 'Incorrecto: O(n) cada uno', 'bad', '<code>pop(0)</code> desplaza todo. Usa <code>deque.popleft()</code>.'],
+      ['# O(n)\nreturn "".join(parts)', 'Correcto', 'ok', 'join calcula la longitud total una vez y copia cada parte una vez.'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) frames.push({
+      rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: Viz.util.esc(c).replace('\n', '<br>'), w: 8, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 3, cls: j < k ? cls : 'empty' }] })),
+      caption: k === 0 ? 'Cada comentario lo escribió una IA. ¿Correcto o incorrecto?' : cases[k - 1][3],
+    });
+    Viz.cells('#cells-ai', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

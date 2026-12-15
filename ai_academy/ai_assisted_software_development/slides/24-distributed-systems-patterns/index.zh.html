@@ -1,0 +1,1223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>24 · 分布式系统模式</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .viz-frame svg, .bucket-stage svg { width: 100%; height: auto; max-height: 410px; display: block; }
+  .short-term .term-body { height: 105px; }
+  .mid-term .term-body { height: 450px; font-size: 15px; line-height: 1.35; }
+  .window .cell { min-width: 44px; min-height: 44px; font-size: 15px; }
+  .window .cells-wrap { gap: 3px; }
+  .window .cells-label { width: 150px; font-size: 15px; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+</style>
+</head>
+<body data-footer="模块 24 · 分布式系统模式">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">单元 6 · 大规模系统 · 模块 24</div>
+  <h1>分布式系统模式</h1>
+  <p class="subtitle">队列、幂等、发件箱、saga、背压、限流、租约,以及如何证明它们真的有效。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 12 周</p>
+  <aside class="notes">这些正是 AI 生成的代码看起来已经完成、实际上并没有完成的地方。正常路径在演示中能跑通,故障路径却会在生产环境中暴露。小型本地模型会犯本模块中的每一个错误,因此是很好的练习对手。<b>术语:</b>分布式系统(distributed system)= 通过网络协作的多台计算机;队列(queue)= 等待处理的任务排成的队伍;幂等(idempotent)= 做两次与做一次效果相同,可以安全重复。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>11</b><small>并发</small></div>
+    <div><b>16</b><small>API 契约</small></div>
+    <div><b>23</b><small>系统设计</small></div>
+    <div class="on"><b>24</b><small>分布式模式</small></div>
+    <div><b>25</b><small>设计文档</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>网络会说谎:超时意味着“未知”</li>
+        <li>同步与异步;队列和发布/订阅</li>
+        <li>投递语义与重复</li>
+        <li>幂等</li>
+        <li>双写与发件箱</li>
+        <li>Saga</li>
+        <li>背压与限流</li>
+        <li>租约、领导者、防护令牌</li>
+        <li>故障注入</li>
+      </ol>
+    </div>
+    <div>
+      <h4>先修要求</h4>
+      <ul class="smaller">
+        <li>11 并发,15 数据库(事务)</li>
+        <li>16 API 设计,19 可靠性</li>
+        <li>23 缓存、复制、一致性</li>
+      </ul>
+      <div class="callout smaller">终端中显示的是为本课件编写的小型 SQLite 和标准库模拟程序的<b>真实输出</b>。文件名见演讲者备注。</div>
+    </div>
+  </div>
+  <aside class="notes">实验使用 Postgres、Redis Streams 和 Docker。幻灯片演示使用内存中的 SQLite,因此在任何地方一秒钟就能运行。<b>术语:</b>Postgres 和 SQLite 是数据库;Redis 是一种快速的内存数据存储,可以充当队列;Docker 在隔离的打包容器(container)中运行程序;Docker Compose 根据一个文件启动其中多个容器。</aside>
+</section>
+
+<section>
+  <h2>为什么重要:重复扣款</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>worker 取走任务</small></div>
+    <div><b>2</b><small>扣款 $80</small></div>
+    <div class="on"><b>3</b><small>确认前崩溃</small></div>
+    <div><b>4</b><small>队列重新投递</small></div>
+    <div><b>5</b><small>再次扣款</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout bad smaller">worker 的每一行代码单独看都能通过代码评审。缺陷出在<b>模式</b>上:它假设了恰好一次投递,而没有任何队列提供这一点。</div>
+    <div class="callout smaller">在网络上你会失去三项保证:调用可能<b>失败</b>,可能<b>成功了而你并不知道</b>,也可能<b>发生两次</b>。</div>
+  </div>
+  <aside class="notes">一次要扣信用卡、发邮件、更新座位图的订票,实际上是三个系统,每个都可能独立地、以任意顺序失败。<b>术语:</b>worker 是持续从队列中取任务的程序;重试(retry)是失败后再试一次。</aside>
+</section>
+
+<!-- ============================================================ FALLACIES -->
+<section class="section-slide">
+  <h2>1 · 网络会说谎</h2>
+  <p>超时无法告诉你操作是否已经发生。</p>
+</section>
+
+<section>
+  <h2>分布式计算的八大谬误</h2>
+  <div class="cols c3">
+    <div class="card smaller">网络是<b>可靠的</b></div>
+    <div class="card smaller">延迟为<b>零</b></div>
+    <div class="card smaller">带宽<b>无限</b></div>
+    <div class="card smaller">网络是<b>安全的</b></div>
+    <div class="card smaller">拓扑<b>不会改变</b></div>
+    <div class="card smaller">只有<b>一个管理员</b></div>
+    <div class="card smaller">传输成本为<b>零</b></div>
+    <div class="card smaller">网络是<b>同质的</b></div>
+    <div class="callout bad smaller">这八条全是错的,每一条都曾造成真实的故障。</div>
+  </div>
+  <aside class="notes">由 Sun 公司的 Peter Deutsch 及同事提出。前两条对本模块最重要:不可靠的网络会造成丢失的响应和重试;延迟会造成超时和可见性超时引发的重新投递。<b>术语:</b>延迟(latency)= 一个请求花费的时间;带宽(bandwidth)= 网络每秒能传输多少数据;拓扑(topology)= 机器之间的连接方式。</aside>
+</section>
+
+<section>
+  <h2>超时 = “未知”</h2>
+  <div id="viz-timeout"></div>
+  <aside class="notes">服务器已经处理并提交了扣款;只是响应丢了。客户端无法把这种情况与“请求根本没到达”区分开来。所以客户端接下来无论做什么,重试还是放弃,都必须在两种情况下都是安全的。这就是幂等。<b>术语:</b>超时(timeout)是等待回复太久后放弃;提交(commit)= 使数据库变更永久生效。</aside>
+</section>
+
+<!-- ============================================================ SYNC VS ASYNC -->
+<section class="section-slide">
+  <h2>2 · 同步与异步</h2>
+  <p>保持面向用户的路径简短。其余一切都放进队列。</p>
+</section>
+
+<section>
+  <h2>同步还是异步?</h2>
+  <table class="compact">
+    <tr><th></th><th>同步(HTTP / RPC)</th><th>异步(队列 / 主题)</th></tr>
+    <tr><td>调用方是否等待?</td><td>是</td><td>否:入队后继续</td></tr>
+    <tr><td>耦合</td><td>被调用方宕机时调用方也失败</td><td>生产者继续工作;队列起缓冲作用</td></tr>
+    <tr><td>延迟</td><td>单次调用更低</td><td>端到端更高,但能平滑峰值</td></tr>
+    <tr><td>适用于</td><td>读取;需要立即得到答案的请求</td><td>邮件、支付处理、图片缩放、扇出,以及任何缓慢或可重试的事情</td></tr>
+  </table>
+  <div id="viz-syncasync"></div>
+  <aside class="notes">订票:预留座位必须是同步的(用户需要知道结果)。发送确认邮件则不必;如果邮件服务商宕机一分钟,订票不应因此失败。<b>术语:</b>同步(synchronous)= 调用方等待回复;异步(asynchronous)= 调用方把任务交出去后继续;邮件服务商(email provider)= 负责发送邮件的外部服务。</aside>
+</section>
+
+<!-- ============================================================ QUEUES -->
+<section class="section-slide">
+  <h2>3 · 队列与发布/订阅</h2>
+  <p>分发工作,或广播事件。</p>
+</section>
+
+<section>
+  <h2>工作队列与消费者的扩展</h2>
+  <div id="viz-queue"></div>
+  <aside class="notes">点对点:每条消息恰好交给池中的一个消费者。队列深度就是信号:如果它在增长,说明消费者比生产者慢。增加消费者,队列就会排空。这就是在不改动生产者的情况下扩展后台工作的方法。<b>术语:</b>队列深度(queue depth)= 有多少消息在等待;生产者(producer)把消息放入,消费者(consumer)把消息取出。</aside>
+</section>
+
+<section>
+  <h2>发布/订阅:一个事件,多个订阅者</h2>
+  <div id="viz-pubsub"></div>
+  <aside class="notes">每个订阅组都会收到每条消息。订票服务不知道也不关心谁在监听:以后添加分析服务无需改动发布者。像 Kafka 和 Redis Streams 这样基于日志的消息代理会让日志可重放,并在分区内保持有序,所以同一订单的所有事件要用相同的键。<b>术语:</b>pub/sub = 发布/订阅(publish/subscribe),发送方广播事件,任何感兴趣的一方都可以监听;消息代理(broker)= 运行队列的服务器;Kafka 和 Redis Streams 把消息保存在可重新读取的有序日志中。</aside>
+</section>
+
+<section>
+  <h2>投递语义</h2>
+  <table class="compact">
+    <tr><th>语义</th><th>做法</th><th>风险</th></tr>
+    <tr><td>至多一次</td><td>处理<b>前</b>确认</td><td class="bad">崩溃时消息丢失</td></tr>
+    <tr><td><b>至少一次</b></td><td>先处理,<b>再</b>确认</td><td class="bad">崩溃或重新投递时出现<b>重复</b>。这是现实中的默认情况。</td></tr>
+    <tr><td>恰好一次的<em>效果</em></td><td>至少一次 + 幂等处理</td><td>需要刻意设计</td></tr>
+  </table>
+  <div id="viz-ackorder"></div>
+  <aside class="notes">大多数消息代理默认是至少一次。AI 生成的消费者常常在开头就确认,“以避免重新投递”,这会悄悄变成至多一次:崩溃就会丢失消息。<b>术语:</b>确认(ack)= 消费者告诉队列“做完了,可以删除这条消息”;语义(semantics)= 所提供的保证;副作用(side effect)= 代码在自身之外改变的任何东西,例如扣款。</aside>
+</section>
+
+<section>
+  <h2>至少一次意味着重复</h2>
+  <div id="viz-dup"></div>
+  <aside class="notes">worker 先执行了副作用,然后在消息代理记录确认之前崩溃了(或者它的确认丢失了)。消息代理完全按承诺行事:重新投递。天真的 worker 就会扣款两次。</aside>
+</section>
+
+<section>
+  <h2>重复可以是并发的</h2>
+  <div id="viz-visibility"></div>
+  <aside class="notes">可见性超时(SQS)或确认截止时间(Pub/Sub)会把被取走的消息隐藏 T 秒。一个只是慢、并没有死掉的消费者会失去它的认领,第二个消费者在第一个仍在工作时开始处理同一条消息。“if id in processed”这样的检查存在竞态;唯一约束则不会。<b>术语:</b>SQS 和 Pub/Sub 分别是 Amazon 和 Google 的托管队列服务;认领(claim)是处理一条消息的临时权利。</aside>
+</section>
+
+<section>
+  <h2>毒消息与死信队列</h2>
+  <div id="viz-dlq"></div>
+  <aside class="notes">格式错误的消息,或会触发缺陷的消息,每次都会失败。没有上限的话,它会被无限重试,并可能阻塞一个分区。应限制重试次数,把它移到 DLQ,对 DLQ 深度设置告警,并在缺陷修复后为运维人员提供重放工具。<b>术语:</b>DLQ = 死信队列(dead-letter queue),存放持续失败的消息的暂存区;格式错误(malformed)= 数据格式不正确;分区(partition)= 日志中一条有序的通道。</aside>
+</section>
+
+<section>
+  <h2>重试:带抖动的指数退避</h2>
+  <div id="viz-jitter"></div>
+  <div id="viz-term-jitter" class="short-term"></div>
+  <aside class="notes">jitter.py 的真实输出,以及同一模型的绘图:1,000 个客户端在 t = 0 时失败,以基数 100 ms 重试 5 次。没有抖动时,它们成波成浪地同步重试:全部 1,000 个都落在同一个 10 ms 窗口里,共五次。完全抖动 sleep(random(0, base·2^attempt)) 把它们分散到 265 个窗口中,峰值为 149。只重试暂时性错误:超时、503、限流。绝不重试 400。<b>术语:</b>抖动(jitter)= 加到等待时间上的随机量;指数退避(exponential backoff)= 每次失败后把等待时间翻倍;10 ms = 百分之一秒。</aside>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · 幂等</h2>
+  <p>做两次与做一次效果相同。</p>
+</section>
+
+<section>
+  <h2>幂等还是非幂等?</h2>
+  <div class="cols">
+    <table class="compact">
+      <tr><th>操作</th><th></th></tr>
+      <tr><td><code>SET seat_status = 'booked'</code></td><td class="good">✓ 幂等</td></tr>
+      <tr><td><code>balance = balance - 50</code></td><td class="bad">✗ 两次 = −100</td></tr>
+      <tr><td><code>INSERT INTO charges …</code></td><td class="bad">✗ 两行</td></tr>
+      <tr><td><code>INSERT … ON CONFLICT (charge_id) DO NOTHING</code></td><td class="good">✓ 有唯一键</td></tr>
+      <tr><td><code>GET /events/42</code></td><td class="good">✓ 无副作用</td></tr>
+      <tr><td>“发送收据邮件”</td><td class="bad">✗ 两封邮件</td></tr>
+    </table>
+    <div>
+      <ul class="checks smaller">
+        <li>绝对写入(“设为 X”)是幂等的;相对写入(“加上 X”)则不是</li>
+        <li>给每个效果一个<b>唯一 ID</b>,让约束拒绝第二次</li>
+        <li>外部效果(邮件、第三方 API):使用对方的幂等键,或者接受并事后对账</li>
+      </ul>
+      <p class="tiny muted">练习 2 还有五个需要分类。</p>
+    </div>
+  </div>
+  <aside class="notes">诀窍几乎总是一样的:把“做 X”变成“带着 ID k 做 X,除非 k 已经做过”。</aside>
+</section>
+
+<section>
+  <h2>幂等消费者</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2|3-6|7-8|9-10|11">
+def handle(msg):
+    with db.transaction():
+        inserted = db.execute(
+            "INSERT INTO processed_messages (id) VALUES (%s) "
+            "ON CONFLICT DO NOTHING", msg.id,
+        ).rowcount
+        if inserted == 0:
+            return                       # 重复:直接确认
+        db.execute("INSERT INTO charges (job_id, amount) "
+                   "VALUES (%s, %s)", msg.job_id, msg.amount)
+    queue.ack(msg)                       # 提交之后才确认
+    </code></pre>
+    <div>
+      <ul class="smaller">
+        <li><b>同一个事务</b>:去重记录和效果要么一起提交,要么都不提交</li>
+        <li>唯一键让并发重复变得安全:第二个 <code>INSERT</code> 会等待,然后什么也不做</li>
+        <li>最后才确认。确认前崩溃 → 重新投递 → 去重吸收它</li>
+      </ul>
+      <div class="callout ai smaller">AI 的常见缺陷:用 Python <code>set</code> 做 <code>if msg.id in processed_ids:</code>。它在重启时丢失,不在 worker 之间共享,而且存在竞态。</div>
+    </div>
+  </div>
+  <aside class="notes">逐步演示。提问:如果在第 10 行和第 11 行之间崩溃会怎样?(事务已提交;重新投递时碰到去重行;我们确认。正确。)在第 6 行和第 9 行之间呢?(事务把两者都回滚;重新投递时会处理它。正确。)<b>术语:</b>事务(transaction)把数据库变更组合起来,要么全部发生,要么全部不发生;回滚(rollback)撤销它们;去重(dedup)= 去除重复。</aside>
+</section>
+
+<section>
+  <h2>幂等消费者,逐步演示</h2>
+  <div id="viz-idem"></div>
+  <aside class="notes">与之前相同的崩溃,相同的重新投递。区别在于 processed_messages 那一行与扣款在同一个事务中提交。</aside>
+</section>
+
+<section>
+  <h2>实测:1,000 个任务,5% 在确认前崩溃</h2>
+  <div id="viz-term-dup"></div>
+  <aside class="notes">dup.py 的真实输出:内存中的 SQLite,一个有 5% 概率在确认前崩溃的 worker,未确认的任务会被重新投递。两次运行的投递数相同:1,057。天真的 worker 对 54 个任务扣了两次款(多出 57 笔扣款,因为有些任务被重新投递了不止一次)。幂等的 worker 对每个任务恰好扣款一次。</aside>
+</section>
+
+<section>
+  <h2>面向 API 的幂等键</h2>
+  <div id="viz-idemkey"></div>
+  <aside class="notes">支付 API 就是这样工作的。键由客户端生成并限定在该客户端范围内,与结果一起持久存储,带相同键的并发请求通过唯一约束和“处理中”状态来处理:第二个请求要么等待,要么得到 409。<b>术语:</b>UUID = 随机的唯一标识符;唯一约束(unique constraint)是拒绝重复值的数据库规则;Stripe 是一家拥有公开 API 的支付公司。</aside>
+</section>
+
+<section>
+  <h2>恰好一次的神话</h2>
+  <div id="viz-exactly"></div>
+  <aside class="notes">一般情况下,恰好一次投递是不可能的:接收方无法分辨确认丢了还是消息丢了,所以发送方要么冒丢失的风险,要么冒重复的风险。你能构建的是恰好一次的效果。被宣传为“恰好一次”的消息代理功能(例如 Kafka 事务)只在那一个系统内部提供这种保证;一旦你的消费者写入数据库或调用 API,你就又需要幂等了。</aside>
+</section>
+
+<!-- ============================================================ OUTBOX -->
+<section class="section-slide">
+  <h2>5 · 双写与发件箱</h2>
+  <p>你无法原子地写入两个不同的系统。</p>
+</section>
+
+<section>
+  <h2>双写缺陷</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2-3|4">
+def book(seat_id, user_id):
+    db.execute("UPDATE seats ...")
+    db.commit()                        # 1. DB
+    queue.publish("BookingConfirmed")  # 2. broker
+    </code></pre>
+    <p class="smaller middle">AI 工具总是生成这种代码。交换顺序则会产生相反的缺陷。</p>
+  </div>
+  <div id="viz-dual"></div>
+  <aside class="notes">在 1 和 2 之间崩溃:座位已预订,但没有确认邮件、没有分析、没有缓存失效。先发布:会为一个可能永远不会提交的订单发出事件。</aside>
+</section>
+
+<section>
+  <h2>事务性发件箱</h2>
+  <div id="viz-outbox"></div>
+  <aside class="notes">事件是同一个数据库中的一行,与订单在同一个事务中写入。中继(relay)发布尚未发送的行并把它们标记为已发送。中继可能在发布和标记已发送之间崩溃,所以可能发布两次:又是至少一次,因此消费者必须是幂等的。把发件箱行 ID 用作消息 ID。<b>术语:</b>中继(relay)是一个把发件箱表中的行复制到队列的小进程。</aside>
+</section>
+
+<section>
+  <h2>实测:10% 的订单发生崩溃</h2>
+  <div>
+    <pre><code class="language-python" data-trim>
+with db.transaction():
+    db.execute("UPDATE seats SET status='booked' "
+               "WHERE id=%s", seat)
+    db.execute("INSERT INTO outbox (type, seat) "
+               "VALUES ('BookingConfirmed', %s)", seat)
+
+# 中继(独立进程),永远运行:
+for row in db.query("SELECT * FROM outbox WHERE sent=0"):
+    broker.publish(row.type, row, id=row.id)
+    db.execute("UPDATE outbox SET sent=1 WHERE id=%s", row.id)
+    </code></pre>
+    <div id="viz-term-outbox" class="short-term"></div>
+  </div>
+  <aside class="notes">outbox.py 的真实输出:100 个订单,其中 10% 在数据库提交之后请求处理函数立即崩溃。双写:10 个事件永远丢失。发件箱:这些行在数据库中,所以中继会发布全部 100 个。像 Debezium 这样的变更数据捕获工具通过追踪数据库日志来实现中继。</aside>
+</section>
+
+<!-- ============================================================ SAGAS -->
+<section class="section-slide">
+  <h2>6 · Saga</h2>
+  <p>跨服务的事务,而不使用分布式事务。</p>
+</section>
+
+<section>
+  <h2>步骤与补偿</h2>
+  <table class="compact">
+    <tr><th>步骤</th><th>操作(本地事务)</th><th>补偿(语义上的撤销)</th></tr>
+    <tr><td>1</td><td>预留座位:<code>held</code>,10 分钟后过期</td><td>释放座位</td></tr>
+    <tr><td>2</td><td>扣款</td><td>退款</td></tr>
+    <tr><td>3</td><td>出票</td><td>作废票</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><b>幂等</b>:每个步骤和每个补偿都会被重试。退款发两次是实实在在的损失。</div>
+    <div class="card smaller"><b>语义上的</b>,而不是回滚:客户可能既看到扣款<em>又</em>看到退款。</div>
+    <div class="card smaller">中间状态是<b>可见的</b>:要明确设计 <code>held</code>,并带上过期时间。</div>
+  </div>
+  <aside class="notes">两阶段提交虽然存在,但它缓慢又脆弱,并且需要每个参与者都支持,所以很少用于跨服务。<b>术语:</b>两阶段提交(two-phase commit)= 每个参与者先投票“就绪”,然后全部一起提交的协议;补偿(compensation)= 在语义上撤销先前步骤的操作(用退款来补偿扣款)。</aside>
+</section>
+
+<section>
+  <h2>一个在第 3 步失败的编排式 saga</h2>
+  <div id="viz-saga"></div>
+  <aside class="notes">编排器是保存在数据库中的状态机。它驱动各步骤;某一步失败时,它按相反顺序运行补偿。由于状态是持久化的,崩溃的编排器可以从中断处恢复。<b>术语:</b>状态机(state machine)= 记录工作流当前进行到哪一步;持久化(persisted)= 保存到磁盘。</aside>
+</section>
+
+<section>
+  <h2>实测:重放 saga 是安全的</h2>
+  <div id="viz-term-saga" class="mid-term"></div>
+  <aside class="notes">saga.py 的真实输出。编排器运行 saga,第 3 步失败,它进行补偿。然后我们模拟崩溃并从日志重放:每个步骤和补偿都有幂等键,所以没有任何东西运行两次。最终状态:一笔扣款,一笔退款,座位空闲。</aside>
+</section>
+
+<section>
+  <h2>编排与编舞</h2>
+  <div id="viz-choreo"></div>
+  <aside class="notes">编排是推荐的默认方案:有一个地方可以阅读工作流、测试它,并看出每个订单卡在哪里。编舞没有中央协调者,听起来不错,直到你有五个服务在对彼此的事件作出反应,而没人说得清第 3 步失败时会发生什么。</aside>
+</section>
+
+<!-- ============================================================ BACKPRESSURE -->
+<section class="section-slide">
+  <h2>7 · 背压与负载削减</h2>
+  <p>当生产者的速度超过消费者时,总得有些东西让步。选择让什么让步。</p>
+</section>
+
+<section>
+  <h2>无界队列把过载变成积压</h2>
+  <div id="viz-backpressure"></div>
+  <div id="viz-term-bp" class="short-term"></div>
+  <aside class="notes">backpressure.py 的真实输出,以及同一模型在 60 秒内的绘图:每秒到达 120 个请求,容量为每秒 100 个。无界队列每秒增长 20 个,永不停止;一分钟后,新请求要等 12 秒,此时每个客户端早已超时并重试。有界队列把等待时间限制在半秒,并用 429 快速拒绝多余的请求。<b>术语:</b>背压(backpressure)= 当消费者跟不上时向生产者施加反向压力;积压(backlog)= 堆积等待的工作。</aside>
+</section>
+
+<section>
+  <h2>利特尔法则:为什么慢依赖会耗尽池</h2>
+  <div class="cols w40">
+    <div>
+      $$L = \lambda \cdot W$$
+      <p class="smaller">在途请求数 = 到达率 × 在系统中的时间</p>
+      <p class="smaller">500 RPS × 0.2 s = <b>100</b> 个槽位<br>500 RPS × 2 s = <b>1,000</b> 个槽位</p>
+      <div class="callout warn smaller">依赖变慢了 10 倍;你的服务需要 10 倍的线程、连接和内存,否则就会停止接收工作。</div>
+    </div>
+    <div id="viz-little"></div>
+  </div>
+  <aside class="notes">这就是超时如此重要的原因:它限制了 W。每个下游超时都应短于上游的超时,这样调用方就不会去等已经没人想要的工作。练习 5 使用不同的数字。<b>术语:</b>利特尔法则(Little's Law):在途请求数 = 到达率 × 每个请求耗时;池(pool)是一组固定数量、可复用的 worker 或连接。</aside>
+</section>
+
+<section>
+  <h2>熔断器:快速失败</h2>
+  <div id="viz-breaker"></div>
+  <aside class="notes">反复失败之后,在一个冷却期内停止调用该依赖并立即失败(或提供一个后备响应)。然后放行一个试探请求。这能让你的线程保持空闲,并让依赖有喘息恢复的空间,而不是被不断冲击。<b>术语:</b>熔断器(circuit breaker)= 在一段时间内停止调用失败依赖的开关,就像电路的断路器;后备(fallback)= 更简单的备用响应。</aside>
+</section>
+
+<section>
+  <h2>过载应对工具箱</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>有界队列</b>:满时阻塞或拒绝(429/503)。快速拒绝胜过缓慢失败</li>
+      <li><b>负载削减</b>:先丢弃低优先级的工作(先丢分析,后丢结账)</li>
+      <li><b>并发限制</b>:限制每个实例的在途请求数</li>
+      <li><b>处处设置超时</b>,越往下游越短</li>
+      <li>在不稳定的依赖外加<b>熔断器</b></li>
+    </ul>
+    <div class="callout smaller">用于开售的<b>虚拟等候室</b>:按订票路径能够处理的速率放行买家;其他人得到一个排队位置。这是带友好界面的背压,也是模块 23 中热门活动问题的答案。</div>
+  </div>
+  <aside class="notes">提问:对 P3 来说,你会先削减哪些工作?通常是分析事件和推荐调用,绝不是座位锁定。<b>术语:</b>负载削减(load shedding)= 过载时有意丢弃低优先级的工作;P3 = 课程的第三个项目。</aside>
+</section>
+
+<!-- ============================================================ RATE LIMITING -->
+<section class="section-slide">
+  <h2>8 · 限流</h2>
+  <p>保护服务;保证公平。</p>
+</section>
+
+<section>
+  <h2>令牌桶</h2>
+  <div id="viz-bucket"></div>
+  <aside class="notes">容量 B 允许突发;补充速率 r 保证长期平均速率。这个演示:容量 5,每秒补充 1 个令牌,在 t = 0 时有 8 个请求的突发,然后每 0.5 秒一个请求。用 Python 实现的同一算法产生了下一页的终端输出。<b>术语:</b>令牌桶(token bucket)= 一个稳定补充、每个请求消耗一个的计数器;突发(burst)= 突然的短暂激增。</aside>
+</section>
+
+<section>
+  <h2>令牌桶:代码与真实输出</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def allow(bucket, now):
+    elapsed = now - bucket.last
+    bucket.tokens = min(bucket.capacity,
+                        bucket.tokens + elapsed * bucket.rate)
+    bucket.last = now
+    if bucket.tokens >= 1:
+        bucket.tokens -= 1
+        return True
+    return False          # → 429 + Retry-After
+    </code></pre>
+    <div id="viz-term-bucket"></div>
+  </div>
+  <aside class="notes">bucket_demo.py 的真实输出。练习 6 使用容量 10 和每秒补充 2 个;先手算,再用同一个脚本检查。</aside>
+</section>
+
+<section>
+  <h2>固定窗口在边界处允许 2 倍的突发</h2>
+  <div id="viz-window" class="window"></div>
+  <aside class="notes">固定窗口:按日历秒统计请求数,限额 5。在 0.9 秒的五个请求和 1.1 秒的五个请求各自都在自己窗口的限额之内,但这是 0.2 秒内的 10 个请求。滑动窗口和令牌桶没有这个边界问题。实验 24.3 要求你用属性测试找到它。</aside>
+</section>
+
+<section>
+  <h2>分布式限流</h2>
+  <div id="viz-distlimit"></div>
+  <aside class="notes">负载均衡器后面各进程自己的计数器会让客户端获得 N 倍的限额。使用带原子操作的共享存储(Redis 的 INCR + EXPIRE,或用于令牌桶的 Lua 脚本),或者接受每个实例大约 limit/N 的近似限额。要决定失败放行还是失败拒绝:大多数 API 失败放行;登录尝试限流器失败拒绝。<b>术语:</b>负载均衡器(load balancer)= 把请求分散到多个应用副本的服务器;Redis 的 INCR 把计数器加 1,EXPIRE 在一段时间后将其删除;Lua = Redis 可以原子地(作为一个不可分割的步骤)运行的小型脚本语言。</aside>
+</section>
+
+<!-- ============================================================ COORDINATION -->
+<section class="section-slide">
+  <h2>9 · 租约、领导者、防护</h2>
+  <p>当必须恰好有一个节点来做某件事时。</p>
+</section>
+
+<section>
+  <h2>租约与暂停问题</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>领导者选举</h4>使用共识系统:etcd、ZooKeeper、Consul,或具有强一致性的数据库。<b>不要自己造。</b></div>
+    <div class="card smaller"><h4>租约</h4>领导权只在有限时间内授予(比如 10 秒),并且必须续约。如果持有者死亡,租约到期,其他节点接管。</div>
+    <div class="card smaller"><h4>暂停</h4>GC 暂停、虚拟机迁移或合上的笔记本盖子持续的时间超过了租约。旧的领导者醒来后继续行动。脑裂。</div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:14px">旧的领导者无法知道自己被暂停过:从它的角度看,没有时间流逝。在写入之前检查“我的租约还有效吗?”也没有用,因为暂停可能发生在检查和写入之间。</div>
+  <aside class="notes">这是 Kleppmann 在“How to do distributed locking”中的论点。修复必须放在被保护的资源上,而不是客户端。<b>术语:</b>租约(lease)= 会自行过期的锁;GC 暂停 = 语言运行时为回收内存而短暂冻结程序;僵尸领导者(zombie leader)= 不知道自己已被取代的旧领导者。</aside>
+</section>
+
+<section>
+  <h2>防护令牌阻止僵尸领导者</h2>
+  <div id="viz-fencing"></div>
+  <aside class="notes">每次授予都附带一个只增不减的数字。存储会记住它见过的最高令牌,并拒绝更低的令牌。两个领导者变成了一次被拒绝的写入,而不是数据损坏。</aside>
+</section>
+
+<section>
+  <h2>实测:有防护与无防护</h2>
+  <div id="viz-term-fencing"></div>
+  <aside class="notes">fencing.py 的真实输出。没有防护时,僵尸的过期写入最后落地,覆盖了 B 较新的余额。有防护时,存储在见过 34 之后会拒绝令牌 33。</aside>
+</section>
+
+<section>
+  <h2>最好的锁往往是没有锁</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-sql" data-trim>
+-- 原子地占座:不需要锁服务
+UPDATE seats
+   SET status = 'held', holder = :user, held_until = now() + interval '10 min'
+ WHERE id = :seat AND status = 'available';
+-- rowcount = 1 → 你拿到了;0 → 别人拿到了
+      </code></pre>
+      <pre><code class="language-sql" data-trim>
+-- 或者让约束来裁决
+CREATE UNIQUE INDEX one_booking_per_seat ON bookings (event_id, seat_id);
+      </code></pre>
+    </div>
+    <div>
+      <ul class="smaller">
+        <li>Redis <code>SET key val NX PX 10000</code> 对<b>效率</b>来说没问题:避免发生了也无害的重复工作</li>
+        <li>对<b>正确性</b>来说不够,除非资源也检查防护令牌</li>
+        <li>条件更新和唯一约束天生就是正确的</li>
+      </ul>
+      <div class="callout ai smaller">AI 会用没有过期时间的 Redis 锁,或有过期时间但没有防护的锁。要问:“如果持有者暂停 30 秒会怎样?”</div>
+    </div>
+  </div>
+  <aside class="notes">练习 7 要求给出一个使用 30 秒 Redis 锁导致重复分配的具体时间线。这一页展示了无锁的替代方案。</aside>
+</section>
+
+<!-- ============================================================ FAILURE INJECTION -->
+<section class="section-slide">
+  <h2>10 · 故障注入</h2>
+  <p>在你制造故障并检查不变量之前,这一切都没有得到验证。</p>
+</section>
+
+<section>
+  <h2>注入故障,然后检查不变量</h2>
+  <div id="viz-chaos"></div>
+  <aside class="notes">在处理中途杀掉 worker(docker kill、kill -9),把每条消息投递两次,增加延迟或断开连接(Toxiproxy、tc netem),让消息代理或数据库停止 30 秒。然后断言不变量:没有座位被预订两次,每个已确认的订单恰好对应一笔扣款,每个发件箱行最终都被发送,DLQ 为空或有合理解释。P3 要求做到这一点。<b>术语:</b>docker kill 会突然停止一个容器;kill -9 按进程 ID 强制停止进程;Toxiproxy 和 tc netem 模拟糟糕的网络;不变量(invariant)= 必须始终成立的陈述。</aside>
+</section>
+
+<section>
+  <h2>实测:一个小型混沌测试工具</h2>
+  <div class="cols w40">
+    <div>
+      <pre><code class="language-sql" data-trim>
+-- 不变量:每个任务恰好被扣款一次
+SELECT job_id, COUNT(*)
+  FROM charges
+ GROUP BY job_id
+HAVING COUNT(*) <> 1;
+-- 必须不返回任何行
+      </code></pre>
+      <p class="smaller">在 CI 中,<b>每次</b>混沌运行之后都要执行它。</p>
+    </div>
+    <div id="viz-term-chaos"></div>
+  </div>
+  <aside class="notes">chaos.py 的真实输出:每个处理函数运行 20 次,每次 300 个任务,5% 的投递在确认前崩溃,2% 被消息代理重复。天真的处理函数在每次运行中都破坏了不变量;幂等的则从未破坏。一次通过的运行说明不了什么;用不同随机种子的二十次才算证据。<b>术语:</b>混沌测试工具(chaos harness)= 注入随机故障的测试脚本;处理函数(handler)= 处理一条消息的函数。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 在这方面如何出错(1/2)</h2>
+  <table class="compact">
+    <tr><th>失败模式</th><th>表现</th><th>检测</th></tr>
+    <tr><td>假设恰好一次</td><td>没有去重;直接递增计数器或扣款</td><td>“投递两次会怎样?并发呢?”运行重复投递测试</td></tr>
+    <tr><td>先确认再处理</td><td>开头就 <code>msg.ack()</code>,“以避免重新投递”</td><td>确认相对于副作用在哪里?</td></tr>
+    <tr><td>双写</td><td>先提交再 <code>publish()</code>,或者反过来</td><td>搜索紧挨着提交的发布或 HTTP 调用;要求使用发件箱</td></tr>
+    <tr><td>去重在事务之外</td><td><code>if id in processed</code>,然后处理</td><td>去重记录和效果必须原子地提交</td></tr>
+    <tr><td>糟糕的重试</td><td><code>while True: try … except: continue</code></td><td>退避、抖动、上限、只重试可重试的错误</td></tr>
+  </table>
+  <aside class="notes">小型本地模型几乎每次都会犯这些错误。让它们写一个 worker,然后用这些问题让它们找出自己的缺陷。</aside>
+</section>
+
+<section>
+  <h2>AI 在这方面如何出错(2/2)</h2>
+  <table class="compact">
+    <tr><th>失败模式</th><th>表现</th><th>检测</th></tr>
+    <tr><td>无界队列,没有 DLQ</td><td>没有 maxsize 的 <code>queue.Queue()</code>;无限重新投递</td><td>“10 倍负载下会怎样?遇到格式错误的消息呢?”</td></tr>
+    <tr><td>天真的分布式锁</td><td>没有过期时间的 Redis 锁,或没有防护</td><td>“如果持有者暂停 30 秒会怎样?”</td></tr>
+    <tr><td>进程内限流</td><td>应用内存中的一个计数器字典</td><td>运行 3 个实例并测试限额</td></tr>
+    <tr><td>补偿不幂等</td><td>重试时退款发了两次</td><td>在测试中把补偿运行两次</td></tr>
+    <tr><td>靠配置实现“恰好一次”</td><td>打开消息代理的某个开关,然后去掉去重</td><td>这个保证是否覆盖数据库写入和 API 调用?</td></tr>
+  </table>
+  <aside class="notes">最后一行:消息代理层面的恰好一次功能只覆盖消息代理,不覆盖你的数据库或 Stripe。</aside>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>每个消费者:重复投递?并发重复?</li>
+      <li>在效果之后确认;去重与效果原子地完成</li>
+      <li>没有发件箱或幂等键,就不向两个系统写入</li>
+      <li>重试:带上限的指数退避、抖动、只针对可重试的错误</li>
+      <li>队列有界;DLQ 带告警和重放</li>
+      <li>每个网络调用都有超时;下游比上游更短</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>工作流:中间状态和幂等的补偿</li>
+      <li>用于保证正确性的锁有租约和防护,或被条件更新取代</li>
+      <li>限流是全局的还是每个实例各自的?存储宕机 → 放行还是拒绝?</li>
+      <li>顺序假设与分区键一致</li>
+      <li>有故障注入测试来证明以上每一点</li>
+    </ul>
+  </div>
+  <aside class="notes">最后一项让其他各项成为真。</aside>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>24.1 搞垮 worker</b><br>AI 编写一个 Redis Streams 的 <code>charge</code> worker。编写不变量查询,入队 1,000 个任务,反复 <code>docker kill</code> 该 worker,统计重复数。自己写出修复规格;重复直到不变量成立。★ 并发重复。</div>
+    <div class="callout lab smaller"><b>24.2 发件箱</b><br>拿到 AI 写的双写端点,在提交和发布之间注入崩溃,展示丢失的事件。构建发件箱 + 中继;让中继崩溃;展示幂等消费者吸收了重复。</div>
+    <div class="callout lab smaller"><b>24.3 限流器与背压</b><br>用属性测试比较令牌桶与固定窗口;找出边界突发。把令牌桶迁移到 Redis 并验证它在 3 个实例间是全局的。在有和没有上限的情况下让 P3 过载。</div>
+  </div>
+  <aside class="notes">学生最难忘的是实验 24.1。在自己的数据库里看到 50 笔重复扣款,会让幂等变得具体。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>为什么对支付 API 超时的客户端无法知道是否已被扣款?API 应该提供什么?</li>
+      <li class="fragment" data-fragment-index="1">找出缺陷:<code>msg = queue.receive(); queue.ack(msg); if msg.id in processed_ids: continue; charge_card(…); processed_ids.add(msg.id)</code>(一个 Python <code>set</code>)</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>答案:</b>(1)请求可能已被处理并提交,只是响应丢了,这与请求根本没到达看起来完全一样。API 应该接受幂等键,按键存储结果,并在重试时返回该结果。(2)先确认再处理:确认之后崩溃会丢失这笔扣款。去重集合存在内存中:重启时丢失,在 worker 之间不共享,所以重复会漏过去。先检查再行动在并发投递下存在竞态。扣款和去重记录不是原子的。修复:把去重行与效果放在同一个数据库事务中,带唯一键,并在提交后确认。</p>
+  </div>
+  <aside class="notes">问题 2 就是练习 3。学生通常只能找出四个缺陷中的两个。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="3">
+      <li>800 RPS,平均延迟 50 ms:有多少请求在途?延迟 1.5 秒时呢?</li>
+      <li class="fragment" data-fragment-index="1">领导者 A 持有令牌为 33 的租约,暂停 20 秒,然后写入。与此同时 B 得到了令牌 34。存储必须怎么做?</li>
+      <li class="fragment" data-fragment-index="2">中继在发布一个发件箱行之后、标记其已发送之前崩溃。会发生什么?为什么没问题?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(3)L = λW:800 × 0.05 = 40;800 × 1.5 = 1,200。4 个实例 × 100 个 worker = 400 个槽位,服务会饱和并开始排队或拒绝请求。(4)记住见过的最高令牌(34),并拒绝携带更低令牌的写入,于是 A 的写入被拒绝。(5)重启后中继会再次发布该行:产生重复。这没问题,因为消费者按发件箱行 ID 去重。</p>
+  </div>
+  <aside class="notes">问题 3 就是练习 5。</aside>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>在网络上,超时意味着<b>“未知”</b>。任何要重试的操作都必须是幂等的</li>
+    <li>假设<b>至少一次</b>。恰好一次的<em>效果</em>来自在与效果相同的事务中去重</li>
+    <li>绝不要写入两个系统然后听天由命:使用<b>事务性发件箱</b></li>
+    <li><b>Saga</b>:本地步骤加幂等补偿</li>
+    <li><b>有界队列</b>、超时、并发限制和负载削减让过载变得平缓</li>
+    <li>用于保证正确性的锁需要<b>租约和防护</b>;优先使用条件更新</li>
+    <li>在你<b>注入故障</b>并检查不变量之前,什么都没有得到验证</li>
+  </ul>
+  <aside class="notes">下一讲:设计文档与估算。我们会把这些模式写成带有权衡和数字的决策。</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- timeout = unknown
+  Viz.sequence('#viz-timeout', {
+    actors: [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 's', label: '支付 API', cls: 'amber' }, { id: 'd', label: '账本数据库' }],
+    intro: 'POST /charge  $80',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /charge $80' },
+      { from: 's', to: 'd', label: 'INSERT charge' },
+      { from: 'd', to: 's', label: 'COMMIT ok', dashed: true, caption: '扣款已提交。钱已经转走了。' },
+      { from: 's', to: 'c', label: '200 OK', lost: true, dashed: true, caption: '响应丢了:连接断开、代理重启。' },
+      { note: '… 5 秒超时 …', over: ['c', 's'] },
+      { from: 'c', to: 'c', label: '超时:成功了吗?', cls: 'red', caption: '从客户端看,这与“请求根本没到达”完全一样。' },
+      { from: 'c', to: 's', label: '重试 POST /charge $80', cls: 'amber', caption: '重试有重复扣款的风险;放弃有漏扣的风险。' },
+      { from: 's', to: 'd', label: 'INSERT charge(又一次!)', cls: 'red' },
+      { note: '只有操作是幂等的才安全:相同的键 → 相同的结果', over: ['c', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- sync vs async booking path
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 110, shape: 'pill', w: 110, h: 46, label: '用户', cls: 'blue' },
+      { id: 'api', x: 260, y: 110, shape: 'rect', w: 150, h: 54, label: '订票 API' },
+      { id: 'db', x: 470, y: 40, shape: 'db', w: 120, h: 56, label: '数据库' },
+      { id: 'mail', x: 860, y: 80, shape: 'rect', w: 160, h: 50, label: '邮件服务商' },
+      { id: 'q', x: 520, y: 200, shape: 'rect', w: 110, h: 46, label: '队列', cls: 'amber' },
+      { id: 'w', x: 720, y: 200, shape: 'rect', w: 120, h: 46, label: 'worker' },
+    ];
+    const edges = [{ from: 'u', to: 'api' }, { from: 'api', to: 'db', label: '15 ms' }, { from: 'api', to: 'mail', label: '400 ms', id: 'am' }, { from: 'api', to: 'q', label: '2 ms', id: 'aq' }, { from: 'q', to: 'w' }, { from: 'w', to: 'mail', id: 'wm' }];
+    const frames = [
+      { nodes: { q: { hidden: true }, w: { hidden: true } }, packets: [{ from: 'u', to: 'api', label: '订票' }, { from: 'api', to: 'db', delay: 1 }, { from: 'api', to: 'mail', delay: 1.5, label: '发送' }], caption: '同步:用户要等数据库<b>和</b>邮件服务商:约 420 ms。' },
+      { nodes: { mail: { cls: 'down', badge: '服务商宕机' }, api: { cls: 'bad', badge: '500' } }, edges: { am: 'bad' }, caption: '如果邮件服务商宕机,<b>订票就会失败</b>。一个非必要的依赖拖垮了核心路径。' },
+      { reset: true, nodes: { mail: { cls: '' } }, edges: { am: { hidden: true } }, packets: [{ from: 'u', to: 'api', label: '订票' }, { from: 'api', to: 'db', delay: 1 }, { from: 'api', to: 'q', delay: 1.5, label: '入队' }], caption: '异步:提交订单,把“发送邮件”入队,然后响应:约 20 ms。' },
+      { nodes: { mail: { cls: 'down', badge: '宕机 1 分钟' }, q: { badge: '312 条等待' } }, edges: { wm: 'bad' }, caption: '服务商宕机:订票仍然成功。邮件在队列中等待。' },
+      { nodes: { mail: { cls: 'ok', badge: '' }, q: { badge: '排空中' } }, edges: { wm: 'ok' }, packets: [{ from: 'q', to: 'mail', via: ['w'], label: '发送', cls: 'ok' }], caption: '服务商恢复后,worker 把积压排空。用户完全没有察觉。' },
+    ];
+    Viz.graph('#viz-syncasync', { nodes, edges, frames, width: 960, height: 230, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- work queue + scaling consumers
+  (() => {
+    const nodes = [
+      { id: 'p1', x: 80, y: 120, shape: 'pill', w: 120, h: 46, label: 'API #1', cls: 'blue' },
+      { id: 'p2', x: 80, y: 280, shape: 'pill', w: 120, h: 46, label: 'API #2', cls: 'blue' },
+      { id: 'q', x: 380, y: 200, shape: 'rect', w: 180, h: 70, label: '队列', sub: '深度 0', cls: 'amber' },
+      { id: 'c1', x: 700, y: 80, shape: 'rect', w: 140, h: 50, label: '消费者 1' },
+      { id: 'c2', x: 700, y: 200, shape: 'rect', w: 140, h: 50, label: '消费者 2' },
+      { id: 'c3', x: 700, y: 320, shape: 'rect', w: 140, h: 50, label: '消费者 3' },
+    ];
+    const edges = [{ from: 'p1', to: 'q' }, { from: 'p2', to: 'q' }, { from: 'q', to: 'c1' }, { from: 'q', to: 'c2' }, { from: 'q', to: 'c3' }];
+    const depth = (d) => ({ sub: `深度 ${d}`, cls: d > 100 ? 'bad' : 'amber' });
+    const side = (inRate, outRate, d) => Viz.util.sideTable(['', '每秒'], [['生产', String(inRate)], ['消费', String(outRate)], ['队列深度', String(d)]]);
+    const frames = [
+      { nodes: { c2: { hidden: true }, c3: { hidden: true }, q: depth(0) }, packets: [{ from: 'p1', to: 'q', label: '缩放图片' }, { from: 'q', to: 'c1', delay: 1 }], side: side(40, 50, 0), caption: '生产者把任务入队;每个任务由一个消费者取走。每秒进 40 个任务,容量每秒 50 个:队列保持为空。' },
+      { nodes: { q: depth(340) }, packets: [{ from: 'p1', to: 'q' }, { from: 'p2', to: 'q', delay: 0.3 }, { from: 'p1', to: 'q', delay: 0.6 }, { from: 'p2', to: 'q', delay: 0.9 }, { from: 'q', to: 'c1', delay: 1 }], side: side(120, 50, 340), caption: '开售了:每秒 120 个任务。队列吸收了尖峰(这正是它的职责),但深度每秒增加 70。' },
+      { nodes: { c2: { hidden: false, cls: 'current' }, c3: { hidden: false, cls: 'current' }, q: depth(340) }, packets: [{ from: 'q', to: 'c1' }, { from: 'q', to: 'c2', delay: 0.3 }, { from: 'q', to: 'c3', delay: 0.6 }], side: side(120, 150, 340), caption: '按队列深度自动扩容:增加两个消费者。生产者无需任何改动。' },
+      { nodes: { c2: '', c3: '', q: depth(40) }, packets: [{ from: 'q', to: 'c1' }, { from: 'q', to: 'c2', delay: 0.2 }, { from: 'q', to: 'c3', delay: 0.4 }, { from: 'q', to: 'c1', delay: 0.6 }, { from: 'q', to: 'c2', delay: 0.8 }], side: side(120, 150, 40), caption: '每秒出 150 对每秒进 120:积压被排空。每个任务仍然恰好交给一个消费者。' },
+    ];
+    Viz.graph('#viz-queue', { nodes, edges, frames, width: 960, height: 390, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- pub/sub fan-out
+  (() => {
+    const nodes = [
+      { id: 'b', x: 90, y: 200, shape: 'rect', w: 150, h: 56, label: '订票服务', cls: 'blue' },
+      { id: 't', x: 360, y: 200, shape: 'rect', w: 190, h: 70, label: '主题', sub: 'BookingConfirmed', cls: 'amber' },
+      { id: 'e', x: 720, y: 45, shape: 'rect', w: 170, h: 50, label: '邮件' },
+      { id: 'a', x: 720, y: 140, shape: 'rect', w: 170, h: 50, label: '分析' },
+      { id: 'c', x: 720, y: 235, shape: 'rect', w: 170, h: 50, label: '缓存失效' },
+      { id: 'r', x: 720, y: 360, shape: 'rect', w: 170, h: 50, label: '推荐', cls: 'green' },
+    ];
+    const edges = [{ from: 'b', to: 't', label: '发布' }, { from: 't', to: 'e' }, { from: 't', to: 'a' }, { from: 't', to: 'c' }, { from: 't', to: 'r', id: 'tr' }];
+    const frames = [
+      { nodes: { r: { hidden: true } }, packets: [{ from: 'b', to: 't', label: '订单 42' }], caption: '订票服务发布一个事件:“订单 42 已确认”。' },
+      { packets: [{ from: 't', to: 'e', label: '42' }, { from: 't', to: 'a', label: '42' }, { from: 't', to: 'c', label: '42' }], nodes: { e: 'ok', a: 'ok', c: 'ok' }, caption: '每个订阅<b>组</b>都得到自己的一份副本。在组内,消费者像在队列中那样分担工作。' },
+      { nodes: { r: { hidden: false, cls: 'current' }, e: '', a: '', c: '' }, packets: [{ from: 'b', to: 't', label: '订单 43' }, { from: 't', to: 'r', label: '43', delay: 1 }, { from: 't', to: 'e', label: '43', delay: 1 }], caption: '一个新团队后来订阅了。发布者完全没有改动。这就是解耦。' },
+      { nodes: { r: { cls: 'green', badge: '从偏移量 0 重放' } }, packets: [{ from: 't', to: 'r', label: '1…43', cls: 'purple' }], caption: '基于日志的消息代理(Kafka、Redis Streams)保留日志:新订阅者可以重放历史。顺序只在<b>分区内</b>得到保证,所以要按订单 ID 为事件设置键。' },
+    ];
+    Viz.graph('#viz-pubsub', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- ack order
+  Viz.sequence('#viz-ackorder', {
+    actors: [{ id: 'q', label: '消息代理', cls: 'amber' }, { id: 'w', label: 'worker', cls: 'blue' }, { id: 'd', label: '数据库' }],
+    rowHeight: 34,
+    steps: [
+      { from: 'q', to: 'w', label: '任务 7', caption: '至多一次:先确认……' },
+      { from: 'w', to: 'q', label: '确认', cls: 'amber' },
+      { from: 'w', to: 'w', label: '💥 崩溃', cls: 'red', caption: '……在工作之前崩溃:任务 7 <b>没了</b>。没有人会重试它。' },
+      { from: 'q', to: 'w', label: '任务 8', time: '下一个' },
+      { from: 'w', to: 'd', label: '效果', cls: 'green' },
+      { from: 'w', to: 'q', label: '确认', cls: 'amber', caption: '至少一次:先产生效果,再确认。两者之间崩溃就意味着重新投递,这是下一页的内容。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- duplicate delivery (naive)
+  Viz.sequence('#viz-dup', {
+    actors: [{ id: 'q', label: '消息代理', cls: 'amber' }, { id: 'w1', label: 'worker(第一次运行)', cls: 'blue' }, { id: 'w2', label: 'worker(重启后)', cls: 'purple' }, { id: 'p', label: '支付' }],
+    intro: '天真的 worker:先扣款,再确认',
+    steps: [
+      { from: 'q', to: 'w1', label: '任务 7:扣款 $80' },
+      { from: 'w1', to: 'p', label: '扣款 $80', cls: 'green' },
+      { from: 'p', to: 'w1', label: '成功', dashed: true },
+      { from: 'w1', to: 'w1', label: '💥 确认前崩溃', cls: 'red', caption: '效果发生了;确认没有。' },
+      { note: '可见性超时到期:任务 7 从未被确认', over: ['q', 'w2'] },
+      { from: 'q', to: 'w2', label: '任务 7(重新投递)', cls: 'amber', caption: '消息代理完全按承诺行事。' },
+      { from: 'w2', to: 'p', label: '扣款 $80(再次)', cls: 'red' },
+      { from: 'w2', to: 'q', label: '确认' },
+      { note: '客户被扣了 $160', over: ['w2', 'p'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrent duplicate via visibility timeout
+  Viz.sequence('#viz-visibility', {
+    actors: [{ id: 'q', label: '消息代理', cls: 'amber' }, { id: 'a', label: '消费者 A(慢)', cls: 'blue' }, { id: 'b', label: '消费者 B', cls: 'purple' }, { id: 'd', label: '数据库' }],
+    intro: '可见性超时 = 30 秒;今天这个任务要 45 秒',
+    steps: [
+      { from: 'q', to: 'a', label: '任务 9(隐藏 30 秒)', time: 't=0' },
+      { from: 'a', to: 'a', label: '工作中……(依赖很慢)' },
+      { note: 't=30 秒:还没有确认 → 任务 9 再次可见', over: ['q', 'b'] },
+      { from: 'q', to: 'b', label: '任务 9', cls: 'amber', time: 't=30' },
+      { from: 'a', to: 'd', label: '如果 9 不在 processed 中 → INSERT', time: 't=44', caption: '两个消费者几乎同时检查“已处理?”……' },
+      { from: 'b', to: 'd', label: '如果 9 不在 processed 中 → INSERT', time: 't=44', cls: 'red', caption: '……两个都看到“没有”,于是都插入了。先检查再行动存在竞态。' },
+      { note: '修复:使用 UNIQUE 键;第二个 INSERT … ON CONFLICT DO NOTHING 影响 0 行', over: ['a', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DLQ
+  (() => {
+    const nodes = [
+      { id: 'q', x: 120, y: 160, shape: 'rect', w: 160, h: 64, label: '订单队列', cls: 'amber' },
+      { id: 'w', x: 470, y: 160, shape: 'rect', w: 170, h: 64, label: 'worker' },
+      { id: 'dlq', x: 820, y: 160, shape: 'rect', w: 170, h: 64, label: '死信队列', cls: 'purple' },
+      { id: 'alert', x: 820, y: 320, shape: 'pill', w: 170, h: 50, label: '告警:DLQ > 0' },
+      { id: 'next', x: 470, y: 320, shape: 'rect', w: 170, h: 50, label: '其他消息' },
+    ];
+    const edges = [{ from: 'q', to: 'w', id: 'qw' }, { from: 'w', to: 'q', id: 'wq', label: '拒绝 / 重试' }, { from: 'w', to: 'dlq', label: '3 次之后' }, { from: 'dlq', to: 'alert' }, { from: 'q', to: 'next', id: 'qn' }];
+    const frames = [
+      { nodes: { dlq: { hidden: true }, alert: { hidden: true } }, packets: [{ from: 'q', to: 'w', label: '{"qty": "two"}', cls: 'bad' }], caption: '一条格式错误的消息:<code>qty</code> 是字符串。处理函数每次都会抛出异常。' },
+      { nodes: { w: { cls: 'bad', badge: 'ValueError ×1' } }, packets: [{ from: 'w', to: 'q', label: '重试', cls: 'bad' }, { from: 'q', to: 'w', label: '再来', cls: 'bad', delay: 1 }], caption: '没有上限的话,它会被无限重试。在有序分区上,它会阻塞排在它后面的一切。' },
+      { nodes: { w: { badge: 'ValueError ×3' }, next: { cls: 'bad', badge: '卡在它后面' } }, caption: '第 3 次重试,仍然失败。其他每条消息都在等待:这就是毒消息。' },
+      { nodes: { dlq: { hidden: false }, w: { cls: '', badge: '' }, next: { cls: 'ok', badge: '正常流动' } }, packets: [{ from: 'w', to: 'dlq', label: '毒消息', cls: 'bad' }, { from: 'q', to: 'next', label: '下一条', cls: 'ok', delay: 1 }], caption: '达到上限后,把它移到<b>死信队列</b>。正常流量恢复。' },
+      { nodes: { alert: { hidden: false, cls: 'amber' } }, packets: [{ from: 'dlq', to: 'alert' }], caption: '对 DLQ 深度设置告警,检查,修复缺陷,然后<b>重放</b> DLQ。无人关注的 DLQ 只是一种更慢的丢数据方式。' },
+    ];
+    Viz.graph('#viz-dlq', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- jitter (same model as jitter.py, plotted)
+  (() => {
+    const run = (jitter) => {
+      const rnd = Viz.util.rng(3);
+      const b = new Array(320).fill(0);
+      for (let c = 0; c < 1000; c++) {
+        let t = 0;
+        for (let a = 0; a < 5; a++) { const d = 0.1 * Math.pow(2, a); t += jitter ? rnd() * d : d; const k = Math.floor(t * 100); if (k < b.length) b[k]++; }
+      }
+      return b.map((v, k) => [k * 10, v]);
+    };
+    Viz.plot('#viz-jitter', {
+      x: [0, 3200], y: [0, 1000], xlabel: '故障后的时间(ms)', ylabel: '每 10 ms 的重试数', mode: 'reveal', height: 215,
+      series: [
+        { label: '指数退避,无抖动', points: run(false), color: 3, caption: '无抖动:全部 1,000 个客户端都在 100、300、700、1500、3100 ms 重试。五个同步的波,每一个都是一次小型故障。' },
+        { label: '完全抖动', points: run(true), color: 1, caption: '完全抖动:每次等待在 [0, base·2ⁿ] 中随机取值。同样的重试,被分散开了。(这个 JS 重放与 jitter.py 使用不同的随机种子;jitter.py 测得的峰值是每 10 ms 149 次,而无抖动时是 1,000 次。)' },
+      ],
+    });
+  })();
+  Viz.terminal('#viz-term-jitter', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [{ cmd: 'python3 jitter.py', outHtml: 'no jitter    peak retries in one 10 ms window: <span class="r">1000</span>   windows with retries: 5\nfull jitter  peak retries in one 10 ms window:  <span class="g">149</span>   windows with retries: 265', caption: '真实输出。' }],
+  });
+
+  // ---------------------------------------------------------------- idempotent consumer sequence
+  Viz.sequence('#viz-idem', {
+    actors: [{ id: 'q', label: '消息代理', cls: 'amber' }, { id: 'w', label: 'worker', cls: 'blue' }, { id: 'd', label: '数据库', cls: 'green' }],
+    intro: '同样的崩溃,幂等的 worker;每个 BEGIN…COMMIT 是一个事务',
+    steps: [
+      { from: 'q', to: 'w', label: '任务 7(消息 id m-7)' },
+      { from: 'w', to: 'd', label: 'BEGIN; INSERT processed m-7 → 1 行' },
+      { from: 'w', to: 'd', label: 'INSERT charge; COMMIT', cls: 'green', caption: '去重记录和扣款<b>一起</b>提交。' },
+      { from: 'w', to: 'w', label: '💥 确认前崩溃', cls: 'red' },
+      { from: 'q', to: 'w', label: '任务 7(重新投递)', cls: 'amber', time: '稍后' },
+      { from: 'w', to: 'd', label: 'BEGIN; INSERT processed m-7 → 0 行', cls: 'purple', caption: '唯一键表示“已经做过了”。' },
+      { from: 'w', to: 'd', label: '跳过扣款;COMMIT' },
+      { from: 'w', to: 'q', label: '确认', cls: 'green' },
+      { note: '恰好扣款一次:至少一次投递 + 幂等效果', over: ['q', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dup.py terminal (REAL)
+  Viz.terminal('#viz-term-dup', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '1,000 个扣款任务;worker 有 5% 的概率在确认前崩溃;未确认的任务会被重新投递', cmd: 'python3 dup.py', outHtml: 'naive      deliveries=1057  jobs charged twice=<span class="r">54</span>  extra charges=<span class="r">57</span>\nidempotent deliveries=1057  jobs charged twice=<span class="g">0</span>  extra charges=<span class="g">0</span>', caption: '真实输出。相同的投递,相同的崩溃。只有处理函数不同。' },
+      { comment: '两次运行都用这条不变量查询来检查', cmd: "sqlite3 … \"SELECT job_id FROM charges GROUP BY job_id HAVING COUNT(*) > 1\"", out: '(在 dup.py 内部;天真版:54 行,幂等版:0 行)', cls: 'dim' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency keys
+  Viz.sequence('#viz-idemkey', {
+    actors: [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 's', label: '支付 API', cls: 'amber' }, { id: 'k', label: '幂等存储', cls: 'purple' }],
+    intro: 'Idempotency-Key: 5f1c…(客户端一次性生成的 UUID)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /charge  key=5f1c' },
+      { from: 's', to: 'k', label: 'INSERT key 5f1c(处理中)' },
+      { from: 's', to: 's', label: '扣款 $80 → ch_91', cls: 'green' },
+      { from: 's', to: 'k', label: 'key 5f1c → ch_91(完成)' },
+      { from: 's', to: 'c', label: '200 ch_91', lost: true, dashed: true, caption: '响应丢了,和之前一样。' },
+      { from: 'c', to: 's', label: '重试 POST /charge  key=5f1c', cls: 'amber', time: '重试', caption: '客户端用<b>相同的键</b>重试。' },
+      { from: 's', to: 'k', label: '查找 5f1c' },
+      { from: 'k', to: 's', label: '完成:ch_91', dashed: true, cls: 'purple' },
+      { from: 's', to: 'c', label: '200 ch_91(已存储的结果)', dashed: true, cls: 'green', caption: '相同的响应,没有第二次扣款。现在重试是安全的。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- exactly-once myth
+  (() => {
+    const W = 960, H = 330;
+    const panel = (x, title, color, lines, verdict, vcolor) => rect(x, 20, 290, 230, { fill: '#fff', stroke: color }) + text(x + 145, 54, title, { size: 19, weight: 800, fill: color }) +
+      lines.map((l, k) => text(x + 145, 100 + k * 34, l, { size: 16, weight: 500 })).join('') + text(x + 145, 228, verdict, { size: 17, weight: 800, fill: vcolor });
+    const p1 = panel(20, '至多一次', '#d97706', ['先确认,再处理', '崩溃 → 消息丢失', '从不重复'], '丢失数据', '#dc2626');
+    const p2 = panel(335, '至少一次', '#2563eb', ['先处理,再确认', '崩溃 → 重新投递', '从不丢失'], '出现重复', '#d97706');
+    const p3 = panel(650, '恰好一次投递', '#94a3b8', ['接收方无法分辨', '确认丢了还是消息丢了', '所以发送方只能猜'], '一般情况下不可能', '#dc2626');
+    const strike = '<line x1="680" y1="48" x2="910" y2="48" stroke="#dc2626" stroke-width="4"/>';
+    const eq = rect(160, 268, 640, 48, { fill: '#ecfdf5', stroke: '#059669' }) + text(480, 299, '恰好一次的效果 = 至少一次投递 + 幂等处理', { size: 18, weight: 800, fill: '#059669' });
+    const frames = [
+      { html: svg(W, H, p1), caption: '处理前确认:崩溃会丢失消息。' },
+      { html: svg(W, H, p1 + p2), caption: '处理后确认:崩溃会导致重新投递。' },
+      { html: svg(W, H, p1 + p2 + p3), caption: '这是每个人想要的。但发送方无法区分“消息丢了”和“确认丢了”,所以它要么重发(产生重复),要么不重发(造成丢失)。' },
+      { html: svg(W, H, p1 + p2 + p3 + strike), caption: '恰好一次<b>投递</b>在一般情况下是不可能的。' },
+      { html: svg(W, H, p1 + p2 + p3 + strike + eq), caption: '你能构建的是:恰好一次的<b>效果</b>。接受重复,然后让它们变得无害。' },
+    ];
+    Viz.frames('#viz-exactly', { frames, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- dual write sequence
+  Viz.sequence('#viz-dual', {
+    actors: [{ id: 'a', label: '订票 API', cls: 'blue' }, { id: 'd', label: '数据库' }, { id: 'b', label: '消息代理', cls: 'amber' }],
+    rowHeight: 34, top: 50,
+    steps: [
+      { from: 'a', to: 'd', label: 'UPDATE seats; COMMIT', cls: 'green' },
+      { from: 'a', to: 'a', label: '💥 崩溃 / 部署', cls: 'red' },
+      { from: 'a', to: 'b', label: 'publish BookingConfirmed', lost: true, caption: '座位已预订;事件从未发出。没有邮件、没有分析、缓存已过期。' },
+      { note: '交换顺序呢?', over: ['a', 'b'] },
+      { from: 'a', to: 'b', label: 'publish BookingConfirmed', cls: 'amber', time: '已交换' },
+      { from: 'a', to: 'd', label: 'UPDATE seats; COMMIT', lost: true, cls: 'red', caption: '提交失败(约束、崩溃):却为一个并不存在的订单发出了邮件。' },
+      { note: '两个系统,没有共享的事务', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- outbox graph
+  (() => {
+    const nodes = [
+      { id: 'api', x: 90, y: 120, shape: 'rect', w: 150, h: 56, label: '订票 API', cls: 'blue' },
+      { id: 'db', x: 480, y: 110, shape: 'db', w: 210, h: 96, label: 'Postgres', sub: 'seats + outbox' },
+      { id: 'relay', x: 480, y: 320, shape: 'rect', w: 150, h: 56, label: '中继', sub: '或 CDC' },
+      { id: 'b', x: 700, y: 320, shape: 'rect', w: 140, h: 56, label: '消息代理', cls: 'amber' },
+      { id: 'c', x: 870, y: 320, shape: 'rect', w: 160, h: 56, label: '邮件消费者', sub: '按 id 去重' },
+    ];
+    const edges = [{ from: 'api', to: 'db', label: '一个事务' }, { from: 'relay', to: 'db', label: '轮询未发送的' }, { from: 'relay', to: 'b', label: '发布' }, { from: 'b', to: 'c' }];
+    const sideRows = (rows) => Viz.util.sideTable(['outbox id', '已发送'], rows);
+    const frames = [
+      { packets: [{ from: 'api', to: 'db', label: 'UPDATE seats + INSERT outbox' }], nodes: { db: { badge: '原子' } }, caption: '订单及其事件在<b>一个</b>本地事务中写入。要么都成功,要么都不成功。' },
+      { nodes: { api: { cls: 'down', badge: '💥 崩溃' } }, caption: 'API 在提交之后立即崩溃。如果是双写,事件就会丢失。而这里它是数据库中的一行。' },
+      { nodes: { relay: 'current' }, packets: [{ from: 'relay', to: 'db', label: 'SELECT unsent' }], caption: '一个独立的中继轮询未发送的发件箱行(或追踪数据库日志,这正是 Debezium 等 CDC 工具所做的)。' },
+      { packets: [{ from: 'relay', to: 'b', label: '事件 101' }, { from: 'b', to: 'c', label: '事件 101', delay: 1 }], nodes: { c: { cls: 'ok', badge: '邮件已发送' } }, caption: '它发布事件 101;消费者发送邮件。' },
+      { nodes: { relay: { cls: 'down', badge: '💥 标记已发送之前' } }, caption: '中继在发布之后、<b>标记</b>第 101 行已发送<b>之前</b>崩溃。' },
+      { nodes: { relay: { cls: 'current', badge: '已重启' } }, packets: [{ from: 'relay', to: 'b', label: '事件 101 再次', cls: 'amber' }, { from: 'b', to: 'c', label: '事件 101', cls: 'amber', delay: 1 }], caption: '重启后它再次发布 101:又是至少一次。' },
+      { nodes: { c: { cls: 'ok', badge: '已见过 101 → 跳过' }, relay: { cls: '', badge: '' } }, caption: '消费者按发件箱行 ID 去重,所以重复是无害的。发件箱 + 幂等消费者 = 没有丢失,也没有重复的效果。' },
+    ];
+    Viz.graph('#viz-outbox', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  Viz.terminal('#viz-term-outbox', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ cmd: 'python3 outbox.py   # 100 个订单;其中 10% 在数据库提交后崩溃', outHtml: 'dual write seats booked=100  events published=<span class="r">90</span>  lost events=<span class="r">10</span>\noutbox     seats booked=100  events published=<span class="g">100</span>  lost events=<span class="g">0</span>', caption: '真实输出(SQLite)。' }],
+  });
+
+  // ---------------------------------------------------------------- saga sequence
+  Viz.sequence('#viz-saga', {
+    actors: [{ id: 'o', label: '编排器', cls: 'purple' }, { id: 's', label: '座位' }, { id: 'p', label: '支付', cls: 'amber' }, { id: 't', label: '票务', cls: 'blue' }],
+    intro: 'saga b42:预留 → 扣款 → 出票',
+    steps: [
+      { from: 'o', to: 's', label: '1 预留 14C(held,10 分钟)' },
+      { from: 's', to: 'o', label: '成功', dashed: true, cls: 'green' },
+      { from: 'o', to: 'p', label: '2 扣款 $80(key b42-charge)' },
+      { from: 'p', to: 'o', label: '成功', dashed: true, cls: 'green' },
+      { from: 'o', to: 't', label: '3 出票' },
+      { from: 't', to: 'o', label: '失败(服务宕机)', dashed: true, cls: 'red', caption: '第 3 步在重试后失败。跨服务没有回滚……' },
+      { from: 'o', to: 'p', label: 'c2 退款 $80(key b42-refund)', cls: 'amber', caption: '……所以按相反顺序补偿。先退款。' },
+      { from: 'o', to: 's', label: 'c1 释放 14C', cls: 'amber' },
+      { note: 'saga b42:已补偿。客户会看到一笔扣款和一笔退款。', over: ['o', 't'], cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-saga', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: '运行 saga,然后模拟编排器崩溃并重放', cmd: 'python3 saga.py', outHtml: `attempt 1:
+  1 reserve seat 14C       -> held (expires in 10 min)
+  2 charge card $80         -> ok
+  <span class="r">3 issue ticket            -> FAILED (ticket service down)</span>
+  compensating in reverse order:
+  <span class="y">c2 refund $80             -> ok
+  c1 release seat 14C       -> free</span>
+  result: compensated
+orchestrator crashes and replays the saga from its log:
+attempt 2:
+    <span class="d">(skip reserve:b42: already done)
+    (skip charge:b42: already done)</span>
+  <span class="r">3 issue ticket            -> FAILED (ticket service down)</span>
+  compensating in reverse order:
+    <span class="d">(skip refund:b42: already done)
+    (skip release:b42: already done)</span>
+  result: compensated
+<span class="g">final: seat=free charges=[80] refunds=1</span>`, caption: '真实输出。重放不会重复扣款或退款,因为每个步骤和补偿都有键。' }],
+  });
+
+  // ---------------------------------------------------------------- orchestration vs choreography
+  (() => {
+    const nodes = [
+      { id: 'o', x: 480, y: 60, shape: 'rect', w: 200, h: 56, label: '编排器', sub: '数据库中的状态机', cls: 'purple' },
+      { id: 's', x: 180, y: 270, shape: 'rect', w: 150, h: 56, label: '座位' },
+      { id: 'p', x: 480, y: 270, shape: 'rect', w: 150, h: 56, label: '支付' },
+      { id: 't', x: 780, y: 270, shape: 'rect', w: 150, h: 56, label: '票务' },
+    ];
+    const edges = [
+      { from: 'o', to: 's', id: 'os' }, { from: 'o', to: 'p', id: 'op' }, { from: 'o', to: 't', id: 'ot' },
+      { from: 's', to: 'p', id: 'sp', label: 'SeatHeld' }, { from: 'p', to: 't', id: 'pt', label: 'Paid' }, { from: 't', to: 'p', id: 'tp', label: 'IssueFailed' }, { from: 'p', to: 's', id: 'ps', label: 'Refunded' },
+    ];
+    const choreoEdges = ['sp', 'pt', 'tp', 'ps'];
+    const hide = (ids, h) => Object.fromEntries(ids.map((e) => [e, { hidden: h }]));
+    const frames = [
+      { edges: hide(choreoEdges, true), packets: [{ from: 'o', to: 's', label: '预留' }, { from: 'o', to: 'p', label: '扣款', delay: 1 }, { from: 'o', to: 't', label: '出票', delay: 2 }], caption: '<b>编排</b>:一个协调者调用每个服务并记录进度。有一个地方可以阅读工作流、测试它,并看出订单 42 卡在哪里。' },
+      { nodes: { t: { cls: 'bad', badge: '失败' } }, packets: [{ from: 'o', to: 'p', label: '退款', cls: 'amber' }, { from: 'o', to: 's', label: '释放', cls: 'amber', delay: 1 }], caption: '故障处理放在协调者里:它确切知道要运行哪些补偿。' },
+      { reset: true, nodes: { o: { hidden: true } }, edges: { ...hide(choreoEdges, false), ...hide(['tp', 'ps'], true) }, packets: [{ from: 's', to: 'p', label: 'SeatHeld' }, { from: 'p', to: 't', label: 'Paid', delay: 1 }], caption: '<b>编舞</b>:没有协调者。每个服务对上一个服务的事件作出反应。' },
+      { nodes: { t: { cls: 'bad', badge: '失败' } }, edges: { ...hide(['tp', 'ps'], false), ...hide(['sp', 'pt'], true) }, packets: [{ from: 't', to: 'p', label: 'IssueFailed', cls: 'red' }, { from: 'p', to: 's', label: 'Refunded', cls: 'amber', delay: 1 }], caption: '故障也是更多的事件。三个服务时还好;六个服务时,没人说得清第 4 步失败会发生什么。默认使用编排。' },
+    ];
+    Viz.graph('#viz-choreo', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- backpressure plot (simulated) + real output
+  Viz.plot('#viz-backpressure', {
+    x: [0, 60], y: [0, 14], xlabel: '过载的秒数(每秒到达 120 个请求,容量每秒 100 个)', ylabel: '等待(秒)', mode: 'reveal', height: 195,
+    series: [
+      { label: '无界队列', f: (t) => (20 * t) / 100, color: 3, caption: '模拟(与 backpressure.py 相同的模型):无界队列每秒增长 20 个请求,永不停止。一分钟后,新请求要等 12 秒。' },
+      { label: '有界队列(50)+ 429', f: (t) => Math.min(20 * t, 50) / 100, color: 1, caption: '上限为 50:等待时间被限制在 0.5 秒。多余的每秒 20 个请求会立即得到 429,可以退避或转而去别处。' },
+      { label: '典型的客户端超时(5 秒)', f: () => 5, color: 6, dashed: true, caption: '超过客户端超时后,每个排队的请求都是白费功夫:客户端已经放弃并且很可能已经重试,增加了更多负载。' },
+    ],
+  });
+  Viz.terminal('#viz-term-bp', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [{ cmd: 'python3 backpressure.py | grep "t=10s"', outHtml: '  t=10s  queue= <span class="r">199</span>  new request waits  <span class="r">2.0s</span>  rejected (429) so far=0\n  t=10s  queue=  <span class="g">49</span>  new request waits  <span class="g">0.5s</span>  rejected (429) so far=150', caption: '10 秒后的真实输出(先是无界,然后是有界)。' }],
+  });
+
+  // ---------------------------------------------------------------- Little's law
+  Viz.plot('#viz-little', {
+    x: [0, 2.5], y: [0, 1400], xlabel: 'W:每个请求耗时(秒)', ylabel: 'L:在途请求数', mode: 'sweep', sweepSteps: 50, height: 320,
+    series: [
+      { label: 'λ = 500 req/s', f: (w) => 500 * w, color: 0 },
+      { label: '池:4 个实例 × 100 个 worker', f: () => 400, color: 3, dashed: true },
+    ],
+    caption: (f) => (f && f.sweep != null ? `W = ${f.sweep.toFixed(2)} 秒 → L = <b>${Math.round(500 * f.sweep)}</b> 个在途${500 * f.sweep > 400 ? ' <b class="bad">> 400 个槽位:请求排队或被拒绝</b>' : ''}` : ''),
+  });
+
+  // ---------------------------------------------------------------- circuit breaker
+  (() => {
+    const nodes = [
+      { id: 'closed', x: 150, y: 200, shape: 'circle', r: 62, label: '闭合', sub: '调用通过' },
+      { id: 'open', x: 560, y: 90, shape: 'circle', r: 62, label: '断开', sub: '快速失败' },
+      { id: 'half', x: 560, y: 320, shape: 'circle', r: 62, label: '半开', sub: '一次试探' },
+      { id: 'dep', x: 150, y: 378, shape: 'rect', w: 160, h: 42, label: '支付 API' },
+    ];
+    const edges = [
+      { from: 'closed', to: 'open', label: '10 秒内 5 次失败', id: 'co' },
+      { from: 'open', to: 'half', label: '30 秒后', id: 'oh' },
+      { from: 'half', to: 'closed', label: '试探成功', id: 'hc' },
+      { from: 'closed', to: 'dep', id: 'cd', cls: 'dashed' },
+    ];
+    const frames = [
+      { nodes: { closed: 'current' }, packets: [{ from: 'closed', to: 'dep', label: '调用' }], caption: '<b>闭合</b>:调用通过;熔断器统计失败次数。' },
+      { nodes: { dep: { cls: 'down', badge: '超时中' }, closed: { cls: 'current', badge: '5 次失败' } }, packets: [{ from: 'closed', to: 'dep', label: '调用', lost: true }], caption: '依赖开始超时。每次调用都会占用一个线程直到超时结束(利特尔法则!)。' },
+      { nodes: { closed: { cls: '', badge: '' }, open: 'current' }, edges: { co: 'active' }, caption: '<b>断开</b>:停止调用。立即失败,或提供后备响应(“支付待处理,我们会给你发邮件”)。' },
+      { nodes: { open: 'visited', half: 'current' }, edges: { co: '', oh: 'active' }, packets: [{ from: 'half', to: 'dep', label: '试探', via: ['closed'] }], caption: '冷却之后进入<b>半开</b>:放行一个试探请求。' },
+      { nodes: { half: 'visited', closed: 'ok', dep: { cls: 'ok', badge: '已恢复' }, open: '' }, edges: { oh: '', hc: 'ok' }, caption: '试探成功 → 闭合熔断器。(如果失败 → 再次断开,进入又一个冷却期。)' },
+    ];
+    Viz.graph('#viz-breaker', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- token bucket animation (custom)
+  (() => {
+    const cap = 5, rate = 1;
+    const times = new Array(8).fill(0).concat([0.5, 1, 1.5, 2, 2.5, 3]);
+    let tokens = cap, last = 0;
+    const hist = [];
+    const frames = [{ t: 0, tokens: cap, hist: [], caption: '桶容量 5,每秒补充 1 个令牌。每个请求取走一个令牌,否则被拒绝(429)。' }];
+    times.forEach((t, i) => {
+      tokens = Math.min(cap, tokens + (t - last) * rate); last = t;
+      const before = tokens;
+      const ok = tokens >= 1;
+      if (ok) tokens -= 1;
+      hist.push({ t, ok });
+      frames.push({ t, tokens, before, ok, n: i + 1, hist: hist.slice(), caption: `第 ${i + 1} 个请求,t = ${t.toFixed(1)} 秒:有 ${before.toFixed(1)} 个令牌可用 → <b class="${ok ? 'good' : 'bad'}">${ok ? '允许' : '拒绝 429'}</b>${i === 4 ? '。5 个请求的突发被吸收了。' : i === 5 ? '。桶空了:突发中其余的请求被拒绝。' : i >= 8 && ok ? '。长期来看:每秒 1 个请求,即补充速率。' : ''}` });
+    });
+    const draw = (f) => {
+      let g = '';
+      // bucket
+      g += `<path d="M120,80 L120,330 Q120,350 140,350 L300,350 Q320,350 320,330 L320,80" fill="#f8fafc" stroke="#475569" stroke-width="4"/>`;
+      g += text(220, 60, `每秒补充 +1 个令牌`, { size: 17, fill: '#059669' });
+      const whole = Math.floor(f.tokens + 1e-9), frac = f.tokens - whole;
+      for (let k = 0; k < cap; k++) {
+        const y = 320 - k * 48;
+        if (k < whole) g += `<circle cx="220" cy="${y}" r="20" fill="#f59e0b" stroke="#b45309" stroke-width="3"/>`;
+        else if (k === whole && frac > 0.01) g += `<circle cx="220" cy="${y}" r="20" fill="#fde68a" stroke="#b45309" stroke-width="2" stroke-dasharray="4 3"/>` + text(220, y + 6, frac.toFixed(1), { size: 14 });
+        else g += `<circle cx="220" cy="${y}" r="20" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="4 4"/>`;
+      }
+      g += text(220, 385, `${f.tokens.toFixed(1)} / ${cap} 个令牌`, { size: 18, weight: 800 });
+      // incoming request
+      if (f.n) {
+        g += `<line x1="335" y1="200" x2="475" y2="200" stroke="${f.ok ? '#059669' : '#dc2626'}" stroke-width="4"/>` + text(405, 186, f.ok ? '允许' : '429', { size: 20, weight: 800, fill: f.ok ? '#059669' : '#dc2626' });
+      }
+      // timeline
+      const X = (t) => 590 + t * 115;
+      g += `<line x1="560" y1="300" x2="${X(3.2)}" y2="300" stroke="#94a3b8" stroke-width="2"/>`;
+      for (let s = 0; s <= 3; s++) g += `<line x1="${X(s)}" y1="294" x2="${X(s)}" y2="306" stroke="#94a3b8" stroke-width="2"/>` + text(X(s), 328, `${s} s`, { size: 15, fill: '#5b6475', weight: 500 });
+      const stack = {};
+      f.hist.forEach((h) => {
+        const k = (stack[h.t] = (stack[h.t] || 0) + 1);
+        g += `<rect x="${X(h.t) - 13}" y="${300 - k * 26}" width="26" height="22" rx="4" fill="${h.ok ? '#d1fae5' : '#fee2e2'}" stroke="${h.ok ? '#059669' : '#dc2626'}" stroke-width="2"/>` + text(X(h.t), 300 - k * 26 + 16, h.ok ? '✓' : '✕', { size: 14, fill: h.ok ? '#059669' : '#dc2626' });
+      });
+      g += text(X(1.6), 360, '请求随时间分布(叠放 = 同一时刻)', { size: 15, fill: '#5b6475', weight: 500 });
+      return svg(960, 400, g);
+    };
+    Viz.custom('#viz-bucket', {
+      frames, interval: 1300,
+      init(stage) { stage.classList.add('bucket-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  Viz.terminal('#viz-term-bucket', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: '容量 5,每秒补充 1 个;t=0 时 8 个请求,然后每 0.5 秒一个', cmd: 'python3 bucket_demo.py', outHtml: `req  1 t=0.0s  tokens left=4.0  <span class="g">ALLOW</span>
+req  2 t=0.0s  tokens left=3.0  <span class="g">ALLOW</span>
+req  3 t=0.0s  tokens left=2.0  <span class="g">ALLOW</span>
+req  4 t=0.0s  tokens left=1.0  <span class="g">ALLOW</span>
+req  5 t=0.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req  6 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  7 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  8 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  9 t=0.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 10 t=1.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req 11 t=1.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 12 t=2.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req 13 t=2.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 14 t=3.0s  tokens left=0.0  <span class="g">ALLOW</span>`, caption: '真实输出。5 个的突发,然后每秒 1 个。' }],
+  });
+
+  // ---------------------------------------------------------------- fixed window edge burst
+  (() => {
+    const slots = Array.from({ length: 20 }, (_, k) => k / 10);  // 0.0 .. 1.9 s, 100 ms each
+    const reqs = { 9: 5, 11: 5 };
+    const mk = (mode, caption) => {
+      const rows = [];
+      rows.push({ label: '时间(100 ms)', cells: slots.map((t, k) => ({ v: k % 10 === 0 ? `${t.toFixed(0)}s` : '', cls: 'ghost' })) });
+      rows.push({ label: '请求', cells: slots.map((_, k) => ({ v: reqs[k] ? String(reqs[k]) : '', cls: reqs[k] ? (mode === 'tb' && k === 11 ? 'bad' : 'hl') : '' })) });
+      if (mode === 'fw') {
+        rows.push({ label: '窗口 [0,1) 秒', cells: slots.map((_, k) => ({ v: k === 9 ? '5/5 ✓' : '', cls: k < 10 ? 'blue' : 'ghost' })) });
+        rows.push({ label: '窗口 [1,2) 秒', cells: slots.map((_, k) => ({ v: k === 11 ? '5/5 ✓' : '', cls: k >= 10 ? 'purple' : 'ghost' })) });
+      }
+      if (mode === 'burst') {
+        rows.push({ label: '窗口 [0,1) 秒', cells: slots.map((_, k) => ({ v: k === 9 ? '5/5 ✓' : '', cls: k < 10 ? 'blue' : 'ghost' })) });
+        rows.push({ label: '窗口 [1,2) 秒', cells: slots.map((_, k) => ({ v: k === 11 ? '5/5 ✓' : '', cls: k >= 10 ? 'purple' : 'ghost' })) });
+        rows.push({ label: '0.9 s → 1.1 s', cells: slots.map((_, k) => ({ v: k === 10 ? '10!' : '', cls: k >= 9 && k <= 11 ? 'bad' : 'ghost' })) });
+      }
+      if (mode === 'tb') rows.push({ label: '桶 5,5/秒', cells: slots.map((_, k) => ({ v: k === 9 ? '5 ✓' : k === 11 ? '1 ✓ 4 ✕' : '', cls: k === 9 ? 'ok' : k === 11 ? 'bad' : 'ghost' })) });
+      return { rows, caption };
+    };
+    const frames = [
+      mk('', '限额:每秒 5 个请求。客户端在 0.9 秒发送 5 个请求,在 1.1 秒又发送 5 个。'),
+      mk('fw', '<b>固定窗口</b>按日历秒计数。窗口 [0,1):5 个,允许。窗口 [1,2):5 个,允许。'),
+      mk('burst', '但 10 个请求在 0.2 秒内到达:在窗口边界处达到<b>限额的 2 倍</b>。'),
+      mk('tb', '令牌桶(容量 5,每秒补充 5 个)没有边界问题:第一次突发之后,到 1.1 秒时只补充了约 1 个令牌,所以第二批 5 个中有 4 个被拒绝。'),
+    ];
+    Viz.cells('#viz-window', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- distributed rate limiting
+  (() => {
+    const nodes = [
+      { id: 'c', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: '客户端', sub: '限额 100/分钟', cls: 'blue' },
+      { id: 'lb', x: 270, y: 200, shape: 'rect', w: 110, h: 56, label: 'LB' },
+      { id: 'a1', x: 520, y: 80, shape: 'rect', w: 170, h: 56, label: 'app-1', sub: '计数器:0' },
+      { id: 'a2', x: 520, y: 200, shape: 'rect', w: 170, h: 56, label: 'app-2', sub: '计数器:0' },
+      { id: 'a3', x: 520, y: 320, shape: 'rect', w: 170, h: 56, label: 'app-3', sub: '计数器:0' },
+      { id: 'r', x: 830, y: 200, shape: 'db', w: 160, h: 84, label: 'Redis', sub: 'INCR + EXPIRE' },
+    ];
+    const edges = [{ from: 'c', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'r', id: 'a1r' }, { from: 'a2', to: 'r', id: 'a2r' }, { from: 'a3', to: 'r', id: 'a3r' }];
+    const hideR = { a1r: { hidden: true }, a2r: { hidden: true }, a3r: { hidden: true } };
+    const frames = [
+      { nodes: { r: { hidden: true } }, edges: hideR, packets: [{ from: 'c', to: 'a1', via: ['lb'] }, { from: 'c', to: 'a2', via: ['lb'], delay: 0.4 }, { from: 'c', to: 'a3', via: ['lb'], delay: 0.8 }], caption: 'AI 生成的限流器:每个进程内存中的一个计数器字典。轮询把客户端的请求分散开。' },
+      { nodes: { a1: { sub: '计数器:100 ✓' }, a2: { sub: '计数器:100 ✓' }, a3: { sub: '计数器:100 ✓' }, c: { badge: '每分钟允许 300 个', cls: 'bad' } }, caption: '每个实例允许 100 个。客户端得到<b>每分钟 300 个</b>:N 倍的限额。' },
+      { reset: true, nodes: { a1: { sub: '无本地计数' }, a2: { sub: '无本地计数' }, a3: { sub: '无本地计数' }, r: { cls: 'ok', sub: 'client:7 → 100' }, c: { badge: '每分钟允许 100 个', cls: 'ok' } }, packets: [{ from: 'a1', to: 'r', label: 'INCR' }, { from: 'a2', to: 'r', label: 'INCR', delay: 0.4 }, { from: 'a3', to: 'r', label: 'INCR', delay: 0.8 }], caption: '带原子递增的共享存储(或 Lua 令牌桶):限额是全局的。' },
+      { nodes: { r: { cls: 'down', badge: 'Redis 宕机' }, c: { cls: 'amber', badge: '允许还是拒绝?' } }, edges: { a1r: 'bad', a2r: 'bad', a3r: 'bad' }, caption: '提前决定:大多数 API <b>失败放行</b>(允许;有过载风险),登录尝试<b>失败拒绝</b>(拒绝;有造成故障的风险)。' },
+    ];
+    Viz.graph('#viz-distlimit', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- fencing tokens with a zombie leader
+  Viz.sequence('#viz-fencing', {
+    actors: [{ id: 'a', label: '领导者 A', cls: 'blue' }, { id: 'l', label: '锁(etcd)', cls: 'purple' }, { id: 'b', label: '领导者 B', cls: 'green' }, { id: 's', label: '存储', cls: 'amber' }],
+    intro: '租约 = 10 秒;存储记住见过的最高令牌',
+    steps: [
+      { from: 'l', to: 'a', label: '租约,令牌 33', time: 't=0' },
+      { from: 'a', to: 's', label: '写入 balance=100(33)', time: 't=1' },
+      { from: 'a', to: 'a', label: '⏸ GC 暂停 15 秒', cls: 'red', time: 't=2', caption: 'A 被冻结。从它的角度看,没有时间流逝。' },
+      { note: 't=10:A 的租约到期', over: ['a', 'l'] },
+      { from: 'l', to: 'b', label: '租约,令牌 34', time: 't=12' },
+      { from: 'b', to: 's', label: '写入 balance=70(34)', cls: 'green', time: 't=13' },
+      { from: 'a', to: 's', label: '写入 balance=100(33)', cls: 'red', time: 't=17', caption: 'A 醒来,仍然以为自己是领导者,并写入它的过期值:一个僵尸。' },
+      { from: 's', to: 'a', label: '拒绝:33 < 34', dashed: true, cls: 'red', caption: '存储拒绝了较低的令牌。两个领导者变成了一次被拒绝的写入。' },
+      { note: '没有防护:balance=100 会悄悄覆盖 B 的 70', over: ['b', 's'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-fencing', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ cmd: 'python3 fencing.py', outHtml: `--- fencing=off
+t= 0s  lock     A gets lease (10 s), token 33
+t= 1s  storage  accept A write 'balance=100' (token 33)
+t= 2s  A        GC pause begins (15 s)...
+t=12s  lock     A's lease expired; B gets lease, token 34
+t=13s  storage  accept B write 'balance=70' (token 34)
+t=17s  A        wakes up, still thinks it is leader
+<span class="r">t=17s  storage  accept A write 'balance=100 (stale)' (token 33)</span>
+       final writes: ['balance=100', 'balance=70', <span class="r">'balance=100 (stale)'</span>]
+--- fencing=on
+<span class="d">… 前六行相同 …</span>
+<span class="g">t=17s  storage  REJECT A write 'balance=100 (stale)' (token 33 < 34)</span>
+       final writes: ['balance=100', 'balance=70']`, caption: '真实输出(第二次运行中重复的前六行已省略)。' }],
+  });
+
+  // ---------------------------------------------------------------- failure injection
+  (() => {
+    const nodes = [
+      { id: 'p', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: '生产者', cls: 'blue' },
+      { id: 'b', x: 330, y: 200, shape: 'rect', w: 140, h: 56, label: '消息代理', cls: 'amber' },
+      { id: 'w', x: 570, y: 200, shape: 'rect', w: 140, h: 56, label: 'worker' },
+      { id: 'd', x: 820, y: 200, shape: 'db', w: 150, h: 84, label: '数据库' },
+      { id: 'inv', x: 820, y: 360, shape: 'rect', w: 230, h: 56, label: '不变量检查', sub: '每个任务只扣款一次', cls: 'purple' },
+    ];
+    const edges = [{ from: 'p', to: 'b' }, { from: 'b', to: 'w' }, { from: 'w', to: 'd' }, { from: 'inv', to: 'd', cls: 'dashed', id: 'invd' }];
+    const frames = [
+      { nodes: { inv: { hidden: true } }, packets: [{ from: 'p', to: 'd', via: ['b', 'w'], label: '任务' }], caption: '正常路径能跑通。这几乎什么也证明不了。' },
+      { nodes: { w: { cls: 'down', badge: '任务中途 kill -9' } }, packets: [{ from: 'b', to: 'w', label: '任务 5' }], caption: '在处理中途<b>杀掉</b> worker:<code>docker kill</code>、<code>kill -9</code>。' },
+      { nodes: { w: { cls: '', badge: '' }, b: { badge: '投递两次' } }, packets: [{ from: 'b', to: 'w', label: '任务 6' }, { from: 'b', to: 'w', label: '任务 6', cls: 'amber', delay: 0.4 }], caption: '在测试工具中把每条消息<b>复制</b>一份。' },
+      { nodes: { b: { badge: '' } }, edges: { 'w-d': { cls: 'hl', label: '+800 ms,5% 丢包' } }, packets: [{ from: 'w', to: 'd', label: '缓慢', cls: 'amber' }], caption: '<b>延迟并断开</b>连接(Toxiproxy、<code>tc netem</code>):这会触发可见性超时引发的重新投递。' },
+      { nodes: { b: { cls: 'down', badge: '停止 30 秒' } }, edges: { 'w-d': { cls: '', label: '' } }, caption: '让消息代理或数据库<b>停止</b> 30 秒,然后恢复。' },
+      { nodes: { b: { cls: 'amber', badge: '' }, inv: { hidden: false, cls: 'ok', badge: '0 行 ✓' } }, edges: { invd: 'ok' }, caption: '然后<b>断言不变量</b>:没有座位被预订两次,每个订单一笔扣款,每个发件箱行都被发送,DLQ 为空或有合理解释。' },
+    ];
+    Viz.graph('#viz-chaos', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1900 });
+  })();
+
+  Viz.terminal('#viz-term-chaos', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: '20 个随机种子 × 300 个任务;5% 在确认前崩溃,2% 被消息代理重复', cmd: 'python3 chaos.py', outHtml: 'naive      20 chaos runs: invariant violated in <span class="r">20/20</span> runs  (worst run: 26 bad jobs)\nidempotent 20 chaos runs: invariant violated in  <span class="g">0/20</span> runs  (worst run: 0 bad jobs)', caption: '真实输出(SQLite)。把它做成一个 CI 任务。' }],
+  });
+});
+</script>
+</body>
+</html>

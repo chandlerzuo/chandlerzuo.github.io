@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>16 · API 设计与契约</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  .cells-big .cell { min-height: 80px; min-width: 80px; }
+  .cells-big .cells-stage { font-size: 26px; }
+  .reveal pre.md { font-size: 0.62em; }
+  .lines-hl { font-family: var(--mono); font-size: 17px; background:#272822; color:#f8f8f2; border-radius:10px; padding:12px 16px; line-height:1.5; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.28); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.25); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .4; }
+  .lines-hl .tag { float: right; background: #facc15; color: #111; font-family: var(--font); font-weight: 800; font-size: 14px; padding: 0 8px; border-radius: 6px; margin-left: 12px; }
+  .term-tall .term-body { height: 410px; font-size: 14px !important; }
+  .term-mid .term-body { height: 300px; font-size: 14px !important; }
+  .reveal pre.sm { font-size: 0.48em; }
+  #cells-compat .cells-stage { font-size: 15px; }
+  #cells-compat .cell { min-height: 40px; }
+  #cells-compat .cells-label { width: 0; }
+</style>
+</head>
+<body data-footer="模块 16 · API 设计与契约">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">单元 4 · 软件设计 · 模块 16</div>
+  <h1>API 设计与契约</h1>
+  <p class="subtitle">API 是一项比制定它的工程师存在得更久的承诺。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 4 周</p>
+  <aside class="notes">本幻灯片中的现场演示运行在一个小型的 Python 标准库 HTTP 服务器(api2.py)上,它在临时目录中绑定到 127.0.0.1:8016,演示结束后已停止。所有 curl 和 pytest 输出都是真实的。之所以是 HTTP/1.0,是因为这是 BaseHTTPRequestHandler 的默认值。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>代码质量</small></div>
+    <div><b>14</b><small>面向对象与函数式</small></div>
+    <div><b>15</b><small>数据库</small></div>
+    <div class="on"><b>16</b><small>API 设计</small></div>
+    <div><b>P2</b><small>票务服务</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>契约包含什么 · 海勒姆定律</li>
+      <li>面向资源的 HTTP 设计</li>
+      <li>状态码与错误契约</li>
+      <li>幂等性与重试</li>
+      <li>分页</li>
+      <li>版本管理与兼容性</li>
+      <li>OpenAPI 与契约测试</li>
+      <li>超越 REST</li>
+    </ol>
+    <div class="callout smaller">模块 14 设计的是<b>一个</b>进程<b>内部</b>的接口。今天:进程、团队和公司<b>之间</b>的接口,在那里你无法重构调用方。</div>
+  </div>
+  <aside class="notes">本周的通俗术语:API(应用程序编程接口)是一个程序提供给其他程序调用的一组操作;客户端(client)是发起调用的程序,服务器(server)是应答的程序;端点(endpoint)是客户端可以调用的一个 URL;请求体(request body)是客户端发送的数据,响应(response)是返回的内容;头(header)是附加在请求或响应上的带标签的元数据行;JSON 是表示结构化数据的文本格式,例如 {"qty": 2}。</aside>
+</section>
+
+<section>
+  <h2>为什么这很重要:你不能随意改变一项承诺</h2>
+  <div id="graph-promise"></div>
+  <aside class="notes">直白地说:别人的代码(移动应用、合作伙伴的系统)在调用你的 API。如果你重命名了一个字段,他们的代码就会坏掉,而你无法替他们修复。</aside>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks smaller">
+    <li><b>设计</b>面向资源的 HTTP API,选用合适的方法、状态码和 URL</li>
+    <li><b>用 OpenAPI 描述</b>契约,包括请求/响应模式和错误格式</li>
+    <li><b>解释</b>幂等性,并为预订和支付<b>设计</b>幂等键</li>
+    <li>为集合<b>设计</b>分页、过滤和限流行为</li>
+    <li><b>将</b>变更<b>分类</b>为兼容或破坏性;<b>选择</b>版本管理与弃用策略</li>
+    <li><b>编写</b>契约测试,验证实现与其规格说明一致</li>
+    <li>针对具体用例<b>比较</b> REST、gRPC、GraphQL 和事件</li>
+  </ul>
+</section>
+
+<!-- ============================================================ CONTRACT -->
+<section class="section-slide">
+  <h2>1 · 契约包含什么</h2>
+  <p>网络边界上的契约式设计</p>
+</section>
+
+<section>
+  <h2>每个操作都必须规定的五件事</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>部分</th><th>对于 <code>createBooking</code></th></tr>
+      <tr><td><b>输入</b></td><td>路径中的 <code>event_id</code>;<code>qty</code> 为 1–10,必填;<code>Idempotency-Key</code> 头</td></tr>
+      <tr><td><b>输出</b></td><td>201、一个 <code>Booking</code>、一个 <code>Location</code> 头</td></tr>
+      <tr><td><b>错误</b></td><td>400 校验 · 404 无此活动 · 409 售罄 · 422 键被复用 · 429 限流。哪些可以重试?</td></tr>
+      <tr><td><b>语义</b></td><td>预留座位 10 分钟;每个用户的每个键在 24 小时内幂等</td></tr>
+      <tr><td><b>非功能</b></td><td>p99 &lt; 300 ms;每用户 10 请求/秒;请求体 ≤ 1 KB</td></tr>
+    </table>
+    <div class="smaller">
+      <p>与函数的文档字符串(模块 14)回答的问题相同:</p>
+      <ul>
+        <li><b>前置条件</b>:调用方必须保证的</li>
+        <li><b>后置条件</b>:服务器作为回报所保证的</li>
+        <li><b>不变式</b>:始终成立的(绝不超卖)</li>
+      </ul>
+      <div class="callout ai">AI 生成的端点通常能把正常路径的输出做好,却遗漏错误、语义和限制。</div>
+    </div>
+  </div>
+  <aside class="notes">术语:模式(schema)是对数据允许形状的描述(有哪些字段、每个字段是什么类型)。文档字符串(docstring)是函数顶部的说明文字。可重试(retryable)指再次尝试同一个调用可能成功。p99 &lt; 300 ms 表示每 100 个请求中有 99 个在 300 毫秒内完成。限流(rate limit)指对客户端每秒可发送请求数的上限。</aside>
+</section>
+
+<section>
+  <h2>海勒姆定律(Hyrum's Law)</h2>
+  <p class="smaller"><i>“只要一个 API 的用户足够多,你的系统的所有可观察行为都会被某个人所依赖。”</i></p>
+  <div id="graph-hyrum"></div>
+</section>
+
+<!-- ============================================================ REST -->
+<section class="section-slide">
+  <h2>2 · 面向资源的 HTTP 设计</h2>
+  <p>用名词表示资源,用 HTTP 方法表示动词</p>
+</section>
+
+<section>
+  <h2>把 P2 建模为资源</h2>
+  <div id="graph-resources"></div>
+  <aside class="notes">资源(resource)是 API 所涉及的事物(活动、预订),用名词命名并拥有自己的 URL。HTTP 方法是动词:GET 读取,POST 创建或触发动作,PUT 替换,PATCH 修改一部分,DELETE 删除(模块 12)。</aside>
+</section>
+
+<section>
+  <h2>方法:安全、幂等,或两者皆非</h2>
+  <table class="smaller">
+    <tr><th>操作</th><th>方法与路径</th><th>成功</th><th>安全</th><th>幂等</th></tr>
+    <tr><td>列出活动</td><td><code>GET /v1/events?limit=20</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>获取单个活动</td><td><code>GET /v1/events/{id}</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>创建预订</td><td><code>POST /v1/events/{id}/bookings</code></td><td>201 + <code>Location</code></td><td class="bad">✕</td><td class="bad">✕(除非带键)</td></tr>
+    <tr><td>替换偏好设置</td><td><code>PUT /v1/users/{id}/preferences</code></td><td>200 / 204</td><td class="bad">✕</td><td class="good">✓</td></tr>
+    <tr><td>部分更新</td><td><code>PATCH /v1/bookings/{id}</code></td><td>200</td><td class="bad">✕</td><td>不一定</td></tr>
+    <tr><td>取消预订</td><td><code>POST /v1/bookings/{id}/cancel</code></td><td>200</td><td class="bad">✕</td><td class="good">应当是</td></tr>
+  </table>
+  <p class="smaller"><b>安全</b>:不改变状态。<b>幂等</b>:调用一次或五次,效果相同。“取消”无法映射到 CRUD,所以它是一个子资源动作。</p>
+  <aside class="notes">CRUD 指创建、读取、更新、删除,即四种基本数据操作。Location 头告诉客户端新创建事物的 URL。幂等:做两次与做一次效果相同,就像按两次电梯按钮。</aside>
+</section>
+
+<section>
+  <h2>绝不要把副作用放在 GET 后面</h2>
+  <div id="seq-unsafe-get"></div>
+  <aside class="notes">链接预取器、爬虫、聊天应用中的链接预览机器人,以及会重试 GET 的代理,全都假定 GET 是安全的。AI 会生成“GET /bookings/{id}/cancel”,因为这样在浏览器里点击很方便。</aside>
+</section>
+
+<section>
+  <h2>请求与响应的结构</h2>
+  <div id="frames-anatomy"></div>
+  <aside class="notes">状态码(status code)是服务器返回的三位数字(200 表示成功)。Content-Type 指明请求体的格式。演示中用到的 curl 是一个发送 Web 请求并打印响应的终端命令。</aside>
+</section>
+
+<section>
+  <h2>演示:创建一个预订</h2>
+  <div id="term-create" class="term-mid"></div>
+  <aside class="notes">这是 curl 8.x 对 127.0.0.1:8016 上的 api2.py 运行得到的真实输出。该服务器是为本演示编写的约 80 行标准库 Python 代码。</aside>
+</section>
+
+<!-- ============================================================ ERRORS -->
+<section class="section-slide">
+  <h2>3 · 状态码与错误契约</h2>
+  <p>客户端的重试逻辑依赖它们</p>
+</section>
+
+<section>
+  <h2>重要的状态码</h2>
+  <div class="cols">
+    <table class="tiny">
+      <tr><th>状态码</th><th>使用场景</th></tr>
+      <tr><td>200 / 201 / 204</td><td>成功 / 已创建 / 无内容</td></tr>
+      <tr><td>400</td><td>输入格式错误、校验失败</td></tr>
+      <tr><td>401</td><td>缺少或无效的凭据</td></tr>
+      <tr><td>403</td><td>已认证但无权限</td></tr>
+      <tr><td>404</td><td>不存在(或调用方看不到它)</td></tr>
+      <tr><td>409</td><td>状态冲突:售罄、已取消、版本不匹配</td></tr>
+      <tr><td>422</td><td>格式正确但语义无效</td></tr>
+      <tr><td>429</td><td>被限流;发送 <code>Retry-After</code></td></tr>
+      <tr><td>500</td><td>服务器缺陷;绝不是有意为之</td></tr>
+      <tr><td>503</td><td>暂时过载或宕机</td></tr>
+    </table>
+    <div>
+      <div class="callout ok"><b>4xx</b>:客户端必须先改变某些东西才能重试。</div>
+      <div class="callout warn"><b>5xx</b>:服务器出了故障;重试可能成功。</div>
+      <p class="smaller">弄错这一点会破坏每个客户端的重试逻辑。见下一页。</p>
+    </div>
+  </div>
+  <aside class="notes">状态码分组:2xx 表示成功,4xx 表示客户端做错了什么,5xx 表示服务器出了故障。校验(validation)指检查输入是否可接受。凭据(credentials)是证明你身份的东西,例如密码或令牌。</aside>
+</section>
+
+<section>
+  <h2>错误的状态码会变成重试风暴</h2>
+  <div id="seq-storm"></div>
+  <aside class="notes">重试风暴(retry storm)是许多客户端自动重复一个失败的调用,给本就吃力的服务器增加更多负载。</aside>
+</section>
+
+<section>
+  <h2>一份错误契约:RFC 9457 Problem Details</h2>
+  <div class="cols w60">
+    <div id="frames-problem"></div>
+    <ul class="smaller">
+      <li>客户端根据稳定的 <b><code>code</code></b> 来分支处理,绝不根据人类可读的文本</li>
+      <li>额外的机器可读字段(<code>remaining</code>)让客户端能够恢复</li>
+      <li><code>request_id</code> 可与日志关联(模块 19)</li>
+      <li><b>绝不泄露内部信息</b>:不要有堆栈跟踪、SQL 或文件路径(模块 18)</li>
+      <li>每个端点上的<b>每一种</b>错误都使用同一种形态</li>
+    </ul>
+  </div>
+  <aside class="notes">RFC 是带编号的公开标准文档。堆栈跟踪(stack trace)是导致崩溃的函数调用的打印列表;它会向攻击者暴露内部信息。SQL 是与数据库交互所用的语言。</aside>
+</section>
+
+<section>
+  <h2>演示:运行中服务器返回的错误</h2>
+  <div id="term-errors" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · 幂等性与重试</h2>
+  <p>网络以含糊的方式失败</p>
+</section>
+
+<section>
+  <h2>含糊的失败</h2>
+  <div id="seq-ambiguous"></div>
+  <aside class="notes">这是“两将军问题”的缩影(模块 12)。客户端再聪明也无法解决它;必须由服务器让重试变得安全。超时(timeout):客户端放弃等待。含糊(ambiguous)指客户端无法判断服务器是否在回复丢失之前已完成了工作。</aside>
+</section>
+
+<section>
+  <h2>没有键的重试:重复预订</h2>
+  <div id="seq-double"></div>
+</section>
+
+<section>
+  <h2>演示:超时,然后在没有键的情况下重试</h2>
+  <div id="term-nokey" class="term-tall"></div>
+  <aside class="notes">X-Test-Delay 是演示服务器中仅用于测试的故障:它在提交预订之后、响应之前休眠,使 curl 的 1 秒超时触发。这正是“提交后响应丢失”的情形。输出是真实的。</aside>
+</section>
+
+<section>
+  <h2>解决办法:幂等键</h2>
+  <div id="seq-idem"></div>
+  <aside class="notes">幂等键(idempotency key)是客户端附加在一个逻辑操作上、并在每次重试时复用的唯一标签(一个随机 ID),这样服务器就能识别重复请求。</aside>
+</section>
+
+<section>
+  <h2>演示:同样的超时,但带有键</h2>
+  <div id="term-idem" class="term-tall"></div>
+  <aside class="notes">输出是真实的。要坦率说明:为简洁起见,演示服务器把键保存在内存字典中。这正是接下来几页警告要避免的捷径:重启即丢失,多台服务器之间不共享。实验 16.2 会在 Postgres 中正确地实现它。</aside>
+</section>
+
+<section>
+  <h2>服务端:一个小型状态机</h2>
+  <div class="cols w60">
+    <div id="graph-idem"></div>
+    <pre class="sm"><code class="language-sql" data-trim>
+CREATE TABLE idempotency_keys (
+  user_id       BIGINT NOT NULL,
+  key           TEXT   NOT NULL,
+  request_hash  TEXT   NOT NULL,
+  status        TEXT   NOT NULL,  -- in_progress | completed
+  response_code INTEGER,
+  response_body JSONB,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, key)      -- atomic claim
+);
+    </code></pre>
+  </div>
+  <aside class="notes">状态机(state machine)始终恰好处于一个具名状态(这里是 in_progress 或 completed),并按固定规则在状态之间转换。PRIMARY KEY 表示数据库拒绝重复的值,这使“占用”成为原子的:要么完全发生,要么完全不发生。事务(transaction)把数据库的更改分为一组,使它们要么全部成功,要么全部失败。JSONB 是用于存放 JSON 的数据库列类型。</aside>
+</section>
+
+<section>
+  <h2>五个重要的设计细节</h2>
+  <ul class="smaller">
+    <li class="fragment"><b>原子占用</b>:主键插入决定谁先行(又是模块 15 的唯一约束)</li>
+    <li class="fragment"><b>同一个事务</b>:在一个数据库事务中创建预订并存储响应</li>
+    <li class="fragment"><b>按用户划定作用域</b>:<code>(user_id, key)</code>,使一个用户的键不会与另一个用户的结果冲突或泄露其结果</li>
+    <li class="fragment"><b>请求哈希</b>:同一个键 + 不同的请求体 → 422;这是客户端缺陷,而不是重试</li>
+    <li class="fragment"><b>过期</b>:把键保留一段时间(例如 24 小时),然后删除</li>
+  </ul>
+  <div class="callout ai smaller fragment">让 AI“让预订具备幂等性”,你通常会得到一个内存字典(重启即丢失,多台服务器间不共享),或者一个先检查后插入的竞态(两个并发的重试都看到“没有键”)。</div>
+  <aside class="notes">竞态(race)是一种取决于两个同时发生的操作之确切时序的缺陷(模块 11)。先检查后插入(check-then-insert)指先查找键、再作为两个独立步骤添加它;另一个请求可能在两步之间插进来。内存字典是只存在于 RAM 中的 Python 查找表,所以服务器重启时它就消失了。</aside>
+</section>
+
+<section>
+  <h2>崩溃窗口</h2>
+  <div id="seq-crash"></div>
+</section>
+
+<section>
+  <h2>幂等性一直贯穿到底</h2>
+  <div id="graph-downstream"></div>
+</section>
+
+<!-- ============================================================ PAGINATION -->
+<section class="section-slide">
+  <h2>5 · 集合与分页</h2>
+  <p>绝不要返回无界列表</p>
+</section>
+
+<section>
+  <h2>偏移量分页:一次插入会使每一页位移</h2>
+  <div id="cells-offset" class="cells-big"></div>
+  <aside class="notes">分页(pagination)指把长列表分成小页返回。偏移量(offset)表示跳过 N 个条目;游标(cursor)方式则表示从你看到的最后一个条目之后继续。Base64 是把数据编码为纯文本字符的一种方式;它让游标看起来像乱码。</aside>
+</section>
+
+<section>
+  <h2>游标(键集)分页:插入时保持稳定</h2>
+  <div id="cells-cursor" class="cells-big"></div>
+</section>
+
+<section>
+  <h2>演示:两种风格,在两页之间插入数据</h2>
+  <div id="term-pages" class="term-tall"></div>
+  <aside class="notes">输出是真实的。活动 8 开始得最早,所以排在最前。偏移量的第 2 页现在从提前一个位置开始,并重复了活动 3。游标页严格地从 (2026-01-04, id 3) 之后继续,不受影响。</aside>
+</section>
+
+<section>
+  <h2>为什么游标需要决胜字段</h2>
+  <div id="cells-tie" class="cells-big"></div>
+  <aside class="notes">决胜字段(tiebreaker)是第二个排序列(唯一的 id),当两行在第一列的值相等时,由它决定顺序。</aside>
+</section>
+
+<section>
+  <h2>偏移量 vs. 游标</h2>
+  <table class="smaller">
+    <tr><th></th><th>偏移量 <code>?limit=20&amp;offset=40</code></th><th>游标 <code>?limit=20&amp;cursor=…</code></th></tr>
+    <tr><td>跳到第 N 页</td><td class="good">✓</td><td class="bad">✕</td></tr>
+    <tr><td>很深的页</td><td class="bad">慢:数据库仍要遍历被跳过的行</td><td class="good">快:索引查找(模块 15)</td></tr>
+    <tr><td>并发插入</td><td class="bad">重复和遗漏</td><td class="good">稳定</td></tr>
+    <tr><td>SQL</td><td><code>ORDER BY … LIMIT 20 OFFSET 40</code></td><td><code>WHERE (starts_at, id) &gt; (:s, :id) ORDER BY starts_at, id LIMIT 20</code></td></tr>
+  </table>
+  <ul class="smaller">
+    <li>让游标保持<b>不透明</b>(base64),这样客户端就不能依赖它的结构(海勒姆)</li>
+    <li>规定<b>默认值和最大值</b>的 <code>limit</code>、<b>有文档说明的默认排序</b>,以及<b>允许的过滤字段</b>(仅限已建索引的列)</li>
+  </ul>
+  <aside class="notes">索引(index)是一种查找结构,让数据库无需扫描整张表就能快速找到行(模块 15)。索引查找(index seek)是直接跳到该结构中的某个位置。</aside>
+</section>
+
+<!-- ============================================================ VERSIONING -->
+<section class="section-slide">
+  <h2>6 · 版本管理与兼容性</h2>
+  <p>了解哪些变更会破坏客户端</p>
+</section>
+
+<section>
+  <h2>兼容还是破坏性?</h2>
+  <div id="cells-compat"></div>
+  <aside class="notes">每一项都停下来,先问问在场的人再往下。枚举那一项取决于你告诉了客户端什么。收紧校验会让人意外:以前能用的请求现在会失败。向后兼容(backward compatible)指现有客户端无需改动继续正常工作。破坏性(breaking)指某些现有客户端会失败。枚举(enum)是取值被限制在固定的允许集合内的字段。</aside>
+</section>
+
+<section>
+  <h2>客户端的稳健性原则</h2>
+  <div class="cols">
+    <div>
+      <ul class="smaller">
+        <li>对响应中的<b>未知字段视而不见</b></li>
+        <li>妥善<b>处理未知的枚举值</b>(提供默认分支)</li>
+        <li>把这一期望写入文档,这样新增类的变更才真正兼容</li>
+      </ul>
+      <div class="callout warn smaller">用严格反序列化(遇到未知属性就失败)生成的客户端,会把每一次“兼容的”字段新增都变成一次故障。</div>
+    </div>
+    <pre class="md"><code class="language-python" data-trim>
+# 脆弱:遇到状态 "waitlisted"(v1.4 中新增)就崩溃
+LABEL = {"held": "Held", "paid": "Paid",
+         "cancelled": "Cancelled"}
+label = LABEL[booking["status"]]
+
+# 稳健
+label = LABEL.get(booking["status"], "Updating…")
+    </code></pre>
+  </div>
+  <aside class="notes">反序列化(deserialization)指把收到的文本(JSON)转换回程序对象。严格反序列化会拒绝任何它未预期的字段。</aside>
+</section>
+
+<section>
+  <h2>版本管理策略</h2>
+  <div class="cols c3">
+    <div class="card"><h4>URL</h4><code>/v1/…</code>、<code>/v2/…</code><br>明确,易于路由和记录日志。公开 API 的常见选择。</div>
+    <div class="card"><h4>请求头 / 媒体类型</h4><code>Accept: application/vnd.example.v2+json</code><br>URL 更干净,但不那么显眼。</div>
+    <div class="card"><h4>基于日期</h4><code>API-Version: 2025-06-01</code><br>客户端固定一个日期;服务器为较旧的固定日期转换响应。</div>
+  </div>
+  <p class="smaller" style="margin-top:16px">在同一个版本内:<b>只做兼容的变更</b>。内部:<b>扩展/收缩</b>(expand/contract),与模块 15 的模式迁移相同。</p>
+  <aside class="notes">媒体类型(media type)是 Accept 等头中的格式标签。扩展/收缩:先在旧事物旁边添加新事物,把所有用户迁移过去,再移除旧事物。</aside>
+</section>
+
+<section>
+  <h2>弃用才是难点</h2>
+  <div id="plot-deprecate"></div>
+  <aside class="notes">弃用(deprecation)指宣布某样东西即将消失。Sunset 头说明它停止工作的日期。</aside>
+</section>
+
+<!-- ============================================================ OPENAPI + TESTS -->
+<section class="section-slide">
+  <h2>7 · OpenAPI 与契约测试</h2>
+  <p>唯一的机器可读事实来源</p>
+</section>
+
+<section>
+  <h2>OpenAPI 3.1 中的契约</h2>
+  <div id="frames-openapi"></div>
+  <aside class="notes">OpenAPI 是描述 HTTP API 的标准文件格式(用 YAML 编写,一种使用缩进的文本格式),工具可以据此生成文档、客户端和测试。$ref 表示复用文件中其他位置写好的定义。</aside>
+</section>
+
+<section>
+  <h2>规格优先的委派</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>你编写 / 审阅规格</small></div>
+    <div><b>2</b><small>AI 检查其中的缺口</small></div>
+    <div class="on"><b>3</b><small>AI 依照它实现</small></div>
+    <div><b>4</b><small>契约测试验证</small></div>
+    <div><b>5</b><small>在 CI 中做规格差异比对</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">FastAPI 这样的框架会<b>从</b>代码生成规格。这很有用,但这时生成的规格<b>就是</b>你的承诺:要像对待承诺那样审阅它。它暴露的每个字段,你都要为之负责。</div>
+    <div class="callout ai smaller">提示词:<i>“List ambiguities, missing error cases, and inconsistencies in this OpenAPI spec.”</i>然后逐条接受或拒绝每个建议,并说明理由(实验 16.1)。</div>
+  </div>
+  <aside class="notes">FastAPI 是用于构建 Web API 的 Python 库。CI(持续集成)是自动构建并测试每次更改的服务器。规格差异比对(spec diff)比较规格的两个版本,并列出变化之处。</aside>
+</section>
+
+<section>
+  <h2>四种契约测试</h2>
+  <div class="cols">
+    <div class="card"><h4>模式校验</h4>每个响应都符合规格。Schemathesis 根据规格生成大量请求并报告违规,包括对怪异输入返回的 500。</div>
+    <div class="card"><h4>行为</h4>同一个键两次 → 一次预订。遍历所有页 → 每个条目恰好一次。售罄 → 409 <code>SOLD_OUT</code>。</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h4>消费者驱动(Pact)</h4>每个客户端记录它所依赖的内容;提供方的 CI 验证这些依赖仍然成立。</div>
+    <div class="card"><h4>兼容性差异比对</h4><code>oasdiff breaking old.yaml new.yaml</code> 在合并前标出破坏性变更。</div>
+  </div>
+  <aside class="notes">契约测试检查真实的服务是否如其规格所承诺的那样运行。Schemathesis 是一个根据规格生成大量怪异请求、并报告任何违反规格的响应的工具。Pact 是一个让每个客户端记录其依赖内容的工具。</aside>
+</section>
+
+<section>
+  <h2>演示:针对服务器的行为契约测试</h2>
+  <div class="cols w40">
+    <pre class="sm"><code class="language-python" data-trim>
+def test_same_key_twice_creates_one_booking():
+    k = {"Idempotency-Key": str(uuid.uuid4())}
+    s1, _, b1 = call("POST", BOOK, {"qty": 1}, k)
+    s2, _, b2 = call("POST", BOOK, {"qty": 1}, k)
+    assert (s1, s2) == (201, 201) and b1 == b2
+
+def test_offset_walk_with_insert():
+    seen = []
+    for off in (0, 3, 6, 9):
+        _, _, page = call("GET",
+            f"/v1/events?limit=3&amp;offset={off}")
+        seen += [e["id"] for e in page["data"]]
+        if off == 0:
+            insert_event(starts_at="2025-11-01")
+    assert len(seen) == len(set(seen))
+    </code></pre>
+    <div id="term-contract" class="term-tall"></div>
+  </div>
+  <aside class="notes">真实运行:pytest 9.2 对一台全新的服务器运行 7 个测试(容量为 11,以便售罄测试能够触发)。偏移量测试是故意失败的:它就是那个分页缺陷,由测试而不是客户发现。左侧的代码是从 test_contract.py 精简而来(BOOK 和 insert_event 代替了实际的路径和管理端 POST)。</aside>
+</section>
+
+<section>
+  <h2>消费者驱动的契约</h2>
+  <div id="graph-pact"></div>
+  <aside class="notes">消费者(consumer)指 API 的客户端;提供方(provider)指提供它的服务。每个消费者写下它所依赖的内容,提供方的测试检查这些承诺是否仍然成立。</aside>
+</section>
+
+<!-- ============================================================ BEYOND REST -->
+<section class="section-slide">
+  <h2>8 · 超越 REST</h2>
+  <p>根据谁来调用、如何调用来选择接口风格</p>
+</section>
+
+<section>
+  <h2>四种风格</h2>
+  <table class="tiny">
+    <tr><th>风格</th><th>形态</th><th>适用于</th><th>需要注意</th></tr>
+    <tr><td><b>REST/JSON</b></td><td>基于 HTTP 的资源</td><td>公开 API、广泛的客户端兼容性</td><td>过度获取与获取不足;弱类型</td></tr>
+    <tr><td><b>gRPC</b></td><td>基于 HTTP/2 的类型化 RPC,Protobuf</td><td>内部服务间调用;流式传输;严格的模式</td><td>浏览器难以调用;二进制载荷更难检查</td></tr>
+    <tr><td><b>GraphQL</b></td><td>客户端选择字段</td><td>数据需求各不相同的多种客户端</td><td>昂贵的查询需要限制;按字段进行缓存和授权</td></tr>
+    <tr><td><b>事件</b></td><td>异步发布/订阅</td><td>解耦的反应(“购票 → 邮件”)</td><td>顺序、重复、模式演进(模块 24)</td></tr>
+  </table>
+  <div class="callout smaller" style="margin-top:14px">Protobuf 有同样的兼容性规则,由工具来强制执行:<b>绝不复用字段编号</b>;新增字段设为可选。</div>
+  <aside class="notes">基于 JSON 的 REST 是默认的 Web 风格。gRPC 是一种调用另一台机器上函数的方式,使用基于 HTTP/2(HTTP 的更快版本)的紧凑二进制格式(Protocol Buffers,即 Protobuf)。GraphQL 让客户端在一次查询中准确指明它想要的字段。事件(events)是发布到某个主题的消息(发布/订阅);接收方异步地做出反应,即发送方不等待回复。过度获取(over-fetching)指获得比所需更多的数据。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我们略过的内容(及原因)</h2>
+  <ul class="crosses smaller">
+    <li>REST 教条之争(HATEOAS、Richardson 成熟度模型):很少影响设计质量</li>
+    <li>SOAP/WSDL 和 XML-RPC:遗留技术;你能认出它们就行</li>
+    <li>手写处理器和序列化器:框架和 AI 会做这些。你负责契约及其测试。</li>
+    <li>深入构建 GraphQL 服务器或 gRPC 工具链:我们只讲何时选择它们</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>表现</th><th>检测 / 预防</th></tr>
+    <tr><td>非幂等的创建</td><td><code>POST /bookings</code>,没有键;重试会产生重复</td><td>在规格中要求键;测试“同一请求两次”</td></tr>
+    <tr><td>错误的状态码</td><td>200 却带 <code>{"error": …}</code>;校验失败返回 500</td><td>为每种错误写规格;契约测试检查状态码</td></tr>
+    <tr><td>无界列表</td><td><code>GET /events</code> 返回全部内容</td><td>要求带最大值的 <code>limit</code></td></tr>
+    <tr><td>不稳定的分页</td><td>没有决胜字段的偏移量分页</td><td>游标 + 决胜字段;带插入的逐页遍历测试</td></tr>
+    <tr><td>泄露内部信息</td><td>直接序列化 ORM 模型(<code>password_hash</code>);堆栈跟踪</td><td>把响应模式分开;<code>additionalProperties: false</code></td></tr>
+    <tr><td>批量赋值</td><td><code>PATCH</code> 接受 <code>role</code> 或 <code>price</code></td><td>对可更新字段使用允许列表(模块 18)</td></tr>
+    <tr><td>悄悄的破坏性变更</td><td>一次“清理”把 <code>starts_at</code> 重命名为 <code>start_time</code></td><td>在 CI 中做规格差异比对</td></tr>
+    <tr><td>不一致的约定</td><td>这里用 camelCase,那里用 snake_case;错误形态混杂</td><td>把风格指南放入上下文;对规格做 lint(Spectral)</td></tr>
+    <tr><td>不安全的 GET</td><td><code>GET /bookings/{id}/cancel</code></td><td>审阅每个 GET 是否有副作用</td></tr>
+  </table>
+  <aside class="notes">批量赋值(mass assignment):客户端发送额外的字段(如 role),服务器不加甄别地保存了它们。ORM:把数据库行映射为代码对象的库。序列化(serializing)指把对象转换为 JSON。lint 指自动风格检查;Spectral 是针对 API 规格的 linter。camelCase 和 snake_case 是两种命名风格(startsAt 与 starts_at)。</aside>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="checks tiny">
+        <li>每个操作的输入、输出和错误都已规定(OpenAPI)</li>
+        <li>方法与语义匹配:GET 没有副作用;PUT/DELETE 幂等</li>
+        <li>状态码区分客户端错误和服务器错误</li>
+        <li>一种机器可读的错误格式,不含内部细节</li>
+        <li>创建和支付带键;下游调用也带键</li>
+      </ul>
+      <ul class="checks tiny">
+        <li>集合已分页,有最大页大小,排序稳定且有文档说明</li>
+        <li>严格的请求校验;可更新字段使用允许列表</li>
+        <li>响应模式与数据库模型解耦</li>
+        <li>向后兼容吗?如果不是:版本 + 弃用计划</li>
+        <li>契约测试在 CI 中运行</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>16.1 先写规格</b><br>编写 P2 的 OpenAPI 3.1 规格,让模型审阅它,让智能体实现它,然后对 <code>127.0.0.1:8000</code> 运行 Schemathesis。修复每一处违规。</div>
+    <div class="callout lab smaller"><b>16.2 幂等的预订</b><br>先写测试:同一个键两次、键 + 不同请求体、两个<b>并发</b>的同键请求、两个用户使用相同的键。然后是提交后崩溃的故障。</div>
+    <div class="callout lab smaller"><b>16.3 是否为破坏性变更?</b><br>先自己对 12 项变更分类,然后让模型分类,再用 <code>oasdiff breaking</code>。为其中一项破坏性变更编写迁移计划。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>AI 写的端点对“售罄”返回 <code>500</code> 和 <code>{"error": "sold out"}</code>。客户端会出什么问题?</li>
+      <li class="fragment" data-fragment-index="1">一个移动客户端在 <code>POST /bookings</code> 上超时,并且每次尝试都用一个<b>新的</b>幂等键重试。这样安全吗?</li>
+      <li class="fragment" data-fragment-index="2">你新增了一个 <code>waitlisted</code> 预订状态。兼容吗?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1)5xx 告诉客户端服务器出了故障、重试可能有帮助,所以行为规范的客户端会对一个永久性的情况进行重试:浪费负载,也让用户困惑。它还会在仪表盘中掩盖真正的服务器错误。应使用 409 和 <code>SOLD_OUT</code> 码。(2)不安全。键必须标识<b>逻辑操作</b>,只生成一次并在每次重试时复用;每次尝试都换一个新键等于没有键。(3)只有当客户端被告知要容忍未知的枚举值、并且确实做到时才兼容。否则采用穷尽匹配的客户端会崩溃。海勒姆定律:用真实的客户端来测试。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>API 是一项<b>比它的作者存在得更久的承诺</b>:规定输入、输出、错误、语义</li>
+    <li>状态码和错误格式属于契约;<b>重试逻辑依赖它们</b></li>
+    <li>网络是含糊的:非幂等操作使用<b>幂等键</b>,一直贯穿到底</li>
+    <li>为每个集合分页,使用<b>稳定的排序和决胜字段</b>;优先使用游标</li>
+    <li>了解哪些变更会破坏客户端;以兼容方式演进,<b>有计划地弃用</b></li>
+    <li><b>先写规格</b>,AI 实现,契约测试验证</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸阅读</h2>
+  <ul class="smaller">
+    <li>JJ Geewax, <i>API Design Patterns</i> (2021)</li>
+    <li>Google,API Improvement Proposals(google.aip.dev)</li>
+    <li>OpenAPI Specification 3.1,以及 RFC 9457: Problem Details for HTTP APIs</li>
+    <li>Stripe Engineering,“Designing robust and predictable APIs with idempotency”</li>
+    <li>Hyrum's Law(hyrumslaw.com);<i>Software Engineering at Google</i>(2020),第 1 章</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList, sideTable } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c, tag]) => `<span class="${c || ''}">${esc(t) || ' '}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- promise graph
+  Viz.graph('#graph-promise', {
+    height: 380, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'api', x: 380, y: 190, shape: 'rect', w: 210, h: 80, label: '票务 API', sub: 'GET /v1/events', cls: 'blue' },
+      { id: 'web', x: 100, y: 60, shape: 'rect', w: 160, h: 50, label: 'Web 应用', sub: '每小时部署' },
+      { id: 'ios', x: 100, y: 190, shape: 'rect', w: 160, h: 50, label: 'iOS 应用 2.1', sub: '已有 2 年' },
+      { id: 'and', x: 100, y: 320, shape: 'rect', w: 160, h: 50, label: 'Android 3.0', sub: '应用商店审核' },
+      { id: 'partner', x: 660, y: 90, shape: 'rect', w: 170, h: 50, label: '合作伙伴网站', sub: '另一家公司' },
+      { id: 'script', x: 660, y: 300, shape: 'rect', w: 170, h: 50, label: '场馆的脚本', sub: '你并不知道' },
+    ],
+    edges: [{ from: 'web', to: 'api', id: 'w' }, { from: 'ios', to: 'api', id: 'i' }, { from: 'and', to: 'api', id: 'a' }, { from: 'partner', to: 'api', id: 'p' }, { from: 'script', to: 'api', id: 's' }],
+    frames: [
+      { caption: '五个调用方。你只能控制其中一个的部署时间表。', side: sideList('调用方', ['Web', 'iOS 2.1', 'Android 3.0', '合作伙伴', '脚本']) },
+      { nodes: { api: { cls: 'amber', sub: 'starts_at → start_time' } }, caption: '一个 AI 的“清理”PR 为了一致性重命名了一个响应字段。测试通过了:它们在同一个 PR 中被更新了。', side: sideList('变更', ['重命名 starts_at']) },
+      { nodes: { web: 'ok', ios: 'bad', and: 'bad', partner: 'bad', script: 'bad' }, edges: { w: 'ok', i: 'bad', a: 'bad', p: 'bad', s: 'bad' }, caption: 'Web 应用在同一次部署中被更新。其他所有人读取 <code>starts_at</code>,什么也拿不到,并显示“Invalid date”。', side: sideList('已损坏', ['iOS 2.1', 'Android 3.0', '合作伙伴', '脚本']) },
+      { caption: '移动应用可以多年安装着不更新。一个字段名可以比选择它的工程师存在得更久。', side: sideList('教训', ['只做新增式变更', '在同一个版本内']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Hyrum
+  Viz.graph('#graph-hyrum', {
+    height: 340, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'doc', x: 140, y: 70, shape: 'rect', w: 230, h: 56, label: '已写入文档', sub: '字段、类型、状态码', cls: 'blue' },
+      { id: 'undoc', x: 140, y: 230, shape: 'rect', w: 230, h: 90, label: '可观察', sub: '排序顺序 · 页大小 · 耗时', cls: 'amber' },
+      { id: 'c1', x: 560, y: 60, shape: 'rect', w: 230, h: 46, label: '把第一项当作“下一个”' },
+      { id: 'c2', x: 560, y: 160, shape: 'rect', w: 230, h: 46, label: '解析错误消息文本' },
+      { id: 'c3', x: 560, y: 260, shape: 'rect', w: 230, h: 46, label: '假定每页 20 条' },
+    ],
+    edges: [{ from: 'c1', to: 'undoc', id: 'e1' }, { from: 'c2', to: 'undoc', id: 'e2' }, { from: 'c3', to: 'undoc', id: 'e3' }],
+    frames: [
+      { caption: '规格只涵盖客户端所能观察到的一部分', side: sideList('已写入文档', ['字段', '类型', '状态码']) },
+      { edges: { e1: 'active', e2: 'active', e3: 'active' }, caption: '客户端会基于它们能看到的一切来构建:默认顺序(没有 ORDER BY 即任意顺序)、错误措辞、页大小', side: sideList('被依赖的', ['排序顺序', '消息文本', '页大小']) },
+      { nodes: { undoc: { cls: 'bad', sub: '新索引 → 新的行顺序' }, c1: 'bad' }, edges: { e1: 'bad' }, caption: '数据库索引的变更改变了未规定的顺序。“下一个活动”小组件现在显示的是一个随机活动。', side: sideList('已损坏', ['“下一个活动”小组件']) },
+      { nodes: { undoc: { cls: 'ok', sub: '已写入文档:ORDER BY starts_at, id' }, c1: 'ok' }, edges: { e1: 'ok' }, caption: '防御:有意识地规定(为默认排序写文档),并尽量少地暴露(不透明的游标、稳定的状态码)', side: sideList('修复', ['规定默认值', '少暴露']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- resources
+  (() => {
+    const N = (id, x, y, label, sub, cls) => ({ id, x, y, shape: 'pill', w: Math.max(150, label.length * 9.5), h: 44, label, sub, cls });
+    Viz.graph('#graph-resources', {
+      height: 400, interval: 1500, directed: true, side: true,
+      nodes: [
+        N('root', 340, 30, '/v1', ' ', 'blue'),
+        N('ev', 150, 120, '/events', '集合'), N('evid', 150, 220, '/events/{id}', '单个活动'), N('evb', 150, 330, '/events/{id}/bookings', '子集合'),
+        N('bk', 540, 120, '/bookings', ''), N('bkid', 540, 220, '/bookings/{id}', '单个预订'), N('cancel', 540, 330, '/bookings/{id}/cancel', '动作', 'purple'),
+      ],
+      edges: [{ from: 'root', to: 'ev' }, { from: 'ev', to: 'evid' }, { from: 'evid', to: 'evb' }, { from: 'root', to: 'bk' }, { from: 'bk', to: 'bkid' }, { from: 'bkid', to: 'cancel' }],
+      frames: [
+        { nodes: { bk: { hidden: true }, bkid: { hidden: true }, cancel: { hidden: true }, evb: { hidden: true } }, caption: '用名词,不用动词:/events 和 /events/{id}', side: sideTable(['方法', '路径'], [['GET', '/v1/events'], ['GET', '/v1/events/{id}']]) },
+        { nodes: { evb: { hidden: false, cls: 'ok' } }, caption: '预订是<i>为</i>某个活动创建的:向子集合 POST', side: sideTable(['方法', '路径'], [['POST', '…/events/{id}/bookings']]) },
+        { nodes: { bk: { hidden: false }, bkid: { hidden: false, cls: 'ok' } }, caption: '一旦创建,预订就有了自己的规范 URL:Location 头指向这里', side: sideTable(['方法', '路径'], [['GET', '/v1/bookings/{id}'], ['PATCH', '/v1/bookings/{id}']]) },
+        { nodes: { cancel: { hidden: false } }, caption: '取消有不符合 CRUD 的副作用(退款、释放座位):子资源动作比硬扭曲 PATCH 更清晰', side: sideTable(['方法', '路径'], [['POST', '…/{id}/cancel']]) },
+        { nodes: { root: { cls: 'amber', sub: '版本在路径中' } }, caption: '评审中要标出的异味:/getEvents、/createBooking、/bookings/delete?id=7', side: sideList('避免', ['路径中出现动词', '有副作用的 GET']) },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- unsafe GET sequence
+  Viz.sequence('#seq-unsafe-get', {
+    actors: [{ id: 'u', label: '用户', cls: 'blue' }, { id: 'bot', label: '聊天链接预览', cls: 'amber' }, { id: 's', label: 'API' }],
+    rowHeight: 40, interval: 1300,
+    intro: 'AI 生成了 GET /bookings/101/cancel,这样邮件里就可以有一个“取消”链接',
+    steps: [
+      { from: 'u', to: 'u', label: '把预订链接粘贴到群聊中', caption: '用户分享了一个指向其预订的链接' },
+      { from: 'bot', to: 's', label: 'GET /bookings/101/cancel', cls: 'amber', caption: '聊天应用会获取每个链接来生成预览。GET 本应是安全的。' },
+      { from: 's', to: 'bot', label: '200 已取消,已退款', dashed: true, cls: 'red' },
+      { note: '没有人点击任何东西。预订却没了。', over: ['u', 's'], cls: 'bad' },
+      { from: 'u', to: 's', label: 'POST /bookings/101/cancel  (来自确认页)', cls: 'green', caption: '修复:链接打开一个确认页;取消本身是一个 POST' },
+      { note: '爬虫、预取器和会重试的代理都假定 GET 是安全的', over: ['u', 's'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- anatomy frames
+  const REQ = [
+    ['POST /v1/events/7/bookings HTTP/1.1'], ['Host: api.example.com'], ['Authorization: Bearer eyJhbGciOi…'], ['Content-Type: application/json'], ['Idempotency-Key: 3f6c1e1a-9a4b-4f0e-9d41-2b7e5c0a1d22'], [''], ['{"qty": 2}'],
+  ];
+  const RESP = [
+    ['HTTP/1.1 201 Created'], ['Location: /v1/bookings/101'], ['Content-Type: application/json'], [''], ['{"id": 101, "event_id": 7, "qty": 2, "status": "held"}'],
+  ];
+  const mark = (lines, on, tag) => lines.map(([t], k) => [t, on.includes(k) ? 'on' : 'dim', on[0] === k ? tag : '']);
+  Viz.frames('#frames-anatomy', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(mark(REQ, [0], '方法 + 路径')), caption: '<b>方法</b>(动词)和<b>路径</b>(资源,包含 API 版本)' },
+      { html: codeBlock(mark(REQ, [2], '谁')), caption: '<b>认证</b>:谁在调用(模块 18)。缺失或无效 → 401。' },
+      { html: codeBlock(mark(REQ, [3, 6], '请求体')), caption: '<b>请求体</b>及其<b>媒体类型</b>:输入,按模式校验' },
+      { html: codeBlock(mark(REQ, [4], '重试安全')), caption: '<b>Idempotency-Key</b>:每个逻辑操作一个键,每次重试都复用' },
+      { html: codeBlock(mark(RESP, [0], '状态')), caption: '响应:<b>状态码</b>是每个客户端首先据以分支的东西' },
+      { html: codeBlock(mark(RESP, [1], '它在哪里')), caption: '201 Created + <b>Location</b>:新资源的 URL' },
+      { html: codeBlock(mark(RESP, [4], '响应模式')), caption: '响应体:是一个<b>响应模式</b>,而不是数据库行。没有密码哈希,没有内部字段。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- create terminal (real)
+  Viz.terminal('#term-create', {
+    title: 'zsh · /tmp/slides-16 · server on 127.0.0.1:8016', prompt: '$', interval: 1700,
+    steps: [{ cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Content-Type: application/json' -d '{\"qty\": 2}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nServer: BaseHTTP/0.6 Python/3.12.13\nDate: Thu, 10 Dec 2026 19:08:16 GMT\nContent-Type: application/json\n<span class="y">Location: /v1/bookings/101</span>\nContent-Length: 54\n\n{"id": 101, "event_id": 7, "qty": 2, "status": "held"}', caption: '真实输出:201、一个 Location 头,以及恰好有四个字段的响应模式' }],
+  });
+
+  // ---------------------------------------------------------------- retry storm sequence
+  Viz.sequence('#seq-storm', {
+    actors: [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 's', label: 'API' }],
+    rowHeight: 36, interval: 1100, width: 760,
+    intro: '客户端遵守规则:对 5xx 带退避地重试,绝不重试 4xx',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}' },
+      { from: 's', to: 'c', label: '500 {"error": "sold out"}', dashed: true, cls: 'red', caption: 'AI 写的处理器对“售罄”抛出了异常,所以框架返回 500' },
+      { from: 'c', to: 's', label: '1 秒后重试', cls: 'amber', time: 't=1s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { from: 'c', to: 's', label: '2 秒后重试', cls: 'amber', time: 't=3s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { note: '× 每个客户端 × 每个售罄的活动;仪表盘显示“服务器错误”飙升', over: ['c', 's'], cls: 'bad', caption: '一个永久性的情况被当作暂时性的来重试:浪费负载、让用户困惑,还有一次误报' },
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}', cls: 'green' },
+      { from: 's', to: 'c', label: '409 Conflict · code SOLD_OUT · remaining 0', dashed: true, cls: 'green', caption: '正确:409 告诉客户端需要改变些什么。它会停止并显示“已售罄”。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- problem frames
+  const PROB = [
+    ['HTTP/1.1 409 Conflict'], ['Content-Type: application/problem+json'], [''], ['{'],
+    ['  "type": "https://api.example.com/errors/sold-out",'], ['  "title": "Not enough seats available",'], ['  "status": 409,'],
+    ['  "detail": "Requested 4 seats; 2 remain.",'], ['  "code": "SOLD_OUT",'], ['  "remaining": 2,'], ['  "request_id": "req_8f3a…"'], ['}'],
+  ];
+  Viz.frames('#frames-problem', {
+    interval: 2000,
+    frames: [
+      { html: codeBlock(PROB.map(([t]) => [t])), caption: '每种错误都使用同一种形态,出自 RFC 9457' },
+      { html: codeBlock(mark(PROB, [1], '媒体类型')), caption: '<code>application/problem+json</code> 告诉客户端应预期什么形态' },
+      { html: codeBlock(mark(PROB, [4, 5, 6], '标准')), caption: '标准成员:标识问题类型的 URI、简短的标题、状态' },
+      { html: codeBlock(mark(PROB, [7], '给人看')), caption: '<code>detail</code>:给人和日志看的。措辞可能随时改变。' },
+      { html: codeBlock(mark(PROB, [8, 9], '给代码用')), caption: '给机器用的扩展:稳定的 <code>code</code> 和恢复数据' },
+      { html: codeBlock(mark(PROB, [10], '给支持团队')), caption: '<code>request_id</code>:用户引用它,支持人员据此找到链路追踪' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- errors terminal (real)
+  Viz.terminal('#term-errors', {
+    title: 'zsh · /tmp/slides-16 · headers trimmed', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 4}'", outHtml: '<span class="r">HTTP/1.0 409 Conflict</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/sold-out", "title": "Not enough seats available", "status": 409, <span class="y">"code": "SOLD_OUT"</span>, "detail": "Requested 4 seats; 0 remain.", "remaining": 0}', caption: '售罄:409 加稳定的 code' },
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": \"two\"}'", outHtml: '<span class="r">HTTP/1.0 400 Bad Request</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/validation-failed", "title": "qty must be an integer from 1 to 10", "status": 400, <span class="y">"code": "VALIDATION_FAILED"</span>}', caption: '校验:400,而不是 500。与其他每种错误的形态相同。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency sequences
+  const CS = [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 's', label: 'API 服务器' }, { id: 'db', label: '数据库' }];
+  Viz.sequence('#seq-ambiguous', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: 'POST /bookings,然后连接断开。发生的是下面哪一种?',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings', lost: true, caption: '情形 A:请求从未到达。没有预订。' },
+      { note: '情形 A:什么也没发生 → 客户端应当重试', over: ['c', 'db'] },
+      { from: 'c', to: 's', label: 'POST /bookings', cls: 'blue', caption: '情形 B:请求到达了……' },
+      { from: 's', to: 'db', label: 'INSERT booking; COMMIT' },
+      { from: 's', to: 'c', label: '201 Created', lost: true, dashed: true, caption: '……预订已提交,而响应丢失了' },
+      { note: '情形 B:已预订 → 客户端绝不能再次预订', over: ['c', 'db'], cls: 'bad' },
+      { note: '从客户端的角度看,A 和 B 一模一样:都是超时', over: ['c', 'db'], cls: 'bad', caption: '客户端无法分辨。重试可能造成重复预订;不重试可能丢失预订。' },
+    ],
+  });
+  Viz.sequence('#seq-double', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: '情形 B,而客户端重试了(遇到超时本该如此)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1}', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT booking 103; COMMIT' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '……客户端在 1 秒后超时……', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1}  (重试)', cls: 'amber', caption: '对服务器来说,重试只是又一个预订请求' },
+      { from: 's', to: 'db', label: 'INSERT booking 104; COMMIT', cls: 'red' },
+      { from: 's', to: 'c', label: '201 {id: 104}', dashed: true },
+      { note: '一次点击,两次预订,两次扣款', over: ['c', 'db'], cls: 'bad' },
+    ],
+  });
+  Viz.terminal('#term-nokey', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '仅用于测试的故障:服务器在提交后、响应前休眠 2 秒', cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>', caption: '客户端看到的是超时' },
+      { comment: '重试,没有键', cmd: "curl -s -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 1}'", out: '{"id": 104, "event_id": 7, "qty": 1, "status": "held"}', caption: '重试“成功”了,得到 id 104……' },
+      { cmd: 'curl -s http://127.0.0.1:8016/v1/bookings', outHtml: '{"data": [{"id": 101, …, "qty": 2}, {"id": 102, …, "qty": 1}, <span class="r">{"id": 103, "event_id": 7, "qty": 1, "status": "held"}, {"id": 104, "event_id": 7, "qty": 1, "status": "held"}</span>]}', caption: '……但“超时”的那个请求已经以 103 提交了。一次用户操作,两个预订。真实输出。' },
+    ],
+  });
+  Viz.sequence('#seq-idem', {
+    actors: CS, rowHeight: 38, interval: 1300,
+    intro: '客户端为每个逻辑操作生成一个键,并在每次重试时复用它',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT key (in_progress) + booking 102; COMMIT', caption: '键以原子方式被占用,与预订处于同一个事务中' },
+      { from: 's', to: 'db', label: '为键 3f6c… 存储响应' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '……客户端超时……', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…  (重试)', cls: 'amber' },
+      { from: 's', to: 'db', label: '键已存在,请求哈希相同', cls: 'green', caption: '服务器识别出了这个操作' },
+      { from: 's', to: 'c', label: '201 {id: 102} · Idempotent-Replayed: true', dashed: true, cls: 'green', caption: '它返回已存储的响应。没有第二次预订。' },
+      { note: '现在重试是安全的:恰好一次预订,而且客户端得到原来的答案', over: ['c', 'db'], cls: 'ok' },
+    ],
+  });
+  Viz.terminal('#term-idem', {
+    title: 'zsh · /tmp/slides-16 · headers trimmed', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>' },
+      { comment: '用相同的键重试', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 1}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nContent-Type: application/json\n<span class="g">Idempotent-Replayed: true</span>\n\n{"id": 102, "event_id": 7, "qty": 1, "status": "held"}', caption: '超时期间已提交的那次预订所存储的响应' },
+      { comment: '同一个键,不同的请求体:客户端缺陷', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 3}'", outHtml: '<span class="r">HTTP/1.0 422 Unprocessable Entity</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/idempotency-key-reused", "title": "Idempotency-Key reused with a different request", "status": 422, "code": "IDEMPOTENCY_KEY_REUSED"}', caption: '真实输出。比较请求体的哈希可以发现键被复用。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency state machine
+  Viz.graph('#graph-idem', {
+    width: 600, height: 400, interval: 1400, directed: true,
+    nodes: [
+      { id: 'req', x: 300, y: 30, shape: 'pill', w: 220, h: 40, label: '请求 (user, key, hash)' },
+      { id: 'ins', x: 300, y: 120, shape: 'rect', w: 260, h: 50, label: 'INSERT … in_progress', cls: 'blue' },
+      { id: 'do', x: 110, y: 230, shape: 'rect', w: 190, h: 56, label: '预订 + 存储响应', sub: '同一个事务' },
+      { id: 'ex', x: 470, y: 230, shape: 'rect', w: 190, h: 50, label: '键已存在' },
+      { id: 'r201', x: 110, y: 360, shape: 'pill', w: 120, h: 40, label: '201', cls: 'ok' },
+      { id: 'replay', x: 300, y: 360, shape: 'pill', w: 140, h: 40, label: '重放 201', cls: 'ok' },
+      { id: 'r422', x: 440, y: 360, shape: 'pill', w: 90, h: 40, label: '422', cls: 'bad' },
+      { id: 'r409', x: 550, y: 360, shape: 'pill', w: 90, h: 40, label: '409', cls: 'amber' },
+    ],
+    edges: [
+      { from: 'req', to: 'ins' }, { from: 'ins', to: 'do', id: 'ok', label: '已插入' }, { from: 'ins', to: 'ex', id: 'dup', label: '主键冲突' },
+      { from: 'do', to: 'r201', id: 'a' }, { from: 'ex', to: 'replay', id: 'b', label: '已完成,哈希相同' }, { from: 'ex', to: 'r422', id: 'c' }, { from: 'ex', to: 'r409', id: 'd' },
+    ],
+    frames: [
+      { caption: '每个请求首先尝试占用它的键' },
+      { edges: { ok: 'ok', a: 'ok' }, nodes: { do: 'current' }, caption: '新键:做这项工作并存储响应,保持原子性' },
+      { edges: { ok: '', a: '', dup: 'active', b: 'ok' }, nodes: { do: '', ex: 'current' }, caption: '已完成,请求哈希相同 → 返回已存储的响应' },
+      { edges: { b: '', c: 'bad' }, caption: '已完成,哈希不同 → 422:客户端把一个键复用于另一个不同的操作' },
+      { edges: { c: '', d: 'active' }, caption: '仍在进行中(并发的重复请求)→ 409:稍后重试' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- crash window
+  Viz.sequence('#seq-crash', {
+    actors: [{ id: 's', label: 'API 服务器', cls: 'blue' }, { id: 'db', label: '数据库' }],
+    rowHeight: 38, interval: 1300, width: 760,
+    intro: 'AI 的一种实现:预订和已存储的响应放在两个独立的事务中',
+    steps: [
+      { from: 's', to: 'db', label: '事务 1:INSERT key (in_progress); COMMIT' },
+      { from: 's', to: 'db', label: '事务 2:INSERT booking 103; COMMIT' },
+      { note: '💥 进程在此崩溃(部署、OOM 终止)', over: ['s', 'db'], cls: 'bad', caption: '在两次提交之间' },
+      { from: 's', to: 'db', label: '事务 3:存储响应,标记为已完成', lost: true },
+      { note: '键卡在“in_progress”且没有响应;预订 103 已存在', over: ['s', 'db'], cls: 'bad', caption: '现在重试会永远得到 409,或者,如果过期的键被清除,就会产生第二次预订' },
+      { from: 's', to: 'db', label: '修复:一个事务:占用键 + 预订 + 响应;COMMIT', cls: 'green', caption: '把这三次写入放进同一个事务:它们要么一起提交,要么都不提交(模块 15 的原子性)' },
+      { note: '在任何地方崩溃 → 要么什么都没发生(可安全重试),要么一切都已完成(重放)', over: ['s', 'db'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- downstream
+  Viz.graph('#graph-downstream', {
+    height: 360, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 100, y: 180, shape: 'rect', w: 150, h: 56, label: '客户端', sub: '键 K' },
+      { id: 's', x: 430, y: 180, shape: 'rect', w: 200, h: 70, label: '票务 API', sub: '对 K 幂等', cls: 'blue' },
+      { id: 'p', x: 800, y: 180, shape: 'rect', w: 200, h: 70, label: '支付提供商', sub: ' ' },
+    ],
+    edges: [{ from: 'c', to: 's', id: 'cs' }, { from: 's', to: 'p', id: 'sp' }],
+    frames: [
+      { packets: [{ from: 'c', to: 's', label: 'K' }], caption: '你的 API 用 K 对客户端的重试去重' },
+      { packets: [{ from: 's', to: 'p', label: '扣款', lost: true }], nodes: { p: { sub: '是否已扣款?未知' } }, caption: '但你对支付提供商的调用也可能超时:同样的含糊,下沉了一跳' },
+      { packets: [{ from: 's', to: 'p', label: '扣款(重试)', cls: 'bad' }], nodes: { p: { cls: 'bad', sub: '被扣款两次' } }, caption: '在那里不带键地重试,会让银行卡被扣两次款,即使你自己的 API 是幂等的' },
+      { reset: true, packets: [{ from: 's', to: 'p', label: '键 = hash(K, "charge")', cls: 'ok' }], nodes: { s: 'blue', p: { cls: 'ok', sub: '按派生的键去重' } }, caption: '向每个下游调用传递一个由你自己的键派生的键,这样你的重试同样是安全的' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- offset pagination
+  (() => {
+    const before = [1, 2, 3, 4, 5, 6, 7];
+    const after = [8, 1, 2, 3, 4, 5, 6, 7];
+    const row = (list, lo, hi, label, extra) => ({ label, cells: list.map((id, k) => ({ v: 'E' + id, top: '#' + k, cls: k >= lo && k < hi ? 'blue' : id === 8 ? 'purple' : '', sub: extra && extra[id] })) });
+    Viz.cells('#cells-offset', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, 0, 3, '活动')], html: '<code>GET /v1/events?limit=3&amp;offset=0</code> → E1, E2, E3', caption: '第 1 页:位置 0–2,按 starts_at 排序' },
+        { rows: [row(after, -1, -1, '活动', { 8: '新增,最早' })], html: '与此同时:活动 E8 被创建,开始日期最早', caption: '在客户端当前位置之前的一次插入,会让之后的每一行右移一位' },
+        { rows: [row(after, 3, 6, '活动', { 3: '又来了!' })], html: '<code>GET /v1/events?limit=3&amp;offset=3</code> → <b>E3</b>, E4, E5', caption: '第 2 页是“位置 3–5”,现在它又以 E3 开头。客户端把 E3 显示了两次。(而删除则会让它漏掉一个。)' },
+        { rows: [row(after, 3, 6, '活动', { 3: '又来了!', 8: '从未见到' })], caption: '而 E8 永远不会显示给这个客户端。偏移量在很深时也很慢:数据库仍要遍历被跳过的行。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cursor pagination
+  (() => {
+    const after = [[8, '01-01'], [1, '01-02'], [2, '01-03'], [3, '01-04'], [4, '01-05'], [5, '01-06'], [6, '01-07'], [7, '01-08']];
+    const before = after.slice(1);
+    const row = (list, pick, label) => ({ label, cells: list.map(([id, d]) => ({ v: 'E' + id, sub: d, cls: pick(id) ? 'ok' : id === 8 ? 'purple' : '' })) });
+    Viz.cells('#cells-cursor', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, (id) => id <= 3, '活动')], html: '<code>GET /v1/events?limit=3</code> → E1–E3 + <code>next_cursor</code> = <code>{"s": "2026-01-04", "id": 3}</code> 的 base64', caption: '游标记录的是最后一个条目的排序键,而不是位置' },
+        { rows: [row(after, (id) => id <= 3 && id !== 8, '活动')], html: 'E8 被插入,是所有活动中最早的', caption: '位置会位移;排序键不会' },
+        { rows: [row(after, (id) => id >= 4 && id <= 6, '活动')], html: '<code>WHERE (starts_at, id) &gt; (\'2026-01-04\', 3) ORDER BY starts_at, id LIMIT 3</code> → E4, E5, E6', caption: '第 2 页严格地从 E3 之后继续。没有重复,没有遗漏,并且在任何深度都是索引查找。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- pagination terminal (real)
+  Viz.terminal('#term-pages', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=0'", out: '{"data": [{"id": 1, …, "starts_at": "2026-01-02"}, {"id": 2, …}, {"id": 3, …, "starts_at": "2026-01-04"}]}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3'", out: '{"data": [{"id": 1, …}, {"id": 2, …}, {"id": 3, …}], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=="}' },
+      { comment: '另一个客户端创建了一个更早的活动', cmd: "curl -s -X POST http://127.0.0.1:8016/admin/events -d '{\"id\": 8, \"name\": \"Event 8\", \"starts_at\": \"2026-01-01\"}'", out: '{"id": 8, "name": "Event 8", "starts_at": "2026-01-01"}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=3'", outHtml: '{"data": [<span class="r">{"id": 3, "name": "Event 3", "starts_at": "2026-01-04"}</span>, {"id": 4, …}, {"id": 5, …}]}', caption: '偏移量的第 2 页重复了活动 3' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&cursor=eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=='", outHtml: '{"data": [<span class="g">{"id": 4, …}, {"id": 5, …}, {"id": 6, "name": "Event 6", "starts_at": "2026-01-07"}</span>], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDciLCAiaWQiOiA2fQ=="}', caption: '游标的第 2 页正确地继续。真实输出(较长的 JSON 用 … 省略)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- tiebreaker
+  (() => {
+    const rows = [['E1', '19:00'], ['E2', '20:00'], ['E3', '20:00'], ['E4', '20:00'], ['E5', '21:00'], ['E6', '21:30']];
+    const r = (cls, label) => ({ label, cells: rows.map(([id, t], k) => ({ v: id, sub: t, cls: cls[k] || '' })) });
+    Viz.cells('#cells-tie', {
+      interval: 2100,
+      frames: [
+        { rows: [r({}, '已排序')], caption: '三个活动都在 20:00 开始。仅按 starts_at 排序:它们的相对顺序是任意的。' },
+        { rows: [r({ 0: 'ok', 1: 'ok' }, '第 1 页')], html: '<code>ORDER BY starts_at LIMIT 2</code> → E1, E2; cursor = <code>20:00</code>', caption: '第 1 页在平局的中间结束' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'bad', 3: 'bad', 4: 'ok', 5: 'ok' }, '第 2 页')], html: '<code>WHERE starts_at &gt; \'20:00\'</code> → E5, E6', caption: '✕ 用 <code>&gt;</code>,E3 和 E4 被跳过。用 <code>&gt;=</code>,E2 会重复。无论哪种,都是错的。' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'ok', 3: 'ok' }, '第 2 页')], html: '<code>WHERE (starts_at, id) &gt; (\'20:00\', 2) ORDER BY starts_at, id</code> → E3, E4', caption: '✓ 唯一的决胜字段(id)使顺序成为全序,因此“在这个条目之后”有了明确的定义' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- compatibility cells
+  (() => {
+    const changes = [
+      ['添加可选的请求字段', 1], ['添加响应字段', 1], ['添加新的端点', 1], ['放宽校验(最大 qty 10 → 20)', 1],
+      ['添加枚举值(状态 "waitlisted")', 2], ['重命名 starts_at → start_time', 0], ['把可选字段改为必填', 0], ['把 404 改为 403', 0],
+      ['收紧校验(最大 qty 10 → 6)', 0], ['改变默认排序顺序', 0], ['把默认页大小 20 改为 50', 0], ['改变字段的类型(id:int → string)', 0],
+    ];
+    const lab = ['✕ 破坏性', '✓ 兼容', '? 仅当客户端容忍未知值时'];
+    const cls = ['bad', 'ok', 'hl'];
+    const frames = [{ rows: changes.map(([c]) => ({ label: '', cells: [{ v: c, w: 5 }, { v: '?', cls: 'ghost', w: 3 }] })), caption: '十二项拟议变更。在继续之前先对每一项分类。' }];
+    const groups = [[0, 1, 2, 3], [4], [5, 6, 7], [8, 9, 10, 11]];
+    const caps = ['新增式变更是兼容的:旧客户端会忽略它们不认识的内容', '枚举:只有当你告知客户端要处理未知值、并且它们确实做到时才兼容', '删除、重命名、改为必填、改变编码:按旧契约编写的客户端会出问题', '令人意外的几项:收紧校验和改变默认值也会破坏现有客户端'];
+    const shown = new Set();
+    groups.forEach((g, k) => {
+      g.forEach((i) => shown.add(i));
+      frames.push({ rows: changes.map(([c, v], i) => ({ label: '', cells: [{ v: c, w: 5, cls: shown.has(i) ? cls[v] : '' }, { v: shown.has(i) ? lab[v] : '?', cls: shown.has(i) ? cls[v] : 'ghost', w: 3 }] })), caption: caps[k] });
+    });
+    Viz.cells('#cells-compat', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- deprecation plot
+  Viz.plot('#plot-deprecate', {
+    x: [0, 52], y: [0, 100], mode: 'reveal', interval: 1600,
+    xlabel: 'v2 发布后的周数', ylabel: 'v1 上的流量占比 %(示意)',
+    series: [
+      { label: '宣布 + Deprecation 头', f: (w) => 100 * Math.exp(-w / 30), color: 6, dashed: true, caption: '宣布,并添加 Deprecation 和 Sunset 头。流量缓慢下降:有些客户端从不阅读公告。' },
+      { label: '统计谁仍在调用,并联系他们', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6)), color: 0, caption: '按客户端统计 v1 调用的指标,然后直接联系。大部分流量正是在这里真正迁移的。' },
+      { label: 'Sunset:在约 0% 时移除 v1', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : w < 40 ? 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6) : 0), color: 1, caption: '只有当剩余的流量已知且可接受时才移除。这些是示意曲线,不是数据。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OpenAPI frames
+  const OA = [
+    ['paths:'], ['  /v1/events/{event_id}/bookings:'], ['    post:'], ['      operationId: createBooking'],
+    ['      parameters:'], ['        - {name: event_id, in: path, required: true, schema: {type: integer}}'],
+    ['        - {name: Idempotency-Key, in: header, required: true,'], ['           schema: {type: string, maxLength: 64}}'],
+    ['      requestBody:'], ['        content: {application/json: {schema:'], ['          {type: object, required: [qty], additionalProperties: false,'], ['           properties: {qty: {type: integer, minimum: 1, maximum: 10}}}}}'],
+    ['      responses:'], ['        "201": {description: Booking created (seats held), …Booking}'], ['        "409": {description: Sold out, or key in progress, …Problem}'], ['        "422": {description: Idempotency key reused with a different request}'], ['        "429": {description: Rate limited}'],
+  ];
+  Viz.frames('#frames-openapi', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(OA.map(([t]) => [t])), caption: '我们一直用 curl 调用的同一个操作,以机器可读契约的形式呈现' },
+      { html: codeBlock(mark(OA, [6, 7], '必填')), caption: '契约<b>要求</b>必须有幂等键,而不是留给客户端自觉' },
+      { html: codeBlock(mark(OA, [10, 11], '严格输入')), caption: '<code>additionalProperties: false</code> 和取值范围:未知字段(如 <code>price</code>)会被拒绝,而不是被悄悄存储' },
+      { html: codeBlock(mark(OA, [13, 14, 15, 16], '每种结果')), caption: '每一种响应都被列出,包括错误。生成的客户端、文档和契约测试都由此构建。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- contract tests (real)
+  Viz.terminal('#term-contract', {
+    title: 'zsh · /tmp/slides-16 · server on 127.0.0.1:8016', prompt: '$', interval: 1800,
+    steps: [{ cmd: 'python3 -m pytest -q test_contract.py', outHtml: '<span class="g">.....</span><span class="r">F</span><span class="g">.</span>                                   [100%]\n=================== FAILURES ===================\n_________ test_offset_walk_with_insert _________\n&gt;   assert len(seen) == len(set(seen)), f"duplicates in {seen}"\n<span class="r">E   AssertionError: duplicates in [99, 1, 2, 2, 3, 4, 5, 6, 7]</span>\n<span class="r">E   assert 9 == 8</span>\n\ntest_contract.py:51: AssertionError\n=========== short test summary info ============\nFAILED test_contract.py::test_offset_walk_with_insert\n<span class="r">1 failed</span>, <span class="g">6 passed</span> in 0.04s', caption: '真实运行。幂等性、错误码、游标遍历和响应字段都通过了。偏移量遍历失败了:这就是上一节的缺陷,被测试发现了。' }],
+  });
+
+  // ---------------------------------------------------------------- Pact
+  Viz.graph('#graph-pact', {
+    height: 360, interval: 1600, directed: true,
+    nodes: [
+      { id: 'ios', x: 110, y: 80, shape: 'rect', w: 170, h: 50, label: 'iOS 应用测试' },
+      { id: 'web', x: 110, y: 280, shape: 'rect', w: 170, h: 50, label: 'Web 应用测试' },
+      { id: 'broker', x: 450, y: 180, shape: 'db', w: 200, h: 90, label: '契约代理(broker)', sub: '每个客户端用到什么' },
+      { id: 'ci', x: 800, y: 180, shape: 'rect', w: 210, h: 70, label: '提供方 CI', sub: '票务 API' },
+    ],
+    edges: [{ from: 'ios', to: 'broker', id: 'ib' }, { from: 'web', to: 'broker', id: 'wb' }, { from: 'broker', to: 'ci', id: 'bc' }],
+    frames: [
+      { packets: [{ from: 'ios', to: 'broker', label: '用到 starts_at、code' }, { from: 'web', to: 'broker', label: '用到 next_cursor', delay: 0.4 }], caption: '每个客户端的测试套件记录它发出的请求以及所依赖的响应字段' },
+      { packets: [{ from: 'broker', to: 'ci', label: '所有消费者契约' }], nodes: { ci: 'current' }, caption: '提供方的 CI 把每个消费者的预期在新构建上重放一遍' },
+      { nodes: { ci: { cls: 'bad', sub: 'iOS 契约失败' }, ios: 'bad' }, edges: { ib: 'bad' }, caption: '重命名 starts_at 的 PR 会在 CI 中失败,并在部署前指出它会破坏哪个客户端(模块 21)' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

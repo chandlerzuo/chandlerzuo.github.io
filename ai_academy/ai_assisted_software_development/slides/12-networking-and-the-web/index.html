@@ -1,0 +1,1141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>12 · Networking &amp; the Web</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  .term-body { height: 330px !important; }
+  .tall-term .term-body { height: 400px !important; }
+  .tall-term.xl .term-body { height: 430px !important; font-size: 14px !important; line-height: 1.35; }
+  /* nested encapsulation boxes */
+  .layers { display: flex; gap: 28px; align-items: center; justify-content: center; font-family: var(--mono); font-size: 16px; min-height: 300px; }
+  .lyr { border: 3px solid; border-radius: 10px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .lyr > .lh { font-weight: 800; font-size: 14px; }
+  .lyr .hdr { font-size: 13px; color: var(--muted); }
+  .lyr.eth { border-color: #64748b; background: #f8fafc; }
+  .lyr.ip { border-color: #7c3aed; background: #f5f3ff; }
+  .lyr.tcp { border-color: #2563eb; background: #eff6ff; }
+  .lyr.tls { border-color: #d97706; background: #fffbeb; }
+  .lyr.http { border-color: #059669; background: #ecfdf5; }
+  .lyr.enc { background: repeating-linear-gradient(45deg, #fde68a 0 8px, #fef3c7 8px 16px); color: #92400e; font-weight: 700; padding: 18px; text-align: center; }
+  .layer-legend { font-family: var(--font); font-size: 17px; color: var(--muted); max-width: 300px; line-height: 1.4; }
+  #cells-budget .cell { min-width: 38px; min-height: 40px; font-size: 13px; }
+  #cells-jitter .cell { min-width: 42px; min-height: 40px; font-size: 15px; }
+  #cells-status .cell { min-width: 62px; min-height: 44px; font-size: 17px; }
+  #cells-ttl .cell { min-width: 70px; min-height: 44px; font-size: 14px; }
+  .reqbox { font-family: var(--mono); font-size: 16px; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px 16px; white-space: pre; line-height: 1.45; }
+  .reqbox .g { color: #86efac; } .reqbox .y { color: #fde047; } .reqbox .b { color: #93c5fd; } .reqbox .d { color: #64748b; }
+</style>
+</head>
+<body data-footer="Module 12 · Networking &amp; the Web">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 3 · Computer systems · Module 12</div>
+  <h1>Networking &amp; the Web</h1>
+  <p class="subtitle">What happens between "send request" and "get response", and how it fails</p>
+  <p class="meta">AI-Assisted Software Development · Semester 1, Week 13</p>
+  <aside class="notes">Project 2 (a web API) starts this week. Every demo in this deck runs against servers started on 127.0.0.1 in a scratch directory and stopped afterwards; nothing contacts external hosts. Anything involving the public internet (DNS root servers, real RTTs) is labeled illustrative.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>09</b><small>Execution</small></div>
+    <div><b>10</b><small>Operating systems</small></div>
+    <div><b>11</b><small>Concurrency</small></div>
+    <div class="on"><b>12</b><small>Networking</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>Layers: who promises what</li>
+      <li>Addresses and ports</li>
+      <li>DNS</li>
+      <li>TCP: reliable streams, at a price</li>
+      <li>Latency math</li>
+      <li>TLS and HTTPS</li>
+      <li>HTTP and REST basics</li>
+      <li>The browser: origins and CORS</li>
+      <li>Failure behavior: timeouts and retries</li>
+      <li>Proxies, and a debugging toolkit</li>
+    </ol>
+    <div class="callout smaller"><b>Real output</b> in this deck comes from <code>curl 8.7.1</code> and Python 3.12 against this module's <code>lab/tiny_api.py</code> and a TLS variant of it, both bound to <code>127.0.0.1</code> on the instructor's laptop. Internet-scale examples (DNS root servers, cross-ocean RTTs) are labeled <b>illustrative</b>.</div>
+  </div>
+  <aside class="notes">Glossary for newcomers: network = computers exchanging messages; client = the program that asks, server = the program that answers; protocol = an agreed set of rules for how two programs talk; packet = one small chunk of data sent across a network; round trip (RTT) = time for a message to go there and the reply to return; API = a way for programs (not people) to talk to a service.</aside>
+</section>
+
+<section>
+  <h2>Why this matters: networks fail in confusing, partial ways</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>"It timed out"</h4>…after the server already charged the card. Retry, and you charge it twice.</div>
+    <div class="card fragment"><h4>"Works for me"</h4>DNS still returns the old address for some clients, for up to a day.</div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="card fragment"><h4>Saturday outage</h4>A certificate expired. Nobody had automated renewal.</div>
+    <div class="card fragment"><h4>Everything hangs</h4>A dependency accepts connections but never answers, and the client had no timeout.</div>
+  </div>
+  <p class="smaller fragment" style="margin-top:14px">AI-generated network code assumes the network is fast and reliable: <b>no timeouts</b>, retries without limits, <code>verify=False</code> "to fix an error", servers bound to every interface, and CORS "fixed" by allowing everything.</p>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>Explain</b> the layers (IP, TCP/UDP, TLS, HTTP) and what each guarantees</li>
+    <li><b>Explain</b> addresses, ports, <code>localhost</code> vs. <code>0.0.0.0</code>, private vs. public</li>
+    <li><b>Trace</b> a DNS lookup; explain TTLs and caching</li>
+    <li><b>Explain</b> TCP setup and reliability; <b>estimate</b> latency from round trips</li>
+    <li><b>Explain</b> what TLS guarantees and why verification is never disabled</li>
+    <li><b>Read and write</b> HTTP: methods, status codes, headers, cookies, caching</li>
+    <li><b>Distinguish</b> refused, timeout, reset, 4xx, 5xx; choose timeouts and safe retries</li>
+    <li><b>Use</b> <code>curl</code>, <code>dig</code>, <code>nc</code>, <code>lsof</code>, and dev tools to debug</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 LAYERS -->
+<section class="section-slide">
+  <h2>1 · Layers</h2>
+  <p>Each layer relies on the one below and makes a simpler promise to the one above</p>
+</section>
+
+<section>
+  <h2>Who promises what</h2>
+  <table class="smaller">
+    <tr><th>Layer</th><th>Example</th><th>Promise</th></tr>
+    <tr><td>Application</td><td>HTTP, DNS, Postgres protocol</td><td>Meaningful requests and responses</td></tr>
+    <tr><td>Security</td><td>TLS</td><td>Privacy, integrity, server authenticity</td></tr>
+    <tr><td>Transport</td><td><b>TCP</b>, UDP, QUIC</td><td>TCP: reliable, ordered byte stream between two <i>programs</i>. UDP: best-effort datagrams.</td></tr>
+    <tr><td>Network</td><td><b>IP</b></td><td>Best effort between <i>machines</i>. Packets may be lost, duplicated, reordered.</td></tr>
+    <tr><td>Link</td><td>Ethernet, Wi-Fi</td><td>Delivery to the next hop</td></tr>
+  </table>
+  <p class="smaller"><b>IP is unreliable.</b> TCP builds reliability on top by numbering bytes, acknowledging them, and retransmitting what's lost. That reliability costs latency.</p>
+  <aside class="notes">Layers work like a postal system: street address (IP), truck (link), envelope with delivery guarantee (TCP), sealed contents (TLS), the letter itself (HTTP). Each layer relies on the one below and offers a simpler promise upward.</aside>
+</section>
+
+<section>
+  <h2>Encapsulation: an HTTP request, wrapped layer by layer</h2>
+  <div id="frames-encap"></div>
+  <aside class="notes">Each layer adds its own header around what it got from above. Routers only look at the IP header; they never see HTTP. With TLS, everything above TCP is encrypted, so a network observer sees addresses and ports but not the path, headers, or body. At the receiver the boxes are unwrapped in reverse order.</aside>
+</section>
+
+<!-- ============================================================ 2 ADDRESSES -->
+<section class="section-slide">
+  <h2>2 · Addresses and ports</h2>
+  <p>Which machine, and which program on it</p>
+</section>
+
+<section>
+  <h2>IP addresses, ports, and special addresses</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>IPv4</b>: 32 bits, <code>93.184.216.34</code>. ≈ 4.3 billion addresses, which ran out.</li>
+      <li><b>IPv6</b>: 128 bits, <code>2606:2800:220:1:…</code></li>
+      <li><b>Port</b>: 16 bits (0–65535) naming a program. 22 SSH, 53 DNS, 80 HTTP, 443 HTTPS, 5432 Postgres, 6379 Redis.</li>
+      <li>A connection = (src IP, src port, dst IP, dst port, protocol)</li>
+      <li><b>NAT</b>: your router shares one public IP among many devices by rewriting addresses and ports</li>
+    </ul>
+    <table class="smaller">
+      <tr><th>Address</th><th>Meaning</th></tr>
+      <tr><td><code>127.0.0.1</code>, <code>::1</code></td><td>localhost: this machine only, never leaves it</td></tr>
+      <tr><td><code>0.0.0.0</code> (bind)</td><td><b>all interfaces</b>: anyone who can reach the machine</td></tr>
+      <tr><td><code>10.0.0.0/8</code><br><code>172.16.0.0/12</code><br><code>192.168.0.0/16</code></td><td>private: homes and data centers, not routable on the internet</td></tr>
+    </table>
+  </div>
+  <aside class="notes">IP address = a machine's address on a network; port = a number naming which program on that machine should get the traffic (like an apartment number). CIDR notation such as /8 says how many leading bits name the network. NAT = a home router shares one public address among many devices.</aside>
+</section>
+
+<section>
+  <h2>Binding matters: <code>127.0.0.1</code> vs. <code>0.0.0.0</code></h2>
+  <div id="graph-bind"></div>
+  <aside class="notes">The lsof line on the next slide is real: tiny_api.py listens on 127.0.0.1:8000 only. The 0.0.0.0 case is illustrative; we deliberately did not run it. Inside a container 0.0.0.0 is normal, and port publishing (-p 127.0.0.1:8000:8000) controls exposure. Bind = a program claims an address and port and starts listening. 127.0.0.1 is localhost (this machine only); 0.0.0.0 means every network interface, so anyone who can reach the machine can connect. A firewall is a filter that blocks some network traffic; 'refused' means the machine answered that nothing listens there, while a timeout means no answer came back. A container is an isolated mini-environment for running a program (Toolkit T6).</aside>
+</section>
+
+<section>
+  <h2>Demo: what's listening, and what "refused" means</h2>
+  <div id="term-listen" class="tall-term"></div>
+  <aside class="notes">Real. lsof shows the bind address. After stopping the server, curl gets "Connection refused" in 0 ms: the machine answered with a reset because nothing listens on that port. A connect timeout is different: packets vanish, usually a firewall silently dropping them, and you wait the full timeout. Note also that "localhost" resolved to ::1 first; curl tried IPv6, was refused, and fell back to 127.0.0.1.</aside>
+</section>
+
+<!-- ============================================================ 3 DNS -->
+<section class="section-slide">
+  <h2>3 · DNS</h2>
+  <p>Names to addresses, via a chain of caches</p>
+</section>
+
+<section>
+  <h2>Resolving <code>api.example.com</code> <span class="tag amber">illustrative</span></h2>
+  <div id="graph-dns"></div>
+  <aside class="notes">Illustrative: we don't send queries to the public DNS hierarchy from the slides. The chain: stub resolver in your OS (checks its cache and /etc/hosts), recursive resolver (ISP, corporate, 1.1.1.1), root, TLD (.com), authoritative. Each answer has a TTL. Most lookups stop at a cache. A full uncached chain can take tens to hundreds of ms.</aside>
+</section>
+
+<section>
+  <h2>Records, TTLs, and <code>/etc/hosts</code></h2>
+  <div class="cols">
+    <div>
+      <table class="smaller">
+        <tr><th>Type</th><th>Maps to</th></tr>
+        <tr><td><code>A</code></td><td>IPv4 address</td></tr>
+        <tr><td><code>AAAA</code></td><td>IPv6 address</td></tr>
+        <tr><td><code>CNAME</code></td><td>another name (alias)</td></tr>
+        <tr><td><code>MX</code></td><td>mail server</td></tr>
+        <tr><td><code>TXT</code></td><td>verification, policies</td></tr>
+      </table>
+      <div class="reqbox"><span class="d">$ dig api.example.com    (illustrative)</span>
+;; ANSWER SECTION:
+api.example.com.  <span class="y">300</span>  IN  A  <span class="g">203.0.113.10</span>
+                  <span class="d">↑ TTL: cache for 300 s</span></div>
+    </div>
+    <div id="term-hosts"></div>
+  </div>
+  <aside class="notes">DNS = the internet's phone book, mapping names to IP addresses. TTL = time to live: how many seconds a cached answer may be reused. A cache is a saved copy of an earlier answer. /etc/hosts is a local text file of manual name-to-address entries. dig is a command-line DNS lookup tool.</aside>
+</section>
+
+<section>
+  <h2>Why a DNS change takes a day: TTL caching</h2>
+  <div id="cells-ttl"></div>
+  <aside class="notes">Generated. Clients cache the answer for the TTL from the moment they looked it up. With TTL 86,400 s (one day), a client that resolved just before the change keeps the old IP for almost a full day. Lower the TTL a day before a planned migration, then raise it again afterwards.</aside>
+</section>
+
+<!-- ============================================================ 4 TCP -->
+<section class="section-slide">
+  <h2>4 · TCP</h2>
+  <p>A reliable, ordered byte stream, built on unreliable packets</p>
+</section>
+
+<section>
+  <h2>Connection life: handshake, data, teardown</h2>
+  <div id="seq-tcp"></div>
+  <aside class="notes">The handshake costs one round trip before any data flows. Sequence numbers count bytes. ACK n means "I have everything before byte n". Teardown is a FIN from each side. This is why reusing connections matters: every new connection pays at least one RTT, plus TLS. TCP = the protocol that makes an unreliable network look like a dependable pipe. Handshake = three short messages (SYN 'I'd like to connect', SYN-ACK 'OK, me too', ACK 'confirmed') before data flows. Retransmit = resend what wasn't acknowledged. Head-of-line blocking = one lost packet delays everything behind it, like a slow car on a single-lane road.</aside>
+</section>
+
+<section>
+  <h2>Packet loss and retransmission</h2>
+  <div id="seq-loss"></div>
+  <aside class="notes">Segment 2 is lost. The receiver can't deliver segment 3 to the application yet, because TCP promises order: head-of-line blocking. Duplicate ACKs or a timeout trigger a retransmit. The application sees nothing but a delay, often hundreds of milliseconds, which is how a 1% loss rate becomes a fat latency tail.</aside>
+</section>
+
+<section>
+  <h2>Demo: TCP is a stream, not messages</h2>
+  <div class="cols w60">
+    <div id="term-framing"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+for msg in (b'{"id": 1}', b'{"id": 2}', b'{"id": 3}'):
+    c.sendall(msg)          # three sends
+...
+conn.recv(1024)             # one recv
+</code></pre>
+      <p>Message boundaries don't survive. One send can arrive as many receives, and many sends as one.</p>
+      <div class="callout ai">Hand-written socket code that assumes <code>recv(1024)</code> returns exactly one message is a classic AI bug. Use a framing protocol (HTTP, length prefixes) or a library.</div>
+    </div>
+  </div>
+  <aside class="notes">Socket = the operating system's handle for one network connection. send hands bytes to the network; recv reads bytes. A stream has no message boundaries, so one send may arrive as several recv calls.</aside>
+</section>
+
+<section>
+  <h2>UDP, QUIC, and connection reuse</h2>
+  <div class="cols">
+    <div class="card"><h4>UDP</h4>No connection, no reliability, no ordering. Used where speed beats reliability: DNS queries, video calls, games. Also the base of <b>QUIC</b> (HTTP/3), which reimplements reliability per stream to avoid head-of-line blocking.</div>
+    <div class="card"><h4>Reuse connections</h4>Every new TCP + TLS connection costs round trips and a file descriptor. Use HTTP keep-alive and <b>connection pools</b>. A new HTTP client per request is a common AI inefficiency, and it leaks sockets (Module 10).
+<pre><code class="language-python" data-trim>
+client = httpx.Client(timeout=5.0)   # create once
+def fetch(u): return client.get(u)   # reuse
+</code></pre></div>
+  </div>
+  <aside class="notes">UDP = no connection, no reliability, no ordering; fast but best-effort. QUIC = a newer protocol built on UDP that adds reliability with less head-of-line blocking. Connection pool = a set of open connections kept for reuse. File descriptor = a numbered handle to an open file or connection (Module 10).</aside>
+</section>
+
+<!-- ============================================================ 5 LATENCY -->
+<section class="section-slide">
+  <h2>5 · Latency math</h2>
+  <p>Latency is physics: count the round trips</p>
+</section>
+
+<section>
+  <h2>The speed of light sets a floor</h2>
+  <div class="cols w60">
+    <div id="plot-light"></div>
+    <div class="smaller">
+      <p>Light in fiber: ≈ 200,000 km/s, about <b>5 µs per km</b>.</p>
+      <p>New York → London ≈ 5,600 km:</p>
+      $$\frac{2 \times 5600\ \text{km}}{200{,}000\ \text{km/s}} = 56\ \text{ms RTT}$$
+      <p>That's the <i>best case</i>. Real routes are longer, so typical RTTs are ≈ 70–80 ms. No amount of engineering beats the floor; only moving data closer does (CDNs, regions).</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>A fresh HTTPS request costs 3–4 round trips</h2>
+  <div id="cells-budget"></div>
+  <aside class="notes">Generated from RTT = 80 ms and 20 ms of server time, one cell per 20 ms. Fresh: DNS (1 RTT to the resolver, uncached), TCP handshake, TLS 1.3 handshake, then the request: 340 ms. Reused connection: 100 ms. That's exercise 3.</aside>
+</section>
+
+<section>
+  <h2>Bandwidth vs. latency</h2>
+  <div class="cols w60">
+    <div id="plot-bw"></div>
+    <div class="smaller">
+      $$t \approx \text{latency} + \frac{\text{size}}{\text{bandwidth}}$$
+      <p><b>Bandwidth</b> is the pipe's width; <b>latency</b> is its length.</p>
+      <p>At 80 ms RTT and 100 Mbit/s: a 2 KB API response is all latency. A 1 GB download is all bandwidth (80 s).</p>
+      <p>So for APIs: fewer round trips, reused connections, and no chains of sequential calls.</p>
+    </div>
+  </div>
+  <aside class="notes">Bandwidth = data per second (pipe width); latency = time for one bit to arrive (pipe length). ms = millisecond, a thousandth of a second. CDN = content delivery network: servers spread worldwide that keep copies of content near users.</aside>
+</section>
+
+<!-- ============================================================ 6 TLS -->
+<section class="section-slide">
+  <h2>6 · TLS and HTTPS</h2>
+  <p>Confidentiality, integrity, and <i>who you're talking to</i></p>
+</section>
+
+<section>
+  <h2>The TLS 1.3 handshake (simplified)</h2>
+  <div id="seq-tls"></div>
+  <aside class="notes">One round trip in TLS 1.3. The key exchange gives both sides a shared secret that an eavesdropper can't compute. The certificate plus its signature proves the server holds the private key for that name. The client checks: signature chain up to a trusted CA, the hostname, and the validity dates. Any failure must abort the connection.</aside>
+</section>
+
+<section>
+  <h2>Demo: a local HTTPS server with a self-signed certificate</h2>
+  <div id="term-tls" class="tall-term xl"></div>
+  <aside class="notes">Real. I generated a throwaway self-signed certificate valid for one day for CN=localhost and wrapped tiny_api in TLS on 127.0.0.1:8443, then stopped it. Default curl refuses: no trusted CA signed it. With --cacert we tell curl to trust exactly this certificate, and you can see each handshake message, TLS 1.3, and "SSL certificate verify ok". Connecting by IP fails the hostname check: the certificate names "localhost", not 127.0.0.1.</aside>
+</section>
+
+<section>
+  <h2>Never disable verification</h2>
+  <div class="cols">
+    <div class="callout bad smaller">
+      <b>The AI "fix" for <code>CERTIFICATE_VERIFY_FAILED</code>:</b>
+      <ul class="tight">
+        <li>Python: <code>requests.get(url, verify=False)</code></li>
+        <li>Node: <code>NODE_TLS_REJECT_UNAUTHORIZED=0</code></li>
+        <li>curl: <code>-k</code> / <code>--insecure</code></li>
+      </ul>
+      It makes the error go away by removing the protection against impostors. Anyone on the path can now read and change the traffic.
+    </div>
+    <div class="callout ok smaller">
+      <b>Real fixes:</b>
+      <ul class="tight">
+        <li>Internal CA? Install its bundle: <code>verify="/etc/ssl/corp-ca.pem"</code>, <code>--cacert</code></li>
+        <li>Hostname mismatch? Use the name on the certificate</li>
+        <li>Expired? Renew it, and <b>automate</b> renewal (ACME / Let's Encrypt) with alerts before expiry</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">Certificate = a signed statement 'this public key belongs to this hostname'. CA = certificate authority, a trusted organization that signs certificates. Public key = one half of a matched pair of keys used in encryption. Encryption scrambles data so only the intended reader can read it. Self-signed = signed by the server itself, so no CA vouches for it.</aside>
+</section>
+
+<!-- ============================================================ 7 HTTP -->
+<section class="section-slide">
+  <h2>7 · HTTP</h2>
+  <p>The language of the web</p>
+</section>
+
+<section>
+  <h2>Demo: <code>curl -v</code>, annotated</h2>
+  <div id="term-curl" class="tall-term xl"></div>
+  <aside class="notes">Real output against tiny_api.py on 127.0.0.1:8000 (the progress meter lines are removed). Lines starting with * are curl's own commentary (connecting, TLS), > is what we sent, < is what we received. Note the server speaks HTTP/1.0, so curl closes the connection after the body: no reuse.</aside>
+</section>
+
+<section>
+  <h2>Anatomy of a request and a response</h2>
+  <div id="frames-anatomy"></div>
+  <aside class="notes">Method = what to do (GET, POST); path = which resource; headers = labeled metadata lines (Name: value); body = the payload after a blank line, here in JSON (a text format of named values and lists in braces and brackets). Bearer token = a credential proving who you are. Idempotency key = a unique ID so a repeated request isn't processed twice.</aside>
+</section>
+
+<section>
+  <h2>Methods: safe and idempotent</h2>
+  <div class="cols w60">
+    <table class="smaller">
+      <tr><th>Method</th><th>Purpose</th><th>Safe?</th><th>Idempotent?</th></tr>
+      <tr><td>GET</td><td>Read</td><td class="good">yes</td><td class="good">yes</td></tr>
+      <tr><td>HEAD</td><td>Headers only</td><td class="good">yes</td><td class="good">yes</td></tr>
+      <tr><td>PUT</td><td>Replace</td><td>no</td><td class="good">yes</td></tr>
+      <tr><td>DELETE</td><td>Remove</td><td>no</td><td class="good">yes</td></tr>
+      <tr><td>POST</td><td>Create / action</td><td>no</td><td class="bad"><b>no</b></td></tr>
+      <tr><td>PATCH</td><td>Partial update</td><td>no</td><td>not necessarily</td></tr>
+    </table>
+    <div class="smaller">
+      <p><b>Safe</b>: no side effects. <b>Idempotent</b>: doing it twice = doing it once.</p>
+      <p>Clients, proxies, and browsers may <b>retry</b> idempotent requests on their own.</p>
+      <div class="callout bad"><code>GET /cart/clear</code> or <code>GET /delete?id=5</code>: link prefetchers and crawlers will happily "click" it.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Status code families</h2>
+  <div id="cells-status"></div>
+  <aside class="notes">Common AI mistakes: 200 with {"error": ...} in the body; 500 for validation errors (that's 400 or 422); confusing 401 (who are you?) with 403 (I know who you are, and you're not allowed). The last frame colours each code by whether a client should retry it.</aside>
+</section>
+
+<section>
+  <h2>Demo: the lab API's status codes</h2>
+  <div id="term-status" class="tall-term"></div>
+</section>
+
+<section>
+  <h2>REST basics: resources and verbs</h2>
+  <div class="cols w60">
+    <table class="smaller">
+      <tr><th>Request</th><th>Meaning</th><th>Success</th></tr>
+      <tr><td><code>GET /orders</code></td><td>List (paginate!)</td><td>200</td></tr>
+      <tr><td><code>POST /orders</code></td><td>Create</td><td>201 + <code>Location</code></td></tr>
+      <tr><td><code>GET /orders/9876</code></td><td>Read one</td><td>200 / 404</td></tr>
+      <tr><td><code>PUT /orders/9876</code></td><td>Replace</td><td>200 / 204</td></tr>
+      <tr><td><code>PATCH /orders/9876</code></td><td>Partial update</td><td>200</td></tr>
+      <tr><td><code>DELETE /orders/9876</code></td><td>Remove</td><td>204</td></tr>
+      <tr><td><code>POST /orders/9876/cancel</code></td><td>An action</td><td>200 / 409</td></tr>
+    </table>
+    <ul class="smaller">
+      <li><b>Nouns</b> in paths, <b>verbs</b> are the methods</li>
+      <li>Errors as JSON with the right status: <code>422 {"error": "quantity must be ≥ 1"}</code></li>
+      <li>Version the API (<code>/v1/</code>) before clients depend on it</li>
+      <li>Every list endpoint paginates</li>
+      <li>POSTs that matter take an <code>Idempotency-Key</code> (Module 16)</li>
+    </ul>
+  </div>
+  <aside class="notes">REST = a style of web API where URLs name things (resources, like an order) and HTTP methods are the verbs. Idempotent = doing it twice leaves the same result as once (setting a value to 5 yes; adding 1 no). Safe = no side effects.</aside>
+</section>
+
+<section>
+  <h2>Headers that matter: cookies and caching</h2>
+  <div class="cols">
+    <div class="smaller">
+      <h4>Session cookies</h4>
+      <div class="reqbox">Set-Cookie: session=abc123; <span class="g">HttpOnly</span>; <span class="g">Secure</span>;
+            <span class="g">SameSite=Lax</span>; Path=/</div>
+      <ul class="tight">
+        <li><b>HttpOnly</b>: JavaScript can't read it (limits XSS damage)</li>
+        <li><b>Secure</b>: HTTPS only</li>
+        <li><b>SameSite</b>: limits cross-site sending (CSRF defense, Module 18)</li>
+      </ul>
+    </div>
+    <div class="smaller">
+      <h4>Caching</h4>
+      <ul class="tight">
+        <li><code>Cache-Control: max-age=3600</code>: reuse for an hour</li>
+        <li><code>ETag</code> + <code>If-None-Match</code> → <code>304 Not Modified</code>: cheap revalidation</li>
+        <li><code>Cache-Control: private, no-store</code> for anything user-specific</li>
+      </ul>
+      <p>HTTP/1.1: one request at a time per connection. HTTP/2: many multiplexed on one TCP connection. HTTP/3: over QUIC. Same semantics.</p>
+    </div>
+  </div>
+  <aside class="notes">Cookie = a small value the server asks the browser to store and send back on every request to that site. HttpOnly = not readable by page JavaScript; Secure = HTTPS only; SameSite limits cross-site sending (defends against CSRF, where a malicious site makes your browser send a request to a site you're logged into). ETag = a fingerprint of the content; a 304 reply means 'unchanged, reuse your copy'.</aside>
+</section>
+
+<section>
+  <h2>When caching headers leak private data <span class="tag amber">illustrative</span></h2>
+  <div id="seq-cache"></div>
+</section>
+
+<!-- ============================================================ 8 CORS -->
+<section class="section-slide">
+  <h2>8 · The browser: origins and CORS</h2>
+  <p>A browser runs code from many sites at once</p>
+</section>
+
+<section>
+  <h2>Same-origin policy and a CORS preflight <span class="tag amber">illustrative</span></h2>
+  <div id="seq-cors"></div>
+  <aside class="notes">Origin = scheme + host + port. https://app.example and https://api.example are different origins; so are localhost:3000 and localhost:8000. For a non-simple request the browser first sends an OPTIONS preflight; the server opts in with Access-Control-Allow-* headers. The browser, not the server, enforces this.</aside>
+</section>
+
+<section>
+  <h2>The CORS "fix" trap</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+# AI suggestion for "CORS error from localhost:3000"
+app.add_middleware(CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"], allow_headers=["*"])
+
+# Instead: name the origins you trust
+app.add_middleware(CORSMiddleware,
+    allow_origins=["https://app.example.com",
+                   "http://localhost:3000"],   # dev only
+    allow_credentials=True,
+    allow_methods=["GET", "POST"])
+</code></pre>
+    <div class="smaller">
+      <p>A wildcard on an authenticated API lets <i>any</i> site's JavaScript read responses on behalf of your logged-in users. (Browsers refuse the literal <code>*</code> with credentials, so frameworks often "helpfully" echo back whatever <code>Origin</code> was sent, which is worse.)</p>
+      <div class="callout warn">CORS is enforced <b>by browsers only</b>. It doesn't stop <code>curl</code>, scripts, or other servers. It's not authentication. Auth tokens and server-side checks are.</div>
+    </div>
+  </div>
+  <aside class="notes">JavaScript = the language that runs inside web pages. Origin = scheme + host + port. CORS = how a server opts in to letting other origins read its responses; browsers enforce it, not servers or curl.</aside>
+</section>
+
+<!-- ============================================================ 9 FAILURES -->
+<section class="section-slide">
+  <h2>9 · Failure behavior</h2>
+  <p>"No response" is ambiguous</p>
+</section>
+
+<section>
+  <h2>Three ways to get no answer</h2>
+  <div id="seq-ambig"></div>
+  <aside class="notes">From the client's side, all three look identical: a timeout. In case 3 the work was done. A blind retry of a non-idempotent POST double-charges. That's why retries need idempotency (Module 16).</aside>
+</section>
+
+<section>
+  <h2>Always set timeouts</h2>
+  <div class="cols w60">
+    <div id="term-timeout"></div>
+    <div class="smaller">
+      <p>Many clients have <b>no timeout by default</b>. Python's <code>urllib</code> and <code>requests</code> wait forever.</p>
+<pre><code class="language-python" data-trim>
+client = httpx.Client(timeout=httpx.Timeout(
+    connect=2.0, read=5.0, write=5.0, pool=2.0))
+</code></pre>
+      <p><b>Connect timeout</b>: can't establish a connection. <b>Read timeout</b>: connected, but the response is slow.</p>
+      <p>A slow dependency without timeouts ties up all your threads until <i>you</i> stop responding: a <b>cascading failure</b>.</p>
+    </div>
+  </div>
+  <aside class="notes">Timeout = giving up after waiting too long. Connect timeout = can't establish the connection; read timeout = connected but the response is slow. Thread = an independent line of execution inside a program (Module 11). Cascading failure = one failing component drags down those that depend on it.</aside>
+</section>
+
+<section>
+  <h2>Retry only what's transient</h2>
+  <table class="smaller">
+    <tr><th>Failure</th><th>What it means</th><th>Retry?</th></tr>
+    <tr><td>Connection refused</td><td>Host up, nothing listening</td><td>Yes, with backoff (it may be restarting)</td></tr>
+    <tr><td>Connect timeout</td><td>Packets dropped: firewall, host down</td><td>Yes, bounded</td></tr>
+    <tr><td>Read timeout</td><td>Server slow, or did the work and the answer was lost</td><td><b>Only if idempotent</b> (or with an idempotency key)</td></tr>
+    <tr><td>502 / 503 / 504</td><td>Proxy or server temporarily failing</td><td>Yes, honoring <code>Retry-After</code></td></tr>
+    <tr><td>429</td><td>You're rate-limited</td><td>Yes, after <code>Retry-After</code></td></tr>
+    <tr><td>400 / 401 / 403 / 404 / 422</td><td>Your request is wrong</td><td><b>No</b>: it won't change</td></tr>
+  </table>
+  <aside class="notes">Transient = temporary. Exponential backoff = doubling the wait between retries (0.1 s, 0.2 s, 0.4 s...). Jitter = random variation added so many clients don't retry in lockstep (a thundering herd).</aside>
+</section>
+
+<section>
+  <h2>Why jitter: synchronized retries are a second outage</h2>
+  <div id="cells-jitter"></div>
+  <aside class="notes">Generated with a seeded random generator. 20 clients all fail at t = 0 when the server hiccups. Without jitter, every client retries at exactly 1 s, 3 s, 7 s: a thundering herd that knocks the recovering server down again. With full jitter (wait a random time between 0 and the backoff cap) the same retries spread out.</aside>
+</section>
+
+<section>
+  <h2>Demo: a bounded, jittered retry client</h2>
+  <div class="cols w60">
+    <div id="term-retry" class="tall-term"></div>
+<pre><code class="language-python" data-trim>
+RETRYABLE = {502, 503, 504}
+for attempt in range(1, 5):
+    try:
+        with urlopen(url, timeout=2.0) as r:
+            return json.load(r)
+    except HTTPError as e:
+        if e.code not in RETRYABLE:
+            raise                    # 4xx: don't retry
+    except (URLError, TimeoutError):
+        pass                         # transient
+    if attempt == 4:
+        raise RuntimeError("gave up")
+    time.sleep(random.uniform(0, 0.1 * 2 ** (attempt - 1)))
+</code></pre>
+  </div>
+  <aside class="notes">Real runs of client.py against tiny_api.py. Note /slow: the client gave up after four 2 s timeouts, but the server kept sleeping for each of those four requests, still doing the work. Timeouts protect the client, not the server.</aside>
+</section>
+
+<section>
+  <h2>Retries multiply across layers</h2>
+  <div id="graph-amp"></div>
+  <aside class="notes">Exercise 7. Each layer makes up to 4 attempts. C is down: A sends 4 to B; each of those makes 4 to C: 16... with three layers of retries that is 4³ = 64 attempts reaching the bottom for one user click. Retry at one layer (usually the edge), use retry budgets and circuit breakers (Module 19).</aside>
+</section>
+
+<!-- ============================================================ 10 PROXIES + TOOLKIT -->
+<section class="section-slide">
+  <h2>10 · Proxies and debugging</h2>
+  <p>What sits in between, and how to see it</p>
+</section>
+
+<section>
+  <h2>Who actually sent that 502?</h2>
+  <div id="graph-proxy"></div>
+  <aside class="notes">Proxy = a server that sits between client and server. Reverse proxy (nginx, Envoy) receives requests on behalf of the real server. Load balancer = spreads requests across several identical servers. API gateway = a front door that routes and checks API calls. 502/504 usually come from a proxy and mean the server behind it failed or was slow.</aside>
+</section>
+
+<section>
+  <h2>Where does the time go? <code>curl -w</code></h2>
+  <div class="cols w60">
+    <div id="term-timing"></div>
+    <div class="smaller">
+      <p>Each value is <b>cumulative</b> seconds since the start.</p>
+      <p>Exercise 9★: <code>dns=0.002 connect=0.015 tls=0.040 ttfb=2.900</code>. The network part is done at 40 ms; the server took 2.86 s to send the first byte. Look at the server: its logs, its traces, its dependencies (Module 19).</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Debugging toolkit</h2>
+  <table class="tiny">
+    <tr><th>Question</th><th>Tool</th></tr>
+    <tr><td>What exactly was sent and received?</td><td><code>curl -v URL</code> (add <code>-i</code> for response headers)</td></tr>
+    <tr><td>What does the name resolve to?</td><td><code>dig name</code>, <code>nslookup name</code></td></tr>
+    <tr><td>Is the port open?</td><td><code>nc -vz host port</code></td></tr>
+    <tr><td>What's listening on my machine?</td><td><code>lsof -i -P -n | grep LISTEN</code>, <code>ss -ltnp</code> (Linux)</td></tr>
+    <tr><td>Where does time go?</td><td><code>curl -w "dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer}\n" -o /dev/null -s URL</code></td></tr>
+    <tr><td>Reachable? What path?</td><td><code>ping</code>, <code>traceroute</code> / <code>mtr</code> (ICMP may be blocked)</td></tr>
+    <tr><td>What did the browser do?</td><td>Dev tools → Network tab (timing, headers, CORS errors)</td></tr>
+    <tr><td>Certificate details?</td><td><code>openssl s_client -connect host:443 -servername host</code></td></tr>
+  </table>
+  <aside class="notes">All terminal commands (Toolkit T5): curl makes an HTTP request and prints the result; dig asks DNS; nc (netcat) tries a raw connection to a port; lsof and ss list which programs listen on which ports; ping sends a small test message (ICMP) and times the reply; traceroute and mtr list the machines a packet passes through; openssl s_client shows a server's certificate.</aside>
+</section>
+
+<section>
+  <h2>Find the bugs</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+def get_user(uid):
+    for _ in range(100):
+        try:
+            r = requests.get(
+                f"https://users.internal/u/{uid}",
+                verify=False)
+            return r.json()
+        except Exception:
+            time.sleep(1)
+</code></pre>
+    <ol class="smaller">
+      <li class="fragment"><code>verify=False</code>: TLS authentication disabled</li>
+      <li class="fragment">No <code>timeout=</code>: one hung server hangs this forever</li>
+      <li class="fragment">100 retries, fixed 1 s sleep, no jitter: up to 100 s and a thundering herd</li>
+      <li class="fragment"><code>except Exception</code> retries everything, including bugs; and a 404 or 500 isn't an exception at all, so <code>r.json()</code> of an error page is returned as data</li>
+      <li class="fragment">After 100 failures it silently returns <code>None</code></li>
+      <li class="fragment">New connection per call: no shared session or pool</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="crosses smaller">
+    <li><b>Routing protocols</b> (BGP, OSPF), subnetting beyond CIDR basics, the link layer. Network engineering territory.</li>
+    <li><b>Implementing TCP or raw socket servers.</b> Libraries do it; we learn the concepts to debug it.</li>
+    <li><b>TLS cryptographic internals</b> (key exchange math, cipher suites). Know the guarantees and failure modes; Module 18 covers configuration.</li>
+    <li><b>The OSI 7-layer model in detail.</b> Practitioners use the 4–5 layer picture.</li>
+    <li><b>Front-end frameworks.</b> We cover only what affects APIs: origins, cookies, CORS, caching.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Example</th><th>Detect / prevent</th></tr>
+    <tr><td>No timeouts</td><td><code>requests.get(url)</code></td><td>Grep every HTTP/DB client call; require explicit timeouts</td></tr>
+    <tr><td>Unbounded or unsafe retries</td><td>Infinite loops; retrying POSTs or 400s</td><td>A retry policy: what, how many, backoff + jitter, idempotency</td></tr>
+    <tr><td>Disabling TLS verification</td><td><code>verify=False</code>, <code>-k</code></td><td>Reject outright; fix the CA or hostname</td></tr>
+    <tr><td>Binding to 0.0.0.0</td><td><code>app.run(host="0.0.0.0")</code> in dev</td><td><code>127.0.0.1</code> unless exposure is reviewed</td></tr>
+    <tr><td>CORS wildcard</td><td><code>allow_origins=["*"]</code> with credentials</td><td>Explicit origin list</td></tr>
+    <tr><td>Wrong status codes</td><td>200 with an error body; 500 for bad input</td><td>Status table in the spec; tests assert codes</td></tr>
+    <tr><td>State-changing GETs</td><td><code>GET /cart/clear</code></td><td>Method semantics in review</td></tr>
+    <tr><td>New client per request</td><td><code>httpx.get</code> in a hot loop</td><td>Shared client / pool</td></tr>
+    <tr><td>Stream-as-message</td><td><code>sock.recv(1024)</code> = one message</td><td>Framing protocol or library</td></tr>
+    <tr><td>Trusting <code>X-Forwarded-For</code></td><td>Client-supplied IP for auth or rate limits</td><td>Trust it only from your own proxy</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Every outbound call (HTTP, DB, cache, queue) has connect and read timeouts?</li>
+      <li>Retries: transient only, idempotent only (or keyed), bounded, backoff + jitter?</li>
+      <li>Clients and DB connections pooled, not per request?</li>
+      <li>TLS verification on everywhere?</li>
+      <li>Dev servers on <code>127.0.0.1</code>; production exposure deliberate?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Correct methods (no state-changing GETs) and status codes?</li>
+      <li>CORS limited to specific origins?</li>
+      <li>Cookies <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite</code>?</li>
+      <li>No private data in shared caches?</li>
+      <li>Large IDs and money safe in JSON (Module 09)?</li>
+      <li><code>X-Forwarded-For</code> not trusted for security?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>12.1 HTTP by hand</b><br><code>dig</code> and <code>curl -v</code> against real sites. Annotate every line (DNS, TCP, TLS, request, response), time three sites with <code>curl -w</code>, and check a model's explanation for errors.</div>
+    <div class="callout lab smaller"><b>12.2 Build and break a tiny API</b><br>Run <code>tiny_api.py</code> on <code>127.0.0.1</code>, hit every endpoint, compare refused vs. timeout, review an AI client, then specify and test a robust one against <code>/flaky</code>, <code>/slow</code>, and a stopped server.</div>
+    <div class="callout lab smaller"><b>12.3 The CORS and TLS "fix" trap</b><br>Ask a model to fix <code>CERTIFICATE_VERIFY_FAILED</code> and a CORS error, 3 times each. Count unsafe suggestions; write the correct guidance and a one-line review rule for each.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Fresh HTTPS request, 80 ms RTT, 20 ms server time. How long? And on a reused connection?</li>
+      <li class="fragment" data-fragment-index="1">Retry or not: (a) refused (b) 404 (c) 503 + <code>Retry-After: 5</code> (d) read timeout on <code>POST /payments</code> (e) 429 (f) 401?</li>
+      <li class="fragment" data-fragment-index="2">A → B → C, each retrying 3 times (4 attempts). C is down. How many requests reach C?</li>
+      <li class="fragment" data-fragment-index="3">A record's TTL is 86,400. You change the IP. How long might clients use the old one?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Answers:</b> (1) DNS + TCP + TLS + request = 4 × 80 + 20 = <b>340 ms</b>; reused: <b>100 ms</b>. (2) (a) yes, with backoff (b) no (c) yes, after 5 s (d) only with an idempotency key (e) yes, after <code>Retry-After</code> (f) no: fix credentials. (3) 4 × 4 = <b>16</b> (and 64 if A's caller also retries). Retry at one layer. (4) Up to a day, longer for clients that ignore TTLs. Lower the TTL at least a day before.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>IP is unreliable; TCP adds ordered streams; TLS adds privacy, integrity, authenticity; HTTP adds meaning</li>
+    <li><b>Latency is physics.</b> Count round trips; reuse connections; avoid sequential chains</li>
+    <li>DNS is a cached, critical dependency. TTLs control how fast changes spread.</li>
+    <li><b>Never disable TLS verification.</b> Automate certificate renewal.</li>
+    <li>Methods and status codes have meaning; idempotency decides what's safe to retry</li>
+    <li><b>Every network call needs a timeout</b>; retries need limits, backoff, jitter, idempotency</li>
+    <li>Bind dev servers to localhost. CORS is a browser opt-in, not API security.</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const C = (v, cls, extra) => Object.assign({ v, cls }, extra || {});
+  const pad = (arr, n) => arr.concat(Array.from({ length: Math.max(0, n - arr.length) }, () => C('', 'ghost')));
+
+  // ---------------------------------------------------------------- encapsulation (nested boxes)
+  (() => {
+    const http = '<div class="lyr http"><span class="lh">HTTP</span><span>GET /orders/42 HTTP/1.1<br>Host: shop.example.com<br>Authorization: Bearer …</span></div>';
+    const tls = (inner) => `<div class="lyr tls"><span class="lh">TLS record</span><span class="hdr">type, version, length</span>${inner}</div>`;
+    const tcp = (inner) => `<div class="lyr tcp"><span class="lh">TCP segment</span><span class="hdr">src port 51544 → dst port 443 · seq · ack</span>${inner}</div>`;
+    const ip = (inner) => `<div class="lyr ip"><span class="lh">IP packet</span><span class="hdr">src 192.168.1.23 → dst 203.0.113.10 · TTL 64</span>${inner}</div>`;
+    const eth = (inner) => `<div class="lyr eth"><span class="lh">Ethernet / Wi-Fi frame</span><span class="hdr">src MAC → next-hop MAC</span>${inner}</div>`;
+    const enc = '<div class="lyr enc">🔒 encrypted bytes</div>';
+    const wrap = (body, legend) => `<div class="layers">${body}<div class="layer-legend">${legend}</div></div>`;
+    Viz.frames('#frames-encap', {
+      interval: 1800,
+      frames: [
+        { html: wrap(http, 'The application writes an HTTP request: just text.'), caption: 'Application layer: the message you care about' },
+        { html: wrap(tls(http), 'TLS encrypts it and adds a small record header.'), caption: 'TLS wraps the HTTP message (encrypted, shown open here)' },
+        { html: wrap(tcp(tls(http)), 'TCP adds ports and sequence numbers.'), caption: 'TCP adds ports (which program) and sequence numbers (for ordering and retransmission)' },
+        { html: wrap(ip(tcp(tls(http))), 'IP adds machine addresses.'), caption: 'IP adds source and destination addresses. Routers read only this header.' },
+        { html: wrap(eth(ip(tcp(tls(http)))), 'The link layer adds next-hop hardware addresses, replaced at every hop.'), caption: 'The link layer frame gets it to the next router. Fully wrapped, ready for the wire.' },
+        { html: wrap(eth(ip(tcp(tls(enc)))), 'What a network observer sees: addresses and ports, but not the URL, headers, or body.'), caption: 'Seen from the network: TLS hides everything above TCP. That\'s why HTTPS protects your Authorization header.' },
+        { html: wrap(http, 'At the server, each layer strips its header and passes the rest up.'), caption: 'At the receiver the layers unwrap in reverse order until the server code gets the HTTP request' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- bind
+  Viz.graph('#graph-bind', {
+    width: 960, height: 400, directed: true, interval: 1500,
+    groups: [{ x: 20, y: 20, w: 500, h: 360, label: 'your laptop', cls: 'blue' }, { x: 560, y: 20, w: 380, h: 360, label: 'coffee-shop Wi-Fi (192.168.1.0/24)', cls: 'amber' }],
+    nodes: [
+      { id: 'browser', x: 140, y: 110, shape: 'rect', w: 170, h: 54, label: 'your browser' },
+      { id: 'lo', x: 370, y: 110, shape: 'pill', w: 200, h: 44, label: 'lo 127.0.0.1' },
+      { id: 'wifi', x: 370, y: 290, shape: 'pill', w: 220, h: 44, label: 'en0 192.168.1.23' },
+      { id: 'srv', x: 140, y: 230, shape: 'rect', w: 170, h: 60, label: 'dev server', sub: ':8000' },
+      { id: 'other', x: 760, y: 290, shape: 'rect', w: 200, h: 56, label: 'stranger\'s laptop', sub: '192.168.1.77' },
+    ],
+    edges: [
+      { from: 'browser', to: 'lo', id: 'b-lo' }, { from: 'lo', to: 'srv', id: 'lo-srv' },
+      { from: 'other', to: 'wifi', id: 'o-w' }, { from: 'wifi', to: 'srv', id: 'w-srv' },
+    ],
+    frames: [
+      { nodes: { srv: { sub: 'bound to 127.0.0.1:8000' } }, edges: { 'w-srv': { hidden: true } }, caption: 'Bound to <b>127.0.0.1</b>: the server listens only on the loopback interface' },
+      { edges: { 'b-lo': 'ok', 'lo-srv': 'ok' }, packets: [{ from: 'browser', to: 'srv', via: ['lo'], label: 'GET /', cls: 'ok' }], caption: 'Your own browser connects through loopback. Packets never leave the machine.' },
+      { nodes: { other: 'bad' }, edges: { 'o-w': 'bad' }, packets: [{ from: 'other', to: 'wifi', label: 'SYN :8000', cls: 'bad' }], caption: 'Someone on the same Wi-Fi tries 192.168.1.23:8000: nothing listens on that interface → connection refused' },
+      { reset: true, nodes: { srv: { sub: 'bound to 0.0.0.0:8000', cls: 'bad' } }, edges: {}, caption: 'Bound to <b>0.0.0.0</b> (all interfaces) instead…' },
+      { nodes: { other: 'bad' }, edges: { 'o-w': 'bad', 'w-srv': 'bad' }, packets: [{ from: 'other', to: 'srv', via: ['wifi'], label: 'GET /admin', cls: 'bad' }], caption: '…everyone on the network can reach your dev server, debug endpoints and all. (Illustrative: we did not run this.)' },
+    ],
+  });
+
+  Viz.terminal('#term-listen', {
+    title: 'zsh · lab/tiny_api.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 -I tiny_api.py &  SERVER=$!', out: '' },
+      { cmd: 'lsof -nP -iTCP:8000 -sTCP:LISTEN', out: 'COMMAND     PID     USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME\npython3.1 20170 student    3u  IPv4 0xe4e59bb7fcc14d24      0t0  TCP 127.0.0.1:8000 (LISTEN)', cls: 'ok', caption: 'Listening on 127.0.0.1 only. (0.0.0.0 would show as *:8000.)' },
+      { comment: 'stop the server, then try again', cmd: 'kill $SERVER; curl -v http://127.0.0.1:8000/ok', out: '*   Trying 127.0.0.1:8000...\n* connect to 127.0.0.1 port 8000 from 127.0.0.1 port 65011 failed: Connection refused\n* Failed to connect to 127.0.0.1 port 8000 after 0 ms: Couldn\'t connect to server\ncurl: (7) Failed to connect to 127.0.0.1 port 8000 after 0 ms: Couldn\'t connect to server', cls: 'err', caption: '"Refused" in 0 ms: the machine answered, but nothing listens on that port' },
+      { comment: 'a connect timeout looks different (illustrative)', cmd: 'curl --connect-timeout 3 http://10.255.255.1/', out: 'curl: (28) Failed to connect to 10.255.255.1 port 80 after 3002 ms: Timeout was reached', cls: 'dim', caption: 'Timeout: packets silently dropped (firewall, unreachable host). You wait the full 3 s. Different cause, different fix.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DNS
+  Viz.graph('#graph-dns', {
+    width: 960, height: 400, directed: true, interval: 1400, side: true,
+    nodes: [
+      { id: 'app', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: 'your app' },
+      { id: 'stub', x: 260, y: 200, shape: 'rect', w: 150, h: 56, label: 'OS resolver', sub: 'cache, /etc/hosts' },
+      { id: 'rec', x: 470, y: 200, shape: 'rect', w: 170, h: 56, label: 'recursive', sub: 'ISP / 1.1.1.1' },
+      { id: 'root', x: 640, y: 60, shape: 'rect', w: 120, h: 50, label: 'root', sub: '.' },
+      { id: 'tld', x: 640, y: 200, shape: 'rect', w: 120, h: 50, label: 'TLD', sub: '.com' },
+      { id: 'auth', x: 640, y: 340, shape: 'rect', w: 150, h: 50, label: 'authoritative', sub: 'example.com' },
+    ],
+    edges: [
+      { from: 'app', to: 'stub' }, { from: 'stub', to: 'rec' },
+      { from: 'rec', to: 'root' }, { from: 'rec', to: 'tld' }, { from: 'rec', to: 'auth' },
+    ],
+    frames: [
+      { side: Viz.util.sideList('Caches', ['empty']), caption: 'getaddrinfo("api.example.com"): your program asks the OS' },
+      { nodes: { stub: 'current' }, packets: [{ from: 'app', to: 'stub', label: 'A?' }], side: Viz.util.sideList('Checked', ['OS cache: miss', '/etc/hosts: miss']), caption: 'The OS checks its cache and /etc/hosts. Miss.' },
+      { nodes: { stub: '', rec: 'current' }, packets: [{ from: 'stub', to: 'rec', label: 'A?' }], caption: 'It asks a recursive resolver. Its cache misses too.' },
+      { nodes: { root: 'current' }, packets: [{ from: 'rec', to: 'root', label: 'api.example.com?' }, { from: 'root', to: 'rec', label: 'ask .com', cls: 'purple', delay: 1 }], caption: 'Root servers don\'t know the answer, but know who runs .com' },
+      { nodes: { root: 'visited', tld: 'current' }, packets: [{ from: 'rec', to: 'tld', label: 'api.example.com?' }, { from: 'tld', to: 'rec', label: 'ask ns1.example.com', cls: 'purple', delay: 1 }], caption: 'The .com servers point to example.com\'s authoritative name servers' },
+      { nodes: { tld: 'visited', auth: 'ok' }, packets: [{ from: 'rec', to: 'auth', label: 'api.example.com?' }, { from: 'auth', to: 'rec', label: '203.0.113.10 TTL 300', cls: 'ok', delay: 1 }], caption: 'The authoritative server answers, with a TTL' },
+      { nodes: { auth: 'visited', rec: 'ok', stub: 'ok', app: 'ok' }, packets: [{ from: 'rec', to: 'app', via: ['stub'], label: '203.0.113.10', cls: 'ok' }], side: Viz.util.sideTable(['cache', 'TTL'], [['recursive', '300 s'], ['OS', '300 s']]), caption: 'The answer flows back, and every cache keeps it for up to 300 s. The next lookup stops at the first cache.' },
+    ],
+  });
+
+  Viz.terminal('#term-hosts', {
+    title: 'zsh · local name resolution (real)', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "grep -v '^#' /etc/hosts | head -3", out: '127.0.0.1\tlocalhost\n255.255.255.255\tbroadcasthost\n::1             localhost', caption: '/etc/hosts is checked before DNS' },
+      { cmd: "python3 -c \"import socket; [print(f.name, a) for f,*_,a in socket.getaddrinfo('localhost', 8000, proto=socket.IPPROTO_TCP)]\"", out: "AF_INET ('127.0.0.1', 8000)\nAF_INET6 ('::1', 8000, 0, 0)", caption: 'One name, two addresses: IPv4 and IPv6. Clients try them in turn.' },
+    ],
+  });
+
+  (() => {
+    // Generated: 5 clients resolve at different times; DNS changes at t=12h; TTL 24h vs 5 min
+    const hours = 26;
+    const resolveAt = [1, 6, 11.5, 13, 20];
+    const changeAt = 12;
+    const ipAt = (t) => (t < changeAt ? 'old' : 'new');
+    const row = (r, ttlH, upto) => {
+      const cells = [];
+      for (let t = 0; t < upto; t += 2) {
+        // client caches answer from last lookup at r + k*ttl
+        if (t < r) { cells.push(C('–', 'dim')); continue; }
+        const lastLookup = r + Math.floor((t - r) / ttlH) * ttlH;
+        const ip = ipAt(lastLookup);
+        cells.push(C(ip, ip === 'old' ? (t >= changeAt ? 'bad' : 'blue') : 'ok'));
+      }
+      return cells;
+    };
+    const frames = [];
+    const steps = [6, 12, 14, 20, 26];
+    const head = (upto) => ({ label: 'hour', cells: pad(Array.from({ length: Math.ceil(upto / 2) }, (_, k) => C(k * 2, 'ghost')), 13) });
+    steps.forEach((u) => frames.push({
+      rows: [head(u)].concat(resolveAt.map((r, k) => ({ label: `client ${k + 1}`, cells: pad(row(r, 24, u), 13), note: u === steps[0] ? `looks up at ${r} h` : '' }))),
+      caption: u <= 12 ? `TTL 86,400 s (24 h). Clients look up the name at different times and cache "old".` : u === 14 ? 'At hour 12 the IP changes. Clients with a cached answer keep using the old (now wrong) address.' : u === 20 ? 'Client 3 looked up at 11.5 h, just before the change: it will use the old IP until hour 35.5.' : 'Red = still sending traffic to the old server. Some clients ignore TTLs entirely and cache forever.',
+    }));
+    frames.push({
+      rows: [head(26)].concat(resolveAt.map((r, k) => ({ label: `client ${k + 1}`, cells: pad(row(r, 24, 26), 13) }))).concat([{ label: 'TTL 5 min', cells: pad(Array.from({ length: 13 }, (_, k) => C(k * 2 < changeAt ? 'old' : 'new', k * 2 < changeAt ? 'blue' : 'ok')), 13), note: 'lowered a day ahead' }]),
+      caption: 'With the TTL lowered to 300 s a day before the migration, every client switches within 5 minutes of the change',
+    });
+    Viz.cells('#cells-ttl', { frames, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- TCP
+  Viz.sequence('#seq-tcp', {
+    rowHeight: 36,
+    actors: [{ id: 'c', label: 'Client :51544', cls: 'blue' }, { id: 's', label: 'Server :443' }],
+    steps: [
+      { from: 'c', to: 's', label: 'SYN  seq=1000', time: '0 RTT', caption: 'The client picks a random starting sequence number' },
+      { from: 's', to: 'c', label: 'SYN-ACK  seq=5000 ack=1001', dashed: true, cls: 'green', caption: 'The server picks its own and acknowledges the client\'s' },
+      { from: 'c', to: 's', label: 'ACK  ack=5001', time: '1 RTT', caption: 'Connected after one full round trip, before any data' },
+      { from: 'c', to: 's', label: 'data: 300 bytes  seq=1001', cls: 'blue', caption: 'Data flows. (TLS would add another round trip here first.)' },
+      { from: 's', to: 'c', label: 'ACK  ack=1301', dashed: true, caption: '"I have every byte before 1301"' },
+      { from: 's', to: 'c', label: 'data: 1,200 bytes  seq=5001', cls: 'green' },
+      { from: 'c', to: 's', label: 'ACK  ack=6201', dashed: true },
+      { from: 'c', to: 's', label: 'FIN', cls: 'amber', caption: 'Teardown: each side sends FIN and gets an ACK' },
+      { from: 's', to: 'c', label: 'ACK + FIN', dashed: true, cls: 'amber' },
+      { from: 'c', to: 's', label: 'ACK', dashed: true, caption: 'Closed. A pooled connection would skip both the handshake and this teardown for the next request.' },
+    ],
+  });
+
+  Viz.sequence('#seq-loss', {
+    rowHeight: 36,
+    actors: [{ id: 's', label: 'Sender', cls: 'blue' }, { id: 'r', label: 'Receiver' }, { id: 'app', label: 'Receiving app', cls: 'green' }],
+    steps: [
+      { from: 's', to: 'r', label: 'seg 1 (bytes 0–999)' },
+      { from: 'r', to: 'app', label: 'deliver bytes 0–999', cls: 'green' },
+      { from: 's', to: 'r', label: 'seg 2 (1000–1999)', lost: true, caption: 'Segment 2 is lost somewhere in the network' },
+      { from: 's', to: 'r', label: 'seg 3 (2000–2999)' },
+      { from: 'r', to: 's', label: 'ACK 1000 (again)', dashed: true, cls: 'amber', caption: 'The receiver keeps saying "I still need byte 1000" (duplicate ACK)' },
+      { note: 'seg 3 waits in a buffer: TCP must deliver in order (head-of-line blocking)', over: ['r', 'app'], cls: 'bad' },
+      { from: 's', to: 'r', label: 'seg 2 retransmitted', cls: 'amber', time: '+RTT', caption: 'Duplicate ACKs (or a timeout) trigger a retransmission' },
+      { from: 'r', to: 'app', label: 'deliver bytes 1000–2999', cls: 'green', caption: 'Now 2 and 3 are delivered together. The app saw only a delay, often hundreds of ms.' },
+      { from: 'r', to: 's', label: 'ACK 3000', dashed: true },
+    ],
+  });
+
+  Viz.terminal('#term-framing', {
+    title: 'zsh · framing.py (127.0.0.1, ephemeral port)', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 framing.py', out: "recv #1: b'{\"id\": 1}{\"id\": 2}{\"id\": 3}'\none 300,000-byte send arrived as 6 recv() calls: [65328, 65536, 32456, 65536, 65536, 5608] ...", caption: 'Three sends arrived as one receive; one big send arrived as six of different sizes' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency
+  Viz.plot('#plot-light', {
+    x: [0, 20000], y: [0, 300], height: 340, interval: 1600,
+    xlabel: 'distance (km)', ylabel: 'round-trip time (ms)',
+    series: [
+      { label: 'physics floor: 2d / 200,000 km/s', f: (d) => (2 * d) / 200, color: 0, caption: 'The floor: RTT = 2 × distance / speed of light in fiber. 1 ms per 100 km of distance.' },
+      { label: 'typical real routes (illustrative, ≈ 1.4×)', f: (d) => (2 * d) / 200 * 1.4 + 2, color: 2, dashed: true, caption: 'Real paths are longer and add router hops: NY–London ≈ 75 ms, SF–Tokyo (8,300 km) ≈ 110–120 ms' },
+      { label: 'same city / same data center', points: [[5, 0.5], [50, 1.5], [300, 5]], color: 1, caption: 'In the same data center: well under 1 ms. That\'s why a service and its database live together.' },
+    ],
+  });
+
+  (() => {
+    const RTT = 80, SERVER = 20, UNIT = 20;
+    const parts = [
+      { k: 'DNS', ms: RTT, cls: 'purple', why: 'DNS lookup (uncached): 1 RTT to the resolver, more if it misses' },
+      { k: 'TCP', ms: RTT, cls: 'blue', why: 'TCP handshake: SYN, SYN-ACK, ACK' },
+      { k: 'TLS', ms: RTT, cls: 'amber', why: 'TLS 1.3 handshake: one more round trip' },
+      { k: 'req', ms: RTT, cls: 'ok', why: 'The HTTP request goes out and the response comes back' },
+      { k: 'srv', ms: SERVER, cls: 'hl', why: 'Server processing' },
+    ];
+    const cellsFor = (ps) => ps.flatMap((p) => Array.from({ length: p.ms / UNIT }, (_, i) => C(i === 0 ? p.k : '', p.cls)));
+    const total = (ps) => ps.reduce((s, p) => s + p.ms, 0);
+    const frames = [];
+    for (let n = 1; n <= parts.length; n++) {
+      const ps = parts.slice(0, n);
+      frames.push({ rows: [{ label: 'fresh', cells: cellsFor(ps), note: `${total(ps)} ms` }], caption: `${parts[n - 1].why} (+${parts[n - 1].ms} ms)` });
+    }
+    const reused = parts.slice(3);
+    frames.push({ rows: [{ label: 'fresh', cells: cellsFor(parts), note: `${total(parts)} ms` }, { label: 'reused', cells: cellsFor(reused), note: `${total(reused)} ms` }], caption: `RTT ${RTT} ms, one cell = ${UNIT} ms. On a reused (pooled, keep-alive) connection only the request and server time remain: ${total(parts)} ms → ${total(reused)} ms.` });
+    frames.push({ rows: frames[frames.length - 1].rows.concat([{ label: '3 in a row', cells: cellsFor(reused.concat(reused, reused)), note: `${3 * total(reused)} ms` }]), caption: 'Three sequential calls on reused connections still cost 300 ms. Issue independent calls in parallel, or batch them.' });
+    Viz.cells('#cells-budget', { frames, interval: 1500 });
+  })();
+
+  Viz.plot('#plot-bw', {
+    x: [1e3, 1e10], y: [0.01, 1000], logX: true, logY: true, height: 340, interval: 1600,
+    xlabel: 'response size (bytes)', ylabel: 'transfer time (s)',
+    series: [
+      { label: 'latency only (80 ms)', f: () => 0.08, color: 6, dashed: true, caption: 'Latency alone: 80 ms no matter the size' },
+      { label: '100 Mbit/s link', f: (b) => 0.08 + (b * 8) / 1e8, color: 0, caption: '100 Mbit/s: small responses are pure latency; 1 GB takes ≈ 80 s' },
+      { label: '1 Gbit/s link', f: (b) => 0.08 + (b * 8) / 1e9, color: 1, caption: '10× the bandwidth doesn\'t help a 2 KB API call at all. It only helps large transfers.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- TLS
+  Viz.sequence('#seq-tls', {
+    rowHeight: 38,
+    actors: [{ id: 'c', label: 'Client', cls: 'blue' }, { id: 's', label: 'Server' }, { id: 'ca', label: 'trusted CA list', cls: 'green' }],
+    intro: 'After the TCP handshake',
+    steps: [
+      { from: 'c', to: 's', label: 'ClientHello: versions, ciphers, key share', time: '0', caption: 'The client proposes parameters and sends its half of a key exchange' },
+      { from: 's', to: 'c', label: 'ServerHello + key share', dashed: true, cls: 'amber', caption: 'Both sides can now compute the same secret; an eavesdropper can\'t' },
+      { from: 's', to: 'c', label: 'Certificate: "this key is shop.example.com", signed by CA', dashed: true, cls: 'amber' },
+      { from: 's', to: 'c', label: 'CertificateVerify + Finished', dashed: true, cls: 'amber', caption: 'Proof that the server holds the private key matching the certificate' },
+      { from: 'c', to: 'ca', label: 'chain valid? hostname matches? not expired?', cls: 'green', caption: 'The client checks the signature chain up to a CA it trusts, the hostname, and the dates' },
+      { note: 'any check fails → abort the connection', over: ['c', 'ca'], cls: 'bad' },
+      { from: 'c', to: 's', label: 'Finished', time: '1 RTT' },
+      { from: 'c', to: 's', label: 'encrypted: GET /orders/42', cls: 'blue', caption: 'From here on, everything is encrypted and tamper-evident' },
+    ],
+  });
+
+  Viz.terminal('#term-tls', {
+    title: 'zsh · tiny_api over TLS on 127.0.0.1:8443, self-signed cert (output excerpted)', prompt: '$', interval: 1900,
+    steps: [
+      { cmd: 'curl -sS https://localhost:8443/ok', out: 'curl: (60) SSL certificate problem: self signed certificate', cls: 'err', caption: 'No CA we trust signed this certificate, so curl refuses. Correctly.' },
+      { comment: 'trust exactly this certificate instead of disabling checks', cmd: 'curl -v --cacert cert.pem https://localhost:8443/ok', outHtml: '*   Trying [::1]:8443...\n* connect to ::1 port 8443 from ::1 port 65055 failed: Connection refused\n*   Trying 127.0.0.1:8443...\n* Connected to localhost (127.0.0.1) port 8443\n<span class="y">* (304) (OUT), TLS handshake, Client hello (1):\n* (304) (IN), TLS handshake, Server hello (2):\n* (304) (IN), TLS handshake, Certificate (11):\n* (304) (IN), TLS handshake, CERT verify (15):\n* (304) (IN), TLS handshake, Finished (20):\n* (304) (OUT), TLS handshake, Finished (20):</span>\n* SSL connection using <span class="g">TLSv1.3</span> / AEAD-AES256-GCM-SHA384\n*  subject: CN=localhost\n*  expire date: Dec 11 19:08:44 2026 GMT\n*  subjectAltName: host "localhost" matched cert\'s "localhost"\n<span class="g">*  SSL certificate verify ok.</span>\n> GET /ok HTTP/1.1\n&lt; HTTP/1.0 200 OK\n{"status": "ok"}', caption: 'Real handshake messages, matching the diagram: hello, server hello, certificate, verify, finished' },
+      { cmd: 'curl -sS --cacert cert.pem https://127.0.0.1:8443/ok', out: "curl: (60) SSL: no alternative certificate subject name matches target ipv4 address '127.0.0.1'", cls: 'err', caption: 'Right certificate, wrong name: the hostname check fails' },
+      { comment: 'try: urlopen(…) except Exception as e: print(type(e).__name__, e)', cmd: "python3 -c \"…urllib.request.urlopen('https://localhost:8443/ok', timeout=2)…\"", out: 'URLError <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1010)>', cls: 'err', caption: 'The exact error people paste into a chatbot, which then suggests verify=False' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- HTTP
+  Viz.terminal('#term-curl', {
+    title: 'zsh · curl -v against lab/tiny_api.py (progress meter removed)', prompt: '$', interval: 1900,
+    steps: [
+      { cmd: 'curl -v http://127.0.0.1:8000/ok', outHtml: '<span class="d">*   Trying 127.0.0.1:8000...\n* Connected to 127.0.0.1 (127.0.0.1) port 8000</span>          <span class="m">← TCP</span>\n<span class="b">&gt; GET /ok HTTP/1.1\n&gt; Host: 127.0.0.1:8000\n&gt; User-Agent: curl/8.7.1\n&gt; Accept: */*\n&gt; </span>                                          <span class="m">← request</span>\n<span class="d">* HTTP 1.0, assume close after body</span>\n<span class="g">&lt; HTTP/1.0 200 OK\n&lt; Server: BaseHTTP/0.6 Python/3.12.13\n&lt; Date: Thu, 10 Dec 2026 19:07:34 GMT\n&lt; Content-Type: application/json\n&lt; Content-Length: 16\n&lt; </span>                                          <span class="m">← response</span>\n<span class="d">* Closing connection</span>\n{"status": "ok"}', caption: '* = curl\'s commentary, > = sent, < = received, then the body' },
+      { cmd: "curl -v -H 'Content-Type: application/json' -d '{\"a\": 1}' http://127.0.0.1:8000/echo", outHtml: '<span class="b">&gt; POST /echo HTTP/1.1\n&gt; Content-Type: application/json\n&gt; Content-Length: 8</span>\n<span class="d">* upload completely sent off: 8 bytes</span>\n<span class="g">&lt; HTTP/1.0 200 OK\n&lt; Content-Type: application/json\n&lt; Content-Length: 22</span>\n{"you_sent": {"a": 1}}', caption: '-d makes it a POST with a body; Content-Length tells the server where the body ends (framing!)' },
+    ],
+  });
+
+  Viz.frames('#frames-anatomy', {
+    interval: 1800,
+    frames: [
+      { html: '<div class="reqbox"><span class="y">POST /api/orders HTTP/1.1</span>              <span class="d">← method, path, version</span>\nHost: shop.example.com\nContent-Type: application/json\nAuthorization: Bearer eyJhbGciOi…\nIdempotency-Key: 3f1c9a2e-…\n\n{"item_id": "sku-123", "quantity": 2}</div>', caption: 'The request line: method, path, version' },
+      { html: '<div class="reqbox">POST /api/orders HTTP/1.1\n<span class="b">Host: shop.example.com                 ← which site (one IP, many sites)\nContent-Type: application/json         ← how to parse the body\nAuthorization: Bearer eyJhbGciOi…      ← who is asking\nIdempotency-Key: 3f1c9a2e-…            ← safe to retry (Module 16)</span>\n\n{"item_id": "sku-123", "quantity": 2}</div>', caption: 'Headers: metadata, one per line' },
+      { html: '<div class="reqbox">POST /api/orders HTTP/1.1\nHost: shop.example.com\nContent-Type: application/json\nAuthorization: Bearer eyJhbGciOi…\nIdempotency-Key: 3f1c9a2e-…\n<span class="d">                                       ← blank line ends the headers</span>\n<span class="g">{"item_id": "sku-123", "quantity": 2}</span></div>', caption: 'A blank line, then the body' },
+      { html: '<div class="reqbox"><span class="y">HTTP/1.1 201 Created</span>                   <span class="d">← status</span>\n<span class="b">Content-Type: application/json\nLocation: /api/orders/9876             ← where the new resource lives</span>\n\n<span class="g">{"id": "9876", "status": "pending"}</span></div>', caption: 'The response: status line, headers, body. 201 + Location is the correct answer to a create.' },
+    ],
+  });
+
+  (() => {
+    const fam = [
+      { label: '2xx', codes: ['200', '201', '204'], note: 'success', cls: 'ok' },
+      { label: '3xx', codes: ['301', '302', '304'], note: 'redirect / not modified', cls: 'blue' },
+      { label: '4xx', codes: ['400', '401', '403', '404', '409', '422', '429'], note: 'client error: fix the request', cls: 'hl' },
+      { label: '5xx', codes: ['500', '502', '503', '504'], note: 'server error: may be retried', cls: 'bad' },
+    ];
+    const tips = {
+      '2xx': '200 OK · 201 Created (+ Location) · 204 No Content',
+      '3xx': '301 Moved Permanently · 302/307 temporary · 304 Not Modified (your cached copy is fine)',
+      '4xx': '400 Bad Request · 401 who are you? · 403 not allowed · 404 Not Found · 409 Conflict (seat taken!) · 422 invalid · 429 slow down',
+      '5xx': '500 bug · 502 Bad Gateway / 504 Gateway Timeout (from a proxy) · 503 Unavailable',
+    };
+    const retry = { '429': 'ok', '502': 'ok', '503': 'ok', '504': 'ok' };
+    const frames = [];
+    for (let n = 1; n <= fam.length; n++) frames.push({ rows: fam.slice(0, n).map((f, k) => ({ label: f.label, cells: f.codes.map((c) => C(c, k === n - 1 ? f.cls : '')), note: f.note })), caption: tips[fam[n - 1].label] });
+    frames.push({ rows: fam.map((f) => ({ label: f.label, cells: f.codes.map((c) => C(c, f.label === '2xx' || f.label === '3xx' ? 'dim' : retry[c] || 'bad')), note: f.label === '4xx' ? 'retry only 429 (after Retry-After)' : f.label === '5xx' ? 'retry 502/503/504; 500 is usually a bug' : '' })), caption: 'Should a client retry? Green = yes (bounded, with backoff), red = no: the same request will fail the same way' });
+    Viz.cells('#cells-status', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#term-status', {
+    title: 'zsh · lab/tiny_api.py (Server and Date headers trimmed)', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "curl -s -i -d 'not json' http://127.0.0.1:8000/echo", out: 'HTTP/1.0 400 Bad Request\nContent-Type: application/json\nContent-Length: 30\n\n{"error": "body must be JSON"}', cls: 'err', caption: 'Bad input → 400 with a JSON error, not 500 and not 200' },
+      { cmd: 'curl -s -i http://127.0.0.1:8000/nope', out: 'HTTP/1.0 404 Not Found\nContent-Type: application/json\n\n{"error": "not found"}', cls: 'err' },
+      { cmd: 'for i in $(seq 8); do curl -s -o /dev/null -w "%{http_code} " http://127.0.0.1:8000/flaky; done', out: '503 200 200 200 503 503 200 503', caption: '/flaky fails about half the time' },
+      { cmd: 'curl -s -i http://127.0.0.1:8000/flaky', out: 'HTTP/1.0 503 Service Unavailable\nContent-Type: application/json\nContent-Length: 36\nRetry-After: 1\n\n{"error": "temporarily unavailable"}', cls: 'err', caption: 'A 503 that tells the client when to try again' },
+    ],
+  });
+
+  Viz.sequence('#seq-cache', {
+    rowHeight: 38,
+    actors: [{ id: 'a', label: 'Alice (logged in)', cls: 'blue' }, { id: 'cdn', label: 'CDN cache', cls: 'amber' }, { id: 'app', label: 'App server' }, { id: 'b', label: 'Bob (logged in)', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'cdn', label: 'GET /me (cookie: alice)' },
+      { from: 'cdn', to: 'app', label: 'miss → forward' },
+      { from: 'app', to: 'cdn', label: "Alice's profile · Cache-Control: public, max-age=3600", dashed: true, cls: 'red', caption: 'The response is marked public, so the CDN may store it for everyone' },
+      { from: 'cdn', to: 'a', label: "Alice's profile", dashed: true },
+      { from: 'b', to: 'cdn', label: 'GET /me (cookie: bob)', caption: 'Bob requests the same URL' },
+      { from: 'cdn', to: 'b', label: "HIT: Alice's profile!", dashed: true, cls: 'red', caption: 'The cache keys on the URL, not the cookie. Bob sees Alice\'s data for the next hour.' },
+      { note: 'fix: Cache-Control: private, no-store on anything user-specific', over: ['a', 'b'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- CORS
+  Viz.sequence('#seq-cors', {
+    rowHeight: 38,
+    actors: [{ id: 'js', label: 'app.example JS', cls: 'blue' }, { id: 'br', label: 'Browser', cls: 'amber' }, { id: 'api', label: 'api.example' }],
+    steps: [
+      { from: 'js', to: 'br', label: 'fetch("https://api.example/orders", {method: "POST", …})', caption: 'Different origin (host differs), and a JSON POST: not a "simple" request' },
+      { from: 'br', to: 'api', label: 'OPTIONS /orders · Origin: https://app.example', cls: 'amber', caption: 'The browser asks first: a preflight' },
+      { from: 'api', to: 'br', label: 'Access-Control-Allow-Origin: https://app.example', dashed: true, cls: 'green', caption: 'The server opts in for this specific origin' },
+      { from: 'br', to: 'api', label: 'POST /orders (with cookies)' },
+      { from: 'api', to: 'br', label: '201 Created + ACAO header', dashed: true, cls: 'green' },
+      { from: 'br', to: 'js', label: 'response readable', dashed: true, cls: 'green' },
+      { note: 'JS from evil.example: the preflight gets no matching ACAO → the browser blocks it', over: ['js', 'api'], cls: 'bad', caption: 'Other origins are refused by the browser. curl and servers never send preflights at all.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- failure
+  Viz.sequence('#seq-ambig', {
+    rowHeight: 40,
+    actors: [{ id: 'c', label: 'Client', cls: 'blue' }, { id: 's', label: 'Payment server' }, { id: 'db', label: 'Database', cls: 'amber' }],
+    steps: [
+      { from: 'c', to: 's', label: '1. POST /payments', lost: true, caption: 'Case 1: the request never arrived' },
+      { from: 'c', to: 's', label: '2. POST /payments', cls: 'blue', caption: 'Case 2: it arrived, and the server is still working…' },
+      { from: 's', to: 'db', label: 'slow query…' },
+      { note: 'client read timeout fires; the server keeps going', over: ['c', 's'] },
+      { from: 'c', to: 's', label: '3. POST /payments', cls: 'blue', caption: 'Case 3: the server did the work…' },
+      { from: 's', to: 'db', label: 'INSERT charge $50', cls: 'green' },
+      { from: 's', to: 'c', label: '201 Created', lost: true, dashed: true, caption: '…and the response was lost on the way back' },
+      { note: 'the client sees the same thing all three times: a timeout', over: ['c', 'db'], cls: 'bad', caption: 'Retry case 3 blindly and the customer pays twice. Idempotency keys make the retry safe.' },
+    ],
+  });
+
+  Viz.terminal('#term-timeout', {
+    title: 'zsh · lab/tiny_api.py /slow (sleeps 10 s)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'no timeout: Python urllib waits as long as the server takes', cmd: "/usr/bin/time -p python3 -c \"print(urllib.request.urlopen('http://127.0.0.1:8000/slow').read())\"", out: 'b\'{"status": "finally"}\'\nreal 10.06\nuser 0.03\nsys 0.01', cls: 'err', caption: '10 s blocked. If /slow never answered, this would hang forever.' },
+      { cmd: 'time curl -sS --max-time 2 http://127.0.0.1:8000/slow', out: 'curl: (28) Operation timed out after 2003 milliseconds with 0 bytes received\ncurl -sS --max-time 2 http://127.0.0.1:8000/slow  0.00s user 0.00s system 0% cpu 2.019 total', cls: 'ok', caption: 'With a timeout, the client gives up after 2 s and can fail fast or fall back' },
+    ],
+  });
+
+  (() => {
+    // seeded PRNG so the picture is stable
+    let seed = 42;
+    const rand = () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const N = 20, BUCKET = 0.5, T = 8;
+    const nb = T / BUCKET;
+    const noJ = Array(nb).fill(0), full = Array(nb).fill(0);
+    for (let c = 0; c < N; c++) {
+      let tn = 0, tj = 0;
+      for (let k = 0; k < 3; k++) {
+        tn += 2 ** k; if (tn < T) noJ[Math.floor(tn / BUCKET)]++;
+        tj += rand() * 2 ** (k + 1); if (tj < T) full[Math.floor(tj / BUCKET)]++;
+      }
+    }
+    const cls = (n) => (n >= 10 ? 'bad' : n >= 4 ? 'hl' : n > 0 ? 'ok' : 'ghost');
+    const head = { label: 'time (s)', cells: Array.from({ length: nb }, (_, k) => C(k % 2 === 0 ? k * BUCKET : '', 'ghost')) };
+    const row = (label, arr, upto) => ({ label, cells: arr.map((n, k) => (k < upto ? C(n || '', cls(n)) : C('', 'ghost'))), note: upto >= nb ? `peak ${Math.max(...arr)} at once` : '' });
+    const frames = [];
+    for (let u = 2; u <= nb; u += 2) frames.push({ rows: [head, row('no jitter', noJ, u)], caption: u === 2 ? `${N} clients fail at t = 0. Each retries after 1 s, 2 s, 4 s (exponential backoff, no jitter).` : 'Every client retries at exactly the same instants: spikes of 20 requests at once' });
+    for (let u = 2; u <= nb; u += 2) frames.push({ rows: [head, row('no jitter', noJ, nb), row('full jitter', full, u)], caption: u === 2 ? 'Full jitter: each wait is random between 0 and the backoff cap (2 s, 4 s, 8 s)' : 'The same number of retries, spread out. The recovering server sees a trickle, not a wall.' });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `Same ${3 * N} retries in total. Without jitter the peak is ${Math.max(...noJ)} requests in one half-second; with jitter it's ${Math.max(...full)}.` }));
+    Viz.cells('#cells-jitter', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-retry', {
+    title: 'zsh · client.py → tiny_api.py', prompt: '$', interval: 1900,
+    steps: [
+      { cmd: 'python3 client.py /flaky', out: "attempt 1: HTTP 503\n           sleeping 0.013s\nattempt 2: 200 in 0.001s\n-> {'status': 'ok', 'value': 20}", cls: 'ok', caption: 'A transient 503, one jittered retry, success' },
+      { cmd: 'python3 client.py /nope', out: 'attempt 1: HTTP 404\n-> HTTPError: HTTP Error 404: Not Found', caption: '404 is not retried: it would fail the same way' },
+      { cmd: 'python3 client.py /slow', out: 'attempt 1: TimeoutError: timed out after 2.01s\n           sleeping 0.013s\nattempt 2: TimeoutError: timed out after 2.00s\n           sleeping 0.169s\nattempt 3: TimeoutError: timed out after 2.00s\n           sleeping 0.306s\nattempt 4: TimeoutError: timed out after 2.00s\n-> RuntimeError: /slow: gave up after 4 attempts', cls: 'err', caption: 'Bounded: 4 attempts, ~8.5 s, then a clear error. (The server kept working on all four.)' },
+      { comment: 'server stopped', cmd: 'python3 client.py /ok', out: 'attempt 1: ConnectionRefusedError: [Errno 61] Connection refused after 0.01s\n           sleeping 0.013s\nattempt 2: ConnectionRefusedError: [Errno 61] Connection refused after 0.00s\n…\n-> RuntimeError: /ok: gave up after 4 attempts', cls: 'err' },
+    ],
+  });
+
+  Viz.graph('#graph-amp', {
+    width: 960, height: 360, directed: true, interval: 1500,
+    nodes: [
+      { id: 'u', x: 115, y: 180, shape: 'pill', w: 190, h: 46, label: '1 click' },
+      { id: 'a', x: 365, y: 180, shape: 'rect', w: 150, h: 60, label: 'service A' },
+      { id: 'b', x: 605, y: 180, shape: 'rect', w: 150, h: 60, label: 'service B' },
+      { id: 'c', x: 850, y: 180, shape: 'rect', w: 150, h: 60, label: 'service C', sub: 'down' },
+    ],
+    edges: [{ from: 'u', to: 'a' }, { from: 'a', to: 'b', label: '×4' }, { from: 'b', to: 'c', label: '×4 each' }],
+    frames: [
+      { nodes: { c: 'down' }, caption: 'C is down. Each service retries 3 times (4 attempts) on failure.' },
+      { nodes: { a: { badge: '1 request' } }, packets: [{ from: 'u', to: 'a', label: '1' }], caption: 'One user request reaches A' },
+      { nodes: { b: { badge: '4 requests', cls: 'amber' } }, packets: [{ from: 'a', to: 'b', label: '×4', cls: 'amber' }], caption: 'B fails (because C does), so A tries B 4 times' },
+      { nodes: { c: { badge: '16 requests', cls: 'bad' } }, edges: { 'b-c': 'bad' }, packets: [{ from: 'b', to: 'c', label: '×16', cls: 'bad' }], caption: 'Each of B\'s 4 attempts tries C 4 times: <b>16</b> requests hit C for one click' },
+      { nodes: { u: { label: 'client retries ×4' }, a: { badge: '4 requests' }, b: { badge: '16 requests' }, c: { badge: '64 requests' } }, caption: 'If the client also retries 4 times: 4³ = <b>64</b>. Retries multiply. Retry at one layer; use retry budgets and circuit breakers (Module 19).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- proxies
+  Viz.graph('#graph-proxy', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    nodes: [
+      { id: 'cl', x: 80, y: 190, shape: 'pill', w: 110, h: 46, label: 'client' },
+      { id: 'cdn', x: 260, y: 190, shape: 'rect', w: 130, h: 60, label: 'CDN', sub: 'timeout 60 s' },
+      { id: 'lb', x: 450, y: 190, shape: 'rect', w: 150, h: 60, label: 'load balancer', sub: 'TLS ends here' },
+      { id: 'px', x: 640, y: 190, shape: 'rect', w: 140, h: 60, label: 'nginx', sub: 'timeout 30 s' },
+      { id: 'app', x: 850, y: 110, shape: 'rect', w: 140, h: 56, label: 'app #1' },
+      { id: 'app2', x: 850, y: 270, shape: 'rect', w: 140, h: 56, label: 'app #2' },
+    ],
+    edges: [{ from: 'cl', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'px' }, { from: 'px', to: 'app' }, { from: 'px', to: 'app2' }],
+    frames: [
+      { caption: 'Between client and server: CDN, load balancer, reverse proxy. Each terminates connections and has its own timeouts.' },
+      { packets: [{ from: 'cl', to: 'app', via: ['cdn', 'lb', 'px'], label: 'GET /report' }], nodes: { lb: { badge: '+X-Forwarded-For' } }, caption: 'Proxies add headers such as X-Forwarded-For (the original client IP). Trust it only if your own proxy set it.' },
+      { nodes: { app: 'down' }, packets: [{ from: 'px', to: 'app', label: 'connect', lost: true }], caption: 'app #1 has crashed' },
+      { nodes: { px: 'bad' }, packets: [{ from: 'px', to: 'cl', via: ['lb', 'cdn'], label: '502 Bad Gateway', cls: 'bad' }], caption: '<b>502</b> comes from the proxy: "the server behind me gave a bad or no response"' },
+      { nodes: { app: '', app2: { cls: 'amber', badge: '45 s query' } }, packets: [{ from: 'px', to: 'app2', label: 'GET /report' }], caption: 'Another request: app #2 is alive, but this report takes 45 s' },
+      { nodes: { px: 'bad', app2: { cls: 'amber', badge: 'still working…' } }, packets: [{ from: 'px', to: 'cl', via: ['lb', 'cdn'], label: '504 Gateway Timeout', cls: 'bad' }], caption: '<b>504</b>: nginx\'s 30 s timeout fired first. The app never logged an error; read the proxy\'s logs.' },
+    ],
+  });
+
+  Viz.terminal('#term-timing', {
+    title: 'zsh · curl -w timing (127.0.0.1)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'W=\'dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total}\\n\'', cmd: 'curl -s -o /dev/null -w "$W" http://127.0.0.1:8000/ok', out: 'dns=0.000083 connect=0.000469 tls=0.000000 ttfb=0.001815 total=0.001916', caption: 'Loopback: sub-millisecond everything; no TLS' },
+      { cmd: 'curl -s -o /dev/null -w "$W" --cacert cert.pem https://localhost:8443/ok', out: 'dns=0.000009 connect=0.000388 tls=0.001809 ttfb=0.002432 total=0.002514', caption: 'TLS adds a handshake (1.4 ms here, locally; one full RTT across a network)' },
+      { cmd: 'curl -s -o /dev/null -w "$W" --max-time 12 http://127.0.0.1:8000/slow', out: 'dns=0.000060 connect=0.000335 tls=0.000000 ttfb=10.005537 total=10.005735', cls: 'err', caption: 'Connected in 0.3 ms; first byte after 10 s. The time is in the server, not the network.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

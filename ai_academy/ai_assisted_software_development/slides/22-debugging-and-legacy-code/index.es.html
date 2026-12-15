@@ -1,0 +1,1462 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>22 · Depuración y código heredado</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .tb { box-sizing: border-box; background: #0f172a; color: #cbd5e1; border-radius: 10px; padding: 12px 16px; font-family: var(--mono); font-size: 15.5px; line-height: 1.5; white-space: pre; margin: 0; overflow: hidden; }
+  .tb span { display: block; border-radius: 4px; padding: 0 6px; transition: background .3s, opacity .3s; }
+  .tb .dim { opacity: .35; }
+  .tb .mine { color: #93c5fd; }
+  .tb .lib { color: #64748b; }
+  .tb .hl { background: rgba(250, 204, 21, .22); color: #fde68a; opacity: 1; }
+  .tb .err { color: #fca5a5; font-weight: 700; }
+  .tb .err.hl { background: rgba(248, 113, 113, .25); }
+  .tb-legend { font-size: 16px; margin-top: 6px; color: var(--muted); }
+  .tb-legend b.m { color: #2563eb; } .tb-legend b.l { color: #64748b; } .tb-legend b.y { color: #b45309; }
+  .bisect .cell { min-width: 36px; min-height: 34px; font-size: 13px; padding: 0; }
+  .bisect .cells-wrap { gap: 3px; }
+  /* workaround: shared .ptrs .ptr has min-width 56px, so pointers drift right of narrow cells */
+  .bisect .ptrs .ptr { min-width: 36px; width: 36px; overflow: visible; white-space: nowrap; }
+  .bisect .ptr-tag { font-size: 13px; }
+  .bisect .cells-label { width: 70px; font-size: 14px; }
+  .stages .cell { min-width: 82px; font-size: 14px; }
+  .stages .cells-label { width: 90px; font-size: 15px; }
+  .minimize .cell { min-width: 104px; min-height: 52px; font-size: 19px; }
+  .minimize .cell.ghost { opacity: .3; text-decoration: line-through; border-style: dashed; }
+  .minimize .cells-label { width: 150px; font-size: 15px; }
+  .char .cell { min-width: 96px; min-height: 40px; font-size: 16px; }
+  .char .cells-label { width: 340px; font-size: 15px; text-align: left; }
+  .commits .cell { min-width: 120px; font-size: 15px; }
+  .commits .cells-label { width: 560px; font-size: 15px; text-align: left; font-family: var(--font); }
+  .codebox { box-sizing: border-box; width: 100% !important; background: #272822; color: #f8f8f2; border-radius: 10px; padding: 12px 16px; font-family: var(--mono); font-size: 17px !important; line-height: 1.45; white-space: pre; margin: 0; }
+  .codebox .c { color: #75715e; } .codebox .k { color: #f92672; } .codebox .s { color: #e6db74; } .codebox .g { color: #a6e22e; } .codebox .r { color: #fca5a5; background: rgba(248,113,113,.15); } .codebox .a { color: #86efac; background: rgba(134,239,172,.12); }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+</style>
+</head>
+<body data-footer="Módulo 22 · Depuración y código heredado">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 5 · Ingeniería de producción · Módulo 22</div>
+  <h1>Depuración y código heredado</h1>
+  <p class="subtitle">Encuentra dónde lo esperado y lo real divergen por primera vez. Cambia código que no escribiste sin romperlo.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 10</p>
+  <aside class="notes">Dos habilidades que distinguen a quien rinde bien desde el principio de quien tiene dificultades: depurar con método y trabajar con seguridad en una base de código grande y antigua. La IA ayuda en ambas, pero también trae una trampa concreta: parches que ocultan los síntomas.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>19</b><small>Observabilidad</small></div>
+    <div><b>20</b><small>CI/CD</small></div>
+    <div><b>21</b><small>Estrategia de pruebas</small></div>
+    <div class="on"><b>22</b><small>Depuración y código heredado</small></div>
+    <div><b>23</b><small>Diseño de sistemas</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>La depuración como método científico</li>
+        <li>Leer la evidencia: trazas, errores, registros</li>
+        <li>Herramientas: print, pdb, búsqueda, <code>git bisect</code></li>
+        <li>Depurar con IA: síntoma frente a causa raíz</li>
+        <li>Orientarse en una base de código desconocida</li>
+        <li>Código heredado: caracterizar, costuras, higuera estranguladora</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Requisitos previos</h4>
+      <ul class="smaller">
+        <li>01 Lectura de programas, 04 Herramientas (git)</li>
+        <li>05 Pruebas, 13 Calidad del código</li>
+        <li>19 Registros, métricas, trazas</li>
+      </ul>
+      <div class="callout smaller">Toda terminal de estas diapositivas muestra <b>salida real</b>, capturada al ejecutar los archivos del laboratorio y pequeños scripts de demostración. Las rutas del directorio personal están abreviadas.</div>
+    </div>
+  </div>
+  <aside class="notes">El repositorio de bisect (lab/make_bisect_repo.sh) y legacy_invoice.py son archivos del laboratorio. La pequeña aplicación del traceback (app/models.py, api.py, pricing.py, run.py), round_demo.py y test_characterize.py se escribieron para esta presentación; su código se muestra en las diapositivas, así que el estudiantado puede recrearlos y reproducir cada salida. Términos básicos: una terminal es la ventana de texto donde se escriben comandos; un traceback (traza de pila) es la lista de llamadas a funciones activas cuando ocurrió un error; git es la herramienta que registra el historial de un proyecto; un repo es una carpeta de proyecto con ese historial.</aside>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols">
+    <div class="card">
+      <h4>Tu primer mes</h4>
+      <ul class="smaller">
+        <li>Una base de código con años de antigüedad y millones de líneas</li>
+        <li>Autores que ya se fueron, documentación en parte equivocada</li>
+        <li>Primeras tareas: «arregla este error» y «añade esto sin romper nada»</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>La trampa de la IA</h4>
+      <ul class="smaller">
+        <li>"Fix this bug" te da un cambio verosímil que hace desaparecer el <b>síntoma</b></li>
+        <li><code>try/except</code>, <code>if x is None</code>, un caso especial, un reintento, una prueba editada</li>
+        <li>Parece arreglado, y falla de otra forma la semana siguiente</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout ok smaller" style="margin-top:18px">La respuesta de hoy: un <b>método</b> (hipótesis, experimento, acotar) y un conjunto de <b>técnicas de cambio seguro</b> para código que nadie entiende.</div>
+  <aside class="notes">Pregunta a la clase: ¿quién ha pasado una hora cambiando cosas al azar hasta que un error desapareció? Ese es el hábito que vamos a sustituir. Términos básicos: una base de código es todo el código fuente de un proyecto; try/except captura un error para que el programa continúe; «if x is None» comprueba si falta un valor; un reintento vuelve a ejecutar un paso que falló; una prueba de regresión es una prueba que se añade para que un error corregido no vuelva.</aside>
+</section>
+
+<!-- ============================================================ SCIENTIFIC METHOD -->
+<section class="section-slide">
+  <h2>1 · Depurar es aplicar el método científico</h2>
+  <p>¿Dónde se abre por primera vez la brecha entre lo <em>esperado</em> y lo <em>real</em>?</p>
+</section>
+
+<section>
+  <h2>El ciclo de depuración</h2>
+  <div id="viz-loop"></div>
+  <aside class="notes">Recorre el ciclo paso a paso. El ciclo clave es formular hipótesis → experimentar → acotar, repetido. Las etapas que casi todos se saltan son minimizar (antes) y prevenir (después). Lleva un registro de cada vuelta al ciclo. Términos básicos: reproducir es hacer que el error ocurra a voluntad; minimizar es reducir el ejemplo; una hipótesis es una conjetura concreta que se puede poner a prueba; una prueba de regresión es una prueba que falla con el error y pasa cuando se corrige.</aside>
+</section>
+
+<section>
+  <h2>Reproducir: haz que falle a voluntad</h2>
+  <div class="cols">
+    <div>
+      <h4>Anota con exactitud</h4>
+      <ul class="checks smaller">
+        <li>Entrada: el cuerpo de la solicitud, el archivo o la acción del usuario</li>
+        <li>Entorno: SO, versión de Python, variables de entorno, configuración, zona horaria</li>
+        <li>Versión: SHA del commit, archivo de bloqueo de dependencias</li>
+        <li>Pasos, en orden, desde un estado limpio</li>
+        <li>Esperado frente a real, en una frase cada uno</li>
+      </ul>
+    </div>
+    <div>
+      <h4>¿No puedes reproducirlo?</h4>
+      <ul class="smaller">
+        <li>Compara los entornos: funciona en local, falla en CI → configuración, zona horaria, datos</li>
+        <li>Intermitente → ejecútalo 100 veces y cuenta; sospecha de concurrencia o de tiempos</li>
+        <li>Solo en producción → extrae todas las líneas de registro de un ID de solicitud que falla</li>
+      </ul>
+      <div class="callout warn smaller">Si no puedes reproducir un error, no puedes confirmar que lo corregiste.</div>
+    </div>
+  </div>
+  <aside class="notes">«En mi máquina funciona» es una afirmación sobre dos entornos. Enumera las diferencias y pruébalas una por una. Términos básicos: un entorno es la configuración en la que se ejecuta el programa (SO, versiones, ajustes); las variables de entorno son ajustes con nombre que se entregan a un programa al arrancar; un SHA de commit es el identificador único de una instantánea guardada; un archivo de bloqueo (lockfile) registra las versiones exactas de las dependencias; CI es el servidor automático de pruebas; un ID de solicitud es una etiqueta estampada en cada línea de registro de una solicitud; concurrencia significa varias cosas ocurriendo a la vez; TZ significa zona horaria (time zone).</aside>
+</section>
+
+<section>
+  <h2>Minimizar: reduce la reproducción</h2>
+  <p class="smaller">Cada eliminación que conserva el error te dice que esa pieza no era necesaria. Partir por la mitad te lleva allí rápido.</p>
+  <div id="viz-minimize"></div>
+  <aside class="notes">Es una versión simplificada de la depuración delta de Zeller (ddmin). Las herramientas de pruebas basadas en propiedades, como Hypothesis, lo hacen automáticamente y lo llaman shrinking (reducción). La reproducción final de un solo elemento se convierte en tu prueba de regresión.</aside>
+</section>
+
+<section>
+  <h2>Hipótesis, no conjeturas</h2>
+  <table class="compact">
+    <tr><th>Conjetura</th><th>Hipótesis concreta y falsable</th><th>Experimento que podría refutarla</th></tr>
+    <tr><td>«El código del carrito es inestable»</td><td>El total es incorrecto cuando se aplican dos cupones, porque el descuento se resta dos veces</td><td>Prueba unitaria con exactamente dos cupones; registrar <code>discount</code> tras cada aplicación</td></tr>
+    <tr><td>«Seguramente es un problema de tiempos»</td><td>El informe lee <code>out.csv</code> antes de que el hilo escritor lo cierre</td><td>Esperar al escritor (join) antes de leer; si el error persiste, la hipótesis es falsa</td></tr>
+    <tr><td>«Datos incorrectos de la API»</td><td>Los usuarios sin el campo <code>phone</code> hacen fallar el analizador en <code>user["phone"]</code></td><td>Reproducir un payload que falla, con y sin <code>phone</code></td></tr>
+    <tr><td>«Algo con las fechas»</td><td>Los eventos posteriores a las 14:00 UTC aparecen al día siguiente para usuarios en UTC+10</td><td>Reloj fijo a las 13:59 y las 14:01 UTC, TZ=Australia/Sydney</td></tr>
+  </table>
+  <div class="callout smaller">Cambia <b>una sola cosa</b> por experimento. Con dos cambios a la vez no sabrás cuál importó.</div>
+  <aside class="notes">La prueba de una buena hipótesis: puedes nombrar un resultado que la haría falsa. «Algo va mal con las fechas» no se puede falsar.</aside>
+</section>
+
+<section>
+  <h2>Lleva un diario de depuración</h2>
+  <div class="cols w60">
+    <pre><code class="language-markdown" data-trim>
+## BUG-412: total de la reserva incorrecto para algunos usuarios
+repro: POST /bookings (sin cupón) → 500 TypeError   [commit 7f3a2c1]
+mínima: create_booking('{"items":[{"price":"40.00","qty":2}]}')
+
+H1 pricing.total maneja mal qty>1
+   exp: qty=1 → sigue fallando       ✗ descartada
+H2 order.discount es None cuando no hay cupón
+   exp: imprimir discount en total() → None   ✓ respaldada
+H3 order_from_request asigna None en lugar de 0
+   exp: leer models.py línea 16      → confirmada
+corrección: discount por defecto Decimal("0") en el origen
+prueba: test_no_coupon_charges_full_price (falla antes, pasa después)
+    </code></pre>
+    <div>
+      <ul class="smaller">
+        <li>Evita que pruebes dos veces la misma idea</li>
+        <li>Es el traspaso a un compañero, o a la guardia a las 3 a. m.</li>
+        <li>Es el <b>contexto</b> que pegas en una sesión con IA</li>
+        <li>Se convierte en la sección de causa raíz del PR</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">Este diario corresponde al error exacto que seguiremos en las próximas diapositivas. Muestra al estudiantado que una hipótesis descartada es tan valiosa como una confirmada. Términos básicos: POST es una solicitud HTTP que envía datos y 500 es el código de estado de error del servidor; un TypeError significa que se usó un valor de tipo incorrecto (aquí, restar None); Decimal es el tipo numérico decimal exacto de Python.</aside>
+</section>
+
+<section>
+  <h2>Búsqueda binaria en todas partes</h2>
+  <p class="smaller">Un pipeline de datos de 12 etapas: la entrada está bien, la salida es incorrecta. Revisa los datos en el punto medio.</p>
+  <div id="viz-stages" class="stages"></div>
+  <aside class="notes">La misma idea sirve para los commits (bisect), las entradas (depuración delta), las opciones de configuración (activar la mitad) e incluso el código (comentar la mitad de los efectos secundarios de una función). Cada comprobación divide a la mitad el espacio de búsqueda.</aside>
+</section>
+
+<section>
+  <h2>¿Cuántas comprobaciones?</h2>
+  <div id="viz-log2"></div>
+  <aside class="notes">⌈log₂ N⌉. 10,000 líneas o etapas: 14 comprobaciones. 1,000 commits: 10. Cada vez que N se duplica, pagas una comprobación más. Por eso la búsqueda binaria supera a leer el código de arriba abajo en espacios de búsqueda grandes. Términos básicos: log2 N (⌈ ⌉ redondea hacia arriba) es cuántas veces puedes partir por la mitad N cosas hasta que queda una; eso equivale al número de comprobaciones que necesita la búsqueda binaria.</aside>
+</section>
+
+<!-- ============================================================ EVIDENCE -->
+<section class="section-slide">
+  <h2>2 · Leer la evidencia</h2>
+  <p>El mensaje de error suele decir exactamente qué va mal. Léelo entero.</p>
+</section>
+
+<section>
+  <h2>Lee un traceback de abajo hacia arriba</h2>
+  <div id="viz-tb"></div>
+  <aside class="notes">Salida real de la pequeña aplicación de demostración (run.py), con la ruta personal abreviada. La primera llamada tiene cupón y funciona. La segunda no tiene cupón y falla. Avanza paso a paso: primero la última línea, luego el marco más profundo de nuestro código y después sube por la pila. Términos básicos: un marco (frame) es una llamada a función de la traza; el marco «más profundo» es la llamada más reciente; una pila de llamadas es la cadena de funciones que en ese momento esperan unas a otras.</aside>
+</section>
+
+<section>
+  <h2>El lugar del fallo no es el origen</h2>
+  <div id="viz-origin"></div>
+  <aside class="notes">La misma aplicación, paso a paso. El valor incorrecto se crea en models.py, línea 16. Viaja por api.py sin tocarse y solo estalla en pricing.py. Una corrección en el lugar del fallo sería un parche de síntoma.</aside>
+</section>
+
+<section>
+  <h2>Mis marcos frente a los marcos de bibliotecas</h2>
+  <div id="viz-tblib"></div>
+  <aside class="notes">Salida real de run2.py: al JSON le falta la llave de cierre. Los últimos tres marcos son de la biblioteca estándar. La biblioteca no se equivoca; informa de que le dimos una entrada incorrecta. El marco más profundo de nuestro código nos dice quién pasó la entrada incorrecta. Términos básicos: JSON es un formato de texto para datos estructurados; la biblioteca estándar es el código que viene incluido con Python.</aside>
+</section>
+
+<section>
+  <h2>Lee el mensaje completo, despacio</h2>
+  <div class="cols c3">
+    <div class="card smaller"><code>connection refused<br>127.0.0.1:5433</code><p>La base de datos escucha en el <b>5432</b>. Una errata en un archivo de configuración.</p></div>
+    <div class="card smaller"><code>Expecting ',' delimiter: line 1 column 62</code><p>La columna 62 es el carácter exacto. Cuenta, no adivines.</p></div>
+    <div class="card smaller"><code>KeyError: 'Phone'</code><p>P mayúscula. La API envía <code>phone</code>.</p></div>
+    <div class="card smaller"><code>ModuleNotFoundError: No module named 'app'</code><p>Lo ejecutaste desde el directorio equivocado, así que <code>sys.path</code> es distinto.</p></div>
+    <div class="card smaller"><code>PermissionError: '/var/log/app.log'</code><p>Funciona como tú, falla como el usuario del servicio.</p></div>
+    <div class="card smaller"><code>SSL: CERTIFICATE_VERIFY_FAILED … expired</code><p>El código no cambió. Cambió el calendario.</p></div>
+  </div>
+  <aside class="notes">Se pierden muchas horas por mensajes de error que decían exactamente qué iba mal. Haz que el estudiantado lea cada uno en voz alta y diga qué comprobaría primero. Términos básicos: un puerto es un punto de conexión de red numerado (una base de datos escucha en uno); un KeyError significa que una búsqueda en un diccionario usó un nombre que no existe; sys.path es la lista de carpetas en las que Python busca módulos; un usuario de servicio es la cuenta restringida con la que se ejecuta un programa; un certificado SSL/TLS prueba la identidad de un servidor y caduca.</aside>
+</section>
+
+<section>
+  <h2>Clases comunes de errores y sus pistas</h2>
+  <table class="compact">
+    <tr><th>Clase</th><th>Pista típica</th><th>Primer experimento</th></tr>
+    <tr><td>Error de uno (off-by-one)</td><td>Falla en el primer o último elemento, con entrada vacía, con exactamente N</td><td>Probar tamaños 0, 1, N−1, N, N+1</td></tr>
+    <tr><td>None / datos ausentes</td><td><code>NoneType has no attribute</code>; usuarios nuevos, campos opcionales</td><td>Encontrar dónde se crea el valor</td></tr>
+    <tr><td>Estado y mutación</td><td>Funciona la primera vez, falla la segunda</td><td>Llamar dos veces en un mismo proceso</td></tr>
+    <tr><td>Concurrencia</td><td>Intermitente, peor bajo carga, desaparece con los registros</td><td>Repetir 1000 veces; añadir una barrera para forzar el entrelazado</td></tr>
+    <tr><td>Punto flotante / unidades</td><td>Desfase de un centavo, de ×1000 o de una hora</td><td>Imprimir con precisión completa y unidades</td></tr>
+    <tr><td>Zonas horarias y fechas</td><td>Cerca de la medianoche, cambio de horario de verano, días 29 a 31</td><td>Congelar el reloj en el límite</td></tr>
+    <tr><td>Codificación</td><td>Tildes, emojis, nombres con alfabetos no latinos</td><td>Reproducir con <code>"José 😀"</code></td></tr>
+    <tr><td>Entorno / configuración</td><td>Funciona en local, falla en CI; «no cambió nada»</td><td>Comparar variables de entorno, versiones, configuración</td></tr>
+    <tr><td>Caché</td><td>Valores antiguos; «se arregla» reiniciando</td><td>Saltarse la caché; revisar el TTL y la invalidación</td></tr>
+    <tr><td>Cambio en una dependencia</td><td>Empezó tras una actualización</td><td>Comparar el lockfile; bisect</td></tr>
+  </table>
+  <aside class="notes">Reconocer la clase acota de inmediato tus hipótesis. «Funciona la primera vez, falla la segunda» casi siempre significa estado compartido; veremos uno real en legacy_invoice.py. Términos básicos: off-by-one es un error en un límite; NoneType es un valor que es «nada»; el punto flotante es la forma aproximada en que las computadoras guardan los decimales; la codificación es cómo el texto se almacena como bytes; caché significa guardar una copia para reutilizarla (por eso pueden aparecer valores antiguos); una barrera es un punto de sincronización que hace que los hilos coincidan en el mismo momento; un hilo es una línea de ejecución dentro de un programa.</aside>
+</section>
+
+<section>
+  <h2>Errores en producción: ¿cuándo empezó?</h2>
+  <div id="viz-deploy"></div>
+  <aside class="notes">Datos ilustrativos. En producción casi nunca hay un depurador. Las métricas dicen cuándo; las trazas dicen qué salto; los registros filtrados por ID de solicitud dicen qué le pasó a una solicitud. Un cambio brusco que coincide con un despliegue es la mejor pista que tendrás. Términos básicos: las métricas son números a lo largo del tiempo; las trazas son el recorrido registrado de una solicitud a través de los servicios; un despliegue instala una versión nueva.</aside>
+</section>
+
+<!-- ============================================================ TOOLS -->
+<section class="section-slide">
+  <h2>3 · Herramientas</h2>
+  <p>Print, depurador, búsqueda y <code>git bisect</code></p>
+</section>
+
+<section>
+  <h2>Depurar con print, bien hecho</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+# ✗ no te dice nada
+print("here 1")
+print("here 2")
+
+# ✓ registra los valores de los que trata tu hipótesis
+print(f"DEBUG total(): discount={order.discount!r} "
+      f"n_items={len(order.items)}")
+      </code></pre>
+      <ul class="smaller">
+        <li>Usa <code>!r</code> para que <code>None</code> y <code>'None'</code> se vean distintos</li>
+        <li>Elimínalo o rebájalo a <code>log.debug</code> después</li>
+      </ul>
+    </div>
+    <div id="viz-term-print"></div>
+  </div>
+  <aside class="notes">Salida real. Una sola línea de print confirma H2 del diario de depuración: la primera llamada tiene Decimal('5'), la segunda tiene None. Eso es un experimento, no una expedición de pesca. Términos básicos: print escribe texto en la pantalla; una f-string inserta valores en un texto; !r muestra la forma exacta de un valor; un nivel de registro como debug indica la importancia de un mensaje.</aside>
+</section>
+
+<section>
+  <h2>El depurador: post mortem con pdb</h2>
+  <div class="cols w40">
+    <div>
+      <table class="compact">
+        <tr><th>pdb</th><th>hace</th></tr>
+        <tr><td><code>p expr</code></td><td>imprime un valor</td></tr>
+        <tr><td><code>up</code> / <code>down</code></td><td>se mueve entre marcos de la pila</td></tr>
+        <tr><td><code>ll</code></td><td>lista la función actual</td></tr>
+        <tr><td><code>n</code> / <code>s</code></td><td>avanzar sin entrar / entrar</td></tr>
+        <tr><td><code>r</code> / <code>c</code></td><td>salir / continuar</td></tr>
+        <tr><td><code>b file:line, cond</code></td><td>punto de interrupción condicional</td></tr>
+      </table>
+      <p class="tiny muted">En código: <code>breakpoint()</code>. En un editor: haz clic en el margen.</p>
+    </div>
+    <div id="viz-term-pdb"></div>
+  </div>
+  <aside class="notes">Sesión real. -c continue ejecuta el script y se detiene en el fallo con todas las variables locales todavía vivas. Imprimimos discount, subimos un marco hasta quien llama e imprimimos la solicitud sin procesar. Dos comandos responden lo que necesitó tres sentencias print. Términos básicos: pdb es el depurador incluido en Python; post mortem significa inspeccionar justo después de un fallo; las variables locales son las variables dentro de la función actual; el margen (gutter) es la columna junto a los números de línea de un editor; un punto de interrupción condicional se detiene solo cuando se cumple una condición.</aside>
+</section>
+
+<section>
+  <h2>¿Print o depurador?</h2>
+  <div class="cols w40">
+    <div>
+      <table class="compact">
+        <tr><th></th><th>Depurador</th><th>Print / registro</th></tr>
+        <tr><td>Explorar un estado desconocido</td><td class="good">✓ lo mejor</td><td>lento</td></tr>
+        <tr><td>Recorrer la pila</td><td class="good">✓</td><td>✗</td></tr>
+        <tr><td>Producción</td><td>✗</td><td class="good">✓ registros</td></tr>
+        <tr><td>Concurrencia</td><td class="bad">pausar cambia los tiempos</td><td class="good">✓ (con moderación)</td></tr>
+        <tr><td>Muchas iteraciones</td><td>punto de interrupción condicional</td><td class="good">✓ filtrar la salida con grep</td></tr>
+      </table>
+    </div>
+    <div>
+      <div class="callout smaller"><b>Regla práctica:</b> el depurador para <em>explorar</em> un estado que aún no entiendes; los registros dirigidos para <em>confirmar</em> una hipótesis, en producción o a lo largo de muchas ejecuciones.</div>
+      <div class="callout warn smaller">Los errores de concurrencia son la excepción a «conecta un depurador»: la propia pausa puede ocultar el error. En la siguiente diapositiva.</div>
+      <div class="callout ai smaller">La IA es buena escribiendo instrumentación: "add one log line that would distinguish H2 from H3". Revísala y quítala después.</div>
+    </div>
+  </div>
+  <aside class="notes">La mayoría de las veces sirve cualquiera de las dos herramientas. Los dos casos fuertes: el depurador cuando no tienes idea de lo que pasa; los registros cuando no puedes pausar (producción, concurrencia).</aside>
+</section>
+
+<section>
+  <h2>Heisenbugs: mirar cambia el resultado</h2>
+  <div id="viz-heisen"></div>
+  <aside class="notes">Un Heisenbug cambia cuando lo observas. Pausar en un depurador, o incluso un print lento, puede cambiar qué hilo gana una carrera. La solución no es la observación, sino una sincronización correcta. Para reproducirlo de forma fiable, fuerza en una prueba el entrelazado problemático, por ejemplo con una barrera. Términos básicos: sincronización significa hacer que los hilos concurrentes se turnen de forma segura; un entrelazado (interleaving) es el orden concreto en que ocurren los pasos concurrentes.</aside>
+</section>
+
+<section>
+  <h2>La búsqueda es tu principal herramienta de navegación</h2>
+  <div id="viz-term-search"></div>
+  <aside class="notes">Salida real del repositorio del laboratorio de bisect. git grep encuentra todos los usos de una función. git log -S encuentra el commit que añadió o eliminó una cadena: aquí salta directamente al commit culpable, incluso sin bisect. git blame -s muestra qué commit tocó por última vez cada línea. Luego lee el mensaje de ese commit y su PR. Términos básicos: git grep busca un texto en todos los archivos rastreados; git log -S encuentra los commits que añadieron o eliminaron una cadena; git blame muestra quién cambió por última vez cada línea; PR significa pull request (solicitud de extracción), el cambio propuesto que fue revisado.</aside>
+</section>
+
+<section>
+  <h2><code>git bisect</code>: búsqueda binaria sobre el historial</h2>
+  <div class="cols">
+    <pre><code class="language-bash" data-trim data-line-numbers="1-3|4-6|8-9">
+git bisect start
+git bisect bad              # HEAD está roto
+git bisect good v1.0        # esta etiqueta funcionaba
+# git cambia al punto medio; tú pruebas y luego:
+git bisect good             # o: git bisect bad
+# … unas log2(N) veces …
+
+# mejor: que decida un script (salida 0 = bueno, 1 = malo)
+git bisect run python3 -m pytest -q
+git bisect reset
+    </code></pre>
+    <div>
+      <ul class="smaller">
+        <li>Repo del laboratorio 22.2: <b>61 commits</b> entre <code>v1.0</code> (bueno) y <code>HEAD</code> (malo)</li>
+        <li>Teoría: ⌈log₂ 60⌉ = <b>6</b> pruebas</li>
+        <li>El código de salida <b>125</b> significa «omitir, no se puede probar este» (p. ej., no compila)</li>
+      </ul>
+      <div class="callout smaller">Bisect solo funciona bien cuando el historial está hecho de <b>commits pequeños y compilables</b> (Módulo 20).</div>
+    </div>
+  </div>
+  <aside class="notes">Recorre las tres fases. Señala que bueno/malo son afirmaciones sobre commits completos, de modo que un commit que mezcla una refactorización y un cambio de comportamiento hace que la respuesta sea menos útil. Términos básicos: una etiqueta (tag) es un nombre asociado a un commit (v1.0); HEAD es el commit en el que estás ahora; un código de salida es el número que devuelve un comando (0 significa éxito); el oráculo es lo que decide si es bueno o malo, aquí la prueba.</aside>
+</section>
+
+<section>
+  <h2>Bisect, animado</h2>
+  <div id="viz-bisect" class="bisect"></div>
+  <aside class="notes">Estos son los commits exactos que git probó en la ejecución real de la siguiente diapositiva: 30, 45, 37, 41, 39, 38. Seis pruebas para buscar entre 60 candidatos.</aside>
+</section>
+
+<section>
+  <h2>Bisect, de verdad</h2>
+  <div id="viz-term-bisect"></div>
+  <aside class="notes">Salida real del repositorio del laboratorio. Quité los puntos de pytest de cada paso para que cupiera. Fíjate en el mensaje del commit culpable: «Refactor: simplify cent rounding». Se supone que las refactorizaciones conservan el comportamiento. Esta no lo hizo.</aside>
+</section>
+
+<section>
+  <h2>Por qué una «refactorización inofensiva» rompió el impuesto</h2>
+  <div class="cols">
+    <div>
+      <pre class="codebox"><span class="c"># commit 05404bd  shop/pricing.py</span>
+<span class="r">-from decimal import Decimal, ROUND_HALF_UP</span>
+<span class="a">+from decimal import Decimal</span>
+
+ def to_cents(amount: Decimal) -> Decimal:
+         <span class="s">"""Redondea a centavos, las mitades hacia arriba
+            (regla de finanzas FIN-12)."""</span>
+<span class="r">-    return amount.quantize(CENT, rounding=ROUND_HALF_UP)</span>
+<span class="a">+    return round(amount, 2)</span></pre>
+      <p class="smaller"><code>round()</code> de Python sobre un <code>Decimal</code> usa <b>ROUND_HALF_EVEN</b> (redondeo bancario): las mitades van al vecino par.</p>
+    </div>
+    <div id="viz-term-round"></div>
+  </div>
+  <aside class="notes">Salida real. 0.825 es medio centavo: HALF_UP da 0.83, HALF_EVEN da 0.82 porque 2 es par. 0.835 coincide en ambos casos porque 4 es par. Por eso las pruebas solo lo detectan con algunas entradas. El propio docstring enuncia la regla que el cambio violó. Pregunta: ¿habría señalado esto una IA revisora? Muchas no. Términos básicos: un diff muestra con - las líneas eliminadas y con + las añadidas; el redondeo «half up» lleva 0.825 a 0.83, mientras que «half even» (redondeo bancario) lo lleva a 0.82; una refactorización es una reestructuración que no debe cambiar el comportamiento; un docstring es una descripción escrita dentro del código.</aside>
+</section>
+
+<section>
+  <h2>Cuando bisect se vuelve lento o miente</h2>
+  <div class="cols">
+    <ul class="crosses smaller">
+      <li>Una <b>prueba inestable</b> como oráculo → respuestas bueno/malo erróneas, commit equivocado</li>
+      <li><b>Compilaciones rotas</b> a mitad del historial → usa la salida 125 para omitirlas</li>
+      <li><b>Commits enormes</b> → bisect señala 3000 líneas modificadas</li>
+      <li><b>Fusiones (merges)</b> de ramas de larga vida → muchos caminos candidatos</li>
+      <li><b>Prueba lenta</b> × muchos pasos: 12 pasos × 4 min = 48 min</li>
+    </ul>
+    <div>
+      <h4>Afila el oráculo</h4>
+      <ul class="checks smaller">
+        <li>Ejecuta solo la prueba que falla, no toda la suite</li>
+        <li>Un script pequeño que compila, ejecuta y sale con 0/1/125</li>
+        <li>Pide a la IA que escriba ese script y luego léelo</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">El ejercicio 3 pregunta por 2,300 commits. Deja que el estudiantado lo calcule: ⌈log₂ 2300⌉ = 12 ejecuciones. Términos básicos: una fusión (merge) combina dos líneas de trabajo; una rama de larga vida es una línea de trabajo lateral que se mantiene aparte durante mucho tiempo; una compilación (build) compila o ensambla el programa.</aside>
+</section>
+
+<!-- ============================================================ AI -->
+<section class="section-slide">
+  <h2>4 · Depurar con IA, bien hecho</h2>
+  <p>Entrega la evidencia a la IA. Quédate con el criterio.</p>
+</section>
+
+<section>
+  <h2>Da evidencia, pide hipótesis</h2>
+  <div class="cols">
+    <div>
+      <div class="callout bad smaller"><b>Sin evidencia</b><br><code>The booking endpoint is broken, fix it.</code></div>
+      <p class="smaller">El modelo adivina y luego escribe un parche que hace que el error se detenga.</p>
+    </div>
+    <div>
+      <div class="callout ok smaller"><b>Con mucha evidencia</b><br>
+        <code>Here is the full traceback, the minimized repro, models.py, api.py and pricing.py, and my log (H1 rejected).
+        List 3 hypotheses ranked by likelihood, and for each an experiment that would disprove it. Don't write a fix yet.</code></div>
+    </div>
+  </div>
+  <ul class="checks smaller" style="margin-top:14px">
+    <li>Haz que <b>explique la causa raíz</b> antes de aceptar cualquier corrección, y contrasta la explicación con la evidencia</li>
+    <li>Escribe primero la <b>prueba de regresión que falla</b>; luego "fix the code, do not modify the tests"</li>
+    <li>Si no puede explicar <b>por qué</b> funciona la corrección, probablemente es un parche de síntoma</li>
+  </ul>
+  <aside class="notes">El segundo prompt convierte a la IA en un generador de hipótesis. Tú sigues ejecutando los experimentos y decidiendo.</aside>
+</section>
+
+<section>
+  <h2>Parche de síntoma frente a corrección de la causa raíz</h2>
+  <div id="viz-symptom"></div>
+  <aside class="notes">El parche de síntoma captura el TypeError en pricing y devuelve 0. El error 500 desaparece, todos los paneles se ponen en verde y al cliente se le cobra $0.00. La corrección de la causa raíz cambia el valor por defecto donde se construye el pedido. Términos básicos: un error 500 es un fallo del servidor; un panel (dashboard) es una pantalla de gráficos en vivo; un parche de síntoma oculta el error en lugar de corregir por qué ocurre.</aside>
+</section>
+
+<section>
+  <h2>La prueba de regresión atrapa el parche</h2>
+  <div id="viz-term-patch"></div>
+  <aside class="notes">Salida real. El parche al estilo de la IA (try/except TypeError: return 0) pasa una prueba y falla la prueba de regresión: el total es '0' en lugar de '80.00'. La corrección en el origen pasa las dos. Por eso la prueba va primero y por eso no se permite que la IA la edite.</aside>
+</section>
+
+<section>
+  <h2>Parches de síntoma que debes reconocer</h2>
+  <table class="compact">
+    <tr><th>El parche</th><th>La pregunta sobre la causa raíz</th></tr>
+    <tr><td>Envuelve el fallo en <code>try/except</code> y devuelve un valor por defecto</td><td>¿Por qué la entrada es inválida desde el principio?</td></tr>
+    <tr><td><code>if x is None: return</code></td><td>¿Quién debería haber asignado <code>x</code> y por qué no lo hizo?</td></tr>
+    <tr><td>Trata como caso especial la entrada que falla (<code>if seat_id == 42</code>)</td><td>¿Qué propiedad tiene 42 que no tienen las otras entradas?</td></tr>
+    <tr><td>Añade un <code>sleep</code> o un reintento</td><td>¿Hay una condición de carrera o falta sincronización?</td></tr>
+    <tr><td>Cambia el valor esperado de la prueba</td><td>¿Era correcta la expectativa anterior según la especificación?</td></tr>
+    <tr><td>Aumenta un tiempo de espera</td><td>¿Por qué va lento <em>ahora</em>?</td></tr>
+    <tr><td>Vacía una caché o reinicia</td><td>¿Por qué la caché contiene un valor incorrecto?</td></tr>
+  </table>
+  <div class="callout smaller">A veces una protección <b>sí</b> es lo correcto, por ejemplo la validación en un límite de confianza. La diferencia es que la elegiste <b>después</b> de entender la causa.</div>
+  <aside class="notes">Pide al estudiantado que memorice esta tabla. En una revisión de código, cualquiera de estos patrones en un PR que corrige un error debe disparar la pregunta de la columna derecha.</aside>
+</section>
+
+<section>
+  <h2>El flujo de corrección</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>Reproducción minimizada</small></div>
+    <div><b>2</b><small>Prueba que falla</small></div>
+    <div><b>3</b><small>Causa raíz, en palabras</small></div>
+    <div class="on"><b>4</b><small>Corregir en la causa</small></div>
+    <div><b>5</b><small>La prueba pasa, la suite en verde</small></div>
+    <div><b>6</b><small>Buscar hermanos</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <pre><code class="language-bash" data-trim>
+# hermanos: ¿el mismo error en otro lugar?
+git grep -n 'get("coupon_value")'
+git grep -n ' if disc else None'
+git grep -n 'round(.*, 2)' -- shop/
+    </code></pre>
+    <div class="callout smaller"><b>Prevenir:</b> ¿lo habría detectado un tipo? <code>discount: Decimal</code> (no <code>Decimal | None</code>) más un verificador de tipos señala la resta. Esa salvaguarda corrige toda la clase, no solo este caso.</div>
+  </div>
+  <aside class="notes">El paso 6 es el que todos olvidan. Si un manejador construye pedidos con None, es probable que otros lo hayan copiado. Términos básicos: un error hermano es el mismo error en otro lugar; un verificador de tipos señala los valores usados de forma incorrecta; una salvaguarda (guardrail) es una comprobación que previene toda una clase de errores.</aside>
+</section>
+
+<!-- ============================================================ UNFAMILIAR CODEBASE -->
+<section class="section-slide">
+  <h2>5 · Orientarse en una base de código desconocida</h2>
+  <p>Sigue una solicitud real de principio a fin antes de cambiar nada.</p>
+</section>
+
+<section>
+  <h2>Tus primeros días en un repo nuevo</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li><b>Compílalo y ejecuta las pruebas</b> en local antes de tocar nada</li>
+      <li><b>Encuentra los puntos de entrada:</b> <code>main</code>, rutas, comandos de CLI, consumidores de colas, tareas cron</li>
+      <li><b>Sigue una solicitud</b> con ir a la definición o con un punto de interrupción en el manejador</li>
+      <li><b>Mapea la estructura:</b> módulos, modelos de datos, dependencias externas</li>
+      <li><b>Lee las pruebas:</b> comportamiento previsto y cómo preparar el entorno</li>
+      <li><b>Usa el historial:</b> <code>git log</code> sobre los archivos, <code>git blame</code> sobre las líneas raras, PR antiguos</li>
+      <li><b>Pide a la IA que lo resuma y verifica</b> cada archivo y función que cite</li>
+    </ol>
+    <pre><code class="language-bash" data-trim>
+# puntos de entrada
+git grep -nE '@(app|router)\.(get|post)'
+git grep -n 'if __name__ == "__main__"'
+# ¿quién toca esta tabla?
+git grep -n 'FROM bookings'
+# ¿qué cambia en conjunto?
+git log --name-only --oneline -20 -- app/
+    </code></pre>
+  </div>
+  <aside class="notes">El paso 1 del laboratorio 22.1 es exactamente esto: 30 minutos de orientación antes de cualquier depuración. Términos básicos: un punto de entrada es donde empieza la ejecución; las rutas asignan URL a funciones manejadoras; un consumidor de cola procesa mensajes en espera; las tareas cron son tareas programadas; ir a la definición es una función del editor que salta al lugar donde se define un nombre.</aside>
+</section>
+
+<section>
+  <h2>Sigue una solicitud: el grafo de llamadas</h2>
+  <div id="viz-callgraph"></div>
+  <aside class="notes">Base de código ilustrativa al estilo del P2. Seguimos POST /bookings por cada capa. El nodo rojo es una función que la IA citó en su resumen y que no existe. Eso solo lo descubres abriendo cada lugar citado. Términos básicos: un grafo de llamadas muestra qué funciones llaman a cuáles; una capa es un nivel como el manejador web, la lógica de negocio o el acceso a la base de datos.</aside>
+</section>
+
+<section>
+  <h2>Verifica las explicaciones de la IA contra el código</h2>
+  <div class="cols">
+    <div class="callout ai smaller">
+      <p><b>Resumen de la IA:</b> «<code>hold_seat()</code> bloquea la fila del asiento con <code>SELECT … FOR UPDATE</code>, valida con <code>utils.validate_seat()</code> y libera automáticamente las reservas caducadas».</p>
+    </div>
+    <div>
+      <h4>Lo que muestra abrir los archivos</h4>
+      <ul class="smaller">
+        <li class="good">✓ <code>FOR UPDATE</code>: cierto, <code>repo.py:41</code></li>
+        <li class="bad">✗ <code>utils.validate_seat</code>: esa función no existe (<code>git grep</code> no encuentra nada)</li>
+        <li class="bad">✗ «libera las reservas caducadas»: eso lo hace una tarea cron aparte, y se ejecuta cada 5 min, no «automáticamente»</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:12px">Los modelos describen lo que una función «hace» a partir de su <b>nombre</b>. Las ventanas de contexto pequeñas lo empeoran. Dale los archivos reales y pídele que cite <code>ruta:línea</code> en cada afirmación.</div>
+  <aside class="notes">Ejemplo ilustrativo. En el laboratorio 22.1 el estudiantado anota cada alucinación que detecta; espera varias por sesión con un modelo de 7B.</aside>
+</section>
+
+<section>
+  <h2>La valla de Chesterton</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def fetch_rates(region):
+    if region == "eu-west":
+        time.sleep(0.2)
+    return client.get(f"/rates/{region}")
+      </code></pre>
+      <p class="smaller">Sin comentario, sin prueba. Un agente que «ordena» eliminará la línea 3 por «inútil».</p>
+    </div>
+    <div>
+      <h4>Antes de eliminarla</h4>
+      <ol class="smaller">
+        <li><code>git log -L 2,3:rates.py</code>: ¿qué commit, qué PR, qué mensaje?</li>
+        <li>Busca en los tickets y el chat el número del PR</li>
+        <li>Consulta la documentación del proveedor: ¿hay un límite de frecuencia para esa región?</li>
+        <li>Pregunta a quienes mantienen el código</li>
+        <li>Luego decide, y si se queda, <b>añade el comentario</b> que faltaba</li>
+      </ol>
+    </div>
+  </div>
+  <aside class="notes">«No derribes una valla hasta saber por qué se levantó». Los agentes no pueden ver usos dinámicos, llamadores externos ni el incidente que originó una línea. Términos básicos: un límite de frecuencia (rate limit) es un tope de cuántas veces un servicio externo te permite llamarlo; git log -L muestra el historial de líneas concretas.</aside>
+</section>
+
+<!-- ============================================================ LEGACY -->
+<section class="section-slide">
+  <h2>6 · Modificar código heredado con seguridad</h2>
+  <p>El código heredado es código <b>sin pruebas</b>. Michael Feathers</p>
+</section>
+
+<section>
+  <h2>El algoritmo de cambio de código heredado</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>Identificar los puntos de cambio</small></div>
+    <div><b>2</b><small>Encontrar los puntos de prueba</small></div>
+    <div><b>3</b><small>Romper dependencias (costuras)</small></div>
+    <div class="on"><b>4</b><small>Escribir pruebas de caracterización</small></div>
+    <div><b>5</b><small>Cambiar y refactorizar</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="card smaller"><h4>¿Por qué primero las pruebas?</h4>Sin pruebas no puedes saber si tu cambio rompió algo. Cada edición es una apuesta, y la apuesta empeora cuanto más toca la IA.</div>
+    <div class="card smaller"><h4>Lo que usaremos</h4><code>lab/legacy_invoice.py</code>: una función de 60 líneas, parcheada por mucha gente durante muchos años, sin pruebas. El laboratorio 22.3 le añade un descuento «estudiante».</div>
+  </div>
+  <aside class="notes">Del libro de Feathers, Working Effectively with Legacy Code. Hoy hacemos los pasos 3–5 sobre un archivo real.</aside>
+</section>
+
+<section>
+  <h2>Léelo primero: <code>legacy_invoice.py</code> (fragmento)</h2>
+  <pre style="font-size:25px"><code class="language-python" data-trim data-line-numbers="1-3|7-8|11-14|15-17|18-20|21">
+history = []
+def make_invoice(customer, items, coupon=None, extra_lines=[]):
+    lines = extra_lines
+    t = n = 0
+    for name, price, qty in items:
+        if qty <= 0: continue
+        if price > 1000:   # tope según legal 2017-03 (preguntar a finanzas)
+            qty = min(qty, 2)
+        t += price * qty; n += qty; lines.append(...)
+    disc = 0
+    if customer.get("type") == "vip":        disc = t * 0.1
+    elif customer.get("type") == "employee": disc = t * 0.3
+    if n >= 10:                               # descuento por volumen
+        disc = t * 0.05 if disc == 0 else disc + 5
+    if coupon and coupon.startswith("SAVE"):
+        try: disc += int(coupon[4:])
+        except: pass
+    sub = t - min(disc, t)
+    tax = 0 if customer.get("country", "US") != "US" else round(sub * TAX, 2)
+    total = round(sub + tax, 2)
+    history.append(total)
+    return {"customer": ..., "lines": lines, "total": total}
+  </code></pre>
+  <aside class="notes">Condensado para la diapositiva (la misma lógica, menos líneas); el archivo real es más largo. Recorre las partes sospechosas: estado a nivel de módulo, un argumento mutable por defecto que luego se muta, un tope legal (¡una valla!), vip + volumen suma $5 fijos en lugar de 5%, un except desnudo que ignora en silencio los cupones inválidos y dinero en punto flotante. Pregunta al estudiantado cuáles de estos son errores y cuáles podrían depender de ellos los llamadores. Términos básicos: un argumento mutable por defecto (extra_lines=[]) es una lista que se crea una sola vez y comparten todas las llamadas; un except desnudo (bare except) se traga todos los errores en silencio; el estado a nivel de módulo es una variable compartida por todo el archivo; cupón y descuento por volumen significan un código de descuento y un descuento por comprar muchos artículos.</aside>
+</section>
+
+<section>
+  <h2>Caracterizar: registra lo que <em>realmente</em> hace</h2>
+  <div id="viz-char" class="char"></div>
+  <aside class="notes">Cada número de aquí salió de ejecutar la función real, no de leerla. Las filas sospechosas están señaladas, pero la expectativa sigue siendo el comportamiento actual. Las documentas para quien mantiene el código en lugar de «corregirlas».</aside>
+</section>
+
+<section>
+  <h2>Pruebas de caracterización en acción</h2>
+  <div id="viz-term-char"></div>
+  <aside class="notes">Salida real. La «limpieza» cambia vip + volumen de $5 fijos a 5% porque «parece incoherente». Puede ser un error. Puede ser un compromiso con los clientes VIP. En cualquier caso la prueba detectó un cambio de comportamiento, y una persona decide.</aside>
+</section>
+
+<section>
+  <h2>Reglas de caracterización</h2>
+  <div class="cols">
+    <div>
+      <ul class="checks smaller">
+        <li>Las expectativas salen de <b>ejecutar</b> el código, nunca de lo que la IA cree que hace</li>
+        <li>Incluye entradas raras: vacías, negativas, tipos desconocidos, mitades de redondeo, fuera de EE. UU.</li>
+        <li>Fija las raras con un comentario <code># SUSPICIOUS</code>, no «corrijas» la expectativa</li>
+        <li>Salidas grandes (HTML, informes, JSON): <b>snapshot / golden file</b></li>
+        <li>Comprueba su solidez con pruebas de mutación (módulos 05, 21)</li>
+      </ul>
+    </div>
+    <div>
+      <pre><code class="language-python" data-trim>
+def test_lines_leak_between_calls():
+    # SUSPICIOUS: el argumento mutable por defecto extra_lines=[]
+    # se comparte entre llamadas.
+    inv({"type": "regular"}, [("pen", 1.5, 1)])
+    second = inv({"type": "regular"}, [("pen", 1.5, 1)])
+    # caracteriza el comportamiento actual, no el deseado
+    assert len(second["lines"]) == 8
+      </code></pre>
+    </div>
+  </div>
+  <div class="callout ai smaller">Si le pides a una IA "write tests for make_invoice", escribe lo que <b>debería</b> hacer: <code>assert len(lines) == 4</code>. Esa prueba falla con el código actual, y el agente «corrige» el código para que coincida. El comportamiento cambió sin que nadie lo decidiera.</div>
+  <aside class="notes">La segunda llamada real devuelve 8 líneas: se filtraron 4 de la primera llamada. La lista history también sigue creciendo entre llamadas. Ambos son probablemente errores, y ambos se reportan en lugar de cambiarse en silencio. Términos básicos: una prueba de snapshot o de golden file guarda una vez una salida grande y compara con ella las ejecuciones futuras; las pruebas de mutación plantan pequeños errores para comprobar si las pruebas los notan (Módulo 05).</aside>
+</section>
+
+<section>
+  <h2>Costuras: cambia el comportamiento sin editar ese punto</h2>
+  <div id="viz-seam"></div>
+  <aside class="notes">Una costura es un lugar donde puedes sustituir el comportamiento. La más común es un parámetro: pasar la dependencia en lugar de crearla dentro. Los valores por defecto mantienen sin cambios a todos los llamadores existentes.</aside>
+</section>
+
+<section>
+  <h2>Introducir una costura, paso a paso</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="1-4|6-12">
+def send_reminders():
+    db = psycopg.connect(PROD_DSN)          # fijo en el código
+    for user in db.execute(DUE_SQL).fetchall():
+        smtplib.SMTP("mail.internal").sendmail(...)
+
+def send_reminders(db=None, mailer=None):   # costura
+    db = db or psycopg.connect(PROD_DSN)    # mismo valor por defecto
+    mailer = mailer or SmtpMailer("mail.internal")
+    sent = 0
+    for user in db.execute(DUE_SQL).fetchall():
+        mailer.send(user.email, reminder_text(user)); sent += 1
+    return sent
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+class FakeMailer:
+    def __init__(self): self.sent = []
+    def send(self, to, body): self.sent.append((to, body))
+
+def test_only_due_users_get_reminders(test_db):
+    seed(test_db, due=["a@x.io"], not_due=["b@x.io"])
+    mailer = FakeMailer()
+    assert send_reminders(test_db, mailer) == 1
+    assert mailer.sent[0][0] == "a@x.io"
+    </code></pre>
+  </div>
+  <p class="smaller">El paso 1 es una refactorización pura: sin cambio de comportamiento, en su propio commit. <b>Después</b> cambias la lógica, con pruebas.</p>
+  <aside class="notes">Código ilustrativo del README. Es el ejercicio 7. Señala que el primer commit no cambia nada para los llamadores existentes. Eso es lo que permite hacerlo con seguridad sin pruebas. Términos básicos: una costura es un lugar donde se puede intercambiar el comportamiento sin editarlo allí; db es la conexión a la base de datos y PROD_DSN su dirección de producción; smtplib envía correo; un mailer falso registra los mensajes en lugar de enviarlos.</aside>
+</section>
+
+<section>
+  <h2>Pasos pequeños y reversibles</h2>
+  <div id="viz-commits" class="commits"></div>
+  <aside class="notes">Una refactorización o un cambio de comportamiento por commit, nunca ambos. Pruebas en verde después de cada paso. A los agentes les gustan los diffs enormes y dispersos; diles que hagan un paso y se detengan.</aside>
+</section>
+
+<section>
+  <h2>Reemplazar un sistema grande: la higuera estranguladora</h2>
+  <div id="viz-strangler"></div>
+  <aside class="notes">Lleva el nombre de la higuera que crece alrededor de un árbol anfitrión hasta que el árbol desaparece. Las reescrituras de golpe tienen un largo historial de fracasos: el sistema antiguo sigue cambiando mientras tú reescribes, y las diferencias solo se descubren el día del traspaso. La estranguladora mueve una ruta cada vez, y cada paso es reversible. Términos básicos: un monolito es un programa grande con todas las funciones dentro; una capa de enrutamiento decide qué sistema responde cada solicitud; el traspaso (cutover) es el día en que el tráfico pasa por completo al sistema nuevo.</aside>
+</section>
+
+<section>
+  <h2>Demuestra que la pieza nueva coincide: tráfico en la sombra</h2>
+  <div id="viz-shadow"></div>
+  <aside class="notes">El tráfico en la sombra (shadowing, también llamado dark launching o ejecución en paralelo) envía una copia del tráfico real al servicio nuevo, compara los resultados y devuelve a los usuarios solo la respuesta del sistema heredado. Cambias cuando la tasa de discrepancias es cero o cada discrepancia está explicada. Es el ejercicio 9. Términos básicos: el tráfico es el flujo de solicitudes entrantes; una discrepancia es una solicitud en la que difieren la respuesta antigua y la nueva.</aside>
+</section>
+
+<section>
+  <h2>Trabajar con IA en código heredado</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Dale las pruebas de caracterización: "these must stay green"</li>
+      <li>Limita el alcance: "only modify <code>pricing.py</code>; don't reformat other files"</li>
+      <li>Pide primero un <b>plan de pasos pequeños</b>; revisa el plan</li>
+      <li>Ejecuta un paso a la vez; haz commit después de cada uno</li>
+    </ul>
+    <ul class="crosses smaller">
+      <li>«Modernizar» sin que se lo pidan código sin pruebas</li>
+      <li>Borrar código que cree muerto (usos dinámicos, configuraciones, llamadores externos)</li>
+      <li>Cambiar una expectativa de caracterización «para corregir un error»</li>
+      <li>Un diff de 900 líneas para «refactorización + función»</li>
+    </ul>
+  </div>
+  <aside class="notes">Paso 5 del laboratorio 22.3: rechaza cualquier paso que cambie las expectativas de las pruebas de caracterización sin tu aprobación.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA en esto (1/2)</h2>
+  <table class="compact">
+    <tr><th>Modo de fallo</th><th>Qué aspecto tiene</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Parchear el síntoma</td><td><code>try/except</code>, comprobaciones de None, casos especiales, reintentos, tiempos de espera mayores</td><td>Exigir una explicación de la causa raíz; primero la prueba de regresión</td></tr>
+    <tr><td>Cambiar las pruebas para que pasen</td><td>Valores esperados editados para coincidir con la salida errónea</td><td>Prohibir editar pruebas en la corrección; revisar los diffs de pruebas por separado</td></tr>
+    <tr><td>Diagnóstico erróneo con seguridad</td><td>Historia verosímil que la evidencia no respalda</td><td>Pedir un experimento que la <b>refute</b>; ejecutarlo</td></tr>
+    <tr><td>Hechos de código alucinados</td><td>Cita funciones o archivos que no existen; describe el comportamiento a partir de los nombres</td><td>Abrir cada lugar citado; darle los archivos reales</td></tr>
+    <tr><td>Cambios de escopeta</td><td>Edita muchos archivos «por si acaso»</td><td>Una hipótesis, un cambio a la vez</td></tr>
+  </table>
+  <aside class="notes">Los dos primeros son los más comunes y los más peligrosos, porque CI se pone en verde.</aside>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en esto (2/2)</h2>
+  <table class="compact">
+    <tr><th>Modo de fallo</th><th>Qué aspecto tiene</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Desbordamiento de contexto</td><td>Olvida evidencia anterior en una sesión larga; vuelve a sugerir una hipótesis descartada</td><td>Llevar un diario de depuración; empezar sesiones nuevas con un resumen</td></tr>
+    <tr><td>Refactorizaciones no solicitadas</td><td>Reformatea o «moderniza» código sin pruebas mientras corrige un error</td><td>Límites de alcance en el prompt; rechazar los diffs no relacionados</td></tr>
+    <tr><td>Pruebas basadas en creencias</td><td>Las pruebas de caracterización afirman lo que el código «debería» hacer</td><td>Generar las expectativas ejecutando el código</td></tr>
+    <tr><td>Eliminar código «muerto»</td><td>Borra una valla de Chesterton</td><td>Buscar referencias, incluidas cadenas y configuraciones; revisar el historial</td></tr>
+    <tr><td>Refactorizaciones «inofensivas»</td><td><code>quantize(HALF_UP)</code> → <code>round()</code></td><td>Pruebas de caracterización en los límites (¡medios centavos!); leer el docstring</td></tr>
+  </table>
+  <aside class="notes">La última fila es el commit del laboratorio de bisect. Las refactorizaciones que cambian llamadas a bibliotecas son una fuente clásica de cambios de comportamiento sutiles.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisión</h2>
+  <div class="cols">
+    <div>
+      <h4>PR que corrige un error</h4>
+      <ul class="checks smaller">
+        <li>Causa raíz indicada, coherente con la evidencia</li>
+        <li>La prueba de regresión falla antes y pasa después</li>
+        <li>Ningún valor esperado cambiado, o cada cambio está justificado</li>
+        <li>Corrección en la causa, no en una protección aguas abajo (salvo que sea deliberado)</li>
+        <li>Diff mínimo, sin refactorizaciones no relacionadas</li>
+        <li>Se buscó el mismo patrón en otros lugares</li>
+        <li>Código eliminado confirmado como no usado</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Cambio en código heredado</h4>
+      <ul class="checks smaller">
+        <li>Las pruebas de caracterización cubren el cambio; las expectativas salieron de ejecutar el código</li>
+        <li>Refactorizaciones y cambios de comportamiento en commits separados</li>
+        <li>Cada commit deja las pruebas en verde</li>
+        <li>Los errores existentes sospechados se reportan, no se cambian en silencio</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">Esta es la lista que usa quien califica para los laboratorios 22.1 y 22.3.</aside>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>22.1 Depuración científica</b><br>Intercambia repositorios con un compañero que plante tres errores de clases distintas. Oriéntate durante 30 min y luego reproduce, minimiza y lleva un diario. Compara tu corrección con una sesión de IA sin evidencia de «arregla este error».</div>
+    <div class="callout lab smaller"><b>22.2 git bisect</b><br><code>make_bisect_repo.sh</code> crea 61 commits. Haz bisect a mano y luego con <code>git bisect run</code>. Explica el cambio de redondeo, revisa la explicación de la IA y haz commit de una corrección con una prueba de regresión.</div>
+    <div class="callout lab smaller"><b>22.3 Caracterizar y luego cambiar</b><br>Pruebas de caracterización de <code>legacy_invoice.py</code> a partir de ejecuciones reales; pruébalas con mutación; añade un descuento «estudiante» del 15% en pasos pequeños y revisados; documenta los errores sospechados.</div>
+  </div>
+  <aside class="notes">El laboratorio 22.2 es corto; la mayoría termina en menos de una hora. El 22.3 es el más grande.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>2,300 commits separan una versión buena de hoy. ¿Cuántas ejecuciones de pruebas necesita bisect como máximo? A 4 minutos cada una, ¿cuánto tiempo es?</li>
+      <li class="fragment" data-fragment-index="1">¿Síntoma o causa? (a) <code>if not items: return 0</code> para un fallo con carritos vacíos; (b) <code>range(1, n)</code> → <code>range(n)</code> después de que se omitiera el primer elemento; (c) tiempo de espera de 2 s → 30 s después de que los tiempos de espera empezaran ayer.</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>Respuestas:</b> (1) ⌈log₂ 2300⌉ = 12 ejecuciones, unos 48 minutos. Las pruebas inestables, las compilaciones rotas y los commits enormes lo hacen más lento o erróneo. (2) (a) Posiblemente una causa, si un carrito vacío es válido y la especificación dice total 0, pero pregunta por qué un carrito vacío llegó a pricing. (b) Una corrección real de la causa de un error de uno, si puedes explicar por qué se omitió el índice 0; añade una prueba. (c) Un parche de síntoma: algo se volvió más lento ayer. Averigua primero qué (despliegue, dependencia, crecimiento de datos).</p>
+  </div>
+  <aside class="notes">Para (a) no hay una única respuesta correcta. Lo importante es que el estudiante haga la pregunta sobre la causa raíz.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="3">
+      <li>Una prueba falla en aproximadamente 1 de cada 30 ejecuciones, y nunca cuando añades registros. ¿Qué sugiere esto y cómo encuentras la causa?</li>
+      <li class="fragment" data-fragment-index="1">¿Por qué <code>round(Decimal("0.825"), 2)</code> da 0.82 pero <code>round(Decimal("0.835"), 2)</code> da 0.84?</li>
+      <li class="fragment" data-fragment-index="2">Una IA escribe pruebas de caracterización para <code>make_invoice</code> leyendo el código. ¿Qué tiene de malo?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (3) Una condición de carrera (Heisenbug): los registros cambian los tiempos. Ejecútalo 1000 veces para medir la tasa; registra de forma barata en un búfer; añade una barrera o un sleep en una prueba para forzar el entrelazado sospechoso y hacer que falle siempre; luego corrige la sincronización. (4) Redondeo bancario (HALF_EVEN): las mitades se redondean al vecino par, así que 0.82 y 0.84. (5) Sus expectativas reflejan lo que cree que hace el código, así que las pruebas pueden fallar con el comportamiento actual, o el agente «corrige» el código para que coincida. Las expectativas deben salir de ejecutarlo.</p>
+  </div>
+  <aside class="notes">La pregunta 3 es el ejercicio 8 del README.</aside>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Depurar es un método: <b>reproducir, minimizar, formular hipótesis, experimentar</b>, corregir la causa, verificar, prevenir</li>
+    <li>La <b>búsqueda binaria</b> sobre código, datos, commits y configuración convierte horas de conjeturas en unos pocos pasos</li>
+    <li>Lee el error completo y la traza de abajo hacia arriba; el lugar del fallo suele estar <b>aguas abajo</b> del error</li>
+    <li>La IA es una gran asistente con <b>evidencia</b>, y una fuente de parches de síntoma con "just fix it"</li>
+    <li><b>Primero la prueba de regresión</b>, y nunca dejes que la corrección reescriba la prueba</li>
+    <li>Código heredado: <b>caracteriza</b> ejecutando, añade <b>costuras</b>, cambia en pasos pequeños, estrangula los sistemas grandes</li>
+    <li>No elimines lo que no entiendes hasta saber por qué está ahí</li>
+  </ul>
+  <aside class="notes">Siguiente módulo: fundamentos del diseño de sistemas. El método de depuración se traslada: los incidentes de producción en sistemas distribuidos se depuran con el mismo ciclo, solo que con trazas en lugar de pdb.</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- scientific-method loop
+  (() => {
+    const cx = 480, cy = 205, rx = 330, ry = 160;
+    const S = [
+      ['repro', 'Reproducir', 'a voluntad'],
+      ['min', 'Minimizar', 'entrada mínima'],
+      ['hyp', 'Hipótesis', 'concreta, falsable'],
+      ['exp', 'Experimento', 'un solo cambio'],
+      ['narrow', 'Acotar', 'partir el espacio'],
+      ['fix', 'Corregir la causa', 'explica por qué'],
+      ['verify', 'Verificar', 'la repro pasa'],
+      ['prevent', 'Prevenir', 'prueba + salvaguarda'],
+    ];
+    const nodes = S.map(([id, label, sub], k) => {
+      const a = -Math.PI / 2 + (k * 2 * Math.PI) / S.length;
+      return { id, x: Math.round(cx + rx * Math.cos(a)), y: Math.round(cy + ry * Math.sin(a)), shape: 'pill', w: 180, h: 54, label, sub };
+    });
+    nodes.push({ id: 'log', x: cx, y: cy, shape: 'rect', w: 200, h: 60, label: 'Diario de depuración', sub: 'hipótesis → resultado', cls: 'ghost' });
+    const edges = S.map(([id], k) => ({ from: id, to: S[(k + 1) % S.length][0] }));
+    edges.push({ from: 'narrow', to: 'hyp', label: 'aún no', id: 'back', cls: 'dashed' });
+    const caps = [
+      'Reproducir: entrada exacta, entorno, versión, pasos. Ahora el error ocurre a voluntad.',
+      'Minimizar: elimina todo lo que no es necesario para el fallo.',
+      'Hipótesis: «discount es None cuando no se envía cupón». Algo que un experimento pueda refutar.',
+      'Experimento: un print, un punto de interrupción, una entrada modificada. Cambia una sola cosa.',
+      'Acotar: el resultado descarta la mitad de las posibilidades…',
+      '…y si todavía no puedes señalar la línea <b>y explicar por qué</b>, vuelve a una hipótesis más precisa.',
+      'Corregir la causa, en el lugar donde se crea el valor incorrecto o la decisión equivocada.',
+      'Verificar: la repro minimizada pasa y nada más se rompió.',
+      'Prevenir: prueba de regresión, más una salvaguarda (tipo, aserción, regla del linter) que detenga toda la clase.',
+    ];
+    const frames = [{ edges: { back: { hidden: true } }, caption: 'Un error es una brecha entre lo que esperas y lo que realmente ocurre. Depurar es encontrar dónde se abre esa brecha por primera vez.' }];
+    const order = ['repro', 'min', 'hyp', 'exp', 'narrow', 'back', 'fix', 'verify', 'prevent'];
+    let prevId = null;
+    order.forEach((id, k) => {
+      const f = { nodes: {}, edges: {}, caption: caps[k] };
+      if (prevId) f.nodes[prevId] = 'visited';
+      if (id === 'back') {
+        f.edges.back = { hidden: false, cls: 'active' };
+        f.nodes.hyp = 'current'; f.nodes.narrow = 'visited';
+        f.packets = [{ from: 'narrow', to: 'hyp', label: 'bucle', cls: 'amber' }];
+        f.nodes.log = { cls: 'amber', sub: 'H1 ✗  H2 ✓' };
+        prevId = 'hyp';
+      } else {
+        f.nodes[id] = 'current';
+        if (id === 'fix') { f.edges.back = { cls: 'dashed' }; f.nodes.hyp = 'visited'; }
+        if (k > 0 && order[k - 1] !== 'back') f.packets = [{ from: order[k - 1], to: id }];
+        prevId = id;
+      }
+      frames.push(f);
+    });
+    frames.push({ nodes: { prevent: 'ok', log: { cls: 'ok', sub: 'se convierte en la descripción del PR' } }, caption: 'El registro de hipótesis y resultados se convierte en la sección de causa raíz del PR y en el contexto que das a una IA.' });
+    Viz.graph('#viz-loop', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- minimize (halving)
+  (() => {
+    const items = ['pen×2', 'mug×1', 'cap×3', 'book×0', 'tv×1', 'pen×5', 'bag×1', 'ink×2'];
+    const fails = (idx) => idx.some((k) => items[k] === 'book×0');   // the hidden cause
+    const row = (label, keep, tested, verdict) => ({
+      label,
+      cells: items.map((v, k) => {
+        if (!keep.includes(k)) return { v, cls: 'ghost' };
+        if (tested && tested.includes(k)) return { v, cls: verdict ? 'bad' : 'ok' };
+        if (tested) return { v, cls: 'dim' };
+        return { v, cls: 'blue' };
+      }),
+    });
+    const frames = [];
+    let keep = items.map((_, k) => k);
+    frames.push({ rows: [row('pedido', keep)], caption: 'Un pedido real con 8 líneas bloquea el pago. ¿Qué líneas hacen falta para provocarlo?' });
+    let step = 0;
+    while (keep.length > 1) {
+      const half = Math.ceil(keep.length / 2);
+      const a = keep.slice(0, half), b = keep.slice(half);
+      step++;
+      const fa = fails(a);
+      frames.push({ rows: [row('pedido', keep), row(`intento ${step}a`, keep, a, fa)], caption: `Conserva solo la primera mitad (${a.length} líneas). ${fa ? '<b class="bad">Sigue fallando</b>: la otra mitad no era necesaria.' : '<b class="good">Pasa</b>: la causa está en la otra mitad.'}` });
+      if (fa) { keep = a; continue; }
+      const fb = fails(b);
+      frames.push({ rows: [row('pedido', keep), row(`intento ${step}b`, keep, b, fb)], caption: `Conserva solo la segunda mitad (${b.length} líneas). ${fb ? '<b class="bad">Falla</b>: acotado a estas.' : 'También pasa: el error necesita líneas de ambas mitades (el ddmin real prueba entonces fragmentos más pequeños).'}` });
+      keep = b;
+    }
+    frames.push({ rows: [row('mínima', keep, keep, true)], caption: `Reproducción mínima: una sola línea, <code>${items[keep[0]]}</code>. La hipótesis casi se escribe sola: cantidad cero. Esto se convierte en la prueba de regresión.` });
+    Viz.cells('#viz-minimize', { frames, interval: 1600, className: 'minimize' });
+  })();
+
+  // ---------------------------------------------------------------- binary search over pipeline stages
+  (() => {
+    const names = ['leer', 'analizar', 'validar', 'deduplicar', 'unir', 'moneda', 'impuesto', 'descuento', 'agregar', 'redondear', 'formato', 'escribir'];
+    const firstBad = 7;
+    const known = {};
+    known[0] = 'ok'; known[11] = 'bad';
+    const mk = (cur, caption, lo, hi) => ({
+      rows: [{ label: 'etapa', cells: names.map((n, k) => {
+        let cls = known[k] || '';
+        if (lo != null && (k < lo || k > hi) && !known[k]) cls = 'dim';
+        if (k === cur) cls = 'cur';
+        return { v: n, cls, top: k };
+      }) }],
+      pointers: cur != null ? [{ row: 0, col: cur, label: 'revisa aquí', cls: 'amber' }] : [],
+      caption,
+    });
+    const frames = [mk(null, 'La entrada tras <b>leer</b> está bien (verde). La salida tras <b>escribir</b> es incorrecta (rojo). En algún punto intermedio los datos se estropean por primera vez.', 0, 11)];
+    let lo = 0, hi = 11, n = 0;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      n++;
+      frames.push(mk(mid, `Comprobación ${n}: vuelca los datos tras la etapa ${mid} (<b>${names[mid]}</b>)…`, lo, hi));
+      const bad = mid >= firstBad;
+      known[mid] = bad ? 'bad' : 'ok';
+      for (let k = lo; k <= hi; k++) if (bad ? k > mid : k < mid) known[k] = known[k] || (bad ? 'bad' : 'ok');
+      if (bad) hi = mid; else lo = mid;
+      frames.push(mk(null, `…están ${bad ? '<b class="bad">ya mal</b>, así que el error está en la etapa ' + mid + ' o antes' : '<b class="good">todavía bien</b>, así que el error está después de la etapa ' + mid}. ${hi - lo - 1 > 0 ? 'Quedan ' + (hi - lo) + ' etapas.' : ''}`, lo, hi));
+    }
+    frames.push(mk(hi, `${n} comprobaciones: los datos se estropean por primera vez en la etapa ${hi}, <b>${names[hi]}</b>. Ahora lee con atención solo esa etapa.`, hi, hi));
+    Viz.cells('#viz-stages', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- log2 plot
+  Viz.plot('#viz-log2', {
+    x: [2, 100000], y: [0, 18], logX: true, xlabel: 'tamaño del espacio de búsqueda N (líneas, etapas, commits)', ylabel: 'comprobaciones necesarias', mode: 'sweep', sweepSteps: 40,
+    series: [{ label: '⌈log₂ N⌉ búsqueda binaria', f: (n) => Math.ceil(Math.log2(n)), color: 0 }],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((x) => `N = ${Viz.util.fmtNum(Math.round(x))} → como máximo <b>${Math.ceil(Math.log2(x))}</b> comprobaciones. Comprobar una por una requeriría hasta ${Viz.util.fmtNum(Math.round(x))}.`)(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- traceback panel helper
+  const tbPanel = (sel, lines, steps, legend) => {
+    const frames = steps.map(({ hl, dim, cap }) => {
+      const body = lines.map(([cls, t], k) => {
+        const c = [cls];
+        if (hl && hl.includes(k)) c.push('hl');
+        else if (dim && dim.includes(k)) c.push('dim');
+        return `<span class="${c.join(' ')}">${esc(t) || ' '}</span>`;
+      }).join('');
+      return { html: `<pre class="tb">${body}</pre>${legend ? `<div class="tb-legend">${legend}</div>` : ''}`, caption: cap };
+    });
+    Viz.frames(sel, { frames, interval: 2200 });
+  };
+
+  // ---------------------------------------------------------------- read traceback bottom-up (REAL, paths shortened)
+  (() => {
+    const L = [
+      ['', '$ python3 run.py'],
+      ['', "{'total': '75.00'}"],
+      ['', 'Traceback (most recent call last):'],
+      ['mine', '  File "/home/student/shop/run.py", line 3, in <module>'],
+      ['mine', "    print(create_booking('{\"items\": [{\"price\": \"40.00\", \"qty\": 2}]}'))"],
+      ['mine', '  File "/home/student/shop/app/api.py", line 7, in create_booking'],
+      ['mine', '    total = pricing.total(order)'],
+      ['mine', '  File "/home/student/shop/app/pricing.py", line 2, in total'],
+      ['mine', '    return sum(item.price * item.qty for item in order.items) - order.discount'],
+      ['mine', '           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~'],
+      ['err', "TypeError: unsupported operand type(s) for -: 'decimal.Decimal' and 'NoneType'"],
+    ];
+    const all = L.map((_, k) => k);
+    tbPanel('#viz-tb', L, [
+      { cap: 'Salida real. La primera solicitud (con cupón) funciona. La segunda (sin cupón) falla.' },
+      { hl: [10], dim: all, cap: '<b>1. Empieza por abajo.</b> El tipo y el mensaje de la excepción: restamos <code>None</code> a un <code>Decimal</code>.' },
+      { hl: [7, 8, 9], dim: all, cap: '<b>2. El marco más profundo</b> (la llamada más reciente, impresa al final): <code>pricing.py</code> línea 2. El acento circunflejo señala el <code>-</code>, así que <code>order.discount</code> es el <code>None</code>.' },
+      { hl: [5, 6], dim: all, cap: '<b>3. Sube.</b> <code>api.py</code> línea 7 pasó <code>order</code>. ¿Quién lo construyó?' },
+      { hl: [3, 4], dim: all, cap: '<b>4. La parte superior</b> es el punto de entrada: la solicitud sin <code>coupon_value</code>.' },
+      { hl: [8, 10], dim: all, cap: 'La pregunta de fondo no es «¿cómo detengo el fallo en pricing?». Es <b>«¿por qué <code>order.discount</code> es None?»</b>' },
+    ], '<b class="m">azul</b> = marcos de nuestro código · se lee de abajo hacia arriba, la llamada más reciente al final');
+  })();
+
+  // ---------------------------------------------------------------- origin trace
+  Viz.trace('#viz-origin', {
+    code: `
+# app/models.py
+def order_from_request(body):
+    items = [to_item(i) for i in body["items"]]
+    disc = body.get("coupon_value")     # None if absent
+    return Order(items, Decimal(disc) if disc else None)
+
+# app/api.py
+def create_booking(raw):
+    order = order_from_request(json.loads(raw))
+    total = pricing.total(order)
+    return {"total": str(total)}
+
+# app/pricing.py
+def total(order):
+    subtotal = sum(i.price * i.qty for i in order.items)
+    return subtotal - order.discount`,
+    frames: [
+      { line: 9, stack: [{ fn: 'create_booking', vars: { raw: `'{"items": [{"price": "40.00", "qty": 2}]}'` } }], caption: 'La solicitud llega al manejador sin cupón.' },
+      { line: 3, stack: [{ fn: 'create_booking', vars: { raw: "'{…}'" } }, { fn: 'order_from_request', vars: { body: "{'items': [...]}" } }], caption: 'Construir el pedido a partir del cuerpo analizado.' },
+      { line: 4, stack: [{ fn: 'create_booking', vars: { raw: "'{…}'" } }, { fn: 'order_from_request', vars: { body: "{'items': [...]}", items: '[Item(40.00, 2)]', disc: 'None' } }], caption: '<code>body.get("coupon_value")</code> → <code>None</code>. Hasta aquí, bien.' },
+      { line: 5, stack: [{ fn: 'create_booking', vars: { raw: "'{…}'" } }, { fn: 'order_from_request', vars: { disc: 'None', '→ discount': 'None' } }], caption: '<b>Origen.</b> El pedido se crea con <code>discount=None</code>. Aquí no falla nada, así que nadie lo nota.' },
+      { line: 10, stack: [{ fn: 'create_booking', vars: { order: 'Order(items=[…], discount=None)' } }], caption: 'El valor incorrecto sigue su camino, intacto, por el manejador.' },
+      { line: 15, stack: [{ fn: 'create_booking', vars: { order: 'Order(…, discount=None)' } }, { fn: 'total', vars: { order: 'Order(…, discount=None)' } }], caption: 'El subtotal está bien: 80.00.' },
+      { line: 16, stack: [{ fn: 'create_booking', vars: { order: 'Order(…, discount=None)' } }, { fn: 'total', vars: { subtotal: "Decimal('80.00')", 'order.discount': 'None' } }], error: "TypeError: unsupported operand type(s) for -: 'decimal.Decimal' and 'NoneType'", caption: '<b>Lugar del fallo.</b> A dos archivos de distancia del origen. Una corrección aquí sería un parche de síntoma.' },
+    ],
+    interval: 1800,
+  });
+
+  // ---------------------------------------------------------------- my frames vs library frames (REAL, paths shortened)
+  (() => {
+    const L = [
+      ['', '$ python3 run2.py'],
+      ['', 'Traceback (most recent call last):'],
+      ['mine', '  File "/home/student/shop/run2.py", line 3, in <module>'],
+      ['mine', `    create_booking('{"items": [{"price": "40.00", "qty": 2}], "coupon_value": "5"')`],
+      ['mine', '  File "/home/student/shop/app/api.py", line 6, in create_booking'],
+      ['mine', '    order = order_from_request(json.loads(raw))'],
+      ['mine', '                               ^^^^^^^^^^^^^^^'],
+      ['lib', '  File ".../lib/python3.12/json/__init__.py", line 346, in loads'],
+      ['lib', '    return _default_decoder.decode(s)'],
+      ['lib', '  File ".../lib/python3.12/json/decoder.py", line 338, in decode'],
+      ['lib', '    obj, end = self.raw_decode(s, idx=_w(s, 0).end())'],
+      ['lib', '  File ".../lib/python3.12/json/decoder.py", line 354, in raw_decode'],
+      ['lib', '    obj, end = self.scan_once(s, idx)'],
+      ['err', "json.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 62 (char 61)"],
+    ];
+    const all = L.map((_, k) => k);
+    tbPanel('#viz-tblib', L, [
+      { cap: 'Salida real: el cuerpo de una solicitud al que le falta la llave de cierre.' },
+      { hl: [13], dim: all, cap: 'Última línea: <code>Expecting \',\' delimiter</code> en la <b>columna 62</b>, que es una posición más allá del final de nuestra cadena de 61 caracteres. Falta algo al final.' },
+      { hl: [7, 8, 9, 10, 11, 12], dim: all, cap: 'Los marcos más profundos son de la <b>biblioteca estándar</b> (gris). El analizador de JSON no tiene errores; informa de una entrada incorrecta. Sáltalos.' },
+      { hl: [4, 5, 6], dim: all, cap: 'El marco más profundo <b>de nuestro código</b>: <code>api.py</code> línea 6 pasó <code>raw</code> a <code>json.loads</code>. Empieza aquí.' },
+      { hl: [2, 3], dim: all, cap: '…y quien llama construyó la cadena. Falta la <code>}</code> de cierre. En una API real esto es un 400 Bad Request, no un 500.' },
+    ], '<b class="m">azul</b> = nuestro código · <b class="l">gris</b> = código de bibliotecas');
+  })();
+
+  // ---------------------------------------------------------------- deploy correlation (illustrative)
+  Viz.plot('#viz-deploy', {
+    x: [0, 24], y: [0, 6], xlabel: 'hora (UTC)', ylabel: 'tasa de errores 5xx (%)', mode: 'reveal', height: 360,
+    series: [
+      { label: 'tasa de errores', f: (t) => (t < 14 ? 0.35 + 0.12 * Math.sin(t * 2.7) : 3.9 + 0.35 * Math.sin(t * 4.1)), color: 3, caption: 'Panel ilustrativo: tasa de 5xx a lo largo de un día. Salta de ~0.3% a ~4% y se queda ahí.' },
+      { label: 'despliegue v2.31 (14:00)', points: [[14, 0], [14, 6]], color: 4, dashed: true, caption: 'Superpón marcadores de despliegue. Un escalón que coincide con un despliegue es la mejor pista que tendrás. Siguiente: comparar v2.30..v2.31, o revertir y confirmar.' },
+      { label: 'latencia p99 (sin cambios)', f: () => 1.1, color: 6, dashed: true, caption: 'La latencia no se movió, así que no es sobrecarga. Los errores son rápidos: sospecha de una ruta de código, no de la capacidad. Después extrae los registros de un ID de solicitud que falla.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- print debugging terminal (REAL)
+  Viz.terminal('#viz-term-print', {
+    title: 'zsh · demo/trace', interval: 1800,
+    steps: [
+      { comment: 'un solo print dirigido en pricing.total()', cmd: 'python3 run.py 2>&1 | grep -v "^ \\|Traceback\\|File"', outHtml: `<span class="y">DEBUG total(): discount=Decimal('5') n_items=1</span>\n{'total': '75.00'}\n<span class="y">DEBUG total(): discount=None n_items=1</span>\n<span class="r">TypeError: unsupported operand type(s) for -: 'decimal.Decimal' and 'NoneType'</span>`, caption: 'Salida real. H2 confirmada en una ejecución: <code>None</code> exactamente cuando no hay cupón.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pdb post-mortem (REAL, paths shortened)
+  Viz.terminal('#viz-term-pdb', {
+    title: 'zsh · demo/trace', interval: 1700,
+    steps: [
+      { comment: 'ejecutar bajo pdb; detenerse donde falla', cmd: 'python3 -m pdb -c continue run.py', out: "{'total': '75.00'}\n…traceback…\nUncaught exception. Entering post mortem debugging\n> /home/student/shop/app/pricing.py(2)total()\n-> return sum(item.price * item.qty for item in order.items) - order.discount", caption: 'Detenido en el fallo con todas las variables locales todavía vivas.' },
+      { prompt: '(Pdb)', cmd: 'p order.discount', out: 'None' },
+      { prompt: '(Pdb)', cmd: 'up', out: '> /home/student/shop/app/api.py(7)create_booking()\n-> total = pricing.total(order)', caption: 'Pasar al marco de quien llama.' },
+      { prompt: '(Pdb)', cmd: 'p raw', out: `'{"items": [{"price": "40.00", "qty": 2}]}'`, caption: 'La solicitud sin procesar no tiene coupon_value.' },
+      { prompt: '(Pdb)', cmd: 'll', out: '  5  \tdef create_booking(raw):\n  6  \t    order = order_from_request(json.loads(raw))\n  7  ->\t    total = pricing.total(order)\n  8  \t    return {"total": str(total)}', caption: 'Sesión real. Siguiente experimento: entrar en <code>order_from_request</code> con un punto de interrupción.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- heisenbug
+  Viz.sequence('#viz-heisen', {
+    actors: [{ id: 'w', label: 'hilo escritor', cls: 'blue' }, { id: 'f', label: 'out.csv' }, { id: 'r', label: 'hilo lector', cls: 'purple' }],
+    intro: 'El lector abre un archivo que otro hilo todavía está escribiendo',
+    steps: [
+      { from: 'w', to: 'f', label: 'escribir filas 1–500', caption: 'El escritor empieza a escribir.' },
+      { from: 'r', to: 'f', label: 'leer', cls: 'red', caption: 'El lector se ejecuta de inmediato…' },
+      { from: 'f', to: 'r', label: '312 filas (¡parcial!)', dashed: true, cls: 'red', caption: '…y obtiene un archivo parcial. El error, 1 ejecución de cada 30.' },
+      { from: 'w', to: 'f', label: 'close()' },
+      { note: 'ahora añade un punto de interrupción o un print lento en el lector', over: ['w', 'r'], cls: 'bad' },
+      { from: 'w', to: 'f', label: 'escribir filas 1–500', time: 'ejec. 2' },
+      { from: 'r', to: 'r', label: 'en pausa en pdb…', caption: 'Pausar al lector le da tiempo al escritor para terminar.' },
+      { from: 'w', to: 'f', label: 'close()' },
+      { from: 'f', to: 'r', label: '500 filas ✓', dashed: true, cls: 'green', caption: 'El error desaparece cuando miras. Observar cambió los tiempos. Solución: esperar al escritor (join) o usar una cola, no un sleep.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- search tools (REAL)
+  Viz.terminal('#viz-term-search', {
+    title: 'zsh · /tmp/bisect-lab', interval: 1700,
+    steps: [
+      { comment: 'todos los usos de una función', cmd: 'git grep -n "to_cents"', out: 'shop/pricing.py:8:def to_cents(amount: Decimal) -> Decimal:\nshop/pricing.py:15:    return to_cents(sum((Decimal(p) * q for p, q in items), Decimal("0")))\nshop/pricing.py:19:    return to_cents(amount * TAX_RATE)', caption: 'La búsqueda de texto supera a leer cada archivo. El «buscar referencias» de tu editor es la versión que entiende los símbolos.' },
+      { comment: '¿qué commit añadió (o eliminó) exactamente esta cadena?', cmd: 'git log -S "round(amount, 2)" --oneline', outHtml: '<span class="y">05404bd</span> Refactor: simplify cent rounding with built-in round()', caption: 'Búsqueda «pickaxe» (piqueta): directo al commit que introdujo la línea.' },
+      { comment: '¿quién tocó por última vez cada línea?', cmd: 'git blame -s -L 8,10 shop/pricing.py', outHtml: '<span class="d">^95a3b70</span>  8) def to_cents(amount: Decimal) -> Decimal:\n<span class="d">^95a3b70</span>  9)     """Round a money amount to cents, halves rounding up (finance rule FIN-12)."""\n<span class="y">05404bdc</span> 10)     return round(amount, 2)', caption: 'Salida real. La línea 10 cambió en 05404bd; lee ese commit y su PR para saber el <em>porqué</em>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bisect cells (exact commits from the real run)
+  (() => {
+    const N = 61, badIdx = 39;
+    const tested = [[30, 'good', 'Test helper_29', 29], [45, 'bad', 'Add helper_45 utility', 14], [37, 'good', 'Add helper_37 utility', 7], [41, 'bad', 'Add helper_41 utility', 3], [39, 'bad', 'Refactor: simplify cent rounding…', 1], [38, 'good', 'Test helper_37', 0]];
+    let goodMax = 0, badMin = 60;
+    const mk = (cur, caption, final) => {
+      const cell = (k) => {
+        let cls = '';
+        if (k <= goodMax) cls = 'ok';
+        else if (k >= badMin) cls = 'bad';
+        else cls = 'blue';
+        if (k <= goodMax && k !== 0) cls = 'ok dim';
+        if (k >= badMin && k !== 60 && !(final && k === badIdx)) cls = 'bad dim';
+        if (k === cur) cls = 'cur';
+        if (final && k === badIdx) cls = 'bad';
+        return { v: k, cls };
+      };
+      const rows = [
+        { label: '0–20', cells: Array.from({ length: 21 }, (_, k) => cell(k)) },
+        { label: '21–40', cells: Array.from({ length: 20 }, (_, k) => cell(k + 21)) },
+        { label: '41–60', cells: Array.from({ length: 20 }, (_, k) => cell(k + 41)) },
+      ];
+      const pos = (k) => (k <= 20 ? [0, k] : k <= 40 ? [1, k - 21] : [2, k - 41]);
+      const pointers = [];
+      if (cur != null) { const [row, col] = pos(cur); pointers.push({ row, col, label: 'prueba', cls: 'amber' }); }
+      if (final) { const [row, col] = pos(badIdx); pointers.push({ row, col, label: 'primer malo', cls: 'red' }); }
+      return { rows, pointers, caption };
+    };
+    const frames = [mk(null, 'El commit 0 es <code>v1.0</code> (bueno conocido), el commit 60 es <code>HEAD</code> (malo conocido). El error llegó en uno de los 60 commits azules.')];
+    tested.forEach(([k, verdict, msg, left], s) => {
+      frames.push(mk(k, `Paso ${s + 1}: git cambia al commit ${k} (<i>${msg}</i>) y ejecuta las pruebas…`));
+      if (verdict === 'good') goodMax = k; else badMin = k;
+      frames.push(mk(null, `…<b class="${verdict === 'good' ? 'good' : 'bad'}">${verdict === 'good' ? 'bueno' : 'malo'}</b>. Todo lo ${verdict === 'good' ? 'anterior también es bueno' : 'posterior también es malo'}. git: «${left} ${left === 1 ? 'revisión' : 'revisiones'} por probar después de esta».`));
+    });
+    frames.push(mk(null, '6 pruebas para 60 candidatos (⌈log₂ 60⌉ = 6). El commit 39 es el <b>primer commit malo</b>: «Refactor: simplify cent rounding with built-in round()».', true));
+    Viz.cells('#viz-bisect', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- bisect terminal (REAL)
+  Viz.terminal('#viz-term-bisect', {
+    title: 'zsh · /tmp/bisect-lab', interval: 1800,
+    steps: [
+      { comment: 'HEAD está roto', cmd: 'python3 -m pytest -q | tail -3', outHtml: '<span class="r">FAILED tests/test_pricing.py::test_tax_half_cent_rounds_up - AssertionError: ...\nFAILED tests/test_pricing.py::test_total - AssertionError: assert Decimal(\'10...</span>\n<span class="r">2 failed</span>, 16 passed in 0.02s' },
+      { cmd: 'git bisect start && git bisect bad && git bisect good v1.0', out: 'status: waiting for both good and bad commits\nstatus: waiting for good commit(s), bad commit known\nBisecting: 29 revisions left to test after this (roughly 5 steps)\n[aad45593042c2e4d1d24e8e59afd45a8ec06cdad] Test helper_29' },
+      { comment: 'que pytest decida si es bueno (salida 0) o malo (salida 1)', cmd: 'git bisect run python3 -m pytest -q', outHtml: `<span class="d">running 'python3' '-m' 'pytest' '-q'   …pytest output trimmed…</span>
+Bisecting: 14 revisions left to test after this (roughly 4 steps)
+[06f45d5e…] Add helper_45 utility
+Bisecting: 7 revisions left to test after this (roughly 3 steps)
+[08f8f0f4…] Add helper_37 utility
+Bisecting: 3 revisions left to test after this (roughly 2 steps)
+[ef3d708f…] Add helper_41 utility
+Bisecting: 1 revision left to test after this (roughly 1 step)
+[05404bdc…] Refactor: simplify cent rounding with built-in round()
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[b303d031…] Test helper_37
+<span class="y">05404bdc8aa20ec8a826bb09452c1f853dccfe08 is the first bad commit</span>
+<span class="g">bisect found first bad commit</span>`, caption: 'Salida real (líneas de pytest recortadas). El mismo commit que en la animación, encontrado sin una persona en el bucle.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rounding terminal (REAL)
+  Viz.terminal('#viz-term-round', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'el redondeo antiguo y el nuevo, con medios centavos', cmd: 'python3 round_demo.py', outHtml: '0.825  round(d, 2) = <span class="r">0.82</span>   quantize(HALF_UP) = <span class="g">0.83</span>\n0.835  round(d, 2) = 0.84   quantize(HALF_UP) = 0.84\n0.845  round(d, 2) = <span class="r">0.84</span>   quantize(HALF_UP) = <span class="g">0.85</span>\n0.855  round(d, 2) = 0.86   quantize(HALF_UP) = 0.86', caption: 'Salida real. Solo discrepan cuando el dígito de los centavos anterior a la mitad es par. El impuesto sobre $10.00 es exactamente 0.825.' },
+      { comment: 'la prueba que falla, de pytest', cmd: 'python3 -m pytest -q tests/test_pricing.py 2>&1 | grep "^E " | head -2', out: "E       AssertionError: assert Decimal('0.82') == Decimal('0.83')\nE        +  where Decimal('0.82') = tax(Decimal('10.00'))", cls: 'err' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- symptom patch vs root cause
+  (() => {
+    const nodes = [
+      { id: 'client', x: 70, y: 180, shape: 'pill', w: 110, h: 50, label: 'cliente', sub: 'sin cupón', cls: 'blue' },
+      { id: 'models', x: 280, y: 180, shape: 'rect', w: 200, h: 62, label: 'order_from_request', sub: 'models.py' },
+      { id: 'api', x: 500, y: 180, shape: 'rect', w: 170, h: 62, label: 'create_booking', sub: 'api.py' },
+      { id: 'pricing', x: 700, y: 180, shape: 'rect', w: 150, h: 62, label: 'total', sub: 'pricing.py' },
+      { id: 'pay', x: 880, y: 180, shape: 'pill', w: 120, h: 50, label: 'cobro a tarjeta' },
+    ];
+    const edges = [{ from: 'client', to: 'models' }, { from: 'models', to: 'api' }, { from: 'api', to: 'pricing' }, { from: 'pricing', to: 'pay' }];
+    const frames = [
+      { caption: 'El recorrido de los datos de una solicitud de reserva.', packets: [{ from: 'client', to: 'pay', via: ['models', 'api', 'pricing'], label: '$75', cls: 'ok' }] },
+      { nodes: { models: { cls: 'bad', badge: 'discount=None' } }, packets: [{ from: 'client', to: 'models', label: 'sin cupón' }], caption: '<b>Origen:</b> sin cupón, el pedido se construye con <code>discount=None</code>.' },
+      { nodes: { pricing: { cls: 'down', badge: 'TypeError' } }, edges: { 'pricing-pay': 'faint' }, packets: [{ from: 'models', to: 'pricing', via: ['api'], label: 'None', cls: 'bad' }], caption: '<b>Lugar del fallo:</b> dos saltos aguas abajo, <code>total()</code> lanza la excepción. Los usuarios ven un 500.' },
+      { nodes: { pricing: { cls: 'amber', badge: 'try/except → 0' }, pay: { cls: 'bad', badge: 'cobrado $0.00' } }, edges: { 'pricing-pay': 'bad' }, packets: [{ from: 'pricing', to: 'pay', label: '$0', cls: 'bad' }], caption: '<b>Parche de síntoma</b> (lo que suele resultar de "fix this crash"): captura el error y devuelve 0. No más 500. Ahora todo pedido sin cupón es <b>gratis</b>.' },
+      { reset: true, nodes: { models: { cls: 'ok', badge: 'discount=0' } }, packets: [{ from: 'client', to: 'models', label: 'sin cupón' }], caption: '<b>Corrección de la causa raíz:</b> construye el pedido correctamente donde se crea: la ausencia de cupón significa un descuento de 0.' },
+      { nodes: { pay: { cls: 'ok', badge: 'cobrado $80.00' } }, edges: { 'pricing-pay': 'ok' }, packets: [{ from: 'models', to: 'pay', via: ['api', 'pricing'], label: '$80', cls: 'ok' }], caption: 'Total correcto, sin necesidad de protección aguas abajo. Y tipar <code>discount: Decimal</code> (no Optional) previene toda la clase.' },
+    ];
+    Viz.graph('#viz-symptom', { nodes, edges, frames, width: 960, height: 320, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- patch vs fix terminal (REAL)
+  Viz.terminal('#viz-term-patch', {
+    title: 'zsh · demo/patch', interval: 1800,
+    steps: [
+      { comment: 'parche de síntoma: pricing.total() captura TypeError y devuelve Decimal("0")', cmd: 'python3 run.py', outHtml: "{'total': '75.00'}\n<span class=\"r\">{'total': '0'}</span>", caption: 'Sin fallo. Respuesta incorrecta.' },
+      { cmd: 'python3 -m pytest -q test_regression.py', outHtml: "<span class=\"r\">E         {'total': '0'} != {'total': '80.00'}</span>\n…\n<span class=\"r\">FAILED test_regression.py::test_no_coupon_charges_full_price - AssertionError...</span>\n<span class=\"r\">1 failed</span>, 1 passed in 0.01s", caption: 'La prueba de regresión, escrita primero, lo detecta.' },
+      { comment: 'causa raíz: models.py construye Order(items, Decimal(disc) if disc else Decimal("0"))', cmd: 'python3 run.py && python3 -m pytest -q test_regression.py', outHtml: "{'total': '75.00'}\n{'total': '80.00'}\n..                                                                       [100%]\n<span class=\"g\">2 passed in 0.00s</span>", caption: 'Salida real de ambas versiones.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- call graph for one request
+  (() => {
+    const nodes = [
+      { id: 'route', x: 90, y: 60, shape: 'pill', w: 160, h: 48, label: 'POST /bookings', sub: 'routes.py', cls: 'blue' },
+      { id: 'handler', x: 90, y: 200, shape: 'rect', w: 160, h: 56, label: 'create_booking', sub: 'handlers.py:22' },
+      { id: 'auth', x: 90, y: 340, shape: 'rect', w: 160, h: 56, label: 'require_user', sub: 'auth.py:9' },
+      { id: 'svc', x: 330, y: 200, shape: 'rect', w: 180, h: 56, label: 'BookingService.book', sub: 'services.py:48' },
+      { id: 'repo', x: 330, y: 60, shape: 'rect', w: 180, h: 56, label: 'SeatRepo.hold', sub: 'repo.py:41' },
+      { id: 'db', x: 560, y: 60, shape: 'db', w: 150, h: 84, label: 'Postgres', sub: 'seats, bookings' },
+      { id: 'pay', x: 560, y: 200, shape: 'rect', w: 160, h: 56, label: 'payments.charge', sub: 'API externa' },
+      { id: 'ev', x: 330, y: 340, shape: 'rect', w: 180, h: 56, label: 'events.publish', sub: 'cola' },
+      { id: 'ghost', x: 560, y: 340, shape: 'rect', w: 170, h: 56, label: 'utils.validate_seat', sub: 'citada por la IA', hidden: true },
+    ];
+    const edges = [
+      { from: 'route', to: 'handler' }, { from: 'handler', to: 'auth' }, { from: 'handler', to: 'svc' },
+      { from: 'svc', to: 'repo' }, { from: 'repo', to: 'db' }, { from: 'svc', to: 'pay' }, { from: 'svc', to: 'ev' },
+      { from: 'svc', to: 'ghost', cls: 'dashed' },
+    ];
+    const side = (items) => Viz.util.sideList('Notas', items);
+    const notes = [];
+    let last = 'route';
+    const step = (id, edge, note, extra = {}) => {
+      notes.push(note);
+      const f = { nodes: { [last]: 'visited', [id]: 'current' }, edges: edge ? { [edge]: 'active' } : {}, side: side(notes.slice()), ...extra };
+      last = id;
+      return f;
+    };
+    const frames = [
+      { nodes: { ghost: { hidden: true }, route: 'current' }, side: side([]), caption: 'Repo desconocido. Empieza por un punto de entrada: <code>git grep -n \'@router.post\'</code> encuentra la ruta.' },
+      step('handler', 'route-handler', 'ruta → handlers.py:22', { caption: 'Ir a la definición del manejador de la ruta.' }),
+      step('auth', 'handler-auth', 'auth: dependencia require_user', { caption: 'Toda solicitud pasa primero por la autenticación.' }),
+      step('svc', 'handler-svc', 'la lógica de negocio vive en los servicios', { caption: 'El manejador es delgado; la lógica está en la capa de servicios.' }),
+      step('repo', 'svc-repo', 'repo.py:41 bloquea la fila del asiento', { caption: 'Acceso a datos mediante un repositorio.' }),
+      step('db', 'repo-db', 'SELECT … FOR UPDATE sobre seats', { caption: 'Aquí está el bloqueo que evita la doble reserva.' }),
+      step('pay', 'svc-pay', 'externo: payments.charge', { caption: 'Una dependencia externa: la lenta e inestable.' }),
+      step('ev', 'svc-ev', 'publica BookingConfirmed', { caption: 'Y un evento para otros servicios.' }),
+      { nodes: { ghost: { hidden: false, cls: 'bad', badge: 'no existe' } }, edges: { 'svc-ghost': 'bad' }, side: side(notes.concat(['✗ la IA citó utils.validate_seat'])), caption: 'El resumen de la IA también mencionó <code>utils.validate_seat()</code>. <code>git grep</code> no encuentra nada: alucinada.' },
+      { nodes: { ev: 'visited' }, side: side(notes.concat(['✗ la IA citó utils.validate_seat'])), caption: 'Dibuja este diagrama el primer día. Es tu mapa para todos los errores que vengan.' },
+    ];
+    Viz.graph('#viz-callgraph', { nodes, edges, frames, width: 960, height: 400, side: true, directed: true, interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- characterization (REAL outputs)
+  (() => {
+    const R = [
+      ['regular · 10 plumas × 1.50', '15.39', '', '5% por volumen'],
+      ['vip · 3 libros × 20.00', '58.32', '', 'vip 10%'],
+      ['vip · 12 plumas × 1.00', '6.26', 'hl', 'vip + volumen = 10% + $5 fijos (¿?)'],
+      ['regular · taza 8.00 · SAVE5', '3.24', '', 'cupón de $5'],
+      ['regular · taza 8.00 · SAVEALOT', '8.64', 'hl', 'cupón inválido ignorado en silencio'],
+      ['regular, FR · taza 8.00', '8.0', '', 'sin impuesto fuera de EE. UU.'],
+      ['regular · 5 TV × 1200', '2592.0', 'purple', 'cantidad limitada a 2 (valla legal)'],
+      ['regular · pluma cant. −3', '0.0', '', 'cantidad negativa omitida'],
+      ['misma llamada dos veces → líneas', '8', 'bad', '¡argumento mutable compartido!'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= R.length; k++) {
+      frames.push({
+        rows: R.slice(0, Math.max(k, 1)).map(([lab, out, cls, note], j) => ({
+          label: lab,
+          cells: [{ v: k === 0 && j === 0 ? '?' : out, cls: k === 0 ? 'ghost' : (j === k - 1 ? 'cur' : cls || 'done') }],
+          note: k === 0 ? '' : note,
+        })),
+        caption: k === 0 ? 'Llama a la función real con un conjunto variado de entradas. Registra las salidas.' : (R[k - 1][2] ? `Registrado <b>${R[k - 1][1]}</b>. Sospechoso, pero es lo que hace el código hoy, así que es lo que afirma la prueba.` : `Registrado ${R[k - 1][1]} al ejecutar el código.`),
+      });
+    }
+    frames.push({ rows: frames[frames.length - 1].rows.map((r) => ({ ...r, cells: [{ ...r.cells[0], cls: r.cells[0].cls === 'cur' ? 'bad' : r.cells[0].cls }] })), caption: 'Todos los valores son reales (ejecutados en Python 3.12). Las filas amarillas, moradas y rojas van en un informe para quien mantiene el código, no en una corrección silenciosa.' });
+    Viz.cells('#viz-char', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- characterization terminal (REAL)
+  Viz.terminal('#viz-term-char', {
+    title: 'zsh · lab/legacy', interval: 1800,
+    steps: [
+      { comment: 'pruebas de caracterización a partir de ejecuciones reales', cmd: 'python3 -m pytest -q test_characterize.py', outHtml: '.........                                                                [100%]\n<span class="g">9 passed in 0.01s</span>' },
+      { comment: 'una «limpieza» de la IA: hacer coherente vip + volumen (5% en lugar de $5)', cmd: "sed -i '' 's/disc = disc + 5/disc = disc + t * 0.05/' legacy_invoice.py", out: '' },
+      { cmd: 'python3 -m pytest -q test_characterize.py', outHtml: `    def test_totals(customer, items, coupon, expected):
+<span class="r">&gt;       assert inv(customer, items, coupon)["total"] == expected
+E       assert 11.02 == 6.26</span>
+
+test_characterize.py:23: AssertionError
+=========================== short test summary info ============================
+<span class="r">FAILED test_characterize.py::test_totals[customer2-items2-None-6.26] - assert...</span>
+<span class="r">1 failed</span>, 8 passed in 0.02s`, caption: 'Salida real. Una «limpieza inofensiva» de una línea cambió lo que paga un VIP: $6.26 → $11.02. Una persona debe decidir si es lo previsto.' },
+      { comment: 'revertir; reportarlo en su lugar', cmd: 'cp legacy_orig.py legacy_invoice.py && python3 -m pytest -q test_characterize.py', outHtml: '<span class="g">9 passed in 0.01s</span>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- seams
+  (() => {
+    const nodes = [
+      { id: 'test', x: 110, y: 70, shape: 'pill', w: 150, h: 48, label: 'prueba unitaria', cls: 'blue' },
+      { id: 'caller', x: 110, y: 300, shape: 'pill', w: 150, h: 48, label: 'cron nocturno', sub: 'llamador existente' },
+      { id: 'fn', x: 420, y: 190, shape: 'rect', w: 220, h: 72, label: 'send_reminders()', sub: 'reminders.py' },
+      { id: 'pg', x: 790, y: 80, shape: 'db', w: 150, h: 84, label: 'Postgres de prod.', sub: 'PROD_DSN' },
+      { id: 'smtp', x: 790, y: 300, shape: 'rect', w: 170, h: 56, label: 'mail.internal', sub: 'SMTP real' },
+      { id: 'fdb', x: 600, y: 50, shape: 'db', w: 150, h: 84, label: 'BD de prueba', sub: 'con datos', hidden: true },
+      { id: 'fmail', x: 600, y: 330, shape: 'rect', w: 150, h: 52, label: 'FakeMailer', sub: 'registra envíos', hidden: true },
+    ];
+    const edges = [
+      { from: 'caller', to: 'fn' }, { from: 'test', to: 'fn' },
+      { from: 'fn', to: 'pg', label: 'connect() dentro' }, { from: 'fn', to: 'smtp', label: 'SMTP() dentro' },
+      { from: 'fn', to: 'fdb', id: 'f-fdb' }, { from: 'fn', to: 'fmail', id: 'f-fm' },
+    ];
+    const frames = [
+      { nodes: { fdb: { hidden: true }, fmail: { hidden: true } }, edges: { 'test-fn': { hidden: true } }, caption: 'Código heredado: la función crea sus dependencias <b>dentro</b> de sí misma.', packets: [{ from: 'caller', to: 'fn' }] },
+      { edges: { 'test-fn': { hidden: false, cls: 'bad' }, 'fn-pg': 'bad', 'fn-smtp': 'bad' }, nodes: { pg: { cls: 'bad', badge: '¡datos de prod.!' }, smtp: { cls: 'bad', badge: '¡correos reales!' } }, packets: [{ from: 'test', to: 'fn', cls: 'bad' }, { from: 'fn', to: 'smtp', label: 'correo', cls: 'bad', delay: 1 }], caption: 'Una prueba de esta función leería datos de producción y enviaría correos a clientes reales. Por eso nadie la prueba.' },
+      { nodes: { fn: { cls: 'amber', label: 'send_reminders(db, mailer)', sub: 'por defecto = comportamiento antiguo' }, pg: { cls: '', badge: '' }, smtp: { cls: '', badge: '' } }, edges: { 'test-fn': { cls: 'dashed' }, 'fn-pg': { cls: '', label: 'por defecto' }, 'fn-smtp': { cls: '', label: 'por defecto' } }, caption: '<b>Introduce una costura:</b> acepta las dependencias como parámetros, con valores por defecto exactamente iguales a lo que hacía el código antes.' },
+      { packets: [{ from: 'caller', to: 'fn' }, { from: 'fn', to: 'pg', delay: 1 }], caption: 'Los llamadores existentes no pasan nada y obtienen un comportamiento idéntico. Eso hace que esta refactorización sea segura sin pruebas.' },
+      { nodes: { fdb: { hidden: false, cls: 'ok' }, fmail: { hidden: false, cls: 'ok' } }, edges: { 'test-fn': 'ok', 'f-fdb': 'ok', 'f-fm': 'ok', 'fn-pg': 'faint', 'fn-smtp': 'faint' }, packets: [{ from: 'test', to: 'fn', cls: 'ok' }, { from: 'fn', to: 'fmail', label: '1 enviado', cls: 'ok', delay: 1 }], caption: 'Las pruebas pasan una BD de prueba con datos y un FakeMailer. Ahora puedes fijar la lógica y después cambiarla.' },
+    ];
+    Viz.graph('#viz-seam', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- small reversible steps
+  (() => {
+    const C = [
+      ['añadir pruebas de caracterización (9)', 'pruebas', 'purple', '9/9 ✓'],
+      ['extraer compute_discount(); sin cambio de comportamiento', 'refactor', 'blue', '9/9 ✓'],
+      ['extraer compute_tax(); sin cambio de comportamiento', 'refactor', 'blue', '9/9 ✓'],
+      ['pasar extra_lines=None, copiar dentro (corrección aprobada)', 'comportam.', 'amber', '8/9 → actualizar 1 ✓'],
+      ['añadir tipo «student» 15%, no combinable con volumen', 'función', 'ok', '12/12 ✓'],
+      ['IA: refactor + función + reformatear 14 archivos', 'mixto', 'bad', 'rechazado'],
+    ];
+    const frames = [];
+    for (let k = 1; k <= C.length; k++) {
+      frames.push({
+        rows: C.slice(0, k).map(([msg, type, cls, t], j) => ({ label: msg, cells: [{ v: type, cls }, { v: t, cls: j === 5 ? 'bad' : 'done' }] })),
+        caption: [
+          'Commit 1: solo pruebas. Nada más cambia.',
+          'Commit 2: una refactorización. Pruebas en verde, así que el comportamiento no cambió.',
+          'Commit 3: otra. Cada una es lo bastante pequeña para revisarla en un minuto y hacerle bisect más tarde.',
+          'Commit 4: un cambio de comportamiento deliberado, aprobado por quien mantiene el código. Se actualiza una prueba de caracterización, <b>en este commit, con una razón</b>.',
+          'Commit 5: la función, con pruebas nuevas.',
+          'Lo que produce un agente si lo dejas: un único diff enorme y mezclado. No puedes revisarlo, hacerle bisect ni revertir la mitad. Recházalo y pide pasos.',
+        ][k - 1],
+      });
+    }
+    Viz.cells('#viz-commits', { frames, interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- strangler fig
+  (() => {
+    const nodes = [
+      { id: 'users', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: 'usuarios', cls: 'blue' },
+      { id: 'router', x: 250, y: 200, shape: 'rect', w: 130, h: 64, label: 'enrutador', sub: 'fachada', hidden: true },
+      { id: 'bill', x: 520, y: 90, shape: 'rect', w: 150, h: 52, label: 'facturación', sub: 'monolito' },
+      { id: 'acct', x: 520, y: 200, shape: 'rect', w: 150, h: 52, label: 'cuentas', sub: 'monolito' },
+      { id: 'rep', x: 520, y: 310, shape: 'rect', w: 150, h: 52, label: 'informes', sub: 'monolito' },
+      { id: 'ldb', x: 700, y: 200, shape: 'db', label: 'BD heredada' },
+      { id: 'rep2', x: 860, y: 330, shape: 'rect', w: 160, h: 52, label: 'reporting-svc', sub: 'nuevo', cls: 'green', hidden: true },
+      { id: 'acct2', x: 860, y: 70, shape: 'rect', w: 160, h: 52, label: 'accounts-svc', sub: 'nuevo', cls: 'green', hidden: true },
+    ];
+    const edges = [
+      { from: 'users', to: 'bill', id: 'u-bill' }, { from: 'users', to: 'acct', id: 'u-acct' }, { from: 'users', to: 'rep', id: 'u-rep' },
+      { from: 'users', to: 'router' },
+      { from: 'router', to: 'bill' }, { from: 'router', to: 'acct' }, { from: 'router', to: 'rep' },
+      { from: 'router', to: 'rep2' }, { from: 'router', to: 'acct2' },
+      { from: 'bill', to: 'ldb' }, { from: 'acct', to: 'ldb' }, { from: 'rep', to: 'ldb' },
+      { from: 'rep2', to: 'ldb', label: 'réplica de lectura' }, { from: 'acct2', to: 'ldb', label: 'sinc.', id: 'a2-ldb' },
+    ];
+    const frames = [
+      { nodes: { router: { hidden: true }, rep2: { hidden: true }, acct2: { hidden: true } }, edges: { 'router-bill': { hidden: true }, 'router-acct': { hidden: true }, 'router-rep': { hidden: true } }, packets: [{ from: 'users', to: 'bill', cls: 'blue' }, { from: 'users', to: 'rep', cls: 'blue', delay: 0.5 }], caption: 'Un monolito de 15 años: facturación, cuentas, informes, una base de datos compartida.' },
+      { nodes: { router: { hidden: false, cls: 'amber' } }, edges: { 'u-bill': { hidden: true }, 'u-acct': { hidden: true }, 'u-rep': { hidden: true }, 'router-bill': { hidden: false }, 'router-acct': { hidden: false }, 'router-rep': { hidden: false } }, packets: [{ from: 'users', to: 'rep', via: ['router'] }], caption: 'Paso 1: coloca una capa de enrutamiento delante. Reenvía todo al monolito; el comportamiento no cambia.' },
+      { nodes: { rep2: { hidden: false } }, edges: { 'router-rep2': 'dashed' }, packets: [{ from: 'users', to: 'rep', via: ['router'] }, { from: 'router', to: 'rep2', label: 'sombra', cls: 'amber', delay: 1 }], caption: 'Paso 2: construye reporting-svc en paralelo. Envíale una <b>copia en la sombra</b> del tráfico y compara los resultados.' },
+      { edges: { 'router-rep2': 'active', 'router-rep': 'faint' }, nodes: { rep: 'ghost' }, packets: [{ from: 'users', to: 'rep2', via: ['router'], label: '/reports', cls: 'ok' }], caption: 'Paso 3: cuando los resultados coinciden, enruta <code>/reports</code> al servicio nuevo. Un cambio de configuración reversible.' },
+      { nodes: { rep: { hidden: true } }, edges: { 'router-rep': { hidden: true }, 'rep-ldb': { hidden: true } }, caption: 'Paso 4: elimina el código antiguo de informes cuando nada lo llame. El monolito se reduce.' },
+      { nodes: { acct2: { hidden: false } }, edges: { 'router-acct2': 'active', 'router-acct': 'faint' }, packets: [{ from: 'users', to: 'acct2', via: ['router'], label: '/accounts', cls: 'ok' }], caption: 'Repite con la siguiente pieza. En todo momento el sistema funciona y puedes revertir una ruta.' },
+      { nodes: { acct: { hidden: true } }, edges: { 'router-acct': { hidden: true }, 'acct-ldb': { hidden: true } }, caption: 'Al final solo queda la facturación en el sistema antiguo, o nada. Sin un día de traspaso de golpe.' },
+    ];
+    Viz.graph('#viz-strangler', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- shadow traffic
+  Viz.sequence('#viz-shadow', {
+    actors: [{ id: 'u', label: 'usuario', cls: 'blue' }, { id: 'r', label: 'enrutador' }, { id: 'old', label: 'informes heredados' }, { id: 'new', label: 'reporting-svc', cls: 'green' }, { id: 'cmp', label: 'comparador', cls: 'purple' }],
+    intro: 'Ejecución en paralelo: los usuarios solo ven la respuesta del sistema heredado',
+    steps: [
+      { from: 'u', to: 'r', label: 'GET /reports/monthly' },
+      { from: 'r', to: 'old', label: 'solicitud' },
+      { from: 'r', to: 'new', label: 'copia (asíncrona)', dashed: true, cls: 'amber', caption: 'La copia es de «lanzar y olvidar». Si el servicio nuevo está lento o caído, los usuarios no lo notan.' },
+      { from: 'old', to: 'r', label: 'informe A' },
+      { from: 'r', to: 'u', label: 'informe A', cls: 'blue' },
+      { from: 'old', to: 'cmp', label: 'A', dashed: true },
+      { from: 'new', to: 'cmp', label: 'A′', dashed: true },
+      { from: 'cmp', to: 'cmp', label: 'diff A vs A′', cls: 'purple' },
+      { note: '0.3% de discrepancias: totales desviados 1 centavo → el modo de redondeo difiere', over: ['old', 'cmp'], cls: 'bad' },
+      { note: 'corregir y volver a ejecutar una semana: 0 discrepancias sin explicar → cambiar la ruta', over: ['r', 'cmp'], cls: 'ok' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

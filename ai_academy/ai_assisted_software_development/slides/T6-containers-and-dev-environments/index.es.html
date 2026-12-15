@@ -1,0 +1,1145 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>T6 · Contenedores y entornos de desarrollo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* VM vs container stacks (deck-local) */
+  .vc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
+  .vc-col h4 { margin: 0 0 8px; text-align: center; font-size: 18px; }
+  .vc-stack { display: flex; flex-direction: column-reverse; gap: 5px; min-height: 300px; }
+  .vc-row { display: flex; gap: 5px; }
+  .vc-blk { flex: 1; border-radius: 7px; padding: 7px 6px; text-align: center; font: 700 15px var(--font); border: 2px solid var(--line); background: var(--surface); }
+  .vc-blk small { display: block; font-weight: 600; font-size: 12px; color: var(--muted); }
+  .vc-stack > .vc-blk { flex: none; }
+  .vc-blk.hw { background: #e2e8f0; }
+  .vc-blk.kern { background: var(--accent-soft); border-color: var(--accent); }
+  .vc-blk.guest { background: var(--purple-soft); border-color: var(--purple); }
+  .vc-blk.app { background: var(--ok-soft); border-color: var(--ok); }
+  .vc-blk.rt { background: var(--amber-soft); border-color: var(--amber); }
+  .vc-blk.hot { box-shadow: 0 0 0 4px #fde68a; }
+  .vc-blk.new { animation: vc-in 250ms ease-out; }
+  @keyframes vc-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+  .vc-stat { margin-top: 10px; font-size: 16px; text-align: center; min-height: 48px; }
+  /* layer builder + cache */
+  .ly-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 22px; align-items: end; }
+  .ly-lines { font: 15px/1.2 var(--mono); }
+  .ly-line { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; margin-bottom: 3px; background: var(--surface); border: 2px solid transparent; white-space: nowrap; }
+  .ly-line .ins { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .ly-line.cur { border-color: var(--amber); background: #fffbeb; }
+  .ly-line.edit { border-color: var(--purple); }
+  .ly-chip { font: 800 11px var(--font); padding: 2px 7px; border-radius: 5px; min-width: 64px; text-align: center; letter-spacing: .04em; }
+  .ly-chip.run { background: var(--amber-soft); color: #92400e; }
+  .ly-chip.cached { background: var(--ok-soft); color: var(--ok); }
+  .ly-chip.miss { background: var(--bad-soft); color: var(--bad); }
+  .ly-chip.none { visibility: hidden; }
+  .ly-stack { display: flex; flex-direction: column-reverse; gap: 3px; min-height: 330px; justify-content: flex-start; }
+  .ly-layer { border-radius: 6px; padding: 4px 10px; font: 700 13px var(--mono); display: flex; justify-content: space-between; border: 2px solid #94a3b8; background: #fff; animation: vc-in 250ms ease-out; }
+  .ly-layer.meta { border-style: dashed; color: var(--muted); font-weight: 600; }
+  .ly-layer.cached { border-color: var(--ok); background: var(--ok-soft); }
+  .ly-layer.miss { border-color: var(--bad); background: var(--bad-soft); }
+  .ly-total { font: 700 15px var(--font); margin-top: 8px; display: flex; justify-content: space-between; }
+  /* size bars */
+  .sz-row { display: grid; grid-template-columns: 270px 1fr 100px; gap: 14px; align-items: center; margin: 18px 0; font-size: 19px; transition: opacity 200ms; }
+  .sz-row .nm { font-family: var(--mono); font-weight: 700; font-size: 18px; text-align: right; }
+  .sz-bar { height: 38px; border-radius: 6px; background: var(--accent); transition: width 200ms ease-out; }
+  .sz-bar.bad { background: var(--bad); } .sz-bar.ok { background: var(--ok); }
+  .sz-row .v { font-family: var(--mono); font-weight: 700; }
+  /* debug cards */
+  .dbg { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; font-size: 18px; }
+  .dbg .sym { font: 700 24px var(--font); margin-bottom: 12px; }
+  .reveal .dbg .callout { font-size: 21px; line-height: 1.4; margin: 0; }
+  #frames-debug .sym { font: 700 28px var(--font); margin: 10px 0 16px; }
+  .dbg pre { margin: 0; font-size: 15px; }
+  #frames-ai pre, #frames-debug pre { background: #0f172a; border-radius: 10px; padding: 12px 16px; margin: 0; width: auto; box-shadow: none; }
+  #frames-ai pre code, #frames-debug pre code { background: none; color: #e2e8f0; padding: 0; font-size: 19px; line-height: 1.45; max-height: none; display: block; white-space: pre; }
+  .reveal .cardhead { font-weight: 700; margin: 0 0 4px; }
+  #cells-ctx .cell-v, #cells-env .cell-v, #cells-latest .cell-v { font-size: 16px; }
+  #cells-ctx .cell, #cells-env .cell, #cells-latest .cell { min-height: 48px; }
+  #cells-pid .cell-v { font-size: 15px; }
+  #frames-debug .viz-frame, #frames-ai .viz-frame { animation-duration: 250ms; }
+</style>
+</head>
+<body data-footer="Herramientas T6 · Contenedores y entornos de desarrollo">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Ruta de herramientas · T6 · Semestre 1, semana 13</div>
+  <h1>Contenedores y entornos de desarrollo</h1>
+  <p class="subtitle">Deja el entorno por escrito, para que «en mi máquina funciona» funcione en todas las máquinas.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Taller de 90 minutos</p>
+  <aside class="notes">Docker no estaba disponible en la máquina que construyó esta presentación, así que toda la salida de comandos docker aparece etiquetada como ilustrativa: realista, pero no capturada. La salida de los verificadores del laboratorio, de la propia aplicación y de lsof es real, capturada en un directorio temporal con la aplicación enlazada a 127.0.0.1. Glosario en lenguaje sencillo para estudiantes sin conocimientos previos; dilo en voz alta a medida que aparezcan los términos: sistema operativo = el software base que hace funcionar una computadora; kernel = su núcleo, que controla el hardware y reparte CPU, memoria, archivos y red entre los programas; proceso = un programa en ejecución; imagen = una instantánea de solo lectura de una aplicación y los archivos que necesita; contenedor = un proceso aislado en ejecución, iniciado a partir de una imagen; Docker = la herramienta que los construye y ejecuta, mediante un programa en segundo plano llamado demonio de Docker (un demonio se ejecuta de forma continua en segundo plano); registro (registry) = un servidor que almacena imágenes; YAML = texto con sangría de pares clave: valor que se usa para configuraciones; CI = un robot que compila y prueba cada cambio.</aside>
+</section>
+
+<section>
+  <h2>«En mi máquina funciona»</h2>
+  <div id="cells-env"></div>
+  <aside class="notes">Cuatro entornos, cuatro configuraciones ligeramente distintas. Cada uno de estos errores es una suposición no documentada sobre el entorno. La imagen es la solución: un solo artefacto, construido a partir de un archivo de texto revisado, que se ejecuta en todas partes. Un entorno es todo lo que rodea a tu código: SO, versión del lenguaje, bibliotecas instaladas, configuración. CI es una máquina automatizada que compila y prueba cada cambio; producción es el sistema en vivo que usan los usuarios reales; una variable de entorno es un ajuste con nombre que se pasa a un programa cuando arranca.</aside>
+</section>
+
+<section>
+  <h2>La IA escribe Dockerfiles que funcionan. Esa es la trampa.</h2>
+  <div class="cols w60 middle">
+    <pre><code class="language-dockerfile" data-trim data-line-numbers>
+FROM python:latest
+RUN apt-get update
+RUN apt-get install -y build-essential vim curl git
+WORKDIR /app
+COPY . .
+ENV SECRET_KEY=dev-secret-123
+RUN pip install -r app/requirements.txt
+EXPOSE 8080
+CMD python app/app.py
+    </code></pre>
+    <div>
+      <p>Esto se construye. Se ejecuta. <code>curl</code> devuelve 200.</p>
+      <div class="callout warn smaller fragment">También es unas 10 veces más grande de lo necesario, se ejecuta como root, reconstruye todas las dependencias con cada cambio de código, entrega un secreto a quien lo descargue y tarda 10 s en detenerse.</div>
+      <p class="smaller fragment">Al terminar hoy detectarás <b>todos</b> los problemas que tiene. Es el <code>Dockerfile.bloated</code> del laboratorio.</p>
+    </div>
+  </div>
+  <aside class="notes">Pide al grupo que cuente los problemas antes de revelarlos. El verificador del laboratorio encuentra 8 fallos y 6 advertencias en este archivo; hay más que un verificador no puede ver.</aside>
+</section>
+
+<section>
+  <h2>Hoy</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>Contenedores, VM, imágenes</li>
+      <li>Un Dockerfile, línea por línea: capas y caché</li>
+      <li>Imágenes pequeñas y seguras</li>
+      <li>Ejecutar contenedores</li>
+    </ol>
+    <ol class="smaller" start="5">
+      <li>Puertos: 127.0.0.1 frente a 0.0.0.0</li>
+      <li>Volúmenes, variables de entorno y secretos</li>
+      <li>Compose: aplicación + Postgres + Redis</li>
+      <li>Dev containers y depuración</li>
+    </ol>
+  </div>
+  <div class="callout lab smaller">Laboratorio: corrige el Dockerfile sobredimensionado y un archivo compose frágil. Dos verificadores estáticos lo califican, así que puedes hacerlo con o sin Docker.</div>
+</section>
+
+<!-- ============================================================ 1. CONCEPTS -->
+<section class="section-slide">
+  <h2>1 · Contenedores, VM, imágenes</h2>
+  <p>Un contenedor es un proceso con anteojeras</p>
+</section>
+
+<section>
+  <h2>Contenedores frente a máquinas virtuales</h2>
+  <div id="custom-vm"></div>
+  <aside class="notes">La idea clave: los contenedores comparten el kernel del host. Por eso son rápidos y pequeños, y también por eso aíslan menos que una VM. En una laptop con Mac o Windows, Docker Desktop ejecuta una pequeña VM Linux y todos tus contenedores viven dentro de ella. Las cifras de arranque y de tamaño son órdenes de magnitud típicos, no mediciones. VM = una computadora simulada completa con su propio sistema operativo. Namespaces y cgroups son funciones del kernel: los namespaces dan a un proceso su propia vista privada de archivos, procesos y red; los cgroups limitan su CPU y su memoria. Root es la cuenta de administrador que puede cambiar cualquier cosa.</aside>
+</section>
+
+<section>
+  <h2>Un contenedor es solo un proceso que el kernel aísla</h2>
+  <div class="cols w60">
+    <div id="cells-pid"></div>
+    <div class="smaller">
+      <p>Los <b>namespaces</b> le dan al proceso su propia vista de:</p>
+      <ul class="tight">
+        <li>los ID de proceso (cree que es el PID 1)</li>
+        <li>el sistema de archivos (ve la imagen, no tu disco)</li>
+        <li>la red (su propio <code>localhost</code> e IP)</li>
+      </ul>
+      <p>Los <b>cgroups</b> limitan su CPU y su memoria.</p>
+      <div class="callout warn tiny">Ser root dentro de un contenedor se parece mucho más a ser root en el host que ser root dentro de una VM. No ejecutes como root.</div>
+    </div>
+  </div>
+  <aside class="notes">Salida ilustrativa de ps. El mismo proceso tiene el PID 4123 desde el punto de vista del host y el PID 1 desde dentro. El Módulo 10 cubre los procesos; esta es la misma idea con una vista restringida.</aside>
+</section>
+
+<section>
+  <h2>Imagen frente a contenedor</h2>
+  <div id="graph-image"></div>
+  <aside class="notes">Clase y objetos. La imagen es de solo lectura y se comparte; cada contenedor recibe una delgada capa de escritura. Todo lo que se escribe allí se pierde cuando se elimina el contenedor. Por eso las bases de datos necesitan volúmenes, que veremos más adelante. Una capa es un conjunto guardado de cambios en archivos; la imagen es una pila de capas. Una etiqueta (tag, como 3.12-slim) es un nombre para una versión; un digest (sha256:...) es la huella de un contenido exacto.</aside>
+</section>
+
+<!-- ============================================================ 2. DOCKERFILE -->
+<section class="section-slide">
+  <h2>2 · Un Dockerfile, línea por línea</h2>
+  <p>Cada paso se guarda en caché. El orden decide qué se reconstruye.</p>
+</section>
+
+<section>
+  <h2>El Dockerfile corregido, una instrucción a la vez</h2>
+  <div id="trace-docker"></div>
+  <aside class="notes">Recórrelo paso a paso. Los tamaños son aproximados para python:3.12-slim y variarían según la plataforma. Señala que WORKDIR, USER, EXPOSE y CMD solo cambian metadatos; RUN y COPY crean capas del sistema de archivos. En un Dockerfile los comentarios deben ir en líneas propias. Define cada palabra clave al llegar a ella: FROM elige la imagen de partida, RUN ejecuta un comando durante la construcción, WORKDIR es cd, COPY trae archivos, USER elige la cuenta, EXPOSE solo documenta un puerto, CMD es el comando que se ejecuta al iniciar. pip es el instalador de paquetes de Python; una dependencia es una biblioteca que tu programa necesita.</aside>
+</section>
+
+<section>
+  <h2>Construir una imagen: una capa por paso</h2>
+  <div id="ly-good"></div>
+  <aside class="notes">Primera construcción: se ejecuta cada paso. Luego editamos app.py y reconstruimos. Todo lo que está antes de la primera entrada modificada es un acierto de caché; desde ahí, todos los pasos se repiten. En el buen orden, el único paso posterior a COPY app/ son metadatos baratos. Tiempos ilustrativos. Caché = Docker recuerda el resultado de un paso para poder omitirlo cuando sus entradas no han cambiado.</aside>
+</section>
+
+<section>
+  <h2>La misma edición, con el orden ineficiente</h2>
+  <div id="ly-bad"></div>
+  <aside class="notes">COPY . . copia todo el proyecto, así que CUALQUIER edición (incluso un error tipográfico en el README) cambia su entrada. Su capa falla en la caché y se repiten todos los pasos posteriores, incluida la instalación de dependencias. Con dependencias reales eso son minutos por construcción, todo el día, para todo el mundo y también en CI.</aside>
+</section>
+
+<section>
+  <h2>La regla de la caché</h2>
+  <div class="cols middle">
+    <div>
+      <ul class="checks">
+        <li>Un paso es un acierto de caché si su instrucción <b>y</b> sus entradas no han cambiado…</li>
+        <li>…<b>y</b> todos los pasos anteriores fueron aciertos</li>
+        <li>El primer fallo reconstruye <b>todo lo que viene después</b></li>
+      </ul>
+      <p class="smaller">Por eso se ordenan los pasos del que <b>menos</b> al que <b>más</b> cambia:</p>
+    </div>
+    <div class="pipeline smaller" style="flex-direction:column;align-items:stretch;gap:6px">
+      <div class="card tiny">imagen base <span class="muted">· cambia cada año</span></div>
+      <div class="card tiny">paquetes del sistema, usuarios <span class="muted">· cada mes</span></div>
+      <div class="card tiny">manifiesto de dependencias + instalación <span class="muted">· cada semana</span></div>
+      <div class="card tiny">tu código fuente <span class="muted">· cada pocos minutos</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 3. SMALL & SAFE -->
+<section class="section-slide">
+  <h2>3 · Imágenes pequeñas y seguras</h2>
+  <p>Tamaño, root, secretos, señales y etiquetas</p>
+</section>
+
+<section>
+  <h2>Tamaño de la imagen: domina la imagen base</h2>
+  <div id="custom-sizes"></div>
+  <aside class="notes">Tamaños aproximados comprimidos en disco; las cifras exactas varían según la versión y la arquitectura de CPU. La lección es la proporción: la imagen completa incluye compiladores, encabezados y cientos de paquetes que tu aplicación nunca usa. Cada uno es tiempo de descarga y una posible vulnerabilidad.</aside>
+</section>
+
+<section>
+  <h2>Borrar en una capa posterior no reduce la imagen</h2>
+  <div id="cells-rmlayer"></div>
+  <aside class="notes">Las capas se apilan como transparencias. Un rm posterior añade una marca «whiteout» que oculta el archivo, pero la capa anterior sigue conteniendo cada byte. Lo mismo ocurre con los secretos: eliminar una línea después no la elimina del historial.</aside>
+</section>
+
+<section>
+  <h2>Secretos en las capas y ejecución como root</h2>
+  <div id="term-secret"></div>
+  <aside class="notes">Salida ilustrativa de docker (Docker no estaba disponible cuando se construyó esta presentación), pero es exactamente lo que verá el estudiantado en el laboratorio si tiene Docker. docker history y docker save exponen cada ENV y cada archivo copiado a cualquiera que pueda descargar la imagen.</aside>
+</section>
+
+<section>
+  <h2>Por qué <code>CMD python app.py</code> tarda 10 segundos en detenerse</h2>
+  <div id="seq-sigterm"></div>
+  <aside class="notes">La forma shell envuelve el comando en /bin/sh -c. sh es el PID 1 y no reenvía SIGTERM a su proceso hijo, así que docker espera el timeout de 10 s y luego envía SIGKILL a todo. Las solicitudes en curso se cortan. La forma exec hace que python sea el PID 1, así que recibe SIGTERM directamente y puede apagarse de forma limpia. SIGTERM es la señal cortés de «por favor, apágate» que el SO envía a un proceso; SIGKILL es la terminación forzada que no se puede manejar. PID 1 es el primer proceso de un contenedor. Forma shell = comando escrito como texto plano, ejecutado mediante /bin/sh; forma exec = una lista entre corchetes que ejecuta el programa directamente.</aside>
+</section>
+
+<section>
+  <h2><code>.dockerignore</code>: lo que la construcción puede ver</h2>
+  <div id="cells-ctx"></div>
+  <aside class="notes">El contexto de construcción es cada archivo del directorio que pasas a docker build, enviado al constructor antes de que se ejecute el primer paso. Sin .dockerignore, COPY . . mete tu .env y todo tu historial de Git en la imagen. (Historial de Git = el registro guardado de todas las versiones anteriores del proyecto.)</aside>
+</section>
+
+<section>
+  <h2><code>latest</code> es un blanco móvil</h2>
+  <div id="cells-latest"></div>
+  <aside class="notes">Versiones ilustrativas. «latest» es solo una etiqueta que mueve quien publica la imagen. Dos construcciones del mismo Dockerfile con unos meses de diferencia pueden obtener versiones menores distintas de Python, con comportamientos distintos. Fija como mínimo una etiqueta; fija un digest cuando necesites reproducibilidad byte a byte, y actualízalo a propósito (Dependabot o Renovate pueden hacerlo).</aside>
+</section>
+
+<section>
+  <h2>Deja que un verificador haga la primera pasada</h2>
+  <div id="term-check"></div>
+  <aside class="notes">Salida real de check_dockerfile.py del laboratorio, ejecutado sobre los dos archivos. Es un verificador heurístico estático escrito para el curso, no un analizador completo de Dockerfile; hadolint es la herramienta que se usa en la industria. Pasarlo es necesario, no suficiente. Verificación estática = leer el texto del archivo sin ejecutar nada.</aside>
+</section>
+
+<section>
+  <h2>Antes y después</h2>
+  <div class="cols">
+    <div>
+      <p class="cardhead"><span class="tag red">Dockerfile.bloated</span></p>
+      <pre><code class="language-dockerfile" data-trim>
+FROM python:latest
+RUN apt-get update
+RUN apt-get install -y build-essential vim curl git
+WORKDIR /app
+COPY . .
+ENV SECRET_KEY=dev-secret-123
+RUN pip install -r app/requirements.txt
+EXPOSE 8080
+CMD python app/app.py
+      </code></pre>
+    </div>
+    <div>
+      <p class="cardhead"><span class="tag green">Dockerfile</span></p>
+      <pre><code class="language-dockerfile" data-trim>
+FROM python:3.12-slim
+RUN useradd --create-home --uid 10001 appuser
+WORKDIR /app
+COPY app/requirements.txt app/requirements.txt
+RUN pip install --no-cache-dir -r app/requirements.txt
+COPY app/ app/
+USER appuser
+EXPOSE 8080
+CMD ["python", "app/app.py"]
+      </code></pre>
+      <p class="tiny muted">+ un <code>.dockerignore</code> con <code>.env</code>, <code>.git</code>, <code>__pycache__/</code></p>
+    </div>
+  </div>
+  <aside class="notes">Base slim con versión fija; sin herramientas de desarrollo; usuario sin privilegios creado al principio; dependencias antes del código fuente; sin secretos; CMD en forma exec. Si la aplicación necesita más adelante un compilador para una dependencia, usa una construcción multietapa (ejercicio 9).</aside>
+</section>
+
+<!-- ============================================================ 4. RUNNING -->
+<section class="section-slide">
+  <h2>4 · Ejecutar contenedores</h2>
+  <p>Seis comandos cubren la mayoría de los días</p>
+</section>
+
+<section>
+  <h2>build · run · ps · logs · exec · stop · rm</h2>
+  <div id="term-run"></div>
+  <aside class="notes">Salida ilustrativa. Fíjate en -p 127.0.0.1:8080:8080 incluso en un docker run puntual, y en --env-file .env para que el secreto llegue en tiempo de ejecución. --rm elimina el contenedor cuando se detiene. Opciones: run crea e inicia un contenedor; -d lo ejecuta en segundo plano; --name le pone nombre; -p dirección-host:puerto-host:puerto-contenedor publica un puerto; --env-file carga variables de entorno desde un archivo. docker ps lista los contenedores en ejecución; logs muestra lo que imprime el programa; exec ejecuta un comando dentro; stop le pide que se apague.</aside>
+</section>
+
+<section>
+  <h2>La vida de un contenedor</h2>
+  <div id="graph-life"></div>
+  <aside class="notes">Los contenedores detenidos siguen existiendo (docker ps -a) y conservan su capa de escritura hasta que se eliminan. Una sorpresa frecuente: cientos de contenedores terminados y gigabytes de disco ocupados. docker system df muestra el uso; los comandos prune lo limpian (lee antes qué eliminan).</aside>
+</section>
+
+<!-- ============================================================ 5. PORTS -->
+<section class="section-slide">
+  <h2>5 · Puertos</h2>
+  <p>¿Quién puede conectarse a lo que acabas de iniciar?</p>
+</section>
+
+<section>
+  <h2>Dentro del contenedor frente a tu máquina</h2>
+  <div id="graph-inside"></div>
+  <aside class="notes">Dos 0.0.0.0 distintos. Dentro del espacio de nombres de red del propio contenedor, la aplicación debe escuchar en 0.0.0.0 para que el tráfico reenviado pueda llegar a ella. En el host, la especificación de publicación decide quién puede llegar al reenviador. Por eso nuestra aplicación usa 0.0.0.0 como valor predeterminado de APP_HOST dentro de un contenedor, y por eso compose enlaza el puerto publicado a 127.0.0.1. Un puerto es una puerta numerada de una máquina en la que escucha un programa. 127.0.0.1 (localhost) solo llega a la misma máquina; 0.0.0.0 significa todas las interfaces de red, incluidas las que otras máquinas pueden alcanzar. Publicar un puerto reenvía un puerto del host a un puerto del contenedor.</aside>
+</section>
+
+<section>
+  <h2><code>127.0.0.1:8080:8080</code> frente a <code>8080:8080</code></h2>
+  <div id="graph-publish"></div>
+  <aside class="notes">Red ilustrativa. La forma abreviada «8080:8080» significa 0.0.0.0:8080:8080, todas las interfaces. En el Wi-Fi de una cafetería o en una VM en la nube con IP pública, eso es todo el mundo. En Linux, Docker escribe sus propias reglas de iptables, así que el puerto publicado puede saltarse ufw. El caso de la base de datos es el que da miedo: los archivos compose generados por IA publican habitualmente el 5432 con la contraseña «postgres». Un firewall bloquea el tráfico de red no deseado; ufw e iptables son herramientas de firewall de Linux. Una VM en la nube es una computadora remota alquilada.</aside>
+</section>
+
+<section>
+  <h2>Comprueba qué está escuchando realmente</h2>
+  <div class="cols w60 middle">
+    <div id="term-lsof"></div>
+    <div class="smaller">
+      <p>Confía en la tabla de sockets, no en el archivo de configuración.</p>
+      <ul class="tight">
+        <li><code>127.0.0.1:PUERTO</code>: solo esta máquina</li>
+        <li><code>*:PUERTO</code> o <code>0.0.0.0:PUERTO</code>: todas las interfaces</li>
+      </ul>
+      <p class="tiny muted">Linux: <code>ss -ltnp</code>. Con Docker, quien escucha es el reenviador de puertos de Docker, no tu aplicación.</p>
+    </div>
+  </div>
+  <aside class="notes">Salida real: la aplicación del laboratorio ejecutada directamente con APP_HOST=127.0.0.1 en un directorio temporal, y luego detenida. Se eliminó la columna del nombre de usuario.</aside>
+</section>
+
+<!-- ============================================================ 6. DATA & CONFIG -->
+<section class="section-slide">
+  <h2>6 · Volúmenes, variables de entorno, secretos</h2>
+  <p>Qué sobrevive y qué nunca va en la imagen</p>
+</section>
+
+<section>
+  <h2>Los volúmenes con nombre sobreviven a los contenedores</h2>
+  <div id="graph-volume"></div>
+  <aside class="notes">La capa de escritura del contenedor muere con el contenedor. Un volumen con nombre lo administra Docker por separado y se vuelve a conectar por nombre. docker compose down lo conserva; down -v lo elimina. Ten claro cuál estás escribiendo. Un volumen es almacenamiento administrado por Docker que sobrevive a los contenedores; un bind mount conecta una carpeta de tu propia máquina.</aside>
+</section>
+
+<section>
+  <h2>¿Volumen con nombre o bind mount?</h2>
+  <table class="smaller">
+    <tr><th></th><th>Volumen con nombre <code>pgdata:/var/lib/postgresql/data</code></th><th>Bind mount <code>./app:/app/app</code></th></tr>
+    <tr><td>Vive en</td><td>El almacenamiento de Docker</td><td>Una carpeta de tu máquina</td></tr>
+    <tr><td>Se usa para</td><td>Archivos de bases de datos, subidas, cualquier cosa que deba persistir</td><td>Editar código en vivo durante el desarrollo</td></tr>
+    <tr><td><code>compose down</code></td><td class="good">se conserva</td><td class="good">se conserva (es tu carpeta)</td></tr>
+    <tr><td><code>compose down -v</code></td><td class="bad">se elimina</td><td class="good">se conserva</td></tr>
+    <tr><td>Ojo con</td><td>Es invisible hasta que ejecutas <code>docker volume ls</code></td><td>Los permisos de archivos difieren entre el host y un usuario de contenedor sin privilegios</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Los secretos entran en tiempo de ejecución</h2>
+  <div id="graph-secrets"></div>
+  <aside class="notes">Dos caminos para el mismo secreto. En tiempo de ejecución: .env está excluido de Git, compose lo lee, el contenedor lo recibe como variable de entorno y nunca entra en una imagen. En tiempo de construcción: ENV o COPY lo ponen en una capa, la capa va a un registro y cualquiera que pueda descargar la imagen puede leerlo, para siempre. Si un secreto estuvo alguna vez en una imagen, rótalo. Un secreto es un valor privado, como una contraseña o una clave de API.</aside>
+</section>
+
+<section>
+  <h2>Patrón de configuración</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-yaml" data-trim>
+# compose.yaml (se sube al repositorio)
+services:
+  app:
+    env_file: .env
+    environment:
+      DB_HOST: db
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      </code></pre>
+    </div>
+    <div>
+      <pre><code class="language-bash" data-trim>
+# .env.example (se sube al repositorio, valores falsos)
+SECRET_KEY=change-me
+POSTGRES_PASSWORD=change-me-too
+
+# .gitignore
+.env
+      </code></pre>
+      <div class="callout smaller"><code>${VAR:?mensaje}</code> hace que compose se niegue a iniciar cuando falta la variable, en lugar de usar en silencio una contraseña vacía.</div>
+    </div>
+  </div>
+  <aside class="notes">Configuración twelve-factor: todo lo que difiere entre entornos viene del entorno. Las variables de entorno siguen siendo visibles con docker inspect; producción usa un gestor de secretos o archivos de secretos montados. La regla no cambia: nunca en la imagen. Un secreto es un valor privado, como una contraseña o una clave de API.</aside>
+</section>
+
+<!-- ============================================================ 7. COMPOSE -->
+<section class="section-slide">
+  <h2>7 · docker compose</h2>
+  <p>Una pila completa desde un archivo revisado</p>
+</section>
+
+<section>
+  <h2>La pila</h2>
+  <div class="cols w60">
+    <pre><code class="language-yaml" data-trim style="font-size:15px">
+services:
+  app:
+    build: .
+    env_file: .env
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      db:    { condition: service_healthy }
+      cache: { condition: service_healthy }
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tix"]
+      interval: 2s
+      retries: 15
+    volumes: [pgdata:/var/lib/postgresql/data]
+  cache:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+volumes:
+  pgdata:
+    </code></pre>
+    <ul class="smaller tight">
+      <li>Cada servicio es un contenedor; compose los pone en una <b>red privada</b></li>
+      <li>Los servicios se encuentran <b>por nombre</b>: <code>db:5432</code>, <code>cache:6379</code></li>
+      <li>Solo <code>app</code> está publicada, y solo en <code>127.0.0.1</code></li>
+      <li>Los healthchecks + <code>service_healthy</code> condicionan el arranque</li>
+      <li>Un volumen con nombre conserva los datos</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Quién puede hablar con quién</h2>
+  <div id="graph-compose"></div>
+  <aside class="notes">El último cuadro es el error más común en los archivos compose de estudiantes y de la IA: DB_HOST=localhost. Dentro del contenedor de la aplicación, localhost es el propio contenedor de la aplicación. Compose = un archivo YAML que inicia varios contenedores (servicios) a la vez en una red privada donde se encuentran por el nombre del servicio. Postgres es una base de datos (almacenamiento permanente); Redis es una caché en memoria.</aside>
+</section>
+
+<section>
+  <h2>Sin healthchecks: «iniciado» no es «listo»</h2>
+  <div id="seq-race"></div>
+  <aside class="notes">Tiempos ilustrativos. Un depends_on simple espera a que el contenedor db arranque, no a que Postgres acepte conexiones. En una laptop rápida con la caché caliente esto suele funcionar, por eso el error sobrevive hasta CI o hasta la máquina más lenta de un compañero.</aside>
+</section>
+
+<section>
+  <h2>Con healthchecks: el arranque espera a que estén listos</h2>
+  <div id="seq-health"></div>
+  <aside class="notes">Tiempos ilustrativos. Compose ejecuta cada healthcheck según su intervalo; un servicio pasa a estar sano tras su primera comprobación exitosa. Solo entonces compose inicia app. Aun así, la aplicación debe reintentar sus conexiones, porque en producción las dependencias se reinician en cualquier momento. Un healthcheck es un pequeño comando que Docker ejecuta repetidamente para preguntar a un servicio si de verdad está listo; pg_isready y redis-cli ping son los que ofrecen Postgres y Redis.</aside>
+</section>
+
+<section>
+  <h2>Verifica el archivo compose</h2>
+  <div id="term-compose"></div>
+  <aside class="notes">Salida real de check_compose.py del laboratorio sobre el compose.yaml inicial del laboratorio (tres huecos deliberados, cuatro fallos) y sobre una versión corregida. Con Docker, ejecuta también docker compose config para ver el archivo completamente resuelto.</aside>
+</section>
+
+<section>
+  <h2>Comandos diarios de compose</h2>
+  <div id="term-daily"></div>
+  <aside class="notes">Salida ilustrativa. Los dos comandos de depuración más útiles son docker compose ps (¿está todo sano?) y docker compose logs SERVICIO. docker compose config muestra lo que compose entendió realmente tras la sustitución de variables.</aside>
+</section>
+
+<!-- ============================================================ 8. DEV CONTAINERS & DEBUGGING -->
+<section class="section-slide">
+  <h2>8 · Dev containers y depuración</h2>
+  <p>Todo el entorno de desarrollo, como código</p>
+</section>
+
+<section>
+  <h2>Dev containers</h2>
+  <div class="cols w60">
+    <pre><code class="language-json" data-trim>
+// .devcontainer/devcontainer.json
+{
+  "name": "tix",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "forwardPorts": [8080],
+  "postCreateCommand": "pip install -r app/requirements.txt",
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python"] }
+  }
+}
+    </code></pre>
+    <div class="smaller">
+      <p>El <code>Dockerfile</code> describe cómo <b>se ejecuta</b> la aplicación. Un dev container describe cómo la <b>desarrollas</b>: herramientas, extensiones, depurador, puertos reenviados.</p>
+      <p>Persona nueva en el equipo: clona, «Reopen in Container», empieza a depurar. Minutos, no un día.</p>
+      <div class="callout ai tiny">Un dev container también es un buen <b>entorno aislado (sandbox) para un agente de IA</b>: sus comandos de shell se ejecutan en un contenedor desechable, no directamente en tu laptop.</div>
+    </div>
+  </div>
+  <aside class="notes">Lo admiten VS Code, GitHub Codespaces, JetBrains y la CLI abierta devcontainer. Se aplican las mismas reglas: etiqueta de imagen fija, sin secretos en el archivo; cada persona desarrolladora tiene su propio .env. Un dev container es un contenedor que se usa como tu entorno de desarrollo; devcontainer.json (JSON = texto anidado de clave/valor) enumera la imagen, las extensiones del editor, los puertos y el comando de configuración. Codespaces es una versión alojada en la nube.</aside>
+</section>
+
+<section>
+  <h2>Depurar contenedores: síntoma → primeros comandos</h2>
+  <div id="frames-debug"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA con los contenedores</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Imágenes enormes</td><td><code>python:latest</code> + <code>build-essential vim git</code></td><td>Base slim; sin herramientas de desarrollo; <code>docker images</code></td></tr>
+    <tr><td>Ejecutar como root</td><td>Sin línea <code>USER</code></td><td><code>docker run --rm img id</code> ≠ <code>uid=0</code></td></tr>
+    <tr><td>Secretos en las capas</td><td><code>ENV SECRET_KEY=…</code>; <code>COPY . .</code> con <code>.env</code></td><td><code>.dockerignore</code>; entorno en tiempo de ejecución; rotar si se filtra</td></tr>
+    <tr><td>Puertos en 0.0.0.0</td><td><code>"5432:5432"</code> con contraseña <code>postgres</code></td><td>Prefijo <code>127.0.0.1:</code>; no publicar bases de datos</td></tr>
+    <tr><td><code>latest</code> / sin etiqueta</td><td><code>image: redis</code></td><td>Fijar una versión (o un digest)</td></tr>
+    <tr><td>Orden que rompe la caché</td><td><code>COPY . .</code> antes de <code>pip install</code></td><td>Primero el manifiesto, el código al final</td></tr>
+    <tr><td>CMD en forma shell</td><td><code>CMD python app.py</code></td><td>Forma exec <code>["python", "app.py"]</code></td></tr>
+    <tr><td>Iniciado ≠ listo</td><td><code>depends_on</code> simple</td><td>Healthchecks + <code>service_healthy</code> + reintentos</td></tr>
+    <tr><td>Sin volumen para la BD</td><td>Los datos desaparecen tras <code>down</code></td><td>Volumen con nombre; saber qué hace <code>-v</code></td></tr>
+    <tr><td><code>localhost</code> en un contenedor</td><td><code>DB_HOST=localhost</code></td><td>Usar el nombre del servicio</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Pide a la IA una pila y luego revísala</h2>
+  <div id="frames-ai"></div>
+  <aside class="notes">Un compuesto de la salida típica de un modelo pequeño ante «Dockerfile y docker-compose para una aplicación Python con Postgres y Redis», escrito para la diapositiva (no capturado de un modelo concreto). El estudiantado produce la suya en el Laboratorio T6.2 y la compara.</aside>
+</section>
+
+<section>
+  <h2>Lista de comprobación de revisión</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="tight smaller">
+        <li>¿Imagen base con versión fija, slim/alpine?</li>
+        <li>¿Manifiesto + instalación <b>antes</b> del código fuente?</li>
+        <li>¿Sin compiladores/editores/Git en tiempo de ejecución?</li>
+        <li>¿apt en un solo <code>RUN</code> con limpieza; <code>--no-cache-dir</code>?</li>
+        <li>¿<code>USER</code> sin privilegios de root?</li>
+        <li>¿<code>CMD</code> en forma exec?</li>
+      </ul>
+      <ul class="tight smaller">
+        <li>¿Sin secretos en <code>ENV</code>/<code>ARG</code>/archivos; <code>.dockerignore</code> incluye <code>.env</code>?</li>
+        <li>¿Todos los puertos con <code>127.0.0.1:</code>; bases de datos sin publicar?</li>
+        <li>¿Healthchecks + <code>service_healthy</code>?</li>
+        <li>¿Volumen con nombre para los datos?</li>
+        <li>¿Servicios direccionados por nombre, no por <code>localhost</code>?</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T6.1 Contenerizar tix</b><br>Critica <code>Dockerfile.bloated</code> línea por línea, escribe un <code>Dockerfile</code> + <code>.dockerignore</code> que pasen el verificador y cierra los tres GAP de compose (arranque condicionado a la salud, volumen de Postgres, healthcheck de Redis).</div>
+    <div class="callout lab smaller"><b>T6.2 Revisar la pila de la IA</b><br>Pide a tu modelo un Dockerfile + un archivo compose. Revísalos primero a mano y luego ejecuta ambos verificadores. ¿Qué se le escapó a cada uno?</div>
+    <div class="callout lab smaller"><b>T6.3 Contenerizar tu proyecto</b><br>Haz que P1 o P2 arranque con un solo comando. Un compañero sigue solo tu README en un clon nuevo; corrige cada punto donde se atasque.</div>
+  </div>
+  <p class="smaller muted">Archivos: <code>toolkit/T6-containers-and-dev-environments/lab/</code> (<code>app/</code>, <code>Dockerfile.bloated</code>, <code>compose.yaml</code>, <code>check_dockerfile.py</code>, <code>check_compose.py</code>, <code>TASKS.md</code>). ¿Sin Docker? Todas las partes salvo las mediciones siguen funcionando.</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Editas un comentario en <code>app.py</code>. Con <code>COPY . .</code> antes de <code>RUN pip install</code>, ¿qué pasos se repiten?</li>
+      <li class="fragment" data-fragment-index="1">¿Por qué la aplicación debe escuchar en <code>0.0.0.0</code> <b>dentro</b> del contenedor, y por qué <code>127.0.0.1:8080:8080</code> sigue siendo seguro?</li>
+      <li class="fragment" data-fragment-index="2">Se eliminó una línea <code>ENV SECRET_KEY=…</code> del Dockerfile después de subir la imagen. ¿Está ya a salvo el secreto?</li>
+      <li class="fragment" data-fragment-index="3">La aplicación se cae en el primer <code>compose up</code> pero funciona en el segundo. ¿Por qué?</li>
+    </ol>
+  </div>
+  <div class="fragment tiny" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) <code>COPY . .</code> falla en la caché (su entrada cambió), así que ese paso y todos los posteriores se repiten, incluida la instalación. (2) Dentro de su propio espacio de nombres de red, la aplicación debe aceptar las conexiones que llegan por la interfaz del contenedor desde el reenviador de Docker; el lado del host de la publicación está enlazado a loopback, así que solo esta máquina puede llegar al reenviador. (3) No. La imagen antigua, y cualquier imagen construida a partir de ella, siguen conteniendo la capa; quien la haya descargado puede leer el valor. Rota el secreto y reconstruye. (4) Un <code>depends_on</code> simple espera solo a que arranque el contenedor db, no a que Postgres acepte conexiones. Añade healthchecks con <code>condition: service_healthy</code> y reintenta en la aplicación.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Una imagen es el entorno puesto por escrito; un contenedor es un proceso aislado que se ejecuta a partir de ella</li>
+    <li>Ordena los pasos del que menos al que más cambia. El primer fallo de caché reconstruye todo lo que sigue.</li>
+    <li>Pequeña, con versión fija, sin root, en forma exec, con <code>.dockerignore</code></li>
+    <li>Los secretos entran en tiempo de ejecución. Todo lo que está en una capa queda en la imagen para siempre.</li>
+    <li>Publica en <code>127.0.0.1</code>. <code>8080:8080</code> significa toda la red.</li>
+    <li>Los volúmenes con nombre sobreviven a los contenedores; <code>down -v</code> los elimina. «Iniciado» no es «listo».</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { h, esc } = Viz.util;
+
+  // ---------------------------------------------------------------- works on my machine
+  (() => {
+    const envs = [
+      ['laptop', ['3.12', '16', 'definida', 'macOS'], [0, 0, 0, 0]],
+      ['compañero', ['3.10', '14', 'definida', 'Windows'], [1, 1, 0, 0]],
+      ['CI', ['3.12', 'ninguna', 'definida', 'Ubuntu'], [0, 1, 0, 0]],
+      ['prod', ['3.12', '16', 'sin definir', 'Ubuntu'], [0, 0, 1, 0]],
+    ];
+    const heads = ['Python', 'Postgres', 'SECRET_KEY', 'OS'];
+    const row = (e, mode) => ({ label: e[0], cells: e[1].map((v, k) => ({ v: mode === 2 ? ['3.12', '16', 'desde .env', 'Linux'][k] : v, top: heads[k], w: 2, cls: mode === 0 ? '' : mode === 1 ? (e[2][k] ? 'bad' : '') : 'ok' })) });
+    Viz.cells('#cells-env', {
+      interval: 2200,
+      frames: [
+        { rows: envs.map((e) => row(e, 0)), caption: 'Cuatro lugares donde se ejecuta tu código. Cada uno se configuró a mano, en un momento distinto, por una persona distinta.' },
+        { rows: envs.map((e) => row(e, 1)), caption: 'Cada diferencia es un error distinto: un error de sintaxis en Python 3.10, una caída en CI sin base de datos, un secreto que falta en prod. Ninguno está en tu código.' },
+        { rows: envs.map((e) => row(e, 2)), caption: 'Con una sola imagen (<code>tix@sha256:…</code>) y un archivo compose, todas las filas son el mismo entorno. Solo difieren los secretos, y vienen del <code>.env</code> de cada máquina.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- VM vs container
+  (() => {
+    let vmEl, ctEl, vmStat, ctStat;
+    const blk = (cls, t, sub, extra = '') => `<div class="vc-blk ${cls} ${extra}">${t}${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const row = (...b) => `<div class="vc-row">${b.join('')}</div>`;
+    const frames = [
+      { caption: 'Ambas parten de la misma máquina: hardware, más un sistema operativo anfitrión con su <b>kernel</b>.' },
+      { caption: 'Una VM ejecuta un <b>sistema operativo invitado completo</b>, con su kernel, sobre un hipervisor. Aislamiento fuerte; gigabytes cada una; arranca en decenas de segundos.' },
+      { caption: 'Los contenedores son procesos del host que <b>comparten su kernel</b>. Cada uno trae solo sus propias bibliotecas y su aplicación: megabytes, y arrancan en una fracción de segundo.' },
+      { caption: 'El kernel compartido es la razón por la que los contenedores son rápidos <b>y</b> por la que aíslan menos que las VM. En macOS/Windows, Docker Desktop ejecuta una VM Linux y tus contenedores viven dentro de ella.' },
+    ];
+    Viz.custom('#custom-vm', {
+      interval: 2400, frames,
+      init(stage) {
+        const g = h('div', { class: 'vc-grid' });
+        const c1 = h('div', { class: 'vc-col', html: '<h4>Máquinas virtuales</h4>' }); vmEl = h('div', { class: 'vc-stack' }); vmStat = h('div', { class: 'vc-stat' }); c1.append(vmEl, vmStat);
+        const c2 = h('div', { class: 'vc-col', html: '<h4>Contenedores</h4>' }); ctEl = h('div', { class: 'vc-stack' }); ctStat = h('div', { class: 'vc-stat' }); c2.append(ctEl, ctStat);
+        g.append(c1, c2); stage.append(g);
+      },
+      render(f, i, stage, prev) {
+        const hot = i === 3 ? 'hot' : '';
+        const base = blk('hw', 'Hardware') + blk('kern', 'SO anfitrión + kernel', '', '');
+        const baseC = blk('hw', 'Hardware') + blk('kern', 'SO anfitrión + kernel', i >= 2 ? 'compartido por todos' : '', hot);
+        const nw = (k) => (i === k && prev !== k ? 'new' : '');
+        let vm = base, ct = baseC;
+        if (i >= 1) {
+          vm += blk('rt', 'Hipervisor', '', nw(1));
+          vm += row(blk('guest', 'SO invitado', 'kernel propio', nw(1)), blk('guest', 'SO invitado', 'kernel propio', nw(1)));
+          vm += row(blk('', 'libs', '', nw(1)), blk('', 'libs', '', nw(1)));
+          vm += row(blk('app', 'App A', '', nw(1)), blk('app', 'App B', '', nw(1)));
+          vmStat.innerHTML = '<b>~GB</b> cada una · arranca en <b>~30 s</b>';
+        } else vmStat.innerHTML = '';
+        if (i >= 2) {
+          ct += blk('rt', 'Runtime de contenedores', 'Docker / containerd', nw(2));
+          ct += row(blk('', 'libs', '', nw(2)), blk('', 'libs', '', nw(2)), blk('', 'libs', '', nw(2)));
+          ct += row(blk('app', 'App A', '', nw(2)), blk('app', 'App B', '', nw(2)), blk('app', 'App C', '', nw(2)));
+          ctStat.innerHTML = '<b>~MB</b> cada uno · arranca en <b>&lt;1 s</b>';
+        } else ctStat.innerHTML = '';
+        vmEl.innerHTML = vm; ctEl.innerHTML = ct;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- PIDs
+  Viz.cells('#cells-pid', {
+    interval: 2000,
+    frames: [
+      { rows: [{ label: 'ps del host', cells: [{ v: '1 init', w: 2 }, { v: '812 sshd', w: 2 }, { v: '4123 python app.py', w: 4, cls: 'blue' }, { v: '4377 postgres', w: 3 }] }], caption: 'Ilustrativo. En el host, tu aplicación es el proceso 4123, uno entre cientos.' },
+      { rows: [{ label: 'ps del host', cells: [{ v: '1 init', w: 2 }, { v: '812 sshd', w: 2 }, { v: '4123 python app.py', w: 4, cls: 'blue' }, { v: '4377 postgres', w: 3 }] }, { label: 'dentro', cells: [{ v: '1 python app.py', w: 4, cls: 'blue' }, { v: '', w: 7, cls: 'ghost' }] }], caption: 'Dentro del contenedor, el <b>mismo proceso</b> se ve a sí mismo como el PID 1 y no ve nada más. Vista distinta, mismo kernel.' },
+      { rows: [{ label: 'ps del host', cells: [{ v: '1 init', w: 2 }, { v: '812 sshd', w: 2 }, { v: '4123 python app.py', w: 4, cls: 'blue' }, { v: '4377 postgres', w: 3 }] }, { label: 'dentro', cells: [{ v: '1 python app.py', w: 4, cls: 'blue' }, { v: '', w: 7, cls: 'ghost' }] }, { label: 'límites', cells: [{ v: 'CPU ≤ 1 núcleo', w: 4, cls: 'purple' }, { v: 'memoria ≤ 512 MB', w: 4, cls: 'purple' }] }], caption: 'Los cgroups limitan sus recursos (<code>docker run --cpus 1 --memory 512m</code>). Si supera el límite de memoria, el kernel lo mata: código de salida 137.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- image vs container
+  Viz.graph('#graph-image', {
+    width: 960, height: 360, directed: true, interval: 1900,
+    nodes: [
+      { id: 'img', x: 170, y: 180, shape: 'rect', w: 220, h: 120, label: 'imagen tix:slim', sub: 'capas de solo lectura', cls: 'blue' },
+      { id: 'a', x: 600, y: 90, shape: 'rect', w: 220, h: 70, label: 'contenedor A', sub: 'capa de escritura: vacía' },
+      { id: 'b', x: 600, y: 270, shape: 'rect', w: 220, h: 70, label: 'contenedor B', sub: 'capa de escritura: vacía' },
+      { id: 'note', x: 860, y: 90, shape: 'pill', w: 120, h: 40, label: 'borrado' },
+    ],
+    edges: [{ from: 'img', to: 'a', id: 'ea', label: 'docker run' }, { from: 'img', to: 'b', id: 'eb', label: 'docker run' }],
+    frames: [
+      { nodes: { a: { hidden: true }, b: { hidden: true }, note: { hidden: true } }, caption: 'Una <b>imagen</b>: una pila de capas de solo lectura del sistema de archivos más metadatos (comando predeterminado, entorno, usuario). Como una clase.' },
+      { nodes: { a: { hidden: false, cls: 'ok' } }, edges: { ea: 'ok' }, caption: '<code>docker run</code> crea un <b>contenedor</b>: la imagen más una delgada capa de escritura encima. Como un objeto.' },
+      { nodes: { b: { hidden: false, cls: 'ok' } }, edges: { eb: 'ok' }, caption: 'Ejecútalo de nuevo: un segundo contenedor a partir de la misma imagen. La imagen se comparte, no se copia.' },
+      { nodes: { a: { cls: 'amber', sub: 'escritura: /tmp/upload.png' } }, caption: 'El contenedor A escribe un archivo. Queda solo en la capa de escritura <b>de A</b>; B y la imagen no lo ven.' },
+      { nodes: { a: { cls: 'down', sub: 'eliminado' }, note: { hidden: false, cls: 'bad', label: 'archivo borrado' } }, edges: { ea: 'faint' }, caption: '<code>docker rm</code> de A: su capa de escritura, y el archivo, desaparecen. La imagen no cambia. Los datos que deben sobrevivir necesitan un <b>volumen</b>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Dockerfile trace
+  Viz.trace('#trace-docker', {
+    lang: 'dockerfile', interval: 1700, varsLabel: 'Este paso',
+    code: `FROM python:3.12-slim
+RUN useradd --create-home --uid 10001 appuser
+WORKDIR /app
+COPY app/requirements.txt app/requirements.txt
+RUN pip install --no-cache-dir -r app/requirements.txt
+COPY app/ app/
+USER appuser
+EXPOSE 8080
+CMD ["python", "app/app.py"]`,
+    frames: [
+      { line: 1, vars: { crea: 'capas base (~125 MB)', motivo: 'etiqueta fija, variante slim', usuario: 'root' } },
+      { line: 2, vars: { crea: 'capa (~0.3 MB)', motivo: 'usuario sin root; casi no cambia, va al principio', usuario: 'root' } },
+      { line: 3, vars: { crea: 'metadatos', motivo: 'cd /app (se crea si no existe)', usuario: 'root' } },
+      { line: 4, vars: { crea: 'capa (~1 kB)', motivo: 'SOLO la lista de dependencias', usuario: 'root' } },
+      { line: 5, vars: { crea: 'capa (~15 MB*)', motivo: 'lenta; en caché hasta que cambian los requisitos', usuario: 'root' } },
+      { line: 6, vars: { crea: 'capa (~12 kB)', motivo: 'el código al final: es lo que más cambia', usuario: 'root' } },
+      { line: 7, vars: { crea: 'metadatos', motivo: 'la aplicación se ejecuta como appuser', usuario: 'appuser' } },
+      { line: 8, vars: { crea: 'metadatos', motivo: 'solo documentación; no publica nada', usuario: 'appuser' } },
+      { line: 9, vars: { crea: 'metadatos', motivo: 'forma exec: la app es el PID 1 y recibe SIGTERM', usuario: 'appuser' } },
+    ],
+  });
+
+  // ---------------------------------------------------------------- layer builder with cache
+  function layers(sel, steps, opts) {
+    // steps: [{ins, size, t, meta, input}] ; opts.edit = index of first step whose input changes
+    let linesEl, stackEl, totalEl;
+    const n = steps.length;
+    const frames = [{ caption: opts.intro }];
+    steps.forEach((s, k) => frames.push({ build: k, caption: s.caption || `Paso ${k + 1}: <code>${esc(s.ins)}</code>${s.meta ? ' (solo metadatos, sin capa de sistema de archivos)' : ` añade una capa (${s.size})`}.` }));
+    frames.push({ edit: true, caption: opts.editCaption });
+    frames.push({ rebuild: true, caption: opts.rebuildCaption });
+    Viz.custom(sel, {
+      interval: 1300, frames,
+      init(stage) {
+        const g = h('div', { class: 'ly-grid' });
+        linesEl = h('div', { class: 'ly-lines' });
+        const right = h('div'); stackEl = h('div', { class: 'ly-stack' }); totalEl = h('div', { class: 'ly-total' });
+        right.append(stackEl, totalEl); g.append(linesEl, right); stage.append(g);
+      },
+      render(f) {
+        const built = f.build != null ? f.build : (f.edit || f.rebuild ? n - 1 : -1);
+        linesEl.innerHTML = ''; stackEl.innerHTML = '';
+        let t = 0;
+        steps.forEach((s, k) => {
+          let chip = 'none', label = '';
+          if (f.rebuild) { const hit = k < opts.edit; chip = hit ? 'cached' : 'miss'; label = hit ? 'EN CACHÉ' : 'REPITE'; if (!hit) t += s.t; }
+          else if (k < built) { chip = 'cached'; label = 'HECHO'; t += s.t; }
+          else if (k === built) { chip = 'run'; label = 'EJECUTA'; t += s.t; }
+          const cls = ['ly-line', f.build === k ? 'cur' : '', (f.edit || f.rebuild) && k === opts.edit ? 'edit' : ''].join(' ');
+          linesEl.append(h('div', { class: cls, html: `<span class="ly-chip ${chip}">${label}</span><span class="ins">${esc(s.ins)}</span>${(f.edit || f.rebuild) && k === opts.edit ? ' <span class="tag purple">entrada modificada</span>' : ''}` }));
+          if (k <= built && !s.meta) {
+            const lc = f.rebuild ? (k < opts.edit ? 'cached' : 'miss') : '';
+            stackEl.append(h('div', { class: `ly-layer ${lc}`, html: `<span>${esc(s.short || s.ins.split(' ')[0])}</span><span>${s.size}</span>` }));
+          }
+        });
+        if (built >= 0) totalEl.innerHTML = `<span>${f.rebuild ? 'tiempo de reconstrucción' : 'tiempo de construcción'}: <b>${t.toFixed(t < 10 ? 1 : 0)} s</b></span><span>imagen: <b>${opts.total}</b></span>`;
+        else totalEl.innerHTML = '';
+      },
+    });
+  }
+  layers('#ly-good', [
+    { ins: 'FROM python:3.12-slim', short: 'python:3.12-slim', size: '~125 MB', t: 0.1 },
+    { ins: 'RUN useradd --create-home --uid 10001 appuser', short: 'RUN useradd', size: '0.3 MB', t: 0.8 },
+    { ins: 'WORKDIR /app', size: '', t: 0.05, meta: true },
+    { ins: 'COPY app/requirements.txt app/requirements.txt', short: 'COPY requirements', size: '1 kB', t: 0.1 },
+    { ins: 'RUN pip install --no-cache-dir -r app/requirements.txt', short: 'RUN pip install', size: '~15 MB', t: 45 },
+    { ins: 'COPY app/ app/', short: 'COPY app/', size: '12 kB', t: 0.1 },
+    { ins: 'USER appuser', size: '', t: 0.05, meta: true },
+    { ins: 'CMD ["python", "app/app.py"]', size: '', t: 0.05, meta: true },
+  ], {
+    edit: 5, total: '~141 MB',
+    intro: 'Buen orden. Tamaños y tiempos ilustrativos, suponiendo las dependencias reales de P2 (una instalación de 45 s). Recorre la primera construcción paso a paso.',
+    editCaption: 'Ahora editas <code>app/app.py</code>. ¿Qué entradas de qué pasos cambiaron? Solo la de <code>COPY app/ app/</code>, el primer paso que lee ese archivo.',
+    rebuildCaption: 'Reconstrucción: los pasos 1–5 son <b>aciertos de caché</b>, incluida la instalación de 45 s. Solo se repiten <code>COPY app/</code> y los metadatos posteriores: <b>0.2 s</b>.',
+  });
+  layers('#ly-bad', [
+    { ins: 'FROM python:latest', short: 'python:latest', size: '~1.0 GB', t: 0.1 },
+    { ins: 'RUN apt-get update', short: 'RUN apt-get update', size: '~45 MB', t: 6 },
+    { ins: 'RUN apt-get install -y build-essential vim curl git', short: 'RUN apt-get install', size: '~320 MB', t: 40 },
+    { ins: 'WORKDIR /app', size: '', t: 0.05, meta: true },
+    { ins: 'COPY . .', short: 'COPY . . (con .git, .env)', size: '~40 MB', t: 0.6 },
+    { ins: 'ENV SECRET_KEY=dev-secret-123', size: '', t: 0.05, meta: true },
+    { ins: 'RUN pip install -r app/requirements.txt', short: 'RUN pip install', size: '~60 MB', t: 45 },
+    { ins: 'CMD python app/app.py', size: '', t: 0.05, meta: true },
+  ], {
+    edit: 4, total: '~1.5 GB',
+    intro: 'El orden ineficiente. La misma edición, las mismas suposiciones ilustrativas.',
+    editCaption: 'Edita <code>app/app.py</code>. <code>COPY . .</code> copia <b>todo</b>, así que su entrada cambió. (Lo mismo pasaría con un error tipográfico en el README o con un commit nuevo en <code>.git</code>.)',
+    rebuildCaption: 'El primer fallo es el paso 5, así que el paso 5 <b>y todo lo posterior</b> se repite, incluida la instalación de 45 s. En cada edición, en cada construcción, todo el día. Y la caché de pip infla la capa hasta ~60 MB.',
+  });
+
+  // ---------------------------------------------------------------- image sizes (illustrative)
+  (() => {
+    const rows = [
+      { nm: 'python:3.12', mb: 1020, cls: 'bad' },
+      { nm: 'tix:bloated', mb: 1480, cls: 'bad', sub: '+ herramientas apt, .git, caché de pip' },
+      { nm: 'python:3.12-slim', mb: 125, cls: '' },
+      { nm: 'tix:slim', mb: 141, cls: 'ok' },
+      { nm: 'python:3.12-alpine', mb: 50, cls: '' },
+    ];
+    const caps = [
+      'Tamaños aproximados de las imágenes en disco (ilustrativos; varían según la versión y la arquitectura de CPU).',
+      'La imagen completa <code>python:3.12</code> incluye compiladores, encabezados y cientos de paquetes de Debian.',
+      'El Dockerfile ineficiente añade unos 450 MB más: herramientas apt, el historial de Git y la caché de descargas de pip.',
+      '<code>-slim</code> elimina las herramientas de compilación. Nuestra imagen corregida es unas 10 veces más pequeña que la ineficiente.',
+      'Alpine es aún más pequeña, pero usa musl en lugar de glibc, así que algunos wheels de Python deben compilarse desde el código fuente. Slim es la opción segura habitual.',
+    ];
+    let bars = [];
+    Viz.custom('#custom-sizes', {
+      interval: 1700, frames: caps.map((c) => ({ caption: c })),
+      init(stage) {
+        bars = rows.map((r) => {
+          const bar = h('div', { class: `sz-bar ${r.cls}`, style: 'width:0%' });
+          const el = h('div', { class: 'sz-row' }, h('div', { class: 'nm', html: esc(r.nm) + (r.sub ? `<br><span class="tiny muted" style="font-family:var(--font);font-weight:600">${esc(r.sub)}</span>` : '') }), h('div', {}, bar), h('div', { class: 'v', text: r.mb >= 1000 ? (r.mb / 1000).toFixed(1) + ' GB' : r.mb + ' MB' }));
+          stage.append(el);
+          return { el, bar };
+        });
+      },
+      render(f, i) {
+        const visible = [[0, 2, 4], [0, 2, 4], [0, 1, 2, 4], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4]][i];
+        rows.forEach((r, k) => {
+          const on = visible.includes(k);
+          bars[k].el.style.opacity = on ? 1 : 0.15;
+          bars[k].bar.style.width = on ? (r.mb / 1500 * 100).toFixed(1) + '%' : '0%';
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- rm in later layer
+  Viz.cells('#cells-rmlayer', {
+    interval: 2000,
+    frames: [
+      { rows: [{ label: 'capa 3', cells: [{ v: 'RUN curl -o data.tar.gz …', w: 6 }, { v: '+200 MB', w: 2, cls: 'bad' }] }], caption: 'La capa 3 descarga un archivo de 200 MB.' },
+      { rows: [{ label: 'capa 3', cells: [{ v: 'RUN curl -o data.tar.gz …', w: 6 }, { v: '+200 MB', w: 2, cls: 'bad' }] }, { label: 'capa 4', cells: [{ v: 'RUN rm data.tar.gz', w: 6 }, { v: '+0 MB', w: 2 }] }, { label: 'imagen', cells: [{ v: 'el total aún lo incluye', w: 6, cls: 'bad' }, { v: '200 MB', w: 2, cls: 'bad' }] }], caption: 'La capa 4 lo borra. El archivo queda <b>oculto</b>, pero la capa 3 sigue conteniendo cada byte. La imagen no se redujo.' },
+      { rows: [{ label: 'capa 3', cells: [{ v: 'RUN curl … && tar xzf … && rm data.tar.gz', w: 6, cls: 'ok' }, { v: '+12 MB', w: 2, cls: 'ok' }] }, { label: 'imagen', cells: [{ v: 'solo los archivos extraídos', w: 6, cls: 'ok' }, { v: '12 MB', w: 2, cls: 'ok' }] }], caption: 'Solución: descargar, usar y borrar en el <b>mismo</b> <code>RUN</code>, para que el archivo nunca llegue a ninguna capa. (O una construcción multietapa.)' },
+      { rows: [{ label: 'capa 5', cells: [{ v: 'ENV SECRET_KEY=dev-secret-123', w: 6, cls: 'bad' }, { v: 'metadatos', w: 2, cls: 'bad' }] }, { label: 'capa 9', cells: [{ v: 'ENV SECRET_KEY=', w: 6 }, { v: 'metadatos', w: 2 }] }], caption: 'Los secretos funcionan igual. Sobrescribirlos o borrarlos después no los elimina del historial de la imagen.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- secrets + root (illustrative)
+  Viz.terminal('#term-secret', {
+    title: 'zsh · lab (salida ilustrativa de docker)', interval: 1700,
+    steps: [
+      { cmd: 'docker history --no-trunc tix:bloated | grep SECRET', out: 'sha256:…   2 minutes ago   ENV SECRET_KEY=dev-secret-123   0B', cls: 'err', caption: 'El secreto está en los metadatos de la imagen. Cualquiera que pueda descargar esta imagen puede leerlo.' },
+      { cmd: 'docker run --rm tix:bloated ls -a /app', out: '.  ..  .env  .git  Dockerfile.bloated  app  compose.yaml', cls: 'err', caption: 'Sin .dockerignore: COPY . . incluyó el .env y todo el historial de Git.' },
+      { cmd: 'docker run --rm tix:bloated id', out: 'uid=0(root) gid=0(root) groups=0(root)', cls: 'err', caption: 'Sin línea USER: la aplicación se ejecuta como root.' },
+      { cmd: 'docker run --rm tix:slim id', out: 'uid=10001(appuser) gid=10001(appuser) groups=10001(appuser)', cls: 'ok' },
+      { cmd: 'docker run --rm tix:slim env | grep -c SECRET', out: '0', cls: 'ok', caption: 'La imagen corregida no contiene ningún secreto. Llega en tiempo de ejecución con --env-file .env.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- SIGTERM sequence
+  Viz.sequence('#seq-sigterm', {
+    actors: [{ id: 'd', label: 'docker stop' }, { id: 'sh', label: '/bin/sh (PID 1)' }, { id: 'py', label: 'python app.py', cls: 'blue' }],
+    rowHeight: 42,
+    intro: 'Forma shell: CMD python app/app.py se convierte en /bin/sh -c "python app/app.py".',
+    steps: [
+      { from: 'd', to: 'sh', label: 'SIGTERM', time: '0 s', caption: 'docker stop envía SIGTERM al PID 1, que es el shell, no tu aplicación.' },
+      { note: 'sh no lo reenvía; python nunca lo recibe', over: ['sh', 'py'] },
+      { note: 'docker espera al timeout…', over: ['d', 'sh'] },
+      { from: 'd', to: 'sh', label: 'SIGKILL', cls: 'red', time: '10 s' },
+      { from: 'sh', to: 'py', label: 'terminado a mitad de una solicitud', cls: 'red', lost: true, caption: 'Tras 10 s, SIGKILL. Las solicitudes en curso se cortan, las conexiones no se cierran limpiamente y cada parada tarda 10 s.' },
+      { note: 'forma exec: CMD ["python", "app/app.py"], así que python es el PID 1', over: ['d', 'py'] },
+      { from: 'd', to: 'py', label: 'SIGTERM', cls: 'green', time: '0 s' },
+      { from: 'py', to: 'py', label: 'terminar solicitudes, cerrar BD', cls: 'green' },
+      { from: 'py', to: 'd', label: 'exit 0', dashed: true, cls: 'green', time: '0.2 s', caption: 'Con la forma exec, la aplicación recibe SIGTERM directamente, se apaga limpiamente y la parada tarda una fracción de segundo.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- build context
+  (() => {
+    const files = [
+      { v: 'app.py', sub: 'app/', keep: 1 }, { v: 'requirements', sub: 'app/', keep: 1 }, { v: '.env', sub: 'SECRET_KEY', bad: 1 },
+      { v: '.git/', sub: '40 MB de historial', bad: 1 }, { v: '__pycache__', sub: 'temporales' }, { v: 'notes/', sub: 'borradores' },
+    ];
+    const mk = (mode) => files.map((f) => ({ v: f.v, sub: f.sub, w: 2, cls: mode === 0 ? '' : mode === 1 ? (f.bad ? 'bad' : f.keep ? 'ok' : 'hl') : (f.keep ? 'ok' : 'dim') }));
+    Viz.cells('#cells-ctx', {
+      interval: 2000,
+      frames: [
+        { rows: [{ label: 'proyecto', cells: mk(0) }], caption: 'Todo lo que hay en el directorio que pasas a <code>docker build .</code> es el <b>contexto de construcción</b>.' },
+        { rows: [{ label: 'COPY . .', cells: mk(1) }], caption: 'Sin <code>.dockerignore</code>: <code>COPY . .</code> mete todo en la imagen, incluidos el secreto y el historial de Git (que también puede contener secretos antiguos).' },
+        { rows: [{ label: 'COPY . .', cells: mk(2) }, { label: '.dockerignore', cells: [{ v: '.env  .git  __pycache__/  notes/', w: 12, cls: 'purple' }] }], caption: 'Con <code>.dockerignore</code>, esos archivos nunca llegan al constructor. Contexto más pequeño, construcciones más rápidas, nada secreto.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- latest drift
+  Viz.cells('#cells-latest', {
+    interval: 2000,
+    frames: [
+      { rows: [{ label: 'construida en', cells: [{ v: 'marzo', w: 3 }, { v: 'septiembre', w: 3 }, { v: 'diciembre', w: 3 }] }, { label: ':latest', cells: [{ v: 'Python 3.12.2', w: 3 }, { v: 'Python 3.12.6', w: 3 }, { v: 'Python 3.13.1', w: 3, cls: 'bad' }] }], caption: 'Versiones ilustrativas. El mismo <code>FROM python:latest</code>, construido tres veces, da tres Pythons distintos. La construcción de diciembre recibe una versión menor nueva.' },
+      { rows: [{ label: 'construida en', cells: [{ v: 'marzo', w: 3 }, { v: 'septiembre', w: 3 }, { v: 'diciembre', w: 3 }] }, { label: ':latest', cells: [{ v: 'Python 3.12.2', w: 3 }, { v: 'Python 3.12.6', w: 3 }, { v: 'Python 3.13.1', w: 3, cls: 'bad' }] }, { label: ':3.12-slim', cells: [{ v: 'Python 3.12.2', w: 3, cls: 'ok' }, { v: 'Python 3.12.6', w: 3, cls: 'ok' }, { v: 'Python 3.12.8', w: 3, cls: 'ok' }] }], caption: 'Una etiqueta de versión se queda en 3.12 y aun así recibe los parches de seguridad. Normalmente es la opción adecuada.' },
+      { rows: [{ label: 'construida en', cells: [{ v: 'marzo', w: 3 }, { v: 'septiembre', w: 3 }, { v: 'diciembre', w: 3 }] }, { label: ':latest', cells: [{ v: 'Python 3.12.2', w: 3 }, { v: 'Python 3.12.6', w: 3 }, { v: 'Python 3.13.1', w: 3, cls: 'bad' }] }, { label: ':3.12-slim', cells: [{ v: 'Python 3.12.2', w: 3, cls: 'ok' }, { v: 'Python 3.12.6', w: 3, cls: 'ok' }, { v: 'Python 3.12.8', w: 3, cls: 'ok' }] }, { label: '@sha256:…', cells: [{ v: 'idéntica', w: 3, cls: 'blue' }, { v: 'idéntica', w: 3, cls: 'blue' }, { v: 'idéntica', w: 3, cls: 'blue' }] }], caption: 'Un digest fija los bytes exactos: reproducibilidad total. Luego lo actualizas <b>de forma deliberada</b> (un bot como Renovate puede abrir el PR).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- checker (REAL)
+  Viz.terminal('#term-check', {
+    title: 'zsh · lab (salida real)', interval: 1900,
+    steps: [
+      { cmd: 'python3 check_dockerfile.py Dockerfile.bloated', out: "FAIL  base-image    line 3: 'python:latest' is unpinned (no tag, or 'latest'); pin a version like python:3.12-slim\nFAIL  non-root      no USER instruction: the app runs as root inside the container\nFAIL  layer-order   line 9: 'COPY . .' comes before dependencies are installed, so any code change re-runs the install\nFAIL  secrets       line 11: ENV SECRET_KEY bakes a secret into the image; pass it at run time (env_file / secrets)\nFAIL  apt           line 6: 'apt-get install' without 'apt-get update' in the same RUN\nWARN  dev-tools     line 6: vim, git, build-essential in a runtime image adds size and attack surface\nFAIL  cmd           line 15: shell form ('CMD python ...') runs under /bin/sh, which doesn't forward SIGTERM\nFAIL  dockerignore  no .dockerignore next to the Dockerfile: .env, .git, and caches get copied into the image\n…\n8 fail, 6 warn", cls: 'err', caption: 'Salida real, ligeramente recortada (se quitaron algunas líneas WARN y finales de mensaje para que quepa). Cada regla corresponde a una diapositiva de esta sección.' },
+      { cmd: 'python3 check_dockerfile.py Dockerfile', out: "PASS  base-image    line 1: tag '3.12-slim' is pinned\nPASS  non-root      line 7: runs as 'appuser'\nPASS  layer-order   no 'COPY . .' found\nPASS  cmd           line 10: exec form, so the app is PID 1 and receives SIGTERM\nPASS  dockerignore  .dockerignore excludes .env and .git\n\n0 fail, 0 warn", cls: 'ok', caption: 'El archivo corregido. Un verificador heurístico no puede demostrar que la imagen funcione; <code>docker build</code> + <code>curl</code> sí. (hadolint es el linter de uso extendido en el mundo real.)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- run commands (illustrative)
+  Viz.terminal('#term-run', {
+    title: 'zsh · lab (salida ilustrativa de docker)', interval: 1500,
+    steps: [
+      { cmd: 'docker build -t tix:slim .', out: '[+] Building 1.4s (10/10) FINISHED\n => CACHED [2/6] RUN useradd --create-home --uid 10001 appuser\n => CACHED [5/6] RUN pip install --no-cache-dir -r app/requirements.txt\n => [6/6] COPY app/ app/\n => naming to docker.io/library/tix:slim' },
+      { cmd: 'docker images tix', out: 'REPOSITORY   TAG       IMAGE ID       SIZE\ntix          slim      3f2a9c1d7b44   141MB\ntix          bloated   9b81e07c2a10   1.48GB' },
+      { cmd: 'docker run --rm -d --name tix -p 127.0.0.1:8080:8080 --env-file .env tix:slim', out: 'c4e1b0a7d2f9…' },
+      { cmd: 'docker ps', out: 'CONTAINER ID   IMAGE      STATUS         PORTS                      NAMES\nc4e1b0a7d2f9   tix:slim   Up 4 seconds   127.0.0.1:8080->8080/tcp   tix', caption: 'PORTS muestra el enlace: 127.0.0.1, solo esta máquina.' },
+      { cmd: 'docker logs tix', out: 'listening on 0.0.0.0:8080 db=db:5432 cache=cache:6379\n10/Dec/2026 14:07:06 "GET /healthz HTTP/1.1" 200 -', caption: 'Los registros son la stdout y la stderr del contenedor. Registra en stdout; no escribas archivos de registro dentro del contenedor.' },
+      { cmd: 'docker exec -it tix sh -c "id; ls /app"', out: 'uid=10001(appuser) gid=10001(appuser) groups=10001(appuser)\napp' },
+      { cmd: 'docker stop tix', out: 'tix', caption: 'CMD en forma exec, así que esto termina casi al instante. --rm también eliminó el contenedor.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lifecycle graph
+  Viz.graph('#graph-life', {
+    width: 960, height: 340, directed: true, interval: 1500,
+    nodes: [
+      { id: 'img', x: 90, y: 170, shape: 'rect', w: 130, h: 56, label: 'imagen', cls: 'blue' },
+      { id: 'cr', x: 300, y: 170, shape: 'pill', w: 130, h: 50, label: 'creado' },
+      { id: 'run', x: 500, y: 80, shape: 'pill', w: 130, h: 50, label: 'en ejecución' },
+      { id: 'ex', x: 700, y: 170, shape: 'pill', w: 130, h: 50, label: 'terminado' },
+      { id: 'rm', x: 880, y: 260, shape: 'pill', w: 120, h: 50, label: 'eliminado' },
+    ],
+    edges: [
+      { from: 'img', to: 'cr', id: 'e1', label: 'crear' }, { from: 'cr', to: 'run', id: 'e2', label: 'iniciar' },
+      { from: 'run', to: 'ex', id: 'e3', label: 'detener / fallo' }, { from: 'ex', to: 'run', id: 'e4', label: 'iniciar' }, { from: 'ex', to: 'rm', id: 'e5', label: 'rm' },
+    ],
+    frames: [
+      { caption: '<code>docker run</code> = crear + iniciar.' , nodes: { cr: 'current' }, edges: { e1: 'hl' } },
+      { nodes: { cr: '', run: 'ok' }, edges: { e1: '', e2: 'hl' }, caption: 'En ejecución: <code>docker ps</code> lo muestra; <code>logs</code> y <code>exec</code> funcionan.' },
+      { nodes: { run: '', ex: 'amber' }, edges: { e2: '', e3: 'hl' }, caption: 'Detenido o caído: sigue existiendo, con su capa de escritura. Solo <code>docker ps -a</code> lo muestra. Revisa el código de salida y <code>docker logs</code>.' },
+      { nodes: { ex: '', run: 'ok' }, edges: { e3: '', e4: 'hl' }, caption: '<code>docker start</code> recupera el <b>mismo</b> contenedor, con todos sus archivos.' },
+      { nodes: { run: '', rm: 'down' }, edges: { e4: '', e5: 'bad' }, caption: '<code>docker rm</code> (o <code>--rm</code>) lo elimina junto con su capa de escritura. La imagen permanece.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- inside vs host
+  Viz.graph('#graph-inside', {
+    width: 960, height: 360, directed: true, interval: 2000,
+    groups: [{ x: 20, y: 20, w: 920, h: 320, label: 'tu laptop (host)', cls: 'blue' }, { x: 480, y: 70, w: 430, h: 240, label: 'espacio de nombres de red del contenedor', cls: 'green' }],
+    nodes: [
+      { id: 'browser', x: 130, y: 190, shape: 'rect', w: 150, h: 56, label: 'navegador', sub: 'curl 127.0.0.1:8080' },
+      { id: 'pub', x: 350, y: 190, shape: 'rect', w: 170, h: 60, label: 'reenviador de puertos', sub: 'host 127.0.0.1:8080' },
+      { id: 'eth', x: 580, y: 190, shape: 'rect', w: 140, h: 56, label: 'eth0', sub: '172.18.0.3' },
+      { id: 'app', x: 790, y: 190, shape: 'rect', w: 170, h: 60, label: 'app', sub: 'escucha en 127.0.0.1:8080' },
+    ],
+    edges: [{ from: 'browser', to: 'pub', id: 'a' }, { from: 'pub', to: 'eth', id: 'b' }, { from: 'eth', to: 'app', id: 'c' }],
+    frames: [
+      { caption: 'Dos mundos de red: el del host y el propio del contenedor (con su propio <code>eth0</code> y su propio <code>localhost</code>).' },
+      { nodes: { app: 'bad' }, edges: { c: 'bad' }, packets: [{ from: 'browser', to: 'app', via: ['pub', 'eth'], lost: 0.8, label: 'rechazada' }], caption: 'Si la aplicación escucha en <code>127.0.0.1</code> <b>dentro</b> del contenedor, solo acepta conexiones desde dentro. El tráfico reenviado a <code>eth0</code> es rechazado.' },
+      { nodes: { app: { cls: 'ok', sub: 'escucha en 0.0.0.0:8080' } }, edges: { a: 'ok', b: 'ok', c: 'ok' }, packets: [{ from: 'browser', to: 'app', via: ['pub', 'eth'], label: 'GET /healthz', cls: 'ok' }], caption: 'Dentro, la aplicación escucha en <code>0.0.0.0</code>, es decir, en todas las interfaces <b>del contenedor</b>. Eso es seguro: el lado del host decide quién puede llegar al reenviador.' },
+      { nodes: { pub: { cls: 'ok' } }, caption: 'Regla: la aplicación se enlaza a <code>0.0.0.0</code> dentro; la <b>publicación</b> se enlaza a <code>127.0.0.1</code> en el host. Siguiente diapositiva: qué pasa cuando no es así.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- publish 127 vs 0.0.0.0
+  Viz.graph('#graph-publish', {
+    width: 960, height: 400, directed: true, interval: 2100,
+    groups: [{ x: 280, y: 20, w: 660, h: 360, label: 'tu laptop en el Wi-Fi de una cafetería', cls: 'blue' }],
+    nodes: [
+      { id: 'other', x: 120, y: 290, shape: 'rect', w: 170, h: 60, label: 'laptop de un desconocido', sub: 'mismo Wi-Fi', cls: 'amber' },
+      { id: 'me', x: 120, y: 100, shape: 'rect', w: 170, h: 56, label: 'tú', sub: 'navegador en la laptop' },
+      { id: 'lo', x: 440, y: 100, shape: 'rect', w: 180, h: 56, label: '127.0.0.1:8080', sub: 'loopback' },
+      { id: 'lan', x: 440, y: 290, shape: 'rect', w: 180, h: 56, label: '10.0.0.23:8080', sub: 'interfaz Wi-Fi' },
+      { id: 'app', x: 760, y: 100, shape: 'rect', w: 170, h: 60, label: 'contenedor app' },
+      { id: 'db', x: 760, y: 290, shape: 'db', w: 150, h: 70, label: 'postgres', sub: 'contraseña: postgres' },
+    ],
+    edges: [{ from: 'lo', to: 'app', id: 'la' }, { from: 'lan', to: 'app', id: 'na' }, { from: 'lan', to: 'db', id: 'nd' }],
+    frames: [
+      { nodes: { db: { hidden: true }, me: { cls: '' } }, edges: { na: { hidden: true }, nd: { hidden: true }, la: 'ok' }, packets: [{ from: 'me', to: 'app', via: ['lo'], label: 'tú', cls: 'ok' }], caption: 'Direcciones ilustrativas. <code>"127.0.0.1:8080:8080"</code>: el puerto existe solo en la interfaz loopback. Tu propio navegador entra.' },
+      { nodes: { db: { hidden: true }, me: { cls: '' }, lan: { cls: 'down', sub: 'nada escucha' } }, edges: { na: { hidden: true }, nd: { hidden: true }, la: 'ok' }, packets: [{ from: 'other', to: 'lan', lost: 0.85, label: 'bloqueado', cls: 'bad' }], caption: 'Un desconocido en el mismo Wi-Fi prueba la dirección Wi-Fi de tu laptop. Allí no escucha nada: conexión rechazada.' },
+      { nodes: { db: { hidden: true }, me: { cls: '' }, lan: { cls: 'bad', sub: '¡publicado!' }, app: 'bad' }, edges: { na: { hidden: false, cls: 'bad' }, nd: { hidden: true }, la: 'ok' }, packets: [{ from: 'other', to: 'app', via: ['lan'], label: 'GET /config', cls: 'bad' }], caption: '<code>"8080:8080"</code> significa <code>0.0.0.0:8080</code>: <b>todas</b> las interfaces. Ahora el desconocido llega a tu aplicación de desarrollo, con sus endpoints de depuración y sus datos de prueba.' },
+      { nodes: { db: { hidden: false, cls: 'bad' }, me: { cls: '' }, lan: { cls: 'bad', label: '10.0.0.23:5432', sub: '¡publicado!' } }, edges: { na: { hidden: true }, nd: { hidden: false, cls: 'bad' }, la: 'ok' }, packets: [{ from: 'other', to: 'db', via: ['lan'], label: 'psql -U postgres', cls: 'bad' }], caption: 'El archivo compose clásico de la IA: <code>"5432:5432"</code> y <code>POSTGRES_PASSWORD: postgres</code>. Tu base de datos queda abierta a todos los que estén cerca, o a internet si es una VM en la nube.' },
+      { nodes: { db: { hidden: false, cls: 'ok', sub: 'no publicado' }, me: { cls: '' }, lan: { cls: 'down', label: '10.0.0.23', sub: 'nada publicado' }, app: 'ok' }, edges: { na: { hidden: true }, nd: { hidden: true }, la: 'ok' }, packets: [{ from: 'other', to: 'lan', lost: 0.85, label: 'bloqueado', cls: 'bad' }, { from: 'me', to: 'app', via: ['lo'], label: 'tú', cls: 'ok', delay: 0.2 }], caption: 'Solución: prefija cada publicación con <code>127.0.0.1:</code> y no publiques la base de datos en absoluto. La aplicación llega a ella por la red de compose.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lsof (REAL)
+  Viz.terminal('#term-lsof', {
+    title: 'zsh · temporal (salida real)', interval: 1700,
+    steps: [
+      { comment: 'ejecuta la app del laboratorio sin contenedor, enlazada a loopback', cmd: 'SECRET_KEY=test APP_HOST=127.0.0.1 APP_PORT=18080 python3 app/app.py &', out: '' },
+      { cmd: "lsof -nP -iTCP:18080 -sTCP:LISTEN | tr -s ' ' | cut -d' ' -f1,9,10", out: 'COMMAND NAME\npython3.1 127.0.0.1:18080 (LISTEN)', cls: 'ok', caption: '127.0.0.1:18080: solo esta máquina puede conectarse. (lsof trunca el nombre del comando a 9 caracteres.)' },
+      { cmd: 'curl -s -m 2 http://127.0.0.1:18080/healthz', out: '{"status": "alive"}' },
+      { cmd: 'kill %1', out: '' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- volumes outlive containers
+  Viz.graph('#graph-volume', {
+    width: 960, height: 340, directed: false, interval: 1900,
+    nodes: [
+      { id: 'c1', x: 220, y: 120, shape: 'rect', w: 200, h: 70, label: 'contenedor db n.º 1', sub: 'postgres:16-alpine' },
+      { id: 'c2', x: 220, y: 250, shape: 'rect', w: 200, h: 70, label: 'contenedor db n.º 2', sub: 'postgres:16-alpine' },
+      { id: 'vol', x: 680, y: 185, shape: 'db', w: 190, h: 100, label: 'volumen pgdata', sub: 'vacío' },
+    ],
+    edges: [{ from: 'c1', to: 'vol', id: 'm1', label: '/var/lib/postgresql/data' }, { from: 'c2', to: 'vol', id: 'm2', label: 'mismo montaje' }],
+    frames: [
+      { nodes: { c2: { hidden: true } }, edges: { m1: 'blue' }, caption: '<code>docker compose up</code>: el contenedor n.º 1 monta el volumen con nombre <code>pgdata</code> en el directorio de datos de Postgres.' },
+      { nodes: { c2: { hidden: true }, vol: { cls: 'blue', sub: '1,204 filas' } }, edges: { m1: 'blue' }, caption: 'Cargas datos de prueba. Las filas se escriben en el <b>volumen</b>, no en la capa de escritura del contenedor.' },
+      { nodes: { c1: { cls: 'down', sub: 'eliminado' }, c2: { hidden: true }, vol: { cls: 'blue', sub: '1,204 filas' } }, edges: { m1: 'faint' }, caption: '<code>docker compose down</code>: el contenedor se elimina. El volumen no.' },
+      { nodes: { c1: { hidden: true }, c2: { hidden: false, cls: 'ok' }, vol: { cls: 'ok', sub: '1,204 filas' } }, edges: { m2: 'ok' }, caption: '<code>up</code> otra vez: un contenedor totalmente nuevo conecta el mismo volumen por nombre. Todas las filas siguen ahí.' },
+      { nodes: { c1: { hidden: true }, c2: { cls: 'down', sub: 'eliminado' }, vol: { cls: 'bad', label: 'volumen eliminado', sub: '0 filas' } }, edges: { m2: 'faint' }, caption: '<code>docker compose down <b>-v</b></code> también elimina los volúmenes. Está bien para empezar de cero; es un desastre si no era tu intención. Sin ningún volumen, un simple <code>down</code> haría esto.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- secrets flow
+  Viz.graph('#graph-secrets', {
+    width: 960, height: 360, directed: true, interval: 1900,
+    nodes: [
+      { id: 'env', x: 110, y: 90, shape: 'rect', w: 150, h: 56, label: '.env', sub: 'excluido de Git', cls: 'green' },
+      { id: 'compose', x: 340, y: 90, shape: 'rect', w: 160, h: 56, label: 'docker compose', sub: 'env_file: .env' },
+      { id: 'ctr', x: 580, y: 90, shape: 'rect', w: 170, h: 56, label: 'contenedor en ejecución', sub: 'entorno en ejecución' },
+      { id: 'df', x: 110, y: 270, shape: 'rect', w: 150, h: 56, label: 'Dockerfile', sub: 'ENV SECRET_KEY=…', cls: 'amber' },
+      { id: 'img', x: 340, y: 270, shape: 'rect', w: 160, h: 56, label: 'capa de imagen' },
+      { id: 'reg', x: 580, y: 270, shape: 'db', w: 160, h: 70, label: 'registro' },
+      { id: 'anyone', x: 830, y: 270, shape: 'rect', w: 160, h: 56, label: 'cualquiera que haga pull', sub: 'docker history' },
+    ],
+    edges: [{ from: 'env', to: 'compose', id: 'a' }, { from: 'compose', to: 'ctr', id: 'b' }, { from: 'df', to: 'img', id: 'c' }, { from: 'img', to: 'reg', id: 'd', label: 'push' }, { from: 'reg', to: 'anyone', id: 'e', label: 'pull' }],
+    frames: [
+      { nodes: { df: { hidden: true }, img: { hidden: true }, reg: { hidden: true }, anyone: { hidden: true } }, edges: { a: 'ok', b: 'ok' }, packets: [{ from: 'env', to: 'ctr', via: ['compose'], label: 'SECRET_KEY', cls: 'ok' }], caption: 'Tiempo de ejecución: el secreto viaja desde un archivo excluido de Git hasta el proceso en ejecución. Nunca toca una imagen.' },
+      { nodes: { df: { hidden: false }, img: { hidden: false, cls: 'bad' } }, edges: { c: 'bad' }, packets: [{ from: 'df', to: 'img', label: 'SECRET_KEY', cls: 'bad', stay: true }], caption: 'Tiempo de construcción: <code>ENV</code> o <code>COPY .env</code> escribe el secreto en una capa…' },
+      { nodes: { reg: { hidden: false, cls: 'bad' }, anyone: { hidden: false, cls: 'bad' } }, edges: { d: 'bad', e: 'bad' }, packets: [{ from: 'img', to: 'anyone', via: ['reg'], label: 'SECRET_KEY', cls: 'bad' }], caption: '…que se sube con la imagen y la puede leer cualquiera que la descargue, para siempre. Si esto ocurrió: <b>rota el secreto</b> y luego corrige el Dockerfile.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- compose topology
+  Viz.graph('#graph-compose', {
+    width: 960, height: 400, directed: true, interval: 2000,
+    groups: [{ x: 300, y: 20, w: 640, h: 360, label: 'red de compose: tix_default', cls: 'green' }],
+    nodes: [
+      { id: 'you', x: 130, y: 200, shape: 'rect', w: 170, h: 60, label: 'tú (host)', sub: '127.0.0.1:8080' },
+      { id: 'app', x: 470, y: 200, shape: 'rect', w: 150, h: 60, label: 'app', sub: ':8080' },
+      { id: 'db', x: 780, y: 100, shape: 'db', w: 150, h: 76, label: 'db', sub: 'postgres :5432' },
+      { id: 'cache', x: 780, y: 300, shape: 'db', w: 150, h: 76, label: 'cache', sub: 'redis :6379' },
+    ],
+    edges: [{ from: 'you', to: 'app', id: 'p', label: 'publicado' }, { from: 'app', to: 'db', id: 'ad', label: 'db:5432' }, { from: 'app', to: 'cache', id: 'ac', label: 'cache:6379' }],
+    frames: [
+      { edges: { p: 'ok' }, packets: [{ from: 'you', to: 'app', label: 'GET /visits', cls: 'ok' }], caption: 'Solo <code>app</code> está publicada, y solo en <code>127.0.0.1</code>.' },
+      { edges: { p: 'ok', ac: 'blue' }, packets: [{ from: 'app', to: 'cache', label: 'INCR visits' }], caption: 'Dentro de la red, el DNS de compose resuelve los <b>nombres de servicio</b>: la aplicación se conecta a <code>cache:6379</code>.' },
+      { edges: { p: 'ok', ac: 'blue', ad: 'blue' }, packets: [{ from: 'app', to: 'db', label: 'SELECT …' }], caption: '…y a <code>db:5432</code>. La base de datos no está publicada en absoluto, así que nada fuera de esta red puede alcanzarla.' },
+      { nodes: { app: { cls: 'bad', sub: 'DB_HOST=localhost' } }, edges: { ad: 'faint', ac: 'faint' }, packets: [{ from: 'app', to: 'db', lost: 0.3, label: 'localhost:5432 ✗', cls: 'bad' }], caption: 'El error clásico: <code>DB_HOST=localhost</code>. Dentro del contenedor de la aplicación, <code>localhost</code> es <b>el propio contenedor de la aplicación</b>. Conexión rechazada.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- startup race
+  Viz.sequence('#seq-race', {
+    actors: [{ id: 'c', label: 'compose' }, { id: 'db', label: 'db (postgres)' }, { id: 'app', label: 'app', cls: 'blue' }],
+    rowHeight: 36,
+    intro: 'depends_on: [db] (una lista simple). Tiempos ilustrativos.',
+    steps: [
+      { from: 'c', to: 'db', label: 'iniciar contenedor', time: '0.0 s' },
+      { note: 'contenedor iniciado… Postgres se está inicializando', over: ['db'] },
+      { from: 'c', to: 'app', label: 'iniciar (db ya «arrancó»)', time: '0.3 s', caption: 'Un depends_on simple solo espera a que arranque el <b>contenedor</b> db.' },
+      { from: 'app', to: 'db', label: 'conectar :5432', cls: 'red', lost: true, time: '0.5 s' },
+      { from: 'app', to: 'app', label: 'fallo: connection refused', cls: 'red', caption: 'La aplicación se conecta antes de que Postgres acepte conexiones, y se cae.' },
+      { note: 'listo para aceptar conexiones', over: ['db'], time: '3.1 s' },
+      { note: '«funciona a la segunda»: el error se esconde en las máquinas rápidas', over: ['c', 'app'], caption: 'En el segundo <code>up</code>, la base de datos ya está inicializada, así que está lista a tiempo. En un runner de CI lento vuelve a fallar.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- healthcheck-gated startup
+  Viz.sequence('#seq-health', {
+    actors: [{ id: 'c', label: 'compose' }, { id: 'db', label: 'db' }, { id: 'r', label: 'cache' }, { id: 'app', label: 'app', cls: 'blue' }],
+    rowHeight: 30,
+    intro: 'depends_on con condition: service_healthy. Tiempos ilustrativos.',
+    steps: [
+      { from: 'c', to: 'db', label: 'iniciar', time: '0.0 s' },
+      { from: 'c', to: 'r', label: 'iniciar', time: '0.0 s', caption: 'db y cache no tienen dependencias, así que arrancan en paralelo.' },
+      { from: 'c', to: 'r', label: 'redis-cli ping', dashed: true, time: '2.0 s' },
+      { from: 'r', to: 'c', label: 'PONG ✓ sano', cls: 'green', time: '2.0 s' },
+      { from: 'c', to: 'db', label: 'pg_isready', dashed: true, time: '2.0 s' },
+      { from: 'db', to: 'c', label: 'sin respuesta (arrancando)', cls: 'amber', time: '2.0 s', caption: 'Los healthchecks se ejecutan cada <code>interval</code>. La primera comprobación de Postgres falla; compose sigue esperando (hasta <code>retries</code>).' },
+      { from: 'c', to: 'db', label: 'pg_isready', dashed: true, time: '4.0 s' },
+      { from: 'db', to: 'c', label: 'acepta conexiones ✓', cls: 'green', time: '4.0 s' },
+      { from: 'c', to: 'app', label: 'ambos sanos → iniciar app', cls: 'blue', time: '4.0 s', caption: 'Solo cuando <b>ambas</b> dependencias están sanas compose inicia la aplicación.' },
+      { from: 'app', to: 'db', label: 'conectar db:5432 ✓', cls: 'green', time: '4.3 s' },
+      { from: 'app', to: 'r', label: 'INCR visits ✓', cls: 'green', time: '4.3 s', caption: 'La primera conexión tiene éxito. La aplicación debería <b>aun así</b> reintentar, porque en producción las dependencias se reinician en cualquier momento.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- compose checker (REAL)
+  Viz.terminal('#term-compose', {
+    title: 'zsh · lab (salida real)', interval: 1900,
+    steps: [
+      { cmd: 'python3 check_compose.py compose.yaml', out: 'PASS  ports        app line 12: 127.0.0.1:8080:8080 is reachable only from this machine\nPASS  ports        db line 29: 127.0.0.1:5432:5432 is reachable only from this machine\nFAIL  startup      app line 13: depends_on db without \'condition: service_healthy\' only waits for the container to start\nFAIL  startup      app line 13: depends_on cache without \'condition: service_healthy\' only waits for the container to start\nFAIL  volumes      db: no named volume, so the database is deleted with the container\nFAIL  healthcheck  cache: no healthcheck (e.g. redis-cli ping / pg_isready)\n\n4 fail', cls: 'err', caption: 'El archivo inicial del laboratorio: tres GAP deliberados, cuatro fallos. Los puertos ya son solo de loopback.' },
+      { cmd: 'python3 check_compose.py bad.yaml', out: "FAIL  ports        app line 9: '8080:8080' publishes on every interface (0.0.0.0); use 127.0.0.1:8080:8080\nFAIL  secrets      db line 21: POSTGRES_PASSWORD is hard-coded; read it from .env with ${POSTGRES_PASSWORD}\nFAIL  image-tag    cache line 32: 'redis' is unpinned; use a version tag\n…\n3 fail", cls: 'err', caption: 'Un archivo con errores típicos de la IA inyectados (líneas PASS recortadas).' },
+      { cmd: 'python3 check_compose.py fixed.yaml', out: 'PASS  ports        app line 9: 127.0.0.1:8080:8080 is reachable only from this machine\nPASS  ports        db line 27: 127.0.0.1:5432:5432 is reachable only from this machine\nPASS  startup      app waits for db to be healthy\nPASS  startup      app waits for cache to be healthy\nPASS  volumes      db: data is on a named volume and outlives the container\n\n0 fail', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- daily compose (illustrative)
+  Viz.terminal('#term-daily', {
+    title: 'zsh · lab (salida ilustrativa de docker)', interval: 1600,
+    steps: [
+      { cmd: 'docker compose up -d --build', out: '✔ Network tix_default    Created\n✔ Volume "tix_pgdata"     Created\n✔ Container tix-cache-1  Healthy\n✔ Container tix-db-1     Healthy\n✔ Container tix-app-1    Started' },
+      { cmd: 'docker compose ps', out: 'NAME          SERVICE  STATUS                  PORTS\ntix-app-1     app      Up 6 seconds            127.0.0.1:8080->8080/tcp\ntix-cache-1   cache    Up 10 seconds (healthy) 6379/tcp\ntix-db-1      db       Up 10 seconds (healthy) 127.0.0.1:5432->5432/tcp', caption: 'Fíjate en que la db está publicada en 127.0.0.1 para el acceso local con psql. No la publiques en absoluto salvo que lo necesites.' },
+      { cmd: 'curl -s http://127.0.0.1:8080/readyz', out: '{"db": true, "cache": true}', cls: 'ok' },
+      { cmd: 'docker compose logs app --tail 2', out: 'app-1  | listening on 0.0.0.0:8080 db=db:5432 cache=cache:6379\napp-1  | 10/Dec/2026 14:20:11 "GET /readyz HTTP/1.1" 200 -' },
+      { cmd: 'docker compose exec db psql -U tix -c "select 1"', out: ' ?column?\n----------\n        1\n(1 row)' },
+      { cmd: 'docker compose down', out: '✔ Container tix-app-1    Removed\n✔ Container tix-db-1     Removed\n✔ Container tix-cache-1  Removed\n✔ Network tix_default    Removed', caption: 'No hay línea «Volume removed»: pgdata sobrevive. <code>down -v</code> lo eliminaría.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- debug frames
+  const dbg = [
+    { s: 'El contenedor termina de inmediato', c: 'docker ps -a          # ¿código de salida?\ndocker logs tix       # el error', n: 'Un código 1 suele ser tu aplicación (¿falta una variable de entorno?). 137 = terminado a la fuerza (¿sin memoria?). 127 = comando no encontrado.' },
+    { s: '«Connection refused» desde tu navegador', c: 'docker port tix\ndocker logs tix | head -1', n: '¿Está publicado el puerto? ¿La aplicación escucha en 0.0.0.0 <b>dentro</b>? (127.0.0.1 dentro = inaccesible.)' },
+    { s: 'La aplicación no llega a la base de datos', c: 'docker compose ps\ndocker compose exec app env | grep DB_', n: '¿Está sana la db? ¿DB_HOST es el <b>nombre del servicio</b> (db), no localhost?' },
+    { s: 'Funciona con docker run, no con compose', c: 'docker compose config', n: 'Imprime el archivo completamente resuelto: el entorno, los puertos y los volúmenes reales que usará compose.' },
+    { s: 'Necesitas echar un vistazo por dentro', c: 'docker exec -it tix sh\ndocker run --rm -it --entrypoint sh tix:slim', n: 'Las imágenes slim pueden carecer de bash, curl y ps. La segunda forma funciona incluso si la aplicación se cae al iniciar.' },
+    { s: 'Todas las construcciones son lentas', c: 'docker build . 2>&1 | grep -v CACHED', n: 'Encuentra el primer paso que no sea CACHED. Todo lo posterior se repite. Reordena.' },
+  ];
+  Viz.frames('#frames-debug', {
+    interval: 2600,
+    frames: dbg.map((d) => ({ html: `<div class="sym">${d.s}</div><div class="dbg"><pre><code>${esc(d.c)}</code></pre><div class="callout">${d.n}</div></div>` })),
+  });
+
+  // ---------------------------------------------------------------- AI review frames
+  const ai = [
+    { code: 'FROM python:3\nWORKDIR /app\nCOPY . .\nRUN pip install -r requirements.txt\nCMD python app.py', bad: '<code>python:3</code> es una etiqueta móvil y de tamaño completo. <code>COPY . .</code> antes de instalar rompe la caché y copia <code>.env</code>. Sin <code>USER</code>. <code>CMD</code> en forma shell.' },
+    { code: 'services:\n  web:\n    build: .\n    ports:\n      - "8080:8080"\n  db:\n    image: postgres\n    ports:\n      - "5432:5432"', bad: 'Ambos puertos en todas las interfaces; la base de datos publicada en la red; <code>postgres</code> sin etiqueta.' },
+    { code: '    environment:\n      POSTGRES_PASSWORD: password\n      DATABASE_URL: postgres://postgres:password@localhost:5432/app', bad: 'Una contraseña escrita en el código, subida a Git. Y <code>localhost</code> dentro del contenedor web es el propio contenedor web.' },
+    { code: '    depends_on:\n      - db\n      - redis', bad: 'Espera a «iniciado», no a «listo». Sin healthchecks en ninguna parte y sin volumen para Postgres.' },
+  ];
+  Viz.frames('#frames-ai', {
+    interval: 2600,
+    frames: ai.map((d, k) => ({ html: `<div class="cols"><pre><code>${esc(d.code)}</code></pre><div class="callout warn smaller"><b>Problema ${k + 1}.</b> ${d.bad}</div></div>` })),
+  });
+});
+</script>
+</body>
+</html>

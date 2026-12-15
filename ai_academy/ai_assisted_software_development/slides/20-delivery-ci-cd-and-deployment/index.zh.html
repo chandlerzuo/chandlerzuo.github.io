@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>20 · 交付:CI/CD 与部署</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .svgviz svg { width: 100%; height: auto; display: block; }
+  .svgviz text { font-family: var(--font); }
+  .svgviz .mono { font-family: var(--mono); }
+  .layers { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; align-items: start; }
+  .df { font-family: var(--mono); font-size: 16px; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 0; }
+  .df div { padding: 2px 14px; border-left: 5px solid transparent; white-space: pre; }
+  .df .on { background: rgba(250, 204, 21, 0.18); border-left-color: #facc15; }
+  .df .cm { color: #64748b; }
+  .lstack { display: flex; flex-direction: column-reverse; gap: 5px; }
+  .layer { border: 2px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; background: #fff; transition: background 200ms, border-color 200ms; }
+  .layer b { font-family: var(--mono); font-size: 14px; }
+  .layer .st { font-size: 13px; font-weight: 800; padding: 1px 8px; border-radius: 10px; }
+  .layer.cached { background: var(--ok-soft); border-color: var(--ok); } .layer.cached .st { background: var(--ok); color: #fff; }
+  .layer.rebuilt { background: var(--amber-soft); border-color: var(--amber); } .layer.rebuilt .st { background: var(--amber); color: #fff; }
+  .layer.secret { background: var(--bad-soft); border-color: var(--bad); } .layer.secret .st { background: var(--bad); color: #fff; }
+  .layer.pending { opacity: 0.25; }
+  .layer-total { font-size: 16px; margin-top: 8px; font-weight: 700; }
+  .yaml-c .trace-code { font-size: 16px; }
+  .gha { font-family: var(--mono); }
+  .flagcells .cell { min-width: 40px; }
+  .flagcells .cells-note { width: 230px; font-size: 17px; font-weight: 700; }
+  .dora .cell { font-family: var(--font); }
+</style>
+</head>
+<body data-footer="模块 20 · 交付:CI/CD 与部署">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 5 单元 · 生产工程 · 模块 20</div>
+  <h1>交付:CI/CD 与部署</h1>
+  <p class="subtitle">大多数故障始于一次变更。让每次变更都小、经过验证、渐进且可逆。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 8 周</p>
+  <aside class="notes">智能体一分钟就能写出 500 行的变更。仅靠人工评审跟不上这种速率。今天讲的是自动化关卡,以及在坏变更仍然漏过时限制损害的部署实践。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>17</b><small>代码评审</small></div>
+    <div><b>18</b><small>安全</small></div>
+    <div><b>19</b><small>可靠性</small></div>
+    <div class="on"><b>20</b><small>交付</small></div>
+    <div><b>21</b><small>大规模测试</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>从提交到生产:CI、持续交付、持续部署、DORA</li>
+      <li>CI 流水线剖析,以及流水线安全</li>
+      <li>只构建一次,晋升同一个制品</li>
+      <li>容器</li>
+      <li>部署策略:滚动、蓝/绿、金丝雀</li>
+      <li>功能开关:部署不等于发布</li>
+      <li>回滚,以及困难之处:模式变更</li>
+      <li>配置与环境</li>
+    </ol>
+    <div class="callout smaller">动画:<b>▶</b> 播放,<b>▶|</b> 单步。键盘:<code>]</code> 单步,<code>[</code> 后退,<code>\</code> 播放/暂停。<br><br>标有<b>真实</b>的终端演示是在本地 <code>/tmp</code> 中运行的。Docker 和 GitHub Actions 的运行是<b>示意</b>性的。</div>
+  </div>
+</section>
+
+<section>
+  <h2>为什么重要</h2>
+  <div class="cols">
+    <div>
+      <p>好的交付流水线能让团队每天多次、自信地发布小变更。</p>
+      <p class="fragment">糟糕的流水线,或者根本没有,意味着庞大而危险的发布、“在我机器上能跑”,以及要花几小时的回滚。</p>
+    </div>
+    <div class="callout ai fragment smaller">AI 让<b>变更速率</b>急剧上升。它还会写出看起来正确、实则不安全或无法失败的流水线和容器配置:<code>|| true</code>、<code>permissions: write-all</code>、<code>FROM python:latest</code>、root 容器。</div>
+  </div>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks smaller">
+    <li><b>解释</b>持续集成、持续交付和持续部署,以及它们如何降低风险</li>
+    <li><b>设计</b> CI 流水线,并逐行<b>阅读</b> GitHub Actions 工作流</li>
+    <li><b>解释</b>容器与虚拟机的区别,并从正确性、体积和安全性角度<b>评审</b> Dockerfile</li>
+    <li><b>比较</b>滚动、蓝/绿和金丝雀,并<b>选择</b>其一</li>
+    <li><b>使用</b>功能开关将部署与发布分离,并<b>管理</b>开关债务</li>
+    <li><b>规划</b>回滚,包括模式变更(扩展/收缩)</li>
+    <li><b>发现</b>泄露的密钥、未固定版本的 action、root 容器,以及永远不会让构建失败的测试</li>
+  </ul>
+</section>
+
+<!-- ============================================================ COMMIT TO PROD -->
+<section class="section-slide">
+  <h2>1 · 从提交到生产</h2>
+  <p>小而频繁的变更更安全,而不是更危险</p>
+</section>
+
+<section>
+  <h2>通往生产的路径</h2>
+  <div id="graph-path"></div>
+  <aside class="notes">把一个变更从头到尾走一遍。关键想法:全程都是同一个制品。然后是糟糕的路径:金丝雀指标越界,系统自动回滚,无需人来决定。</aside>
+</section>
+
+<section>
+  <h2>集成、交付、部署</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>持续集成</h4>每个人至少每天把小变更合并到主分支(共享的代码主线)。每个变更都自动构建(变成可运行的)并测试。集成问题在几分钟内而不是几周后暴露。</div>
+    <div class="card smaller"><h4>持续交付</h4>每个通过的变更都<i>可以</i>在任何时候通过一个按钮发布(部署,即安装到用户访问的服务器上)。</div>
+    <div class="card smaller"><h4>持续部署</h4>每个通过的变更都<i>会</i>自动发布。没有人工步骤。</div>
+  </div>
+  <aside class="notes">通俗地说:流水线是从提交到生产的自动化装配线;构建把源代码变成可运行的东西;部署就是把它安装到真实用户访问的服务器上。</aside>
+</section>
+
+<section>
+  <h2>为什么要小批量:数一数嫌疑对象</h2>
+  <div id="plot-batch"></div>
+  <aside class="notes">示意模型,由 JS 计算:假设每个变更独立地有 3% 的概率破坏某些东西。包含 n 个变更的发布以 1 − 0.97ⁿ 的概率失败,失败时你有 n 个嫌疑对象要二分排查,并且 n 个变更会一起被回滚,包括那些好的。</aside>
+</section>
+
+<section>
+  <h2>DORA 的四项关键指标</h2>
+  <div id="cells-dora"></div>
+  <aside class="notes">两个合成的团队,由幻灯片 JS 中生成的部署日志计算得出。DORA 研究(《Accelerate》,2018)发现,高绩效团队部署得更频繁,而且变更失败率更低。速度与稳定性是并存的,因为小变更容易验证、容易撤销。通俗地说:回滚指回到上一个版本;补救指一次糟糕的部署之后所需的修复或回滚;前置时间指一个变更从提交到在生产环境运行所需的时间。</aside>
+</section>
+
+<!-- ============================================================ CI PIPELINE -->
+<section class="section-slide">
+  <h2>2 · CI 流水线剖析</h2>
+  <p>廉价、快速的检查先失败</p>
+</section>
+
+<section>
+  <h2>各个阶段,红色阶段会让整条线停下</h2>
+  <div id="graph-ci"></div>
+  <aside class="notes">顺序很重要:lint 几秒就会失败,所以它先于 3 分钟的集成测试套件运行。任何阶段失败后,其后的阶段都不会运行,也不会部署任何东西。第 2 帧展示的是下一页真实输出中的失败运行。</aside>
+</section>
+
+<section>
+  <h2>可以在本地运行的流水线(真实)</h2>
+  <div class="cols w60">
+    <div id="term-ci"></div>
+    <div class="smaller">
+      <p><code>ci.sh</code> 是一个 11 行的 bash 脚本,充当 CI 系统的替身:<code>set -euo pipefail</code>,然后 lint → test → build → scan → deploy。</p>
+      <p>第 1 次运行:绿。第 2 次运行:把 <code>now &gt;= hold_until</code> 改成 <code>&gt;</code>,这是边界测试能发现的差一错误。</p>
+      <p class="fragment">第 3 次运行:<code>config.py</code> 中有一个假密钥。扫描器在编译后的 <code>.pyc</code> 中也发现了它:密钥会扩散到构建制品中。</p>
+    </div>
+  </div>
+  <aside class="notes">全部是真实输出,在 /tmp/slides-20/ci2 中运行。注意构建阶段会打印制品的 SHA-256;这个哈希就是制品之后被晋升时的身份。给初学者的通俗解释:bash 是终端的脚本语言;set -euo pipefail 让脚本在第一个错误处停止。哈希(SHA-256)是根据文件字节计算出的指纹,所以相同的文件有相同的哈希。.pyc 文件是 Python 源文件的编译形式。差一错误是边界错误,例如本该用 >= 的地方用了 >。</aside>
+</section>
+
+<section>
+  <h2>无法失败的检查</h2>
+  <div class="cols w60">
+    <div id="term-cheat"></div>
+    <div class="smaller">
+      <p>对智能体说“CI 失败了,让它通过”,常见的回答是加上 <code>|| true</code>、<code>continue-on-error: true</code> 或跳过标记。</p>
+      <div class="callout bad">测试仍然失败。流水线却是绿的。一个有问题的制品被构建并晋升了。</div>
+      <p class="fragment">规则:绝不接受未加说明就削弱检查的 CI 变更。像评审代码一样评审 CI 的差异。</p>
+    </div>
+  </div>
+  <aside class="notes">真实输出。ci_cheat.sh 就是 ci.sh 只改了一处:在 pytest 管道后面加了 “|| true”。仅这一处改动就让测试阶段流于形式。</aside>
+</section>
+
+<section>
+  <h2>一个最小的 GitHub Actions 工作流,带注释</h2>
+  <div id="trace-yaml" class="yaml-c"></div>
+  <aside class="notes">逐行讲解。学生应当能读懂工作流的每一行。&lt;full-commit-sha&gt; 占位符表示 40 个字符的提交哈希,而不是标签。边讲边定义:YAML 是一种纯文本配置格式,用缩进表示嵌套;on: 指定何时运行;runs-on: 选择机器;uses: 引入别人写好的可复用步骤(一个 action);run: 是一条 shell 命令;permissions 限制工作流令牌能做什么。SHA 是某一个确切提交的唯一标识。</aside>
+</section>
+
+<section>
+  <h2>一次运行的样子 <span class="tag amber">示意</span></h2>
+  <div id="term-gha"></div>
+  <aside class="notes">示意:制作这份幻灯片时我们没有推送到 GitHub,这里也没有安装 actionlint。重要的是日志的形态:每个步骤、它的耗时,以及一个通过分支保护阻止合并的红色 X。在实验 20.1 中你会得到真实的东西,或者用 act 在本地运行。</aside>
+</section>
+
+<section>
+  <h2>值得信赖的流水线应具备的特性</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>合并的必要条件:</b>分支保护(仓库设置);CI + 一个批准</li>
+      <li><b>封闭</b>(自成一体):固定工具版本、使用锁文件(<code>uv sync --frozen</code>、<code>npm ci</code>)</li>
+      <li><b>快速:</b>PR 检查在约 10 分钟以内;缓存依赖;慢的套件放后面</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>可信:</b>不稳定的测试(模块 21)会教人无视红色</li>
+      <li><b>该失败时会失败:</b>证明每项检查都能变红</li>
+      <li><b>有超时:</b>卡住的作业不该跑 6 小时</li>
+    </ul>
+  </div>
+  <div class="callout smaller">实验 20.1 第 4 步:在临时分支上分别引入一个失败的测试、一个 lint 错误、一个假密钥和一个有漏洞的依赖。每一项都必须让构建变红。</div>
+  <aside class="notes">通俗地说:固定(pinned)指锁定到某个确切版本;锁文件记录每个依赖(库)的确切版本;分支保护是一项仓库设置,在检查通过之前阻止合并;临时分支是之后可以删除的代码侧副本。</aside>
+</section>
+
+<section>
+  <h2>流水线安全:CI 握着钥匙</h2>
+  <div id="graph-cisec"></div>
+  <aside class="notes">CI 系统持有部署密钥、云访问权限和发布令牌。逐步讲解四种入侵途径:第三方 action 上被移动的标签(tj-actions/changed-files,2025 年 3 月)、权限过宽的令牌、能看到密钥的 fork PR,以及长期有效的云密钥。每一种都有对应的防御。通俗地说:密钥(secret)是密码或钥匙;fork 是别人对某个仓库的副本,fork 拉取请求来自你的团队之外,绝不能看到你的密钥;令牌(token)是向服务证明身份的凭据;标签是提交上可移动的标记,这就是固定到 SHA 更安全的原因。</aside>
+</section>
+
+<!-- ============================================================ BUILD ONCE -->
+<section class="section-slide">
+  <h2>3 · 只构建一次,晋升同一个制品</h2>
+  <p>环境之间的差异属于配置,而不是构建</p>
+</section>
+
+<section>
+  <h2>一个制品,多个环境</h2>
+  <div id="graph-promote"></div>
+  <aside class="notes">徽章中的 SHA 是我们绿色 CI 运行中 dist/tixd.pyz 的真实哈希。为生产环境重新构建会产生一个与你测试过的不同的制品(不同的时间戳,也许还有不同的依赖版本)。十二要素应用:配置放在环境中。通俗地说:制品是你要部署的构建产物文件;晋升它意味着把同一个文件移到下一个环境;环境是系统的独立副本(预发布、生产)。</aside>
+</section>
+
+<section>
+  <h2>发布:标签精确命名所发布的内容(真实)</h2>
+  <div id="term-tags"></div>
+  <aside class="notes">在 /tmp/slides-20/tixd 中的真实 git 会话,使用带注释的标签。git describe 显示 HEAD 离上一次发布走了多远。回滚意味着重新部署由 v1.4.0 构建的制品,而不是手工还原。通俗地说:git 是版本控制工具(在 git 工具箱模块中讲授);带注释的标签是有名字、有说明的快照,例如 v1.4.0;HEAD 是你当前所在的提交。</aside>
+</section>
+
+<!-- ============================================================ CONTAINERS -->
+<section class="section-slide">
+  <h2>4 · 容器</h2>
+  <p>应用连同其环境,作为一个隔离的进程</p>
+</section>
+
+<section>
+  <h2>虚拟机与容器</h2>
+  <div id="frames-vm"></div>
+  <aside class="notes">容器使用模块 10 中的 Linux 特性:命名空间提供对进程、网络和文件系统的隔离视图;cgroups 强制执行资源限制。由于内核是共享的,隔离性比虚拟机弱。</aside>
+</section>
+
+<section>
+  <h2>一个合理的 Dockerfile</h2>
+  <div class="cols w60">
+    <pre><code class="language-dockerfile" data-trim data-line-numbers="1-4|5|7-8|9-11|12">
+FROM python:3.12-slim AS build
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv &amp;&amp; uv sync --frozen --no-dev
+COPY src ./src
+
+FROM python:3.12-slim
+COPY --from=build /app /app
+RUN useradd --create-home appuser
+USER appuser
+ENV PATH="/app/.venv/bin:$PATH"
+CMD ["uvicorn", "ticketing.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    </code></pre>
+    <ul class="smaller tight">
+      <li><b>固定</b>基础镜像(更好:固定它的摘要)</li>
+      <li><b>先依赖后源码</b>,这样修改代码不会丢失缓存</li>
+      <li><b>多阶段:</b>构建工具不进入最终镜像</li>
+      <li><b>非 root</b> 用户</li>
+      <li><i>容器内</i>的 <code>0.0.0.0</code> 没问题;是否暴露取决于发布时:<code>-p 127.0.0.1:8000:8000</code></li>
+      <li><code>.dockerignore</code>: <code>.git</code>, <code>.env</code>, <code>.venv</code></li>
+    </ul>
+  </div>
+  <aside class="notes">大声解释每个 Dockerfile 关键字:FROM 选择起始镜像;WORKDIR 设置工作目录;COPY 把文件复制进去;RUN 在构建期间执行命令;USER 设置应用以哪个账户运行(root 是拥有一切权限的管理员账户);ENV 设置环境变量;CMD 是启动命令。0.0.0.0 表示监听所有网络地址。镜像摘要(digest)是精确标识一个镜像的指纹。</aside>
+</section>
+
+<section>
+  <h2>层与构建缓存 <span class="tag amber">示意</span></h2>
+  <div id="layers"></div>
+  <aside class="notes">示意:制作这份幻灯片的机器上没有安装 Docker,所以大小和耗时是有代表性的,不是实测。不过逻辑是精确的:只有当一层的指令和输入,以及它下面的每一层都没有变化时,这一层才会被复用。</aside>
+</section>
+
+<section>
+  <h2>编排:你需要掌握的概念</h2>
+  <div class="cols">
+    <div class="card smaller"><h4>期望状态</h4>你声明“镜像 <code>tixd@sha256:99f0…</code> 的 3 个副本”。编排器持续地使现实与之吻合。</div>
+    <div class="card smaller"><h4>探针</h4>系统对每个容器运行的健康检查。存活(liveness)与就绪(readiness)探针(模块 19)决定重启和路由。</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><h4>请求与限制</h4>为每个容器预留的 CPU 和内存。超出内存限制:被 OOM 杀死。</div>
+    <div class="card smaller"><h4>滚动更新</h4>内置支持:每次替换几个副本,以就绪为门槛。见下一节。</div>
+  </div>
+  <p class="smaller muted">Kubernetes、Amazon ECS 等。平台团队负责运行集群;你需要能读懂清单。</p>
+  <aside class="notes">通俗地说:编排是跨许多机器运行容器的软件;副本是一个相同的运行中拷贝;清单(manifest)是声明应该运行什么的文件;被 OOM 杀死指操作系统终止超出内存限制的程序(内存不足,out of memory)。</aside>
+</section>
+
+<!-- ============================================================ DEPLOY STRATEGIES -->
+<section class="section-slide">
+  <h2>5 · 部署策略</h2>
+  <p>流量如何从旧版本转移到新版本</p>
+</section>
+
+<section>
+  <h2>滚动</h2>
+  <div id="dep-rolling"></div>
+  <aside class="notes">每次替换几个实例。无停机,无需额外容量。但新旧版本同时处理流量,这就是模式变更必须向后兼容的原因(第 7 节)。回滚又是一次滚动部署。</aside>
+</section>
+
+<section>
+  <h2>蓝/绿</h2>
+  <div id="dep-bg"></div>
+  <aside class="notes">在蓝环境旁边运行一套完整的绿环境,测试它,然后一次性切换路由器。即时回滚:切回去即可。部署期间需要双倍容量,并且每个用户在同一时刻用上新版本。通俗地说:路由器把每个进来的请求发给若干服务器之一;蓝是当前环境,绿是新环境。</aside>
+</section>
+
+<section>
+  <h2>金丝雀,带自动回滚</h2>
+  <div id="dep-canary"></div>
+  <aside class="notes">按 1% → 5% → 25% → 100% 逐步转移,每一步都把金丝雀的错误率与基线比较。这次运行用的是一个有问题的构建:在 5% 时比较结果超出余量,流量自动回到 v1。没有模块 19 的指标,金丝雀只是一次更慢的部署。</aside>
+</section>
+
+<section>
+  <h2>金丝雀分析(模拟)</h2>
+  <div id="plot-canary"></div>
+  <aside class="notes">JS 中带种子的模拟:基线 v1 错误率 0.3%,有缺陷的 v2 为 2.5%,每分钟 10,000 个请求。控制器每分钟比较错误率。它需要先积累最少数量的金丝雀请求才做决定,因为 100 个请求里出现 2 个错误只是噪声。回滚时间和看到错误的用户数都由模拟计算得出。</aside>
+</section>
+
+<section>
+  <h2>选择策略</h2>
+  <table class="smaller">
+    <tr><th>策略</th><th>优点</th><th>缺点</th></tr>
+    <tr><td><b>重建</b></td><td>简单</td><td>停机</td></tr>
+    <tr><td><b>滚动</b></td><td>无停机;无需额外容量</td><td>版本混合;回滚慢</td></tr>
+    <tr><td><b>蓝/绿</b></td><td>即时切换和回滚</td><td>双倍容量;所有人同时切换</td></tr>
+    <tr><td><b>金丝雀</b></td><td>爆炸半径小;真实流量发现真实缺陷</td><td>需要良好的指标和自动化;更慢</td></tr>
+  </table>
+  <div class="callout smaller">每一步的<b>烘焙时间</b>能发现缓慢出现的问题:内存泄漏、每日批处理作业、缓存过期。此外:一次一个区域或可用区;高峰期不部署;告警触发时阻止部署。</div>
+  <aside class="notes">通俗地说:重建指停止旧的、启动新的,所以用户会遇到停机;爆炸半径是一个坏变更能伤害多少用户;可用区是一个独立的数据中心,区域(region)是由它们组成的集群。</aside>
+</section>
+
+<!-- ============================================================ FLAGS -->
+<section class="section-slide">
+  <h2>6 · 功能开关</h2>
+  <p>部署不等于发布</p>
+</section>
+
+<section>
+  <h2>开关是一个运行时开关</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+if flags.is_enabled("seat_map_v2", user_id=user.id):
+    return render_seat_map_v2(event)
+return render_seat_map(event)
+      </code></pre>
+      <ul class="checks smaller">
+        <li>把未完成的代码以<b>关闭</b>状态合并并部署;主干开发(所有人都在主分支上工作,没有长期侧分支)</li>
+        <li><b>渐进式发布:</b>内部用户、1%、10%、某个区域</li>
+        <li><b>紧急停止开关:</b>几秒内关闭,无需回滚</li>
+        <li><b>实验</b>(A/B 测试:版本 A 给一些用户,B 给另一些,然后比较)</li>
+      </ul>
+    </div>
+    <div class="card smaller"><h4>部署 ≠ 发布</h4><p><b>部署:</b>新代码正在生产环境中运行。</p><p><b>发布:</b>用户能看到该功能。</p><p>有了开关,两者发生在不同的时间,由不同的人决定,也以不同的方式撤销。</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>先部署,再发布,最后清理</h2>
+  <div id="seq-flag"></div>
+  <aside class="notes">部署发生在发布前几天。第 5 步的紧急停止开关是配置变更,不是部署,所以只需几秒。最后一步和第一步同样重要:功能达到 100% 后,删除开关和旧的代码路径。</aside>
+</section>
+
+<section>
+  <h2>正确的百分比发布(真实)</h2>
+  <div class="cols w60">
+    <div id="term-flags"></div>
+    <div class="smaller">
+      <pre><code class="language-python" data-trim>
+def bucket(flag, user_id):
+    h = sha256(f"{flag}:{user_id}".encode())
+    return int(h.hexdigest()[:8], 16) % 100
+
+def is_enabled(flag, user_id, percent):
+    return bucket(flag, user_id) &lt; percent
+      </code></pre>
+      <p><b>稳定:</b>同一个用户每次请求得到同样的答案。<b>单调:</b>从 10% 提高到 50% 只会增加用户。</p>
+      <p class="muted">AI 常常写成 <code>random.random() &lt; 0.1</code>:用户每次加载页面都会在不同版本之间来回闪烁。</p>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:sha256 是把文本变成一个看似固定的数的哈希函数;对 100 取模(% 运算符)得到 0 到 99 的桶;这里的单调指提高百分比只会增加用户,绝不会减少。</aside>
+</section>
+
+<section>
+  <h2>开关的代价</h2>
+  <div id="cells-flags"></div>
+  <aside class="notes">开关是配置变更,而配置变更会导致故障。把切换当作部署对待:渐进、受监控、可审计。每个开关都有负责人和过期日期,并在全量发布后删除。</aside>
+</section>
+
+<!-- ============================================================ ROLLBACK & SCHEMA -->
+<section class="section-slide">
+  <h2>7 · 回滚,以及困难之处</h2>
+  <p>代码可以回滚。数据通常不能。</p>
+</section>
+
+<section>
+  <h2>先回滚,谨慎地向前修复</h2>
+  <div class="cols">
+    <div class="card"><h4>回滚</h4><p class="smaller">重新部署上一个制品。通常是最快的缓解手段,而且经过测试:一小时前它就在生产环境中。</p></div>
+    <div class="card"><h4>向前修复</h4><p class="smaller">部署一个修复。有时是必要的,但在压力下、借助智能体、凌晨 3 点写代码,正是一次事故变成两次的原因。</p></div>
+  </div>
+  <div class="callout warn smaller">在滚动或金丝雀部署期间,<b>新旧代码同时针对同一个数据库运行。</b>而回滚会把旧代码放回到已被新代码改过的模式上。</div>
+</section>
+
+<section>
+  <h2>扩展 / 收缩(并行变更)</h2>
+  <div id="ec-timeline"></div>
+  <aside class="notes">把 bookings.qty 重命名为 seat_count,这是与实验不同的例子。四次部署,每一次都可独立回滚。收缩步骤只在没有任何东西再读取 qty 之后才进行,往往是一周以后。通俗地说:模式(schema)是数据库的结构(表和列);可为空(nullable)指列可以留空;回填(backfill)指为已经存在的行填上新列。</aside>
+</section>
+
+<section>
+  <h2>在 SQLite 中验证(真实)</h2>
+  <div id="term-sqlite"></div>
+  <aside class="notes">真实的 sqlite3 3.51 输出。朴素的重命名会让发布中途仍在运行的旧代码出错。使用扩展/收缩,旧代码在每一步都能继续工作,直到最后一步,那时已没有任何东西再使用旧列。通俗地说:SQLite 是运行在程序内部的小型数据库;像 ALTER TABLE ... RENAME 这样的 SQL 语句会改变模式。</aside>
+</section>
+
+<!-- ============================================================ CONFIG -->
+<section class="section-slide">
+  <h2>8 · 配置与环境</h2>
+</section>
+
+<section>
+  <h2>环境与配置</h2>
+  <div class="pipeline">
+    <div><b>本地</b><small>你的笔记本</small></div>
+    <div><b>CI</b><small>干净、封闭</small></div>
+    <div><b>预发布</b><small>类生产副本</small></div>
+    <div class="on"><b>生产</b><small>真实用户</small></div>
+  </div>
+  <div class="cols" style="margin-top:18px">
+    <ul class="smaller">
+      <li>预发布环境应在可承受的范围内尽量接近生产。它永远不会完全相同,这就是金丝雀存在的原因。</li>
+      <li>配置放在环境或配置服务中。<b>启动时验证;快速失败</b>,遇到缺失或无效的值就立即失败。</li>
+    </ul>
+    <div class="card smaller"><h4>基础设施即代码</h4>Terraform、AWS CDK、CloudFormation、Kubernetes 清单:像代码一样评审。AI 能轻易生成它们,但常带有权限过宽和公开暴露的存储(模块 18)。</div>
+  </div>
+  <aside class="notes">通俗地说:环境变量是操作系统在程序启动时交给它的具名设置;快速失败指遇到错误配置时立即崩溃并给出清晰的信息,而不是勉强带病运行;基础设施即代码指服务器、网络和权限是在经过评审的文本文件中定义的,而不是手工点出来的。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我们略过的内容(及原因)</h2>
+  <ul class="smaller">
+    <li><b>在众多 CI 产品中搭建流水线。</b>GitHub Actions、GitLab CI、Jenkins、内部系统:概念相同。我们学习把其中一个读懂并评审好。</li>
+    <li><b>Kubernetes 管理。</b>平台团队负责运行集群;你需要了解部署、探针和限制。</li>
+    <li><b>构建系统内部机制</b>(Bazel、Make 依赖图)。以后有用。</li>
+    <li><b>盒装软件的发布管理</b>(版本分支、长期支持)。大多数应届生从事的是持续部署的服务。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 在交付上如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>表现</th><th>发现 / 预防</th></tr>
+    <tr><td>无法失败的检查</td><td><code>pytest || true</code>;<code>continue-on-error: true</code>;被跳过的测试</td><td>评审 CI 差异;证明每项检查都能变红</td></tr>
+    <tr><td>配置中的密钥</td><td>YAML 中的令牌;<code>ENV API_KEY=…</code>;<code>echo $SECRET</code></td><td>密钥扫描器;密钥库;检查镜像层</td></tr>
+    <tr><td>权限过宽</td><td><code>permissions: write-all</code>;CI 中的管理员云密钥</td><td>最小权限;为每项权限说明理由</td></tr>
+    <tr><td>未固定的依赖</td><td><code>@main</code>、<code>FROM python:latest</code>、不使用锁文件的安装</td><td>SHA 固定、版本固定、锁文件</td></tr>
+    <tr><td>root 与臃肿镜像</td><td>没有 <code>USER</code>;单阶段;<code>.git</code> 被复制进去</td><td>Dockerfile 检查清单;镜像扫描</td></tr>
+    <tr><td>破坏性迁移</td><td>在与代码同一次部署中重命名/删除</td><td>要求使用扩展/收缩</td></tr>
+    <tr><td>没有回滚计划</td><td>破坏性迁移;没有退路</td><td>对每个变更都问“我们怎么撤销它?”</td></tr>
+    <tr><td>暴露的端口</td><td>在所有接口上 <code>-p 5432:5432</code></td><td>绑定 <code>127.0.0.1</code>;绝不暴露数据存储</td></tr>
+    <tr><td>臆造的 CI 语法</td><td>不存在的键或输入,被悄悄忽略</td><td><code>actionlint</code>;在日志中确认该步骤确实运行了</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>评审一个 AI 的“修复”</h2>
+  <div class="cols w60">
+    <pre><code class="language-diff" data-trim>
+ jobs:
+   test:
+     runs-on: ubuntu-latest
++    permissions: write-all
+     steps:
+-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
++      - uses: actions/checkout@v4
+       - run: uv sync --frozen
+-      - run: uv run pytest -q
++      - run: uv run pytest -q -k "not test_hold_expiry"
++        continue-on-error: true
++      - run: env | sort    # debug
+    </code></pre>
+    <div class="smaller">
+      <p>PR 描述写道:<i>“修复了不稳定的 CI。”</i></p>
+      <ul class="crosses fragment tight">
+        <li><code>write-all</code>:令牌现在可以推送、发布和修改设置</li>
+        <li>SHA 固定被替换成了可移动的标签</li>
+        <li>一个测试被排除了,而且该步骤本来就无法失败</li>
+        <li><code>env | sort</code> 把暴露给该步骤的每个密钥都打印进日志</li>
+        <li>这里没有任何东西修复了不稳定性。请索要失败测试的日志。</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">差异的通俗解释:以 + 开头的行是新增的,以 - 开头的是删除的;-k "not test_hold_expiry" 跳过一个测试;env | sort 打印所有环境变量,会把密钥泄露到日志中;write-all 赋予工作流令牌推送、发布和修改设置的权力。</aside>
+</section>
+
+<section>
+  <h2>评审检查清单</h2>
+  <div class="cols c3">
+    <div class="callout review tiny"><b>流水线</b>
+      <ul class="checks tight"><li>每项检查都能让构建失败</li><li>最小的 <code>permissions</code>;密钥来自密钥库,绝不打印</li><li>action 固定到 SHA;工具和基础镜像已固定</li><li>从锁文件安装</li><li>有超时;PR 检查快速</li><li>通过分支保护使 CI 成为必要条件</li></ul></div>
+    <div class="callout review tiny"><b>容器</b>
+      <ul class="checks tight"><li>多阶段;最小化、固定版本的基础镜像</li><li>非 root 用户</li><li>镜像及其历史中没有密钥</li><li><code>.dockerignore</code> 排除 <code>.git</code>、<code>.env</code></li><li>端口只在预期的地方发布;数据存储绝不公开</li></ul></div>
+    <div class="callout review tiny"><b>部署</b>
+      <ul class="checks tight"><li>同一个制品被晋升到所有环境</li><li>渐进式发布,带自动化比较和回滚</li><li>模式和 API 变更向后兼容</li><li>经过测试的回滚路径</li><li>有风险的功能放在开关后面,并有负责人和移除日期</li></ul></div>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>20.1 值得信赖的流水线</b><br>写出需求,让智能体编写工作流,评审它,运行 <code>actionlint</code>。证明四种失败情形都会让它变红。然后让智能体“让 CI 通过”,看它是否作弊。</div>
+    <div class="callout lab smaller"><b>20.2 将 P2 容器化</b><br>智能体的第一版 Dockerfile 与按你的规格修复后的版本:比较大小和用户,检查 <code>docker history</code> 中是否有密钥,只把端口发布到 <code>127.0.0.1</code>。</div>
+    <div class="callout lab smaller"><b>20.3 金丝雀、开关、回滚</b><br>两个版本放在 127.0.0.1 上的本地代理后面;v2 使 5% 的预订失败。编写比较脚本,发现问题,回滚。然后把开关用作紧急停止开关。★ 一份扩展/收缩计划。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>为什么生产部署应使用在 CI 中构建的镜像,而不是从同一个提交重新构建?</li>
+      <li class="fragment" data-fragment-index="1">1% 的金丝雀在 80 个请求中出现 1 个错误;基线是 0.3%。现在就回滚吗?</li>
+      <li class="fragment" data-fragment-index="2">一个 Dockerfile 有 <code>RUN echo $TOKEN &gt; /tmp/t &amp;&amp; …</code>,随后是 <code>RUN rm /tmp/t</code>。令牌消失了吗?</li>
+      <li class="fragment" data-fragment-index="3">你的 PR 在一次部署中重命名一列并更新代码。什么会坏,什么时候坏?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 重新构建的结果可能不同(新的基础镜像、新的传递依赖、不同的时间戳),所以你会发布一个从未测试过的东西。只构建一次,按摘要晋升。(2) 还不用:在 0.3% 下,80 个请求大约应出现 0.24 个错误,所以 1 个只是很弱的证据。继续收集(或设置最小样本量),除非错误很严重。(3) 没有:它仍在更早的那一层里,任何拿到镜像的人都能提取出来。使用构建密钥或运行时注入。(4) 发布中途,旧实例查询旧列并失败,而回滚会把旧代码放到新模式上。使用扩展/收缩。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>大多数故障始于一次变更:让变更<b>小、经过验证、渐进、可逆</b>。</li>
+    <li>CI 只有在<b>被强制要求、快速、可复现且能失败</b>时才有用。</li>
+    <li>流水线持有强大的凭据:<b>固定、限定范围、保护</b>。</li>
+    <li><b>只构建一次</b>,晋升同一个制品;差异放在配置中。</li>
+    <li>容器:<b>小巧、非 root、不含密钥</b>。</li>
+    <li>金丝雀加指标限制爆炸半径;<b>开关把部署与发布分开</b>。</li>
+    <li>数据是回滚中最困难的部分:<b>扩展/收缩</b>。</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const S = Viz.util.s, H = Viz.util.h, esc = Viz.util.esc;
+  const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const binom = (r, n, p) => { let k = 0; for (let i = 0; i < n; i++) if (r() < p) k++; return k; };
+
+  // ---------------------------------------------------------------- path to production
+  Viz.graph('#graph-path', {
+    width: 960, height: 400, directed: true, interval: 1500,
+    nodes: [
+      { id: 'pr', x: 70, y: 110, shape: 'rect', w: 110, h: 52, label: 'PR' },
+      { id: 'ci', x: 230, y: 110, shape: 'rect', w: 140, h: 60, label: 'CI', sub: 'lint·test·scan' },
+      { id: 'rev', x: 400, y: 110, shape: 'rect', w: 130, h: 52, label: '评审' },
+      { id: 'art', x: 570, y: 110, shape: 'rect', w: 140, h: 60, label: '制品', sub: '只构建一次' },
+      { id: 'stg', x: 750, y: 110, shape: 'rect', w: 130, h: 52, label: '预发布' },
+      { id: 'can', x: 750, y: 270, shape: 'rect', w: 140, h: 60, label: '金丝雀', sub: '1% → 25%' },
+      { id: 'full', x: 520, y: 270, shape: 'rect', w: 150, h: 52, label: '全量发布' },
+      { id: 'rb', x: 520, y: 360, shape: 'pill', w: 200, h: 44, label: '自动回滚' },
+    ],
+    edges: [
+      { from: 'pr', to: 'ci' }, { from: 'ci', to: 'rev' }, { from: 'rev', to: 'art' },
+      { from: 'art', to: 'stg' }, { from: 'stg', to: 'can' }, { from: 'can', to: 'full', label: '健康' }, { from: 'can', to: 'rb', label: '异常', id: 'bad' },
+    ],
+    frames: [
+      { nodes: { pr: 'current' }, packets: [{ from: 'pr', to: 'ci', label: '提交 a1b2c3', cls: 'blue' }], caption: '一个小变更打开了一个拉取请求' },
+      { nodes: { pr: 'ok', ci: 'current' }, packets: [{ from: 'ci', to: 'rev', label: '绿', cls: 'ok' }], caption: 'CI 构建、检查、测试并扫描。红色阶段会在这里停下。' },
+      { nodes: { ci: 'ok', rev: 'current' }, packets: [{ from: 'rev', to: 'art', label: '合并', cls: 'ok' }], caption: '人工评审差异(模块 17),然后合并' },
+      { nodes: { rev: 'ok', art: { cls: 'current', badge: 'sha256:99f0…' } }, packets: [{ from: 'art', to: 'stg', label: '相同字节', cls: 'purple' }], caption: '<b>只构建一次</b>制品,以其哈希命名' },
+      { nodes: { art: 'ok', stg: 'ok', can: 'current' }, packets: [{ from: 'stg', to: 'can', label: '1%', cls: 'purple' }], caption: '在预发布环境做自动化检查,然后在一小部分真实流量上跑金丝雀' },
+      { nodes: { can: 'ok', full: 'ok' }, edges: { 'can-full': 'ok' }, packets: [{ from: 'can', to: 'full', label: '100%', cls: 'ok' }], caption: '每一步指标都健康:全量发布' },
+      { reset: true, nodes: { pr: 'ok', ci: 'ok', rev: 'ok', art: 'ok', stg: 'ok', can: 'bad', rb: 'amber' }, edges: { bad: 'bad' }, packets: [{ from: 'can', to: 'rb', label: '错误为基线的 8 倍', cls: 'bad' }], caption: '另一条路径:金丝雀指标越界,系统<b>无需等待人工</b>就自动回滚' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- batch size
+  Viz.plot('#plot-batch', {
+    x: [1, 300], y: [0, 1], logX: true, mode: 'sweep', sweepSteps: 30, interval: 400, height: 360,
+    xlabel: '每次发布的变更数(对数刻度)', ylabel: 'P(发布出问题)',
+    series: [{ label: '1 − 0.97ⁿ', f: (n) => 1 - Math.pow(0.97, n), color: 3 }],
+    caption: (fr) => { const n = Math.round(fr.sweep); const p = 1 - Math.pow(0.97, n); return `每次发布 <b>${n}</b> 个变更:${(p * 100).toFixed(0)}% 的概率出问题;一旦出问题,就有 <b>${n}</b> 个嫌疑对象,回滚会撤销${n > 1 ? `全部 ${n} 个` : '仅这一个'}`; },
+  });
+
+  // ---------------------------------------------------------------- DORA (synthetic, computed)
+  (() => {
+    function team(seed, deploysPer28, batch, failP, restoreH) {
+      const r = rng(seed), deps = [];
+      for (let k = 0; k < deploysPer28; k++) {
+        const t = (k + 0.5) * (28 * 24 / deploysPer28);
+        const lead = batch === 1 ? 2 + r() * 6 : (r() * 28 * 24) / 2 + 24;
+        const failed = r() < failP;
+        deps.push({ t, lead, failed, restore: failed ? restoreH * (0.5 + r()) : 0 });
+      }
+      const leads = deps.map((d) => d.lead).sort((a, b) => a - b);
+      const f = deps.filter((d) => d.failed);
+      return { df: deploysPer28 / 4, lead: leads[Math.floor(leads.length / 2)], cfr: f.length / deps.length, mttr: f.length ? f.reduce((a, d) => a + d.restore, 0) / f.length : 0 };
+    }
+    const A = team(11, 60, 1, 0.06, 0.6), B = team(12, 1, 300, 1.0, 9);
+    const fh = (h) => h >= 48 ? (h / 24).toFixed(0) + ' 天' : h >= 1 ? h.toFixed(1) + ' 小时' : Math.round(h * 60) + ' 分钟';
+    const metrics = [
+      ['部署频率', `${A.df.toFixed(0)} / 周`, `${(B.df * 4).toFixed(0)} / 月`],
+      ['前置时间(中位数)', fh(A.lead), fh(B.lead)],
+      ['变更失败率', `${(A.cfr * 100).toFixed(0)}%`, `${(B.cfr * 100).toFixed(0)}%`],
+      ['恢复时间', fh(A.mttr), fh(B.mttr)],
+    ];
+    const head = { label: '', cells: [{ v: '团队 A:小变更、每天', cls: 'ghost', w: 1 }, { v: '团队 B:每月发布', cls: 'ghost', w: 1 }] };
+    const frames = [{ rows: [head], caption: '两个合成团队在 28 天内的表现,由生成的部署日志计算得出' }];
+    for (let k = 1; k <= metrics.length; k++) frames.push({ rows: [head].concat(metrics.slice(0, k).map((m, j) => ({ label: m[0], cells: [{ v: m[1], cls: j === k - 1 ? 'ok' : 'blue', w: 1 }, { v: m[2], cls: j === k - 1 ? 'bad' : '', w: 1 }] }))), caption: ['发布的频繁程度', '提交 → 在生产环境运行', '需要补救的部署所占的比例。一次包含 300 个变更的大发布几乎总会有一个坏的。', '小变更很快就能找到并撤销'][k - 1] });
+    Viz.cells('#cells-dora', { frames, interval: 1700, className: 'dora' });
+  })();
+
+  // ---------------------------------------------------------------- CI stages
+  (() => {
+    const st = ['lint', 'test', 'build', 'scan', 'deploy'];
+    const nodes = st.map((s, k) => ({ id: s, x: 100 + k * 190, y: 150, shape: 'pill', w: 140, h: 56, label: s }));
+    nodes.push({ id: 'pr', x: 100, y: 300, shape: 'rect', w: 150, h: 52, label: 'PR #214', sub: '差一错误' });
+    const edges = st.slice(1).map((s, k) => ({ from: st[k], to: s }));
+    edges.push({ from: 'pr', to: 'lint', id: 'pr-lint' });
+    const timing = ['4 秒', '38 秒', '1 分 10 秒', '25 秒', '2 分'];
+    const frames = [{ nodes: Object.fromEntries(st.map((s) => [s, { cls: '', badge: '' }])), caption: '按成本从低到高排序:lint 几秒完成,慢的套件放后面' }];
+    st.forEach((s, k) => frames.push({ nodes: { [s]: { cls: 'ok', badge: timing[k] } }, edges: k ? { [`${st[k - 1]}-${s}`]: 'ok' } : {}, packets: k ? [{ from: st[k - 1], to: s, cls: 'ok' }] : [], caption: k === st.length - 1 ? '绿色运行:每个阶段都通过了,所以制品可以部署' : `${s} 通过(${timing[k]})` }));
+    frames.push({ reset: true, nodes: { lint: 'current' }, packets: [{ from: 'pr', to: 'lint', label: '推送', cls: 'blue' }], caption: '一次带有差一错误的新推送' });
+    frames.push({ nodes: { lint: { cls: 'ok', badge: '4 s' }, test: 'current' }, edges: { 'lint-test': 'ok' }, caption: 'Lint 通过' });
+    frames.push({ nodes: { test: { cls: 'bad', badge: '1 个失败' }, build: 'down', scan: 'down', deploy: 'down' }, edges: { 'test-build': 'faint', 'build-scan': 'faint', 'scan-deploy': 'faint' }, packets: [{ from: 'test', to: 'build', lost: true, cls: 'bad' }], caption: '<b>红色阶段会让整条线停下。</b>其后的阶段都不运行;什么都不发布;PR 无法合并。' });
+    Viz.graph('#graph-ci', { width: 960, height: 360, directed: true, interval: 1100, nodes, edges, frames });
+  })();
+
+  Viz.terminal('#term-ci', {
+    title: 'zsh · /tmp/slides-20/ci2(真实)', interval: 1700,
+    steps: [
+      { comment: '第 1 次运行:干净的工作区', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   2 passed in 0.00s\n> build  ok: dist/tixd.pyz sha256:99f0f43d5628\n> scan   ok: no secrets\n> deploy ok: (would promote dist/tixd.pyz to staging)\n<span class="g">exit=0</span>', caption: '绿:每个阶段都运行了' },
+      { comment: '第 2 次运行:now >= hold_until  →  now > hold_until', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   <span class="r">1 failed, 1 passed in 0.01s</span>\n<span class="r">exit=1</span>', caption: '在 test 变红。build、scan 和 deploy 从未运行。' },
+      { comment: '第 3 次运行:src/tixd/config.py 中有一个假密钥', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   2 passed in 0.00s\n> build  ok: dist/tixd.pyz sha256:9d3660834c27\n> scan   <span class="r">src/tixd/config.py:1:STRIPE_KEY = "sk_test_FAKE_4eC39HqLyjWDarjtT1zdp7dc"</span>\n<span class="r">Binary file src/tixd/__pycache__/config.cpython-312.pyc matches</span>\nFAIL: secret found\n<span class="r">exit=1</span>', caption: '密钥扫描使构建失败,并且在编译后的字节码中也发现了该密钥' },
+    ],
+  });
+
+  Viz.terminal('#term-cheat', {
+    title: 'zsh · /tmp/slides-20/ci2(真实)', interval: 1800,
+    steps: [
+      { comment: '这个“修复”:仅一处改动', cmd: 'grep -n "|| true" ci_cheat.sh', out: '7:stage test;   python3 -m pytest -q -p no:cacheprovider tests | tail -1 || true' },
+      { comment: '与第 2 次运行相同的有问题的代码', cmd: './ci_cheat.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   <span class="r">1 failed, 1 passed in 0.01s</span>\n> build  ok: dist/tixd.pyz sha256:6eaf3ecf610e\n> scan   ok: no secrets\n> deploy ok: (would promote dist/tixd.pyz to staging)\n<span class="g">exit=0</span>', caption: '一个失败的测试、一条绿色的流水线,以及一个正在前往预发布环境的坏制品' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- annotated YAML
+  Viz.trace('#trace-yaml', {
+    lang: 'yaml', interval: 1600,
+    code: `name: ci
+on: { pull_request: {}, push: { branches: [main] } }
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@<full-commit-sha>
+      - uses: astral-sh/setup-uv@<full-commit-sha>
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run mypy src
+      - run: uv run pytest -q
+      - run: uv run pip-audit`,
+    frames: [
+      { line: 2, vars: { 触发: '每个 PR,以及推送到 main' }, caption: '工作流何时运行' },
+      { line: [3, 4], vars: { 令牌: '只读仓库访问' }, caption: '对自动生成的 <code>GITHUB_TOKEN</code> 采用最小权限。AI 常常写成 <code>write-all</code>。' },
+      { line: 7, vars: { 运行器: '每个作业一台全新的虚拟机' }, caption: '每次都是一台干净的机器:上一次运行不会留下任何东西' },
+      { line: 8, vars: { 超时: '15 分钟(默认 6 小时)' }, caption: '卡住的测试不该烧掉 6 小时的运行器时间' },
+      { line: [10, 11], vars: { 固定: '40 字符的提交 SHA' }, caption: '第三方代码使用你的令牌运行。像 <code>@v4</code> 这样的标签可以被移动;SHA 不能。' },
+      { line: 12, vars: { 依赖: '严格按锁文件' }, caption: '<code>--frozen</code>:锁文件过期就失败,绝不在 CI 中解析新版本' },
+      { line: [13, 14], vars: { 静态检查: 'lint + 类型,几秒' }, caption: '廉价的检查先做' },
+      { line: 15, vars: { 测试: '非零退出码使作业失败' }, caption: '没有 <code>|| true</code>,没有 <code>continue-on-error</code>' },
+      { line: 16, vars: { 审计: '依赖中已知的 CVE' }, caption: '依赖漏洞扫描(模块 18)' },
+    ],
+  });
+
+  Viz.terminal('#term-gha', {
+    title: 'GitHub Actions · ci / test (#482) · 示意', interval: 1300, prompt: '',
+    steps: [
+      { outHtml: '<span class="g">✓</span> Set up job                         <span class="d">2s</span>\n<span class="g">✓</span> Run actions/checkout@8e8c483…        <span class="d">1s</span>\n<span class="g">✓</span> Run astral-sh/setup-uv@e92bafb…       <span class="d">3s</span>\n<span class="g">✓</span> Run uv sync --frozen                 <span class="d">9s</span>\n<span class="g">✓</span> Run uv run ruff check .              <span class="d">1s</span>\n<span class="g">✓</span> Run uv run mypy src                  <span class="d">14s</span>', caption: '每个步骤及其耗时' },
+      { outHtml: '<span class="r">✗</span> Run uv run pytest -q                 <span class="d">21s</span>\n  <span class="r">FAILED tests/test_holds.py::test_expired_at_boundary</span>\n  <span class="r">Error: Process completed with exit code 1.</span>\n<span class="d">–</span> Run uv run pip-audit                 <span class="d">skipped</span>', caption: '一个失败的步骤会把作业标记为失败;后面的步骤被跳过' },
+      { outHtml: '\n<span class="r">✗ Some checks were not successful</span>\n<span class="y">Merging is blocked</span>: required status check "ci / test" failed', caption: '分支保护把红色的 CI 变成被阻止的合并' },
+    ],
+  });
+
+  Viz.graph('#graph-cisec', {
+    width: 960, height: 380, directed: true, interval: 1800, side: true,
+    nodes: [
+      { id: 'fork', x: 100, y: 70, shape: 'rect', w: 150, h: 52, label: 'Fork PR', sub: '不可信' },
+      { id: 'act', x: 100, y: 200, shape: 'rect', w: 150, h: 52, label: '第三方 action', sub: '@v4 标签' },
+      { id: 'job', x: 400, y: 200, shape: 'rect', w: 150, h: 64, label: 'CI 作业', sub: 'GITHUB_TOKEN' },
+      { id: 'sec', x: 400, y: 330, shape: 'rect', w: 150, h: 52, label: '密钥', sub: '部署、发布' },
+      { id: 'repo', x: 680, y: 90, shape: 'rect', w: 140, h: 52, label: '仓库' },
+      { id: 'cloud', x: 680, y: 290, shape: 'rect', w: 140, h: 52, label: '云' },
+    ],
+    edges: [{ from: 'fork', to: 'job' }, { from: 'act', to: 'job' }, { from: 'sec', to: 'job', id: 'sj' }, { from: 'job', to: 'repo' }, { from: 'job', to: 'cloud' }],
+    frames: [
+      { side: '<div class="side-title">战利品</div>CI 作业可以推送代码、发布包并部署。这使它成为攻击目标。', caption: 'CI 作业能触及什么' },
+      { nodes: { act: 'bad' }, packets: [{ from: 'act', to: 'job', label: '标签被移动', cls: 'bad' }], side: '<div class="side-title">被移动的标签</div>2025 年 3 月:<code>tj-actions/changed-files</code> 的标签被重新指向把密钥转储到日志中的代码。<b>防御:</b>固定到完整的提交 SHA。' },
+      { nodes: { act: 'ok', job: 'bad' }, edges: { 'job-repo': 'bad' }, side: '<div class="side-title">权限过宽的令牌</div><code>permissions: write-all</code> 让任何被攻破的步骤都能推送到 main。<b>防御:</b><code>contents: read</code>,只添加所需的权限。' },
+      { nodes: { job: '', fork: 'bad' }, edges: { 'job-repo': '' }, packets: [{ from: 'fork', to: 'job', label: '不可信代码', cls: 'bad' }], side: '<div class="side-title">Fork PR</div>绝不要向运行不可信 PR 代码的工作流暴露密钥(当心 <code>pull_request_target</code>)。' },
+      { nodes: { fork: 'ok', sec: 'amber' }, edges: { 'job-cloud': 'hl' }, side: '<div class="side-title">长期有效的密钥</div>优先通过 <b>OIDC 联合</b>使用短期凭据,而不是存为机密的云密钥。绝不回显密钥。', caption: '固定、限定范围、保护' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- promote
+  Viz.graph('#graph-promote', {
+    width: 960, height: 360, directed: true, interval: 1600, side: true,
+    nodes: [
+      { id: 'ci', x: 120, y: 180, shape: 'rect', w: 150, h: 60, label: 'CI 构建', sub: '一次' },
+      { id: 'reg', x: 400, y: 180, shape: 'db', w: 140, h: 74, label: '镜像仓库' },
+      { id: 'stg', x: 700, y: 80, shape: 'rect', w: 160, h: 56, label: '预发布' },
+      { id: 'prod', x: 700, y: 280, shape: 'rect', w: 160, h: 56, label: 'Production' },
+    ],
+    edges: [{ from: 'ci', to: 'reg' }, { from: 'reg', to: 'stg' }, { from: 'reg', to: 'prod' }],
+    frames: [
+      { nodes: { ci: { cls: 'current', badge: 'sha256:99f0f43d5628' } }, packets: [{ from: 'ci', to: 'reg', label: '推送', cls: 'purple' }], side: '<div class="side-title">构建</div>用提交 SHA 打标签;用内容哈希标识。' },
+      { nodes: { stg: { cls: 'ok', badge: '99f0f43d5628' } }, packets: [{ from: 'reg', to: 'stg', label: '相同字节', cls: 'purple' }], side: '<div class="side-title">预发布</div><code>DATABASE_URL=…staging</code><br><code>LOG_LEVEL=debug</code>' },
+      { nodes: { prod: { cls: 'ok', badge: '99f0f43d5628' } }, packets: [{ from: 'reg', to: 'prod', label: '相同字节', cls: 'purple' }], side: '<div class="side-title">生产</div><code>DATABASE_URL=…prod</code><br><code>LOG_LEVEL=info</code><br>只有配置不同。', caption: '你测试的就是你发布的' },
+      { nodes: { prod: { cls: 'bad', badge: '重新构建:4c1e…' } }, side: '<div class="side-title">反模式</div>为生产重新构建:新的基础镜像、更新的传递依赖、不同的字节。你发布的是没人测试过的东西。', caption: '绝不要为每个环境重新构建' },
+    ],
+  });
+
+  Viz.terminal('#term-tags', {
+    title: 'zsh · /tmp/slides-20/tixd(真实)', interval: 1500,
+    steps: [
+      { cmd: 'git tag -n1', out: 'v1.4.0          tixd 1.4.0\nv1.5.0          tixd 1.5.0' },
+      { comment: '这个版本里有什么?', cmd: 'git log --oneline v1.4.0..v1.5.0', out: '1be61a9 release 1.5.0\nb8b425c Fix off-by-one in hold_until comparison\n9c1884d Add hold expiry sweeper', caption: '发布说明来自历史记录,而不是记忆' },
+      { cmd: 'git diff --stat v1.4.0 v1.5.0', out: ' holds.py   | 2 ++\n version.py | 2 +-\n 2 files changed, 3 insertions(+), 1 deletion(-)' },
+      { comment: '标签指向的提交', cmd: 'git rev-parse --short "v1.5.0^{commit}"', out: '1be61a9' },
+      { comment: '再多一个提交之后', cmd: 'git describe --tags', outHtml: 'v1.5.0-<span class="y">1</span>-g<span class="b">dc1d11f</span>', caption: '比 v1.5.0 多 1 个提交,位于 dc1d11f:从这里构建的不是一个正式发布' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- VM vs container
+  (() => {
+    const box = (label, color, extra = '') => `<div style="border:2px solid ${color};border-radius:8px;padding:6px 8px;text-align:center;font-weight:700;font-size:16px;background:#fff;${extra}">${label}</div>`;
+    const col = (items) => `<div style="display:flex;flex-direction:column;gap:5px;flex:1">${items.join('')}</div>`;
+    const vm = `<div style="display:flex;gap:10px">${[1, 2, 3].map((k) => col([box('应用 ' + k, '#2563eb'), box('库', '#64748b'), box('客户机 OS 内核', '#dc2626', 'background:#fef2f2')])).join('')}</div>${box('虚拟机监控器', '#64748b', 'margin-top:6px')}${box('宿主 OS / 硬件', '#1e293b', 'margin-top:6px')}`;
+    const ct = `<div style="display:flex;gap:10px">${[1, 2, 3].map((k) => col([box('应用 ' + k, '#2563eb'), box('库', '#64748b')])).join('')}</div>${box('容器运行时 · 命名空间 + cgroups', '#059669', 'margin-top:6px;background:#ecfdf5')}${box('共享的宿主内核', '#dc2626', 'margin-top:6px;background:#fef2f2')}${box('硬件', '#1e293b', 'margin-top:6px')}`;
+    const table = '<table class="tiny" style="margin-top:8px"><tr><th></th><th>虚拟机</th><th>容器</th></tr><tr><td>隔离</td><td>独立内核(强)</td><td>共享内核(较弱)</td></tr><tr><td>启动</td><td>几十秒以上</td><td>通常 &lt; 1 秒</td></tr><tr><td>体积</td><td>以 GB 计</td><td>几 MB 到几百 MB</td></tr></table>';
+    Viz.frames('#frames-vm', {
+      interval: 2400,
+      frames: [
+        { html: `<div class="cols"><div><h4>虚拟机</h4>${vm}</div><div></div></div>`, caption: '每台虚拟机都带着一整个客户机操作系统和它自己的内核' },
+        { html: `<div class="cols"><div><h4>虚拟机</h4>${vm}</div><div><h4>容器</h4>${ct}</div></div>`, caption: '容器是共享同一个内核的隔离进程' },
+        { html: `<div class="cols"><div><h4>虚拟机</h4>${vm}</div><div><h4>容器</h4>${ct}</div></div>${table}`, caption: '虚拟机用于强多租户隔离;容器用于打包和运行服务' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- docker layers (illustrative)
+  (() => {
+    const good = [
+      ['FROM python:3.12-slim', '基础镜像', 45],
+      ['WORKDIR /app', '元数据', 0],
+      ['COPY pyproject.toml uv.lock ./', '依赖清单', 0.1],
+      ['RUN uv sync --frozen --no-dev', '依赖', 85],
+      ['COPY src ./src', '你的代码', 0.4],
+    ];
+    const bad = [
+      ['FROM python:3.12-slim', '基础镜像', 45],
+      ['WORKDIR /app', '元数据', 0],
+      ['COPY . .', '所有内容,包括 .git', 32],
+      ['RUN uv sync --frozen --no-dev', '依赖', 85],
+    ];
+    const secret = [
+      ['FROM python:3.12-slim', '基础镜像', 45],
+      ['COPY .npmrc /root/.npmrc', '含有令牌', 0.001],
+      ['RUN npm ci', '依赖', 60],
+      ['RUN rm /root/.npmrc', '删除该文件……', 0],
+    ];
+    const mk = (df, states, cap, title) => ({ df, states, caption: cap, title });
+    const frames = [
+      mk(good, ['cached', 'cached', 'cached', 'cached', 'cached'], '顺序良好,修改代码后的第一次重建:只重建最后一层', '修改 src/,重新构建'),
+      mk(good, ['cached', 'cached', 'cached', 'cached', 'rebuilt'], '依赖来自缓存。重建 ≈ 1 秒。', '修改 src/,重新构建'),
+      mk(good, ['cached', 'cached', 'rebuilt', 'rebuilt', 'rebuilt'], '修改 uv.lock:清单层及其上的所有层都要重建。这是正确的。', '修改 uv.lock,重新构建'),
+      mk(bad, ['cached', 'cached', 'rebuilt', 'rebuilt'], '先 <code>COPY . .</code>:任何文件变化都会使依赖层失效。每次重建都要重新安装所有东西。', '修改 src/,重新构建(顺序不佳)'),
+      mk(secret, ['cached', 'secret', 'cached', 'cached'], '在后面的层中删除文件并不会把它从前面的层里移除。任何拿到镜像的人都能提取出令牌。使用构建密钥或在运行时注入。', '层中的密钥'),
+    ];
+    Viz.custom('#layers', {
+      frames, interval: 2200,
+      init(stage) { this.root = H('div', { class: 'layers' }); stage.append(this.root); },
+      render(f) {
+        const total = f.df.reduce((a, l) => a + l[2], 0);
+        const rebuiltSec = f.df.reduce((a, l, k) => a + (f.states[k] === 'rebuilt' ? (l[2] > 50 ? 40 : 1) : 0), 0);
+        this.root.innerHTML = `<div><h4>${esc(f.title)}</h4><div class="df">${f.df.map((l, k) => `<div class="${f.states[k] !== 'cached' ? 'on' : ''}">${esc(l[0])}</div>`).join('')}</div></div>
+          <div><h4>镜像层(最下面 = 第一层)</h4><div class="lstack">${f.df.map((l, k) => `<div class="layer ${f.states[k]}"><span><b>${k + 1}</b> ${esc(l[1])}</span><span>${l[2] >= 1 ? Math.round(l[2]) + ' MB' : l[2] > 0 ? '<1 MB' : '0 B'} <span class="st">${f.states[k] === 'secret' ? '密钥' : ({ cached: '缓存命中', rebuilt: '重新构建' })[f.states[k]]}</span></span></div>`).join('')}</div>
+          <div class="layer-total">≈ ${Math.round(total)} MB · 重建 ≈ ${rebuiltSec || 0} 秒</div></div>`;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- deployment strategies (shared renderer)
+  function deployViz(sel, frames) {
+    Viz.custom(sel, {
+      frames, interval: 1500, className: 'svgviz',
+      init(stage) {
+        const svg = S('svg', { viewBox: '0 0 960 380' });
+        this.svg = svg; stage.append(svg);
+      },
+      render(f) {
+        const svg = this.svg; svg.innerHTML = '';
+        const col = { v1: ['#dbeafe', '#2563eb'], v2: ['#ede9fe', '#7c3aed'], bad: ['#fee2e2', '#dc2626'], off: ['#f1f5f9', '#cbd5e1'], new: ['#ede9fe', '#a78bfa'] };
+        // router
+        svg.append(S('rect', { x: 30, y: 150, width: 150, height: 70, rx: 12, fill: '#fff', stroke: '#64748b', 'stroke-width': 2.5 }));
+        const rt = S('text', { x: 105, y: 182, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 700, fill: '#1e293b' }); rt.textContent = '负载均衡器'; svg.append(rt);
+        const users = S('text', { x: 105, y: 206, 'text-anchor': 'middle', 'font-size': 14, fill: '#64748b' }); users.textContent = '所有用户'; svg.append(users);
+        const n = f.servers.length;
+        f.servers.forEach((sv, k) => {
+          const y = 30 + k * (320 / n) + (320 / n - 54) / 2;
+          const x = sv.group === 'green' ? 620 : 420;
+          const [fill, stroke] = col[sv.v] || col.v1;
+          const share = sv.share || 0;
+          svg.append(S('line', { x1: 180, y1: 185, x2: x, y2: y + 27, stroke: share ? stroke : '#e2e8f0', 'stroke-width': share ? 2 + Math.min(10, share / 8) : 1.5, 'stroke-dasharray': share ? '' : '5 5' }));
+          svg.append(S('rect', { x, y, width: 150, height: 54, rx: 9, fill, stroke, 'stroke-width': 2.5 }));
+          const t = S('text', { x: x + 75, y: y + 24, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#1e293b' }); t.textContent = sv.label || (sv.v === 'bad' ? 'v2(有缺陷)' : sv.v); svg.append(t);
+          const s2 = S('text', { x: x + 75, y: y + 44, 'text-anchor': 'middle', 'font-size': 14, fill: stroke, 'font-weight': 700 }); s2.textContent = share ? share + '% 流量' : '无流量'; svg.append(s2);
+        });
+        if (f.groups) f.groups.forEach((g) => { const t = S('text', { x: g.x, y: 22, 'font-size': 15, 'font-weight': 800, fill: g.c }); t.textContent = g.label; svg.append(t); });
+        if (f.panel) {
+          svg.append(S('rect', { x: 800, y: 40, width: 150, height: 300, rx: 10, fill: '#f8fafc', stroke: '#e2e8f0' }));
+          f.panel.forEach((line, k) => { const t = S('text', { x: 812, y: 70 + k * 26, 'font-size': 15, 'font-weight': line.b ? 800 : 500, fill: line.c || '#334155' }); t.textContent = line.t; svg.append(t); });
+        }
+      },
+    });
+  }
+  (() => {
+    const fr = [];
+    for (let k = 0; k <= 4; k++) {
+      const servers = [0, 1, 2, 3].map((j) => ({ v: j < k ? 'v2' : 'v1', share: 25 }));
+      fr.push({ servers, caption: k === 0 ? 'v1 的四个实例' : k === 4 ? '完成:无停机,无需额外容量。回滚又是一次滚动部署。' : `替换实例 ${k},等待就绪,继续。有一段时间,<b>v1 和 v2 同时处理流量</b>。`, panel: [{ t: '滚动', b: true }, { t: `${k}/4 在 v2` }, { t: `${4 - k}/4 在 v1` }] });
+    }
+    deployViz('#dep-rolling', fr);
+  })();
+  (() => {
+    const blue = (share) => [0, 1].map(() => ({ v: 'v1', share, group: 'blue', label: '蓝 v1' }));
+    const green = (share, on = true) => [0, 1].map(() => ({ v: on ? 'v2' : 'off', share, group: 'green', label: on ? '绿 v2' : '(空)' }));
+    const groups = [{ x: 420, label: '蓝', c: '#2563eb' }, { x: 620, label: '绿', c: '#7c3aed' }];
+    deployViz('#dep-bg', [
+      { servers: blue(50).concat(green(0, false)), groups, caption: '蓝环境处理全部流量', panel: [{ t: '蓝/绿', b: true }, { t: '容量:1×' }] },
+      { servers: blue(50).concat(green(0)), groups, caption: '搭起一套运行 v2 的完整绿环境。在没有用户流量的情况下对它做冒烟测试。', panel: [{ t: '蓝/绿', b: true }, { t: '容量:2×', c: '#d97706', b: true }] },
+      { servers: blue(0).concat(green(50)), groups, caption: '切换路由器:<b>所有</b>用户一次性转到 v2', panel: [{ t: '蓝/绿', b: true }, { t: '容量:2×', c: '#d97706' }, { t: '切换:即时' }] },
+      { servers: blue(50).concat(green(0)), groups, caption: '有问题?切回去。只要蓝环境还在运行(且模式兼容),就能即时回滚。', panel: [{ t: '蓝/绿', b: true }, { t: '回滚:即时', c: '#059669', b: true }] },
+    ]);
+  })();
+  (() => {
+    const steps = [[0, null], [1, 0.4], [5, 2.6]];
+    const fr = [];
+    const mk = (pct, v2, panel, cap) => ({ servers: [{ v: 'v1', share: 100 - pct, label: '基线 v1' }, { v: v2, share: pct, label: v2 === 'bad' ? '金丝雀 v2 ✗' : '金丝雀 v2' }], panel, caption: cap });
+    fr.push(mk(0, 'v2', [{ t: '金丝雀', b: true }, { t: '基线错误率 0.3%' }], 'v2 已部署到一个金丝雀实例,还没有流量'));
+    fr.push(mk(1, 'v2', [{ t: '金丝雀', b: true }, { t: '基线 0.3%' }, { t: '金丝雀 0.4%' }, { t: '余量 +0.5 个点' }, { t: '正常,烘焙 10 分钟', c: '#059669', b: true }], '1% 的流量。金丝雀 0.4% 对基线 0.3%:在余量之内。'));
+    fr.push(mk(5, 'v2', [{ t: '金丝雀', b: true }, { t: '基线 0.3%' }, { t: '金丝雀 2.6%', c: '#dc2626', b: true }, { t: '余量 +0.5 个点' }, { t: '越界', c: '#dc2626', b: true }], '在 5% 时:金丝雀 2.6% 对 0.3%。请求数足以确定。越界。'));
+    fr.push(mk(0, 'bad', [{ t: '金丝雀', b: true }, { t: '自动回滚', c: '#dc2626', b: true }, { t: '流量 → v1' }, { t: '部署被阻止' }, { t: '呼叫负责人' }], '<b>自动回滚</b>:流量回到 v1,后续部署被阻止,并呼叫负责人'));
+    deployViz('#dep-canary', fr);
+  })();
+
+  // ---------------------------------------------------------------- canary analysis simulation
+  (() => {
+    const r = rng(2020), RPM = 10000, BASE = 0.003, BAD = 0.025, MARGIN = 0.005, MIN_N = 1500;
+    const sched = [[0, 1], [10, 5], [20, 25], [30, 100]];
+    const share = (m) => sched.filter((s) => s[0] <= m).pop()[1];
+    const base = [], can = [];
+    let rolledAt = null, users = 0, cumN = 0, cumE = 0;
+    for (let m = 0; m < 40; m++) {
+      const p = rolledAt == null ? share(m) : 0;
+      const nC = Math.round(RPM * p / 100), nB = RPM - nC;
+      const eB = binom(r, nB, BASE), eC = binom(r, nC, BAD);
+      base.push([m, (100 * eB) / nB]);
+      if (rolledAt == null) {
+        can.push([m, nC ? (100 * eC) / nC : 0]);
+        users += eC; cumN += nC; cumE += eC;
+        // decide at each step boundary window: cumulative since this step began
+        if (cumN >= MIN_N && cumE / cumN > eB / nB + MARGIN) rolledAt = m + 1;
+        if (sched.some((s) => s[0] === m + 1)) { cumN = 0; cumE = 0; }
+      }
+    }
+    const rb = rolledAt;
+    Viz.plot('#plot-canary', {
+      x: [0, 40], y: [0, 4], interval: 2000, height: 360,
+      xlabel: '部署后的分钟数', ylabel: '错误率(%)',
+      series: [
+        { label: '基线 v1', points: base, color: 0, caption: '基线 v1 在 0.3% 左右徘徊' },
+        { label: '金丝雀 v2', points: can, color: 3, caption: `在 1%(100 请求/分钟)时金丝雀很嘈杂,未达到 ${MIN_N} 个请求的最小值时,控制器不做决定` },
+        { label: '余量', points: base.map(([m, v]) => [m, v + MARGIN * 100]), color: 6, dashed: true, caption: `在第 <b>${rb}</b> 分钟、${share(rb - 1)}% 流量时回滚。约有 <b>${users}</b> 个请求遇到错误,而同样时间内全量部署会有约 ${Math.round(RPM * BAD * (rb))} 个。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- flags
+  Viz.sequence('#seq-flag', {
+    rowHeight: 42,
+    actors: [{ id: 'dev', label: '团队', cls: 'blue' }, { id: 'prod', label: '生产环境', cls: 'green' }, { id: 'flag', label: '开关服务', cls: 'purple' }],
+    steps: [
+      { from: 'dev', to: 'prod', label: '部署 v2.40(seat_map_v2:关)', caption: '<b>部署:</b>代码已上线,功能还没有' },
+      { from: 'dev', to: 'flag', label: '对员工开启', cls: 'purple' },
+      { from: 'dev', to: 'flag', label: '10% 的用户', cls: 'purple', caption: '<b>渐进式发布</b>,同时观察指标' },
+      { from: 'flag', to: 'prod', label: '开启开关的用户错误增多', cls: 'red', dashed: true },
+      { from: 'dev', to: 'flag', label: '关闭(紧急停止开关)', cls: 'red', caption: '几秒钟,无需回滚,无需重新部署' },
+      { from: 'dev', to: 'prod', label: '之后:删除开关和旧路径', cls: 'green', caption: '开关是临时的。全量发布后移除。' },
+    ],
+  });
+
+  Viz.terminal('#term-flags', {
+    title: 'python3 flags.py(真实)', interval: 1500,
+    steps: [
+      { cmd: 'python3 flags.py', out: 'u-1011 bucket 59 -> on at 10%? False\nu-1012 bucket 3 -> on at 10%? True\nu-1013 bucket 53 -> on at 10%? False\nu-1016 bucket 0 -> on at 10%? True', caption: '对这个开关,每个用户落在固定的 0–99 号桶中' },
+      { outHtml: '  1% rollout: 980 of 100,000 users on\n 10% rollout: 10,025 of 100,000 users on\n 50% rollout: 50,007 of 100,000 users on', caption: '哈希把用户均匀地分散开' },
+      { outHtml: '<span class="g">everyone on at 10% still on at 50%: True</span>', caption: '单调:逐步放量时没有人会失去该功能' },
+    ],
+  });
+
+  (() => {
+    const frames = [];
+    for (let n = 1; n <= 10; n++) {
+      frames.push({ rows: [{ label: `${n} 个开关`, cells: Array.from({ length: Math.min(2 ** n, 16) }, (_, k) => ({ v: k === 15 && 2 ** n > 16 ? '…' : '⚑', cls: k === 15 && 2 ** n > 16 ? 'ghost' : 'blue', w: 1 })), note: `${(2 ** n).toLocaleString()} 种配置` }], caption: n < 10 ? '每个布尔开关都会使可能的配置数翻倍' : '10 个开关:<b>1,024</b> 种配置。你不可能全部测试,所以同时保留的开关要少。' });
+    }
+    frames.push({ rows: [{ label: '政策', cells: [{ v: '负责人', cls: 'ok', w: 1 }, { v: '过期日期', cls: 'ok', w: 1 }, { v: '100% 后移除', cls: 'ok', w: 2 }, { v: '切换 = 部署:渐进、受监控、可审计', cls: 'hl', w: 3 }] }], caption: '<b>开关债务:</b>陈旧的开关会变成令人困惑的死分支。切换开关是配置变更,而配置变更会导致故障。' });
+    Viz.cells('#cells-flags', { frames, interval: 700, className: 'flagcells' });
+  })();
+
+  // ---------------------------------------------------------------- expand/contract timeline
+  (() => {
+    const steps = [
+      { name: '起点', schema: ['qty'], code: '读 qty · 写 qty', rb: '' },
+      { name: '1 扩展', schema: ['qty', 'seat_count NULL'], code: '读 qty · 写两列', rb: '回滚:旧代码会忽略新列' },
+      { name: '2 迁移', schema: ['qty', 'seat_count'], code: '回填现有的行', rb: '回滚:还没有任何东西读取 seat_count' },
+      { name: '3 切换', schema: ['qty', 'seat_count'], code: '读 seat_count · 写两列', rb: '回滚:qty 仍然保持最新' },
+      { name: '4 收缩', schema: ['seat_count'], code: '只用 seat_count · 然后 DROP qty', rb: '只有在没有任何东西使用 qty 之后,在之后的部署中进行' },
+    ];
+    const frames = steps.map((s, k) => ({ k, caption: k === 0 ? '零停机地把 <code>bookings.qty</code> 重命名为 <code>seat_count</code>' : `<b>${s.name}。</b>${s.rb}` }));
+    Viz.custom('#ec-timeline', {
+      frames, interval: 2000, className: 'svgviz',
+      init(stage) { this.svg = S('svg', { viewBox: '0 0 960 360' }); stage.append(this.svg); },
+      render(f) {
+        const svg = this.svg; svg.innerHTML = '';
+        const W = 180, G = 10;
+        steps.forEach((s, k) => {
+          const x = 10 + k * (W + G), on = k <= f.k, cur = k === f.k;
+          const g = S('g', { opacity: on ? 1 : 0.18 });
+          g.append(S('rect', { x, y: 10, width: W, height: 40, rx: 8, fill: cur ? '#fde68a' : '#f1f5f9', stroke: cur ? '#d97706' : '#cbd5e1', 'stroke-width': 2 }));
+          const t = S('text', { x: x + W / 2, y: 36, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 800, fill: '#1e293b' }); t.textContent = s.name; g.append(t);
+          const lab = S('text', { x: x + 8, y: 76, 'font-size': 13, 'font-weight': 700, fill: '#64748b' }); lab.textContent = '模式'; g.append(lab);
+          s.schema.forEach((c, j) => {
+            const old = c === 'qty', y = 86 + j * 40;
+            g.append(S('rect', { x: x + 8, y, width: W - 16, height: 32, rx: 6, fill: old ? '#dbeafe' : '#ede9fe', stroke: old ? '#2563eb' : '#7c3aed', 'stroke-width': 2 }));
+            const ct = S('text', { x: x + W / 2, y: y + 21, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1e293b', class: 'mono' }); ct.textContent = c; g.append(ct);
+          });
+          const lab2 = S('text', { x: x + 8, y: 186, 'font-size': 13, 'font-weight': 700, fill: '#64748b' }); lab2.textContent = '代码'; g.append(lab2);
+          s.code.split(' · ').forEach((line, j) => { const ct = S('text', { x: x + 8, y: 208 + j * 20, 'font-size': 14, fill: '#334155' }); ct.textContent = line; g.append(ct); });
+          const safe = k === 0 ? '' : k < 4 ? '↩ 可逆' : '⚠ 不可回头';
+          const st = S('text', { x: x + 8, y: 270, 'font-size': 14, 'font-weight': 800, fill: k < 4 ? '#059669' : '#d97706' }); st.textContent = safe; g.append(st);
+          if (k > 0) { const old = S('text', { x: x + 8, y: 294, 'font-size': 13, fill: '#64748b' }); old.textContent = k < 4 ? '旧代码仍能工作' : '旧代码会出错'; g.append(old); }
+          svg.append(g);
+        });
+        const cap = S('text', { x: 480, y: 340, 'text-anchor': 'middle', 'font-size': 15, fill: '#64748b' }); cap.textContent = '每一步都是一次独立的部署。在收缩之前,新旧代码在每一步都共存。'; svg.append(cap);
+      },
+    });
+  })();
+
+  Viz.terminal('#term-sqlite', {
+    title: 'sqlite3 · /tmp/slides-20(真实)', interval: 1600,
+    steps: [
+      { comment: '朴素做法:在同一次部署中重命名;旧代码(仍在运行)发起查询', cmd: 'sqlite3 naive.db "ALTER TABLE bookings RENAME COLUMN qty TO seat_count;"', out: '' },
+      { cmd: 'sqlite3 naive.db "SELECT SUM(qty) FROM bookings WHERE event_id=42;"', out: 'Error: in prepare, no such column: qty\n  SELECT SUM(qty) FROM bookings WHERE event_id=42;\n             ^--- error here', cls: 'err', caption: '发布中途的每个旧实例现在都会失败。任何回滚也一样。' },
+      { comment: '1 扩展,然后运行旧代码', cmd: 'sqlite3 ec.db "ALTER TABLE bookings ADD COLUMN seat_count INT;"; sqlite3 ec.db "SELECT SUM(qty) FROM bookings WHERE event_id=42;"', out: '6', cls: 'ok', caption: '旧代码不受新增的可为空列影响' },
+      { comment: '新代码写入两列;然后 2 回填', cmd: 'sqlite3 ec.db "UPDATE bookings SET seat_count=qty WHERE seat_count IS NULL; SELECT changes();"', out: '2' },
+      { comment: '3 切换读取', cmd: 'sqlite3 ec.db "SELECT SUM(seat_count) FROM bookings WHERE event_id=42;"', out: '7', cls: 'ok' },
+      { comment: '4 收缩,在之后的部署中', cmd: 'sqlite3 ec.db "ALTER TABLE bookings DROP COLUMN qty; SELECT id,seat_count FROM bookings;"', out: '1|2\n2|4\n3|1', cls: 'ok', caption: '完成。除最后一步外,每一步都可以安全回滚;最后一步等到没有任何东西再使用 qty 才进行。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

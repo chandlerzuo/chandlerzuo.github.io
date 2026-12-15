@@ -1,0 +1,1159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>14 · 面向对象与函数式设计</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  #cells-states .cell { font-size: 14px; }
+  .core-code pre { font-size: 0.48em; }
+  #term-core .term-body, #term-fragile .term-body { height: 120px; }
+  .codecmp pre { font-size: 0.62em; }
+  .reveal pre.fragile { font-size: 0.5em; }
+  #cells-isp .cell { font-size: 14px; }
+  .lines-hl { font-family: var(--mono); font-size: 16px; background:#272822; color:#f8f8f2; border-radius:10px; padding:10px 14px; line-height:1.45; white-space:pre; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.22); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .45; }
+  .pf { display:flex; flex-wrap:wrap; gap:8px; font-size:0.62em; }
+  .pf span { font-family: var(--mono); background: var(--surface); border:2px solid var(--line); border-radius:8px; padding:4px 10px; }
+</style>
+</head>
+<body data-footer="模块 14 · 面向对象与函数式设计">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 4 单元 · 软件设计 · 模块 14</div>
+  <h1>面向对象与函数式设计</h1>
+  <p class="subtitle">自己设计类型和接口,把实现委托出去。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 2 周</p>
+  <aside class="notes">上周讲的是识别代价高昂的结构。本周讲的是一开始就创造好的结构,这是你能交给 AI 的最有价值的东西。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>代码质量</small></div>
+    <div class="on"><b>14</b><small>面向对象与函数式设计</small></div>
+    <div><b>15</b><small>数据库</small></div>
+    <div><b>16</b><small>API 设计</small></div>
+    <div><b>P2</b><small>票务服务</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>对象保护不变量</li>
+        <li>值对象与实体</li>
+        <li>接口与多态</li>
+        <li>组合优于继承</li>
+        <li>把 SOLID 当作评审提问</li>
+        <li>依赖注入(包括时钟)</li>
+        <li>值得认识的五种模式</li>
+        <li>函数式核心,命令式外壳</li>
+        <li>接口优先的委托</li>
+      </ol>
+    </div>
+    <div>
+      <h4>贯穿示例:P2 的领域</h4>
+      <div id="graph-domain"></div>
+    </div>
+  </div>
+  <aside class="notes">给新手的术语表:类(class)= 对象的蓝图;对象(object)= 由类构造出的一个事物,把数据和操作捆绑在一起;方法(method)= 属于某个类的函数;接口(interface)= 某个部分向其他部分提供的操作;不变量(invariant)= 必须始终成立的条件;副作用(side effect)= 函数返回值之外任何可见的变化(写文件、发送消息)。</aside>
+</section>
+
+<section>
+  <h2>为什么重要</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>给 AI 一个设计……</h4>类型、接口、归属规则。每个部分都小而明确,所以即使是中等水平的模型也能可靠地补全实现。</div>
+    <div class="card fragment"><h4>……或者给它一个愿望</h4>“写一个座位保留系统。”没有可供填充的结构,所以即使是强大的模型也会写出一团乱麻:用字符串表示状态,到处是 <code>datetime.now()</code>,不变量在某些路径上被检查而在另一些路径上没有。</div>
+  </div>
+  <div class="callout fragment">本模块的核心工作流:<b>先设计接口,再委托实现</b>。</div>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks">
+    <li><b>解释</b>封装、不变量、接口、多态、组合、继承</li>
+    <li><b>设计</b>一个让无效状态无法被构造出来的类</li>
+    <li><b>选择</b>继承还是组合,并说明理由</li>
+    <li><b>运用</b> SOLID 作为评审提问,而不是需要背诵的规则</li>
+    <li><b>识别</b>策略、适配器、工厂、观察者、仓储,以及它们何时属于过度设计</li>
+    <li><b>分离</b>纯逻辑与副作用(“函数式核心,命令式外壳”)</li>
+    <li><b>撰写</b>接口优先的规格说明,并委托其实现</li>
+  </ul>
+</section>
+
+<!-- ============================================================ OBJECTS -->
+<section class="section-slide">
+  <h2>1 · 对象保护不变量</h2>
+  <p>不是为了组织代码,而是为了强制执行规则</p>
+</section>
+
+<section>
+  <h2>设计 A:一袋数据</h2>
+  <p class="smaller">不变量:<code>0 ≤ seats_sold ≤ capacity</code>。谁来强制执行它?</p>
+  <div id="trace-bag"></div>
+  <aside class="notes">没有人。每个调用方都必须记得这条规则。如果有 20 个调用方是由智能体在多个会话中写出来的,至少会有一个忘记。</aside>
+</section>
+
+<section>
+  <h2>设计 B:由对象强制执行</h2>
+  <div id="trace-event"></div>
+  <aside class="notes">座位数只在一个地方改变,并且会检查规则。_seats_sold 按约定是私有的。公共接口只允许合法的状态转换。</aside>
+</section>
+
+<section>
+  <h2>让无效状态无法表示</h2>
+  <p class="smaller">一个预订有 <code>status: str</code>、<code>paid_at: datetime | None</code>、<code>refunded_at: datetime | None</code>。能存在多少种组合?</p>
+  <div id="cells-states"></div>
+  <aside class="notes">枚举(enum)= 取值固定的类型,所以像 'payed' 这样的拼写错误不可能出现。构造函数(constructor)= 创建对象时运行的方法;把过期时间设为必需的构造参数,意味着没有过期时间就不可能存在保留对象。</aside>
+</section>
+
+<section>
+  <h2>纵深防御</h2>
+  <p class="smaller">对象只在<b>一个进程</b>内保护它的不变量。P2 会针对共享数据库同时运行许多请求。</p>
+  <div id="graph-depth"></div>
+  <div class="callout smaller">所以数据库也必须强制保证 <code>seats_sold &lt;= capacity</code>(模块 11 和 15)。对象提供友好的错误;约束让超卖不可能发生。</div>
+  <aside class="notes">纵深防御(defense in depth)= 多层相互独立的保护,因此某一层失效不会致命。“进程”= 一个正在运行的程序(模块 10);“并发地”= 在时间上重叠(模块 11);数据库是永久存储数据的共享程序(模块 15)。</aside>
+</section>
+
+<!-- ============================================================ VALUE OBJECTS -->
+<section class="section-slide">
+  <h2>2 · 值对象与实体</h2>
+  <p>身份与相等</p>
+</section>
+
+<section>
+  <h2>两种领域对象</h2>
+  <div class="cols">
+    <div class="card"><h4>实体:身份持续存在</h4><code>User</code>、<code>Order</code>、<code>Booking</code>。两个都叫“Ana Lee”的用户仍然是不同的用户。通过 ID 比较。状态随时间变化。</div>
+    <div class="card"><h4>值对象:由值定义</h4><code>Money(1500, "USD")</code>、<code>DateRange(start, end)</code>、<code>EmailAddress("a@b.com")</code>。值相等则相等。<b>不可变。</b></div>
+  </div>
+  <table class="smaller" style="margin-top:16px">
+    <tr><th>基本类型偏执(模块 13)</th><th>值对象</th><th>它排除了什么</th></tr>
+    <tr><td><code>price: float</code></td><td><code>Money(cents: int, currency)</code></td><td>舍入误差、把美元加到欧元上、负价格</td></tr>
+    <tr><td><code>email: str</code></td><td><code>EmailAddress</code></td><td>未经校验或未规范化的邮箱</td></tr>
+    <tr><td><code>start, end</code></td><td><code>DateRange</code></td><td><code>end &lt; start</code></td></tr>
+  </table>
+  <aside class="notes">领域对象(domain object)= 对业务中某个事物(一张票、金额)建模的类。不可变(immutable)= 创建后不能更改。数据类(dataclass)是主要用来保存带标签字段的 Python 类;frozen=True 使其不可变。</aside>
+</section>
+
+<section>
+  <h2>演示:一个冻结的数据类在履行职责</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim>
+@dataclass(frozen=True)
+class Money:
+    cents: int
+    currency: str
+
+    def __post_init__(self):
+        if self.cents &lt; 0:
+            raise ValueError("negative money")
+
+    def __add__(self, other):
+        if other.currency != self.currency:
+            raise ValueError("currency mismatch")
+        return Money(self.cents + other.cents,
+                     self.currency)
+    </code></pre>
+    <div id="term-money"></div>
+  </div>
+  <aside class="notes">真实的 Python 3.12 输出。注意最后一行:这个类型通过存储整数美分避免了浮点数问题。</aside>
+</section>
+
+<!-- ============================================================ INTERFACES -->
+<section class="section-slide">
+  <h2>3 · 接口与多态</h2>
+  <p>针对契约编写的代码可以配合任何实现工作</p>
+</section>
+
+<section>
+  <h2>接口就是契约</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim>
+class PaymentGateway(Protocol):
+    def charge(self, customer_id: str, amount: Money,
+               idempotency_key: str) -&gt; ChargeResult: ...
+    def refund(self, charge_id: str,
+               amount: Money) -&gt; RefundResult: ...
+
+class StripeGateway:           # production: talks to the network
+    def charge(self, customer_id, amount, idempotency_key): ...
+    def refund(self, charge_id, amount): ...
+
+class FakeGateway:             # tests: records calls, no network
+    def __init__(self):
+        self.charges = []
+    def charge(self, customer_id, amount, idempotency_key):
+        self.charges.append((customer_id, amount, idempotency_key))
+        return ChargeResult(ok=True, charge_id=f"fake-{len(self.charges)}")
+    def refund(self, charge_id, amount):
+        return RefundResult(ok=True)
+    </code></pre>
+    <div class="smaller">
+      <p><code>typing.Protocol</code> = 结构化类型:任何方法匹配的类都满足它。不需要继承。</p>
+      <p>预订代码只依赖 <code>PaymentGateway</code>。</p>
+      <div class="callout ok">这是提升可测试性最重要的一个设计手法。</div>
+    </div>
+  </div>
+  <aside class="notes">Python 中的 Protocol 用来书写接口:只有方法名和签名而没有方法体(... 表示省略方法体)。替身(fake)是测试中使用的简单替代实现。幂等键(idempotency key)= 一个唯一 ID,使重复的请求不会被处理两次(模块 12)。</aside>
+</section>
+
+<section>
+  <h2>多态:同样的调用,不同的方法</h2>
+  <p class="smaller">Python <b>在调用时</b>到对象的实际类上查找 <code>charge</code>(动态分派)。</p>
+  <div id="trace-dispatch"></div>
+  <aside class="notes">多态(“多种形态”)= 针对接口编写的代码可以配合任何实现工作,就像一个插头能插进任何形状相同的插座。</aside>
+</section>
+
+<section>
+  <h2>替换实现</h2>
+  <div id="graph-swap"></div>
+  <aside class="notes">服务本身从不改变。生产环境得到真实的适配器;测试得到替身。替身还能模拟用真实服务商很难触发的失败(银行卡被拒、超时)。</aside>
+</section>
+
+<section>
+  <h2>用查找表替换条件分支</h2>
+  <div id="frames-table"></div>
+</section>
+
+<!-- ============================================================ COMPOSITION -->
+<section class="section-slide">
+  <h2>4 · 组合优于继承</h2>
+  <p>“有一个”通常胜过“是一种”</p>
+</section>
+
+<section>
+  <h2>继承会发生组合爆炸</h2>
+  <div id="graph-explode"></div>
+  <aside class="notes">继承(inheritance)= 子类建立在父类之上,复用并重写它的行为。组合(composition)= 通过组合对象(“有一个”)而不是扩展父类(“是一种”)来构建行为。组合爆炸(combinatorially)= 类的数量随每个新选项成倍增加。</aside>
+</section>
+
+<section>
+  <h2>组合:把独立的部件组合起来</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim>
+@dataclass(frozen=True)
+class Ticket:
+    seat: Seat
+    tier: Tier                 # GENERAL, VIP
+    discounts: tuple[Discount, ...]
+
+def price(t: Ticket) -&gt; Money:
+    p = t.tier.base_price
+    for d in sorted(t.discounts,
+                    key=lambda d: d.order):
+        p = d.apply(p)
+    return max(p, Money(0, p.currency))
+    </code></pre>
+    <div id="cells-compose"></div>
+  </div>
+</section>
+
+<section>
+  <h2>脆弱基类问题</h2>
+  <div class="cols w60">
+    <pre class="fragile"><code class="language-python" data-trim>
+class Collection:                  # a base class you don't own
+    def __init__(self): self.items = []
+    def add(self, x): self.items.append(x)
+    def add_all(self, xs):
+        for x in xs: self.add(x)   # implemented via add()
+
+class CountingCollection(Collection):   # your subclass
+    def __init__(self): super().__init__(); self.count = 0
+    def add(self, x): self.count += 1; super().add(x)
+    def add_all(self, xs): self.count += len(xs); super().add_all(xs)
+
+c = CountingCollection(); c.add_all(["a", "b", "c"])
+print("items:", len(c.items), "count:", c.count)
+    </code></pre>
+    <div>
+      <div id="term-fragile"></div>
+      <p class="smaller">子类依赖的不仅是父类<b>做什么</b>,还有它<b>如何</b>实现 <code>add_all</code>。一旦改变父类的内部实现,每个子类都可能悄悄出错。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>里氏替换:<code>Square</code> 不是 <code>Rectangle</code></h2>
+  <div id="trace-liskov"></div>
+</section>
+
+<section>
+  <h2>经验法则</h2>
+  <ul>
+    <li>仅在真正的、<b>稳定</b>的“是一种”关系中使用继承,最好<b>只有一层深</b>,并且主要用于实现接口。</li>
+    <li>其他情况都使用组合。</li>
+    <li>运用<b>里氏测试</b>:凡是代码期望父类的地方,能否传入子类而不产生意外?</li>
+    <li class="fragment">坏味道:子类对继承来的方法抛出“不支持”(例如继承 <code>list</code> 的 <code>ReadOnlyList</code>,其 <code>append</code> 会抛出异常)。</li>
+  </ul>
+  <div class="callout ai smaller fragment">向小模型要“普通票、VIP 票、学生票和早鸟票的类”,你通常会得到一个继承层级。然后再要“一张学生早鸟 VIP 票”(实验 14.2)。</div>
+</section>
+
+<!-- ============================================================ SOLID -->
+<section class="section-slide">
+  <h2>5 · 把 SOLID 当作评审提问</h2>
+  <p>降低预期变更成本的工具</p>
+</section>
+
+<section>
+  <h2>评审时要问的五个问题</h2>
+  <table class="smaller">
+    <tr><th>原则</th><th>评审提问</th><th>违反时的坏味道</th></tr>
+    <tr><td><b>S</b>ingle responsibility(单一职责)</td><td>只有一个修改的理由吗?</td><td><code>BookingService</code> 还负责发邮件和渲染 PDF</td></tr>
+    <tr><td><b>O</b>pen/closed(开闭)</td><td>不修改已测试的代码就能添加变体吗?</td><td>新增档位 → 在五个地方修改有 10 个分支的 <code>if</code></td></tr>
+    <tr><td><b>L</b>iskov substitution(里氏替换)</td><td>每个子类都能替代它的父类吗?</td><td>子类抛出“不支持”</td></tr>
+    <tr><td><b>I</b>nterface segregation(接口隔离)</td><td>客户端是否只依赖它用到的部分?</td><td>一个有 30 个方法的 <code>Storage</code>;每个替身都要实现全部 30 个</td></tr>
+    <tr><td><b>D</b>ependency inversion(依赖倒置)</td><td>逻辑依赖的是抽象,而不是基础设施吗?</td><td>业务方法内部出现 <code>psycopg.connect(...)</code></td></tr>
+  </table>
+  <aside class="notes">SOLID 是面向对象设计的五条原则。把每一条都当作评审时的提问。这里的抽象(abstraction)指隐藏细节的接口;基础设施(infrastructure)指真实的数据库、网络和外部服务。</aside>
+</section>
+
+<section>
+  <h2>S:只有一个修改的理由</h2>
+  <div id="graph-srp"></div>
+</section>
+
+<section>
+  <h2>O:不修改已测试代码就能添加变体</h2>
+  <div id="frames-ocp"></div>
+</section>
+
+<section>
+  <h2>I:客户端只依赖它用到的部分</h2>
+  <p class="smaller">一个有很多方法的 <code>Storage</code> 接口。每个客户端实际调用的是哪些?</p>
+  <div id="cells-isp"></div>
+</section>
+
+<section>
+  <h2>D:依赖抽象</h2>
+  <div class="cols codecmp">
+    <div>
+      <h4 class="bad">难以测试</h4>
+      <pre><code class="language-python" data-trim>
+class BookingService:
+    def __init__(self):
+        self.db = PostgresRepository(os.environ["DB_URL"])
+        self.payments = StripeGateway(os.environ["STRIPE_KEY"])
+
+    def book(self, user_id, event_id, qty):
+        if datetime.now() &gt; ...:          # hidden input
+            ...
+      </code></pre>
+    </div>
+    <div>
+      <h4 class="good">可测试</h4>
+      <pre><code class="language-python" data-trim>
+class BookingService:
+    def __init__(self, repo: EventRepository,
+                 payments: PaymentGateway,
+                 clock: Clock):
+        self.repo = repo
+        self.payments = payments
+        self.clock = clock
+
+    def book(self, user_id, event_id, qty):
+        if self.clock.now() &gt; ...:
+            ...
+      </code></pre>
+    </div>
+  </div>
+  <div class="callout warn smaller">过度应用 SOLID 本身也是一种失败:为只有一个实现的代码制造只含一个方法的接口和层层间接。只在它能降低你<b>真正预期</b>的变更成本时才应用某条原则。</div>
+</section>
+
+<!-- ============================================================ DI -->
+<section class="section-slide">
+  <h2>6 · 依赖注入</h2>
+  <p>把协作者传进来,而不是自己去取</p>
+</section>
+
+<section>
+  <h2>注入一切不确定的东西</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">时间、随机数、UUID、网络、配置。</p>
+      <pre><code class="language-python" data-trim>
+class Clock(Protocol):
+    def now(self) -&gt; datetime: ...
+
+class SystemClock:
+    def now(self): return datetime.now(UTC)
+
+class FakeClock:
+    def __init__(self, t): self.t = t
+    def now(self): return self.t
+    def advance(self, **kw): self.t += timedelta(**kw)
+      </code></pre>
+    </div>
+    <div>
+      <div class="callout bad smaller">“测试在月底最后一天失败” / “……在 UTC 晚上 11 点到午夜之间失败” / “……200 次运行中失败一次”:几乎总是因为时钟或随机源没有注入。</div>
+      <pre><code class="language-python" data-trim>
+def test_hold_expires_exactly_at_10_minutes():
+    clock = FakeClock(T0)
+    holds = HoldManager(capacity=4, clock=clock)
+    h = holds.place_hold("u1", qty=2)
+    clock.advance(minutes=10)
+    holds.release_expired()
+    assert holds.seats_available() == 4
+      </code></pre>
+    </div>
+  </div>
+  <aside class="notes">依赖注入(dependency injection)= 把对象所需的协作者传给它,而不是让它自己创建。不确定的(nondeterministic)= 每次运行可能给出不同的结果(当前时间、随机数、网络回复)。UUID 是通用唯一随机 ID。</aside>
+</section>
+
+<section>
+  <h2>组合根</h2>
+  <p class="smaller">不需要 DI 框架:构造函数参数,加上启动时<b>一个</b>把所有东西连接起来的地方。</p>
+  <div id="graph-root"></div>
+</section>
+
+<!-- ============================================================ PATTERNS -->
+<section class="section-slide">
+  <h2>7 · 值得认识的五种模式</h2>
+  <p>知道它们的用途,也知道什么时候是过度设计</p>
+</section>
+
+<section>
+  <h2>这五种</h2>
+  <table class="smaller">
+    <tr><th>模式</th><th>用途</th><th>示例</th><th>何时属于过度设计……</th></tr>
+    <tr><td><b>策略(Strategy)</b></td><td>在运行时替换算法</td><td>定价规则、重试策略</td><td>只有一种策略</td></tr>
+    <tr><td><b>适配器(Adapter)</b></td><td>用你的接口包装第三方 API</td><td><code>StripeGateway</code></td><td>在外部边界上很少如此</td></tr>
+    <tr><td><b>工厂(Factory)</b></td><td>集中处理复杂的构造</td><td>配置好的 HTTP 客户端</td><td>构造只有一行</td></tr>
+    <tr><td><b>观察者/事件(Observer / events)</b></td><td>在不耦合的情况下对变化作出反应</td><td><code>TicketPurchased</code> → 邮件、数据分析</td><td>只有一个监听者,同步执行,不会增加</td></tr>
+    <tr><td><b>仓储(Repository)</b></td><td>把持久化隐藏在类似集合的 API 后面</td><td><code>EventRepository.get(id)</code></td><td>只查询一次的脚本</td></tr>
+  </table>
+  <p class="smaller muted">访问者、享元、备忘录等其余模式:遇到时再去查。</p>
+  <aside class="notes">设计模式(design pattern)是一种有名字的、可复用的解决方案形态。适配器用你自己的接口包装第三方接口;仓储把持久化(数据如何保存)隐藏在类似集合的接口后面;观察者让各部分在不直接耦合的情况下对事件作出反应。</aside>
+</section>
+
+<section>
+  <h2>策略</h2>
+  <p class="smaller">算法是一个你传入的对象。策略改变时,调用方不用改变。</p>
+  <div id="graph-strategy"></div>
+</section>
+
+<section>
+  <h2>适配器</h2>
+  <p class="smaller">把第三方 API 翻译成<b>你的</b>接口,让供应商的命名、错误和怪癖止步于一个文件。</p>
+  <div id="graph-adapter"></div>
+</section>
+
+<section>
+  <h2>工厂</h2>
+  <p class="smaller">由一个函数负责构建配置正确的对象。调用方只需要索取,不必自己组装。</p>
+  <div id="graph-factory"></div>
+  <aside class="notes">它的价值在于超时、重试和认证只需决定一次。没有它,AI 生成的代码库往往会长出五个略有不同的 HTTP 客户端,其中一个还没有超时。</aside>
+</section>
+
+<section>
+  <h2>仓储</h2>
+  <p class="smaller">持久化藏在类似集合的接口后面。业务逻辑永远看不到 SQL。</p>
+  <div id="graph-repo"></div>
+</section>
+
+<section>
+  <h2>观察者(事件)</h2>
+  <p class="smaller">预订代码宣布发生了什么。它不知道谁在监听。</p>
+  <div id="graph-observer"></div>
+</section>
+
+<section>
+  <h2>当 AI 过度设计时</h2>
+  <p class="smaller">被要求写一个只有两条规则的“灵活定价”时,模型生成了下面这样的东西。数一数调用方与算术运算之间隔了几层。</p>
+  <div id="graph-overeng"></div>
+</section>
+
+<!-- ============================================================ FUNCTIONAL -->
+<section class="section-slide">
+  <h2>8 · 受益良多的函数式思想</h2>
+  <p>不需要函数式语言</p>
+</section>
+
+<section>
+  <h2>纯还是不纯?</h2>
+  <p class="smaller">纯 = 输出只取决于输入,没有副作用。逐项点击进行分类。</p>
+  <table class="smaller">
+    <tr><th>函数</th><th>纯吗?</th></tr>
+    <tr><td><code>price(ticket, rules) -&gt; Money</code></td><td class="fragment good">纯</td></tr>
+    <tr><td><code>charge_card(customer, amount)</code></td><td class="fragment bad">网络副作用</td></tr>
+    <tr><td>调用 <code>datetime.now()</code> 的 <code>is_expired(hold)</code></td><td class="fragment bad">隐藏输入:时钟</td></tr>
+    <tr><td><code>is_expired(hold, now)</code></td><td class="fragment good">纯</td></tr>
+    <tr><td><code>sorted(bookings, key=...)</code></td><td class="fragment good">纯(返回一个新列表)</td></tr>
+    <tr><td><code>bookings.sort(key=...)</code></td><td class="fragment bad">修改了它的参数</td></tr>
+    <tr><td>使用 <code>uuid4()</code> 的 <code>new_booking_id()</code></td><td class="fragment bad">隐藏输入:随机性</td></tr>
+  </table>
+  <p class="smaller fragment">纯函数:极易测试(无需准备环境,无需模拟对象),可以安全地并发运行,也便于 AI 根据规格正确生成。</p>
+  <aside class="notes">纯函数(pure function)= 输出只取决于输入并且没有副作用,就像数学函数。不纯 = 它读取隐藏输入(时间、文件、网络),或者修改了自身之外的东西。</aside>
+</section>
+
+<section>
+  <h2>不可变性:“谁修改了这个列表?”</h2>
+  <div class="cols">
+    <div id="cells-alias"></div>
+    <div id="term-default"></div>
+  </div>
+</section>
+
+<section>
+  <h2>函数式核心,命令式外壳</h2>
+  <div id="graph-core"></div>
+</section>
+
+<section>
+  <h2>核心:纯粹且可穷尽测试</h2>
+  <div class="cols w60 core-code">
+    <pre><code class="language-python" data-trim>
+def decide_booking(ev: Snapshot, qty: int, now: datetime):
+    if qty &lt;= 0:
+        return Reject("qty must be positive")
+    if now &gt;= ev.sales_close_at:
+        return Reject("sales closed")
+    if qty &gt; ev.seats_remaining:
+        return Reject("sold out")
+    return Accept(ev.price_cents * qty, now + HOLD)
+
+@pytest.mark.parametrize("qty, now, expected", [
+    (1, T - 1h, Accept(2500, ...)),
+    (4, T - 1h, Accept(10000, ...)),     # exactly all seats
+    (5, T - 1h, Reject("sold out")),
+    (0, T - 1h, Reject("qty must be positive")),
+    (1, T,      Reject("sales closed")), # boundary: closes AT T
+    (5, T,      Reject("sales closed")), # which check wins?
+    ...
+])
+    </code></pre>
+    <div>
+      <div id="term-core"></div>
+      <p class="smaller">没有数据库,没有时钟,没有模拟对象。八个用例,包括两个边界和一个优先级问题,只需 10 毫秒。</p>
+      <div class="callout lab smaller">实验 14.3 会对你的 P2 预订处理函数这样做。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ INTERFACE FIRST -->
+<section class="section-slide">
+  <h2>9 · 先设计接口</h2>
+  <p>AI 辅助工程的核心工作流</p>
+</section>
+
+<section>
+  <h2>工作流</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>从需求中找名词和动词</small></div>
+    <div><b>2</b><small>类型、签名、文档字符串</small></div>
+    <div><b>3</b><small>针对接口写测试</small></div>
+    <div class="on"><b>4</b><small>一次委托一个接口</small></div>
+    <div><b>5</b><small>评审:契约遵守了吗?</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <pre><code class="language-python" data-trim>
+class HoldManager:
+    def place_hold(self, user_id: str, qty: int) -&gt; Hold:
+        """Hold qty seats for HOLD_DURATION.
+
+        Pre:  1 &lt;= qty &lt;= seats_available()
+        Post: seats_available() decreases by qty
+        Raises: SoldOut if qty &gt; seats_available()
+        Invariant: held + sold &lt;= capacity, always.
+        """
+    </code></pre>
+    <div class="smaller">
+      <p>提示词:<i>“Implement the methods in holds.py so that all tests in test_holds.py pass. <b>Do not change any signatures or tests.</b>”</i></p>
+      <p>第 1–3 步和第 5 步由你来做。第 4 步交给 AI。</p>
+    </div>
+  </div>
+  <aside class="notes">文档字符串(docstring)= 函数签名下方三引号中的说明文字。前置条件(precondition)= 调用前必须成立的事;后置条件(postcondition)= 调用后保证成立的事。Pytest 是 Python 的测试运行器:名为 test_... 的函数会被自动运行。假时钟(fake clock)是时间由你手动设置的测试对象。</aside>
+</section>
+
+<section>
+  <h2>评审接口漂移</h2>
+  <p class="smaller">测试通过了。现在把已实现的签名与你的规格做 diff。</p>
+  <div id="frames-drift"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 在这方面如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>表现</th><th>检测/预防</th></tr>
+    <tr><td>贫血模型</td><td>公共字段、没有行为;规则散落在“服务”中</td><td>“不变量在哪里被强制保证?我能绕过它吗?”</td></tr>
+    <tr><td>模式滥用</td><td>为两条规则写出 <code>AbstractPricingStrategyFactoryProvider</code></td><td>数一数实现和调用方的数量</td></tr>
+    <tr><td>默认使用继承</td><td>很深的层级;子类把一切都重写</td><td>里氏替换;“如果它既是 VIP 又是学生票呢?”</td></tr>
+    <tr><td>隐藏依赖</td><td>逻辑中出现 <code>datetime.now()</code>、<code>random</code>、<code>os.environ</code></td><td>用 grep 搜索它们;要求注入</td></tr>
+    <tr><td>接口漂移</td><td>多出参数、返回类型改变、未记录的异常</td><td>把签名与规格做 diff;类型检查器</td></tr>
+    <tr><td>可变的共享默认值</td><td><code>def add(item, items=[])</code>;返回内部列表</td><td>返回副本或不可变类型</td></tr>
+    <tr><td>到处都是模拟对象</td><td>测试测的是模拟对象本身</td><td>使用替身和纯函数;只在外部边界使用模拟</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>这个类型有哪些不变量?有没有任何路径可以绕过它们?</li>
+      <li>无效状态是否可以被表示(自由格式的状态、“可选”的必需字段)?</li>
+      <li>金额、ID 和时间使用专门的类型了吗?</li>
+      <li>继承:是真正的、较浅的“是一种”吗?组合会不会更简单?</li>
+      <li>有没有子类违反了父类的契约?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>时钟、随机数、配置、I/O 是被注入的吗?</li>
+      <li>每个抽象都有真实的、当前的需求作为依据吗?</li>
+      <li>决策与副作用分离,无需模拟对象即可测试吗?</li>
+      <li>实现与接口完全一致:签名、返回类型、已记录的错误?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>14.1 接口优先</b><br>基线提示词与你自己写的 <code>holds.py</code> 签名 + 使用假时钟的 8 个失败测试。比较可测试性、不变量、边界情况。</div>
+    <div class="callout lab smaller"><b>14.2 组合</b><br>看着继承层级在“学生早鸟 VIP”上爆炸,用 Tier + Discounts 重新设计,测试顺序是确定的且价格 ≥ 0。</div>
+    <div class="callout lab smaller"><b>14.3 P2 的函数式核心</b><br>标出预订处理函数中的每一行 I/O,提取出纯函数 <code>decide_booking</code>,并用表驱动测试覆盖至少 10 种情况。</div>
+  </div>
+  <p class="smaller muted">14.1 使用 7B–14B 的模型;14.2 使用小模型(它更容易想到继承)。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li><code>Hold</code> 类有一个公共的 <code>expires_at</code> 属性,由服务在构造之后设置。设计上的问题是什么?</li>
+      <li class="fragment" data-fragment-index="1">一个测试在本地通过,却在 UTC 23:00 到 00:00 之间于 CI 中失败。最可能的原因是什么?</li>
+      <li class="fragment" data-fragment-index="2">一个 AI 添加了 <code>PricingStrategyFactory</code>,只有一种策略和一个调用方。批准吗?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) 在构造和赋值之间,会存在一个无效的保留对象(没有过期时间),而且任何调用方之后都能修改过期时间。应把它设为冻结类型上必需的构造参数。(2) 业务逻辑直接调用了 <code>datetime.now()</code>(或 <code>date.today()</code>),而本地时间与 UTC 的日期不同。应注入时钟。(3) 不批准。它增加了两层,却没有当前的需求。使用普通函数,等第二条规则真正出现时再引入策略。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>对象的存在是为了<b>保护不变量</b>;让无效状态无法被构造出来</li>
+    <li>在边界处依赖<b>接口</b>;注入协作者,包括时钟</li>
+    <li>优先使用<b>组合</b>;谨慎、浅层地继承,并通过里氏测试</li>
+    <li>SOLID 和模式降低的是<b>预期</b>变更的成本;过度应用就会增加成本</li>
+    <li><b>纯函数式核心</b>加薄外壳,是最容易测试、也最容易委托的代码</li>
+    <li><b>自己设计接口和测试</b>,然后再委托实现</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸阅读</h2>
+  <ul class="smaller">
+    <li>Freeman &amp; Robson, <i>Head First Design Patterns</i>, 2nd ed. (2020)</li>
+    <li>Gary Bernhardt, "Boundaries" (2012) and "Functional Core, Imperative Shell"</li>
+    <li>Scott Wlaschin, <i>Domain Modeling Made Functional</i> (2018)</li>
+    <li>Sandi Metz, <i>Practical Object-Oriented Design</i>, 2nd ed. (2018)</li>
+    <li>Python 文档:<code>dataclasses</code>、<code>typing.Protocol</code>、<code>enum</code></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c]) => `<span class="${c || ''}">${esc(t) || ' '}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- domain model
+  Viz.graph('#graph-domain', {
+    width: 560, height: 330, directed: true, interval: 1200,
+    nodes: [
+      { id: 'ev', x: 110, y: 70, shape: 'rect', w: 160, h: 60, label: 'Event', sub: 'capacity, starts_at' },
+      { id: 'seat', x: 420, y: 70, shape: 'rect', w: 160, h: 60, label: 'Seat', sub: 'section, row, number' },
+      { id: 'hold', x: 110, y: 250, shape: 'rect', w: 160, h: 60, label: 'Hold', sub: 'expires_at(值)' },
+      { id: 'bk', x: 420, y: 250, shape: 'rect', w: 160, h: 60, label: 'Booking', sub: 'status: enum' },
+    ],
+    edges: [{ from: 'ev', to: 'seat', label: '有多个' }, { from: 'hold', to: 'seat', label: '保留' }, { from: 'bk', to: 'hold', label: '确认' }, { from: 'hold', to: 'ev', label: '属于' }],
+    frames: [
+      { caption: '四个概念。实体:Event、Booking。Hold 是短期存在的;Seat 由它的位置标识。' },
+      { nodes: { ev: 'blue', bk: 'blue' }, caption: '<b>实体</b>(蓝色):状态变化时身份持续存在' },
+      { nodes: { hold: 'purple' }, caption: '<b>不变量的持有者</b>:Hold 保证 已保留 + 已售 ≤ 容量,并且恰好过期一次' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bag of data
+  Viz.trace('#trace-bag', {
+    code: `
+event = {"capacity": 100, "seats_sold": 0}
+
+# checkout.py
+if event["seats_sold"] + 2 <= event["capacity"]:
+    event["seats_sold"] += 2
+
+# admin_bulk_import.py  (written in another session)
+event["seats_sold"] += 150
+
+# refunds.py
+event["seats_sold"] -= 5`,
+    frames: [
+      { line: 1, vars: { capacity: 100, seats_sold: 0 }, caption: '一个字典。任何代码都可以写入任何值。' },
+      { line: [4, 5], vars: { capacity: 100, seats_sold: 2 }, caption: 'checkout.py 记得这条规则' },
+      { line: 8, vars: { capacity: 100, seats_sold: 152 }, error: '不变量被破坏:152 > 容量 100。没有抛出任何错误。', caption: '批量导入忘记了它。没有任何东西报错。' },
+      { line: 11, vars: { capacity: 100, seats_sold: 147 }, caption: '之后的代码建立在被破坏的状态之上。147 是从哪里来的?每个写入者都有嫌疑。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Event class
+  Viz.trace('#trace-event', {
+    code: `
+class Event:
+    def __init__(self, event_id, capacity):
+        if capacity <= 0:
+            raise ValueError("capacity must be positive")
+        self._id, self._capacity = event_id, capacity
+        self._seats_sold = 0
+
+    @property
+    def seats_remaining(self):
+        return self._capacity - self._seats_sold
+
+    def sell(self, qty):
+        if qty <= 0:
+            raise ValueError("qty must be positive")
+        if qty > self.seats_remaining:
+            raise SoldOut(self._id, qty, self.seats_remaining)
+        self._seats_sold += qty`,
+    frames: [
+      { line: [2, 3, 5, 6], vars: { _capacity: 100, _seats_sold: 0 }, caption: 'Event("jazz", 100):构造函数会校验;容量为 0 的 Event 不可能存在' },
+      { line: [12, 13, 15], vars: { qty: 2, seats_remaining: 100 }, caption: 'sell(2):两个检查都通过' },
+      { line: 17, vars: { _capacity: 100, _seats_sold: 2 }, caption: '整个代码库中唯一修改 _seats_sold 的一行' },
+      { line: [12, 13, 15], vars: { qty: 150, seats_remaining: 98 }, caption: '批量导入调用 sell(150)' },
+      { line: 16, vars: { qty: 150, seats_remaining: 98 }, error: "SoldOut('jazz', 150, 98)  # 请求数量, 剩余数量", caption: '在犯错的那一刻就被拒绝,并且错误准确说明了发生了什么' },
+      { line: [12, 13, 14], vars: { qty: -5 }, error: 'ValueError: qty must be positive', caption: '退款也无法偷偷塞进一个负数的销售量。它们需要自己的方法和自己的规则。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- unrepresentable states
+  (() => {
+    const statuses = ['"held"', '"paid"', '"refunded"'];
+    const combos = [];
+    for (const st of statuses) for (const p of [false, true]) for (const r of [false, true]) combos.push({ st, p, r });
+    const valid = (c) => (c.st === '"held"' && !c.p && !c.r) || (c.st === '"paid"' && c.p && !c.r) || (c.st === '"refunded"' && c.p && c.r);
+    const row = (key, f, showValid) => ({ label: key, cells: combos.map((c) => ({ v: f(c), cls: showValid ? (valid(c) ? 'ok' : 'bad') : '' })) });
+    const rows = (sv) => [row('status', (c) => c.st.replace(/"/g, ''), sv), row('paid_at', (c) => (c.p ? 't' : '—'), sv), row('refunded_at', (c) => (c.r ? 't' : '—'), sv)];
+    Viz.cells('#cells-states', {
+      interval: 1800, cellWidth: 76,
+      frames: [
+        { rows: rows(false), caption: '3 种状态 × 2 × 2 = 12 种可表示的组合(这还没算像 "payed" 这样的拼写错误)' },
+        { rows: rows(true), caption: '只有 <b>3</b> 种是有意义的。其余 9 种都是缺陷,只等某条代码路径把它们创建出来:“已退款但从未支付”、“已保留却已支付”。' },
+        { rows: [{ label: 'type', cells: [{ v: 'Held(expires_at)', cls: 'ok', w: 3 }, { v: 'Paid(paid_at)', cls: 'ok', w: 3 }, { v: 'Refunded(paid_at, refunded_at)', cls: 'ok', w: 4 }] }], html: '<code>Booking = Held | Paid | Refunded</code>:每种状态对应一个小的冻结数据类,各自恰好只有该状态所需的字段', caption: '重新设计后:只有 3 种有效状态可以被构造出来。那 9 种缺陷现在是不可能的,而不只是被测试覆盖。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- defense in depth
+  Viz.graph('#graph-depth', {
+    height: 330, interval: 1400, directed: true,
+    nodes: [
+      { id: 'a', x: 140, y: 90, shape: 'rect', w: 200, h: 60, label: '请求 A', sub: 'Event 对象:已售 99' },
+      { id: 'b', x: 140, y: 250, shape: 'rect', w: 200, h: 60, label: '请求 B', sub: 'Event 对象:已售 99' },
+      { id: 'db', x: 680, y: 170, shape: 'db', w: 220, h: 100, label: 'events 行', sub: 'seats_sold 99 / 100' },
+    ],
+    edges: [{ from: 'a', to: 'db', id: 'ad' }, { from: 'b', to: 'db', id: 'bd' }],
+    frames: [
+      { caption: '两个 Web 工作进程在同一时刻加载同一个活动。每个都有自己的内存中的 Event。' },
+      { nodes: { a: { cls: 'ok', sub: 'sell(1) ✓ (99+1 ≤ 100)' }, b: { cls: 'ok', sub: 'sell(1) ✓ (99+1 ≤ 100)' } }, caption: '每个对象都针对自己那份过时的副本,正确地检查了它的不变量' },
+      { packets: [{ from: 'a', to: 'db', label: '保存 100' }, { from: 'b', to: 'db', label: '保存 100', delay: 0.3 }], nodes: { db: { cls: 'bad', sub: '卖出 2 个,只记了 1 个' } }, caption: '两者都保存了。卖出两个座位,只记了一个:这就是模块 11 中的丢失更新。' },
+      { reset: true, nodes: { db: { cls: 'blue', sub: 'CHECK (seats_sold ≤ capacity)' } }, caption: '修复:数据库也强制保证这条规则,使用原子条件更新或 CHECK 约束(模块 15)' },
+      { packets: [{ from: 'a', to: 'db', label: '+1', cls: 'ok' }, { from: 'b', to: 'db', label: '+1', cls: 'bad', lost: true, delay: 0.3 }], nodes: { a: 'ok', b: { cls: 'bad', sub: 'SoldOut(来自数据库)' }, db: { cls: 'ok', sub: 'seats_sold 100 / 100' } }, caption: '第二个请求被数据库拒绝。对象提供友好的错误;约束提供保证。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Money terminal (real)
+  Viz.terminal('#term-money', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: "Money(1500, 'USD') + Money(250, 'USD')", out: "Money(cents=1750, currency='USD')", cls: 'ok' },
+      { cmd: "Money(1500, 'USD') + Money(250, 'EUR')", out: 'ValueError: currency mismatch', cls: 'err' },
+      { cmd: "Money(-5, 'USD')", out: 'ValueError: negative money', cls: 'err', caption: '构造时校验:无效的 Money 永远不会存在' },
+      { cmd: 'm.cents = 1', out: "dataclasses.FrozenInstanceError: cannot assign to field 'cents'", cls: 'err', caption: '不可变:一旦检查过,就永远有效' },
+      { comment: '整数美分避免了什么', cmd: '0.1 + 0.2 == 0.3', out: 'False' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dispatch trace
+  Viz.trace('#trace-dispatch', {
+    code: `
+def checkout(gateway: PaymentGateway, cart):
+    result = gateway.charge(cart.customer, cart.total, cart.key)
+    return result.ok
+
+# in production
+checkout(StripeGateway(api_key), cart)
+
+# in a test
+fake = FakeGateway()
+checkout(fake, cart)
+assert fake.charges == [("u1", Money(5000, "USD"), "k-1")]`,
+    frames: [
+      { line: 6, stack: [{ fn: '<module>', vars: {} }], caption: '生产环境传入一个 StripeGateway' },
+      { line: 2, stack: [{ fn: '<module>', vars: {} }, { fn: 'checkout', vars: { gateway: 'StripeGateway', 'type(gateway).charge': 'StripeGateway.charge' } }], caption: 'gateway.charge 在 type(gateway) 上查找 charge:对服务商发起 HTTPS 调用' },
+      { line: 9, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[])' } }], caption: '测试传入一个 FakeGateway' },
+      { line: 2, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[])' } }, { fn: 'checkout', vars: { gateway: 'FakeGateway', 'type(gateway).charge': 'FakeGateway.charge' } }], caption: '<b>同一行代码</b>,不同的方法:替身只是记录这次调用' },
+      { line: 11, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[(…)])' } }], caption: '测试检查扣了什么款:无需网络,无需 API 密钥,只需几微秒' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DI swap graph
+  Viz.graph('#graph-swap', {
+    height: 380, interval: 1400, directed: true,
+    nodes: [
+      { id: 'svc', x: 130, y: 190, shape: 'rect', w: 180, h: 64, label: 'BookingService' },
+      { id: 'pg', x: 450, y: 190, shape: 'rect', w: 200, h: 64, label: 'PaymentGateway', sub: '«interface»', cls: 'blue' },
+      { id: 'stripe', x: 780, y: 90, shape: 'rect', w: 180, h: 56, label: 'StripeGateway' },
+      { id: 'net', x: 780, y: 20, shape: 'pill', w: 170, h: 34, label: '互联网 ☁', cls: 'ghost' },
+      { id: 'fake', x: 780, y: 300, shape: 'rect', w: 180, h: 56, label: 'FakeGateway', sub: 'charges = [...]' },
+    ],
+    edges: [{ from: 'svc', to: 'pg', label: '依赖' }, { from: 'pg', to: 'stripe', id: 'ps', label: '生产' }, { from: 'pg', to: 'fake', id: 'pf', label: '测试' }, { from: 'stripe', to: 'net', id: 'sn' }],
+    frames: [
+      { edges: { ps: 'dashed', pf: 'dashed' }, caption: 'BookingService 只知道接口' },
+      { edges: { ps: 'ok', pf: 'faint' }, nodes: { stripe: 'ok' }, packets: [{ from: 'svc', to: 'stripe', via: ['pg'], label: 'charge' }], caption: '生产环境的装配:真实的适配器,通过网络调用服务商' },
+      { edges: { ps: 'faint', pf: 'ok' }, nodes: { stripe: '', fake: 'ok' }, packets: [{ from: 'svc', to: 'fake', via: ['pg'], label: 'charge' }], caption: '测试环境的装配:替身。同样的服务代码,无需网络,结果确定' },
+      { nodes: { fake: { cls: 'amber', sub: 'decline_next = True' } }, packets: [{ from: 'fake', to: 'svc', via: ['pg'], label: '被拒绝', cls: 'bad' }], caption: '额外好处:替身可以按需模拟银行卡被拒或超时,而这对真实的服务商很难做到' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lookup table frames
+  Viz.frames('#frames-table', {
+    interval: 2400,
+    frames: [
+      { html: codeBlock([['def discount(kind, price):'], ['    if kind == "student":', 'old'], ['        return price * 0.8', 'old'], ['    elif kind == "senior":', 'old'], ['        return price * 0.75', 'old'], ['    elif kind == "staff":', 'old'], ['        return price * 0.5', 'old'], ['    elif kind == "child":', 'old'], ['        return price * 0.6', 'old'], ['    else:'], ['        return price']]), caption: '越来越长的 if/elif 链。新增一种类型就意味着修改已测试的代码,而且 AI 常常在别处重复这条链。' },
+      { html: codeBlock([['DISCOUNT_RATE = {', 'new'], ['    Kind.STUDENT: Decimal("0.80"),', 'new'], ['    Kind.SENIOR:  Decimal("0.75"),', 'new'], ['    Kind.STAFF:   Decimal("0.50"),', 'new'], ['    Kind.CHILD:   Decimal("0.60"),', 'new'], ['}', 'new'], [''], ['def discount(kind: Kind, price_cents: int) -> int:'], ['    rate = DISCOUNT_RATE.get(kind, Decimal("1"))'], ['    return int(price_cents * rate)']]), caption: '用数据,而不是分支:新增一种类型只需一行,而且业务方也可以评审这张表。通常比每条规则一个类更简单。' },
+      { html: codeBlock([['class PricingRule(Protocol):', 'new'], ['    def apply(self, price_cents: int) -> int: ...', 'new'], [''], ['class StudentDiscount:'], ['    def apply(self, p): return p * 80 // 100'], [''], ['class BuyTwoGetOneFree:'], ['    def apply_to_cart(self, items): ...'], ['', ''], ['# use polymorphism when rules differ in BEHAVIOR,'], ['# a table when they differ only in DATA']]), caption: '当规则需要不同的<i>逻辑</i>时,多态才物有所值。选择可行的最简单形式。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- inheritance explosion
+  (() => {
+    const nodes = [
+      { id: 't', x: 480, y: 40, shape: 'rect', w: 120, h: 40, label: 'Ticket' },
+      { id: 'g', x: 220, y: 130, shape: 'rect', w: 150, h: 40, label: 'GeneralTicket' },
+      { id: 'v', x: 740, y: 130, shape: 'rect', w: 130, h: 40, label: 'VIPTicket' },
+      { id: 'gs', x: 90, y: 230, shape: 'rect', w: 150, h: 40, label: 'StudentGeneral' },
+      { id: 'ge', x: 300, y: 230, shape: 'rect', w: 170, h: 40, label: 'EarlyBirdGeneral' },
+      { id: 'vs', x: 640, y: 230, shape: 'rect', w: 130, h: 40, label: 'StudentVIP' },
+      { id: 've', x: 850, y: 230, shape: 'rect', w: 150, h: 40, label: 'EarlyBirdVIP' },
+      { id: 'gse', x: 200, y: 330, shape: 'rect', w: 230, h: 40, label: 'StudentEarlyBirdGeneral', cls: 'bad' },
+      { id: 'vse', x: 750, y: 330, shape: 'rect', w: 200, h: 40, label: 'StudentEarlyBirdVIP', cls: 'bad' },
+    ];
+    const edges = [['t', 'g'], ['t', 'v'], ['g', 'gs'], ['g', 'ge'], ['v', 'vs'], ['v', 've'], ['gs', 'gse'], ['ge', 'gse'], ['vs', 'vse'], ['ve', 'vse']].map(([a, b]) => ({ from: b, to: a, directed: true }));
+    const hid = (ids) => Object.fromEntries(ids.map((i) => [i, { hidden: true }]));
+    Viz.graph('#graph-explode', {
+      nodes, edges, height: 370, interval: 1600,
+      frames: [
+        { nodes: hid(['gs', 'ge', 'vs', 've', 'gse', 'vse']), caption: '两个档位:3 个类。还算合理。' },
+        { nodes: { gs: { hidden: false }, ge: { hidden: false }, vs: { hidden: false }, ve: { hidden: false } }, caption: '增加两种折扣(学生、早鸟):每个 档位 × 折扣 都要一个子类。共 7 个类。' },
+        { nodes: { gse: { hidden: false }, vse: { hidden: false } }, caption: '“学生购买早鸟 VIP 票”:要么多重继承,要么再来一个类。共 9 个类,还出现了菱形继承。' },
+        { caption: '一般而言:T 个档位 × 2<sup>D</sup> 种折扣组合。3 个档位、4 种折扣就是 48 个类,而且对 Ticket 的每次修改都会波及所有这些类。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- composition cells
+  (() => {
+    const tiers = [['普通', 4000], ['VIP', 12000]];
+    const disc = [['—', (p) => p], ['学生 −20%', (p) => Math.floor(p * 0.8)], ['早鸟 −$10', (p) => p - 1000], ['学生 + 早鸟', (p) => Math.floor(p * 0.8) - 1000]];
+    const frames = [{ rows: [{ label: '档位', cells: tiers.map(([n, p]) => ({ v: n, sub: '$' + p / 100 })) }, { label: '折扣', cells: disc.slice(1, 3).map(([n]) => ({ v: n, cls: 'purple' })) }], caption: '2 个档位对象 + 2 个折扣对象。组合不需要新的类。' }];
+    tiers.forEach(([tn, tp], ti) => {
+      frames.push({
+        rows: [{ label: tn, cells: disc.map(([dn, f]) => ({ v: '$' + (f(tp) / 100).toFixed(2), sub: dn, cls: 'ok' })) }].concat(ti ? [{ label: tiers[0][0], cells: disc.map(([dn, f]) => ({ v: '$' + (f(tiers[0][1]) / 100).toFixed(2), sub: dn, cls: '' })) }] : []),
+        caption: `${tn}:每种组合只是折扣元组的不同取值,按规定的顺序应用`,
+      });
+    });
+    frames.push({ rows: [{ label: '学生 VIP 早鸟', cells: [{ v: '$120.00', sub: '基础价' }, { v: '$96.00', sub: '× 0.8', cls: 'purple' }, { v: '$86.00', sub: '− $10', cls: 'purple' }, { v: '$86.00', sub: 'max(p, 0)', cls: 'ok' }] }], caption: '原本棘手的情形现在只是普通数据。顺序很重要(先打 8 折再减 $10 ≠ 先减 $10 再打 8 折),所以它是规格的一部分。' });
+    Viz.cells('#cells-compose', { frames, interval: 1700, cellWidth: 120 });
+  })();
+
+  // ---------------------------------------------------------------- fragile terminal (real)
+  Viz.terminal('#term-fragile', {
+    title: 'zsh · /tmp/slides-14', prompt: '$', interval: 1500,
+    steps: [
+      { cmd: 'python3 fragile.py', outHtml: 'items: 3 count: <span class="r">6</span>', caption: '真实输出。add_all 先加了 3,然后父类的 add_all 又调用被重写的 add 加了 3 次。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Liskov trace
+  Viz.trace('#trace-liskov', {
+    code: `
+class Rectangle:
+    def set_width(self, w): self.w = w
+    def set_height(self, h): self.h = h
+    def area(self): return self.w * self.h
+
+class Square(Rectangle):
+    def set_width(self, w): self.w = self.h = w
+    def set_height(self, h): self.w = self.h = h
+
+def stretch(r: Rectangle):           # valid for ANY Rectangle
+    r.set_width(5)
+    r.set_height(2)
+    assert r.area() == 10
+
+stretch(Square())`,
+    frames: [
+      { line: 15, vars: {}, caption: '一个针对 Rectangle 契约编写的函数收到了一个 Square' },
+      { line: 11, vars: { 'r.w': 5, 'r.h': 5 }, caption: 'Square.set_width 同时也设置了高度' },
+      { line: 12, vars: { 'r.w': 2, 'r.h': 2 }, caption: '……而 set_height 同时也设置了宽度。我们刚设置的宽度没了。' },
+      { line: 13, vars: { 'r.w': 2, 'r.h': 2, 'r.area()': 4 }, error: 'AssertionError: 4 != 10', caption: '在数学上正方形是矩形;但在行为上它破坏了父类的契约(“设置高度不影响宽度”)。不满足里氏替换。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- SRP graph
+  Viz.graph('#graph-srp', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'bs', x: 470, y: 190, shape: 'rect', w: 230, h: 80, label: 'BookingService', sub: '1,100 行', cls: 'bad' },
+      { id: 'r1', x: 120, y: 60, shape: 'pill', w: 200, h: 40, label: '定价规则变化', cls: 'amber' },
+      { id: 'r2', x: 120, y: 320, shape: 'pill', w: 200, h: 40, label: '邮件文案变化', cls: 'amber' },
+      { id: 'r3', x: 820, y: 60, shape: 'pill', w: 200, h: 40, label: 'PDF 版式变化', cls: 'amber' },
+      { id: 'r4', x: 820, y: 320, shape: 'pill', w: 200, h: 40, label: '保留规则变化', cls: 'amber' },
+      { id: 'p', x: 120, y: 190, shape: 'rect', w: 150, h: 50, label: 'pricing.py', cls: 'ok' },
+      { id: 'n', x: 470, y: 330, shape: 'rect', w: 150, h: 50, label: 'Notifier', cls: 'ok' },
+      { id: 'd', x: 470, y: 50, shape: 'rect', w: 150, h: 50, label: 'TicketPdf', cls: 'ok' },
+      { id: 'h', x: 820, y: 190, shape: 'rect', w: 150, h: 50, label: 'HoldManager', cls: 'ok' },
+    ],
+    edges: [
+      { from: 'r1', to: 'bs', id: 'a1' }, { from: 'r2', to: 'bs', id: 'a2' }, { from: 'r3', to: 'bs', id: 'a3' }, { from: 'r4', to: 'bs', id: 'a4' },
+      { from: 'r1', to: 'p', id: 'b1' }, { from: 'r2', to: 'n', id: 'b2' }, { from: 'r3', to: 'd', id: 'b3' }, { from: 'r4', to: 'h', id: 'b4' },
+    ],
+    frames: [
+      { nodes: { p: { hidden: true }, n: { hidden: true }, d: { hidden: true }, h: { hidden: true } }, edges: { a1: 'bad', a2: 'bad', a3: 'bad', a4: 'bad' }, caption: '四个互不相关的修改理由全都落在同一个类上。每次修改都有可能影响另外三个(发散式变化)。' },
+      { nodes: { p: { hidden: false }, n: { hidden: false }, d: { hidden: false }, h: { hidden: false }, bs: { cls: 'blue', sub: '只负责协调:80 行' } }, edges: { a1: { hidden: true }, a2: { hidden: true }, a3: { hidden: true }, a4: { hidden: true } }, caption: '按修改的理由拆分。BookingService 负责协调这四个协作者。' },
+      { packets: [{ from: 'r2', to: 'n', label: '新文案' }], nodes: { n: 'current' }, caption: '修改邮件文案只涉及 Notifier。预订逻辑甚至不会出现在 diff 里。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OCP frames
+  Viz.frames('#frames-ocp', {
+    interval: 2400,
+    frames: [
+      { html: codeBlock([['# pricing.py, checkout.py, invoice.py, refunds.py, admin.py:'], ['if tier == "general":'], ['    base = 4000'], ['elif tier == "vip":'], ['    base = 12000'], ['elif tier == "balcony":       # NEW: added in 5 places', 'old'], ['    base = 6000', 'old']]), caption: '新增 "balcony" 意味着要修改五个已测试文件中的同一条分支链。漏掉一个,发票就会与结账不一致。' },
+      { html: codeBlock([['@dataclass(frozen=True)'], ['class Tier:'], ['    name: str'], ['    base_price_cents: int'], [''], ['TIERS = {t.name: t for t in ['], ['    Tier("general", 4000),'], ['    Tier("vip", 12000),'], ['    Tier("balcony", 6000),          # NEW: one line', 'new'], [']}']]), caption: '对扩展开放(添加一个 Tier),对修改关闭(不改动任何现有分支)。每个调用方都使用 tier.base_price_cents。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ISP cells
+  (() => {
+    const methods = ['get', 'put', 'delete', 'list', 'scan', 'bulk_import', 'export_csv', 'vacuum', 'replicate', 'set_ttl'];
+    const users = { 'BookingService': ['get', 'put'], 'ReportJob': ['scan', 'export_csv'], 'AdminTool': ['get', 'delete', 'bulk_import', 'vacuum'] };
+    const row = (name, used, show) => ({ label: name, cells: methods.map((m) => ({ v: used.includes(m) ? '●' : '', cls: show ? (used.includes(m) ? 'ok' : 'dim') : (used.includes(m) ? 'ok' : '') })) });
+    Viz.cells('#cells-isp', {
+      interval: 1800, cellWidth: 98,
+      frames: [
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }], caption: '一个臃肿的接口:10 个方法(真实的往往有 30 个)' },
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }].concat(Object.entries(users).map(([n, u]) => row(n, u, false))), caption: '每个客户端只用其中 2–4 个' },
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }].concat(Object.entries(users).map(([n, u]) => row(n, u, true))), caption: '然而,为 BookingService 的测试准备的替身必须实现全部 10 个方法,而且对 vacuum() 的修改会迫使 BookingService 重新编译和重新测试' },
+        { rows: [{ label: 'EventReader', cells: [{ v: 'get', cls: 'ok' }, { v: 'put', cls: 'ok' }] }, { label: 'ReportSource', cells: [{ v: 'scan', cls: 'ok' }, { v: 'export_csv', cls: 'ok' }] }, { label: 'AdminStore', cells: ['get', 'delete', 'bulk_import', 'vacuum'].map((v) => ({ v, cls: 'ok' })) }], caption: '拆分为按角色划分的接口。同一个类仍然可以实现全部三个;每个客户端只依赖属于它自己的那个。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- composition root
+  Viz.graph('#graph-root', {
+    height: 380, interval: 1300, directed: true,
+    nodes: [
+      { id: 'main', x: 110, y: 190, shape: 'rect', w: 170, h: 70, label: 'main.py', sub: '组合根', cls: 'purple' },
+      { id: 'cfg', x: 110, y: 50, shape: 'pill', w: 150, h: 40, label: '环境变量 / 配置' },
+      { id: 'repo', x: 450, y: 60, shape: 'rect', w: 200, h: 50, label: 'PostgresEventRepo' },
+      { id: 'pay', x: 450, y: 150, shape: 'rect', w: 200, h: 50, label: 'StripeGateway' },
+      { id: 'clk', x: 450, y: 240, shape: 'rect', w: 200, h: 50, label: 'SystemClock' },
+      { id: 'svc', x: 800, y: 190, shape: 'rect', w: 200, h: 70, label: 'BookingService', sub: '(repo, pay, clock)', cls: 'blue' },
+      { id: 'api', x: 800, y: 340, shape: 'rect', w: 200, h: 50, label: 'HTTP 处理函数' },
+    ],
+    edges: [{ from: 'cfg', to: 'main' }, { from: 'main', to: 'repo' }, { from: 'main', to: 'pay' }, { from: 'main', to: 'clk' }, { from: 'repo', to: 'svc' }, { from: 'pay', to: 'svc' }, { from: 'clk', to: 'svc' }, { from: 'svc', to: 'api' }],
+    frames: [
+      { caption: '唯一知道具体类、环境变量和密钥的地方' },
+      { packets: [{ from: 'cfg', to: 'main', label: 'DB_URL, KEY' }], caption: '在启动时只读取一次配置' },
+      { packets: [{ from: 'main', to: 'repo', label: 'new' }, { from: 'main', to: 'pay', label: 'new', delay: 0.2 }, { from: 'main', to: 'clk', label: 'new', delay: 0.4 }], nodes: { repo: 'ok', pay: 'ok', clk: 'ok' }, caption: '构造基础设施' },
+      { packets: [{ from: 'repo', to: 'svc', label: '' }, { from: 'pay', to: 'svc', label: '', delay: 0.2 }, { from: 'clk', to: 'svc', label: '', delay: 0.4 }], nodes: { svc: 'ok' }, caption: '把它们注入进去。测试用替身,以三行代码构建自己的小型组合根。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- strategy
+  Viz.graph('#graph-strategy', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 140, y: 160, shape: 'rect', w: 190, h: 70, label: 'Checkout', sub: 'rule.apply(price)' },
+      { id: 'i', x: 470, y: 160, shape: 'rect', w: 180, h: 60, label: 'PricingRule', sub: '«interface»', cls: 'blue' },
+      { id: 's1', x: 800, y: 60, shape: 'rect', w: 200, h: 46, label: 'StandardPricing' },
+      { id: 's2', x: 800, y: 160, shape: 'rect', w: 200, h: 46, label: 'SurgePricing ×1.5' },
+      { id: 's3', x: 800, y: 260, shape: 'rect', w: 200, h: 46, label: 'StudentDiscount' },
+    ],
+    edges: [{ from: 'c', to: 'i' }, { from: 'i', to: 's1', id: 'e1' }, { from: 'i', to: 's2', id: 'e2' }, { from: 'i', to: 's3', id: 'e3' }],
+    frames: [
+      { edges: { e1: 'ok', e2: 'faint', e3: 'faint' }, nodes: { s1: 'ok' }, packets: [{ from: 'c', to: 's1', via: ['i'], label: '$40' }], caption: '平常的一天:标准定价' },
+      { edges: { e1: 'faint', e2: 'ok' }, nodes: { s1: '', s2: 'ok' }, packets: [{ from: 'c', to: 's2', via: ['i'], label: '$40' }], caption: '开售时需求旺盛:传入一个不同的策略。Checkout 保持不变。' },
+      { caption: '如果永远只有一种策略,就是过度设计。那时它只是一个函数。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- adapter
+  Viz.graph('#graph-adapter', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'svc', x: 120, y: 160, shape: 'rect', w: 170, h: 60, label: 'BookingService' },
+      { id: 'ad', x: 470, y: 160, shape: 'rect', w: 220, h: 80, label: 'StripeGateway', sub: '适配器:1 个文件', cls: 'purple' },
+      { id: 'sdk', x: 820, y: 160, shape: 'rect', w: 200, h: 60, label: 'stripe SDK', sub: '供应商 API' },
+    ],
+    edges: [{ from: 'svc', to: 'ad', label: 'charge(customer, Money, key)' }, { from: 'ad', to: 'sdk', label: 'PaymentIntent.create(...)' }],
+    frames: [
+      { caption: '左边是你的接口,右边是供应商的接口' },
+      { packets: [{ from: 'svc', to: 'ad', label: 'Money(5000)' }], caption: '你的领域类型进入:以美分表示的 Money,你的幂等键' },
+      { packets: [{ from: 'ad', to: 'sdk', label: 'amount=5000, idempotency_key=…' }], caption: '适配器把它们翻译成供应商的参数' },
+      { packets: [{ from: 'sdk', to: 'ad', label: 'CardError(code="card_declined")', cls: 'bad' }, { from: 'ad', to: 'svc', label: 'ChargeResult(ok=False, reason=DECLINED)', cls: 'amber', delay: 1 }], caption: '供应商的错误被翻译成<b>你的</b>结果类型。供应商的异常永远不会泄漏到这个文件之外。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- factory
+  Viz.graph('#graph-factory', {
+    height: 340, interval: 1500, directed: true,
+    nodes: [
+      { id: 'a', x: 110, y: 60, shape: 'rect', w: 170, h: 46, label: 'payments.py', sub: ' ' },
+      { id: 'b', x: 110, y: 170, shape: 'rect', w: 170, h: 46, label: 'email.py', sub: ' ' },
+      { id: 'c', x: 110, y: 280, shape: 'rect', w: 170, h: 46, label: 'geocode.py', sub: ' ' },
+      { id: 'f', x: 470, y: 170, shape: 'rect', w: 240, h: 80, label: 'make_http_client(cfg)', sub: '工厂', cls: 'purple' },
+      { id: 'o', x: 820, y: 170, shape: 'rect', w: 230, h: 110, label: 'HttpClient', sub: 'timeout=3s · retries=2 · auth', cls: 'ok' },
+    ],
+    edges: [{ from: 'a', to: 'f', id: 'af' }, { from: 'b', to: 'f', id: 'bf' }, { from: 'c', to: 'f', id: 'cf' }, { from: 'f', to: 'o', id: 'fo', label: '构建' }],
+    frames: [
+      { nodes: { f: { hidden: true }, o: { hidden: true }, a: { sub: 'timeout=10' }, b: { sub: 'retries=5' }, c: { cls: 'bad', sub: '没有超时!' } }, caption: '没有工厂:每个模块都构建自己的客户端,各不相同。其中一个在供应商变慢时会永远挂起。' },
+      { nodes: { f: { hidden: false }, o: { hidden: false }, a: { sub: ' ' }, b: { sub: ' ' }, c: { cls: '', sub: ' ' } }, caption: '有了工厂:构造规则集中在一个地方' },
+      { packets: [{ from: 'a', to: 'o', via: ['f'], label: 'cfg' }, { from: 'c', to: 'o', via: ['f'], label: 'cfg', delay: 0.4 }], caption: '每个调用方得到的都是同一个配置正确的客户端。当构造只有一行时则是过度设计。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- repository
+  Viz.graph('#graph-repo', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'svc', x: 120, y: 160, shape: 'rect', w: 170, h: 60, label: 'BookingService' },
+      { id: 'r', x: 450, y: 160, shape: 'rect', w: 220, h: 80, label: 'EventRepository', sub: 'get(id) · save(event)', cls: 'blue' },
+      { id: 'pg', x: 810, y: 80, shape: 'db', w: 180, h: 80, label: 'PostgresEventRepo' },
+      { id: 'mem', x: 810, y: 250, shape: 'rect', w: 200, h: 56, label: 'InMemoryEventRepo', sub: '字典,供测试使用' },
+    ],
+    edges: [{ from: 'svc', to: 'r' }, { from: 'r', to: 'pg', id: 'rp' }, { from: 'r', to: 'mem', id: 'rm' }],
+    frames: [
+      { packets: [{ from: 'svc', to: 'pg', via: ['r'], label: 'get(7)' }], edges: { rp: 'ok', rm: 'faint' }, caption: '生产环境:SQL 只存在于 PostgresEventRepo 中' },
+      { packets: [{ from: 'svc', to: 'mem', via: ['r'], label: 'get(7)' }], edges: { rp: 'faint', rm: 'ok' }, caption: '单元测试:以字典为后端的替身。集成测试仍然针对真实的 Postgres 运行真实的实现(模块 21)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- observer
+  Viz.graph('#graph-observer', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'b', x: 140, y: 160, shape: 'rect', w: 180, h: 60, label: 'BookingService' },
+      { id: 'bus', x: 450, y: 160, shape: 'pill', w: 200, h: 50, label: '事件', cls: 'purple' },
+      { id: 'e', x: 800, y: 60, shape: 'rect', w: 180, h: 46, label: 'EmailReceipt' },
+      { id: 'a', x: 800, y: 160, shape: 'rect', w: 180, h: 46, label: 'Analytics' },
+      { id: 'w', x: 800, y: 260, shape: 'rect', w: 180, h: 46, label: 'WaitlistUpdater' },
+    ],
+    edges: [{ from: 'b', to: 'bus', label: '发布' }, { from: 'bus', to: 'e' }, { from: 'bus', to: 'a' }, { from: 'bus', to: 'w', id: 'bw' }],
+    frames: [
+      { nodes: { w: { hidden: true } }, packets: [{ from: 'b', to: 'bus', label: 'TicketPurchased' }], caption: '预订代码发布 "TicketPurchased(booking_id, user_id)"' },
+      { packets: [{ from: 'bus', to: 'e', label: '' }, { from: 'bus', to: 'a', label: '' }], nodes: { e: 'ok', a: 'ok' }, caption: '各个监听者独立地作出反应' },
+      { nodes: { w: { hidden: false, cls: 'amber' } }, packets: [{ from: 'bus', to: 'w', label: '新增!' }], caption: '添加新的监听者而不必触碰 BookingService。(跨进程时,这就变成了队列:模块 24。)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- over-engineering
+  (() => {
+    const layers = ['caller', 'PricingFacade', 'PricingStrategyFactoryProvider', 'AbstractPricingStrategyFactory', 'DefaultPricingStrategyFactory', 'PricingStrategyRegistry', 'AbstractPricingStrategy', 'StudentPricingStrategy'];
+    const nodes = layers.map((l, k) => ({ id: 'l' + k, x: 480, y: 25 + k * 52, shape: 'rect', w: Math.max(170, l.length * 10.5), h: 38, label: l, cls: k === 7 ? 'ok' : k ? 'bad' : '' }));
+    nodes.push({ id: 'fn', x: 480, y: 210, shape: 'rect', w: 460, h: 64, label: 'def student_price(cents): return cents * 80 // 100', cls: 'ok' });
+    const edges = layers.slice(1).map((_, k) => ({ from: 'l' + k, to: 'l' + (k + 1), directed: true, id: 'e' + k }));
+    edges.push({ from: 'l0', to: 'fn', id: 'efn', directed: true });
+    const all = (p) => Object.fromEntries(layers.map((_, k) => ['l' + k, p]));
+    Viz.graph('#graph-overeng', {
+      nodes, edges, height: 420, interval: 1700,
+      frames: [
+        { nodes: { fn: { hidden: true } }, edges: { efn: { hidden: true } }, caption: '为了 <code>price × 0.8</code> 用了 8 个类、7 次跳转。只有两条规则;只有一个调用方。' },
+        { packets: [{ from: 'l0', to: 'l7', via: ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'], label: 'price' }], caption: '每个读者(以及未来每一次 AI 的修改)都必须沿着这条路径才能找到那行算术' },
+        { nodes: Object.assign(all({ hidden: true }), { l0: { hidden: false }, fn: { hidden: false } }), edges: { efn: { hidden: false } }, caption: '评审意见:“每一层各有多少个实现和调用方?换成一个函数;等第二条会变化的规则真正出现时再添加策略。”' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- aliasing cells
+  (() => {
+    const box = (vals, cls) => vals.map((v) => ({ v, cls }));
+    Viz.cells('#cells-alias', {
+      interval: 1700,
+      frames: [
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'blue') }], html: '<code>held = event.seats</code>', caption: '没有复制:两个名字指向<b>同一个</b>列表对象' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'blue') }, { label: 'held', cells: [{ v: '↑ 同一个对象', cls: 'ghost', w: 2 }] }], html: '<code>held = event.seats</code>', caption: '两个引用,一个列表' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'", "'B7'"], 'bad') }, { label: 'held', cells: [{ v: '↑ 同一个对象', cls: 'ghost', w: 3 }] }], html: "<code>held.append('B7')</code>", caption: '向 held 追加元素,悄悄地改变了 event。“谁修改了这个列表?”' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'ok') }, { label: 'held', cells: box(["'A1'", "'A2'", "'B7'"], 'blue') }], html: "<code>event.seats</code> 是一个 <code>tuple</code>;<code>held = list(event.seats)</code>", caption: '不可变数据(元组、冻结的数据类)或显式的复制,使这个缺陷不可能发生' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-default', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: 'def add_item(item, items=[]):\n...     items.append(item); return items', out: '' },
+      { cmd: "add_item('a')", out: "['a']" },
+      { cmd: "add_item('b')", out: "['a', 'b']", cls: 'err', caption: '真实输出。默认列表在函数定义时只创建一次,被每次调用共享。这是 AI 生成代码中的经典缺陷。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- functional core graph
+  Viz.graph('#graph-core', {
+    height: 400, interval: 1400, directed: true,
+    groups: [{ x: 20, y: 20, w: 920, h: 360, label: '命令式外壳:handle_booking()(很薄;几个集成测试)', cls: 'amber' }, { x: 340, y: 120, w: 280, h: 160, label: '函数式核心(纯)', cls: 'blue solid' }],
+    nodes: [
+      { id: 'req', x: 110, y: 100, shape: 'pill', w: 150, h: 40, label: 'HTTP 请求' },
+      { id: 'db', x: 110, y: 300, shape: 'db', w: 140, h: 70, label: 'repo' },
+      { id: 'clk', x: 110, y: 200, shape: 'pill', w: 130, h: 40, label: '时钟' },
+      { id: 'core', x: 480, y: 210, shape: 'rect', w: 220, h: 70, label: 'decide_booking()', sub: '(snapshot, request, now)', cls: 'blue' },
+      { id: 'pay', x: 840, y: 120, shape: 'rect', w: 150, h: 46, label: '支付' },
+      { id: 'resp', x: 840, y: 300, shape: 'pill', w: 160, h: 40, label: 'HTTP 响应' },
+    ],
+    edges: [{ from: 'req', to: 'core' }, { from: 'db', to: 'core' }, { from: 'clk', to: 'core' }, { from: 'core', to: 'pay' }, { from: 'core', to: 'resp' }],
+    frames: [
+      { caption: '决策在中间;所有副作用都被推到边缘' },
+      { packets: [{ from: 'req', to: 'core', label: 'qty=2' }, { from: 'db', to: 'core', label: '快照', delay: 0.2 }, { from: 'clk', to: 'core', label: 'now', delay: 0.4 }], caption: '外壳收集输入:解析请求、加载快照、读取时钟' },
+      { nodes: { core: 'current' }, caption: '核心负责决策。没有 I/O,所以结果是确定的,可以用一张用例表来测试。' },
+      { nodes: { core: 'ok' }, packets: [{ from: 'core', to: 'pay', label: 'Accept($50)' }, { from: 'core', to: 'resp', label: '201', delay: 0.4 }], caption: '外壳负责执行这个决策。非常适合委托:用示例来规定核心;外壳短到可以逐行评审。' },
+    ],
+  });
+
+  Viz.terminal('#term-core', {
+    title: 'zsh · /tmp/slides-14', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_core.py', outHtml: '........                                     [100%]\n<span class="g">8 passed in 0.01s</span>', caption: '对上面那张表的真实运行' }],
+  });
+
+  // ---------------------------------------------------------------- interface drift frames
+  Viz.frames('#frames-drift', {
+    interval: 2600,
+    frames: [
+      { html: codeBlock([['# your spec'], ['def place_hold(self, user_id: str, qty: int) -> Hold:'], ['def confirm(self, hold_id: str) -> Booking:'], ['def release_expired(self) -> int:'], [''], ['# the AI\'s implementation (all 8 tests pass)'], ['def place_hold(self, user_id: str, qty: int, ttl: int = 600) -> Hold:', 'old'], ['def confirm(self, hold_id: str) -> Booking | None:', 'old'], ['def release_expired(self, now=datetime.now()) -> int:', 'old']]), caption: '测试通过了,但契约在三个地方发生了变化' },
+      { html: '<ul class="smaller"><li><b>扩大了接口:</b><code>ttl</code> 参数。现在调用方可以选择保留时长,而这是一条业务规则。删掉它。</li><li><b>改变了返回类型:</b><code>Booking | None</code>。你的规格说 confirm 会抛出 <code>HoldExpired</code>;返回 <code>None</code> 会把一个检查推给每个调用方。类型检查器会标出它。</li><li><b>隐藏的时钟,只求值一次:</b><code>now=datetime.now()</code> 在导入时就被计算,之后永远不变。在长时间运行的服务器中,过期功能会悄悄失效。应使用注入的时钟。</li></ul>', caption: '每次都要把签名与规格做 diff。测试检查的是你想到的行为;签名 diff 检查的是契约。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

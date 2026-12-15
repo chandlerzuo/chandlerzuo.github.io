@@ -1,0 +1,1190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>21 · 大规模测试策略</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .small-cells .cell { min-width: 40px; min-height: 32px; font-size: 15px; }
+  .small-cells .cells-wrap { gap: 3px; }
+  .small-cells .cells-label { width: 170px; font-size: 15px; }
+  .wide-cells .cell { min-width: 120px; min-height: 34px; font-size: 15px; padding-top: 2px; padding-bottom: 2px; }
+  .wide-cells .cells-row { margin: 0; }
+  .wide-cells .cells-label { width: 330px; font-size: 15px; text-align: left; }
+  .levels .cell { min-width: 112px; font-size: 15px; }
+  .levels .cells-label { width: 360px; font-size: 15px; text-align: left; font-family: var(--font); }
+  .svgframe svg { width: 100%; height: auto; max-height: 430px; display: block; }
+  .codebox { box-sizing: border-box; width: 100% !important; font-size: 18px !important; background: #272822; color: #f8f8f2; border-radius: 10px; padding: 12px 16px; font-family: var(--mono); font-size: 17px; line-height: 1.45; white-space: pre; margin: 0; }
+  .codebox .c { color: #75715e; } .codebox .k { color: #f92672; } .codebox .s { color: #e6db74; } .codebox .g { color: #a6e22e; }
+  .double-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 18px; align-items: start; font-size: 22px; }
+  .double-grid h3 { color: var(--accent); margin: 0 0 6px; }
+</style>
+</head>
+<body data-footer="模块 21 · 大规模测试策略">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 5 单元 · 生产工程 · 模块 21</div>
+  <h1>大规模测试策略</h1>
+  <p class="subtitle">写哪些测试、写多少、在哪里运行,以及这套测试是否值得你信任。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 9 周 · P3 本周开始</p>
+  <aside class="notes">模块 05 教的是如何设计单个好测试。本模块讲的是整体组合:一个完整系统所需的全部测试,以及如何评判 AI 写出的测试套件。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>05</b><small>测试设计</small></div>
+    <div><b>19</b><small>可靠性</small></div>
+    <div><b>20</b><small>CI/CD</small></div>
+    <div class="on"><b>21</b><small>测试策略</small></div>
+    <div><b>P3</b><small>毕业设计开始</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>测试是为了什么:保真度与速度</li>
+        <li>金字塔、冰淇淋筒与奖杯</li>
+        <li>测试替身:真实、伪实现、桩、模拟对象、间谍</li>
+        <li>使用真实依赖的集成测试</li>
+        <li>契约测试与端到端测试</li>
+        <li>负载测试与拐点</li>
+        <li>不稳定的测试</li>
+        <li>覆盖率与变异得分</li>
+        <li>撰写测试策略</li>
+      </ol>
+    </div>
+    <div>
+      <h4>先修要求</h4>
+      <ul class="smaller">
+        <li>05 测试基础(变异测试!)</li>
+        <li>15 数据库,16 API 契约</li>
+        <li>19 SLO 与百分位数</li>
+      </ul>
+      <div class="callout smaller">动画:<b>▶</b> 播放,<b>▶|</b> 单步。按键:<code>]</code> 单步,<code>[</code> 后退,<code>\</code> 播放/暂停。</div>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:单元测试单独检查一小段代码;集成测试把几个部分(例如你的服务加一个真实数据库)放在一起检查;契约测试检查两个服务在消息格式上是否一致;端到端(E2E)测试像用户那样驱动整个系统;负载测试同时模拟许多用户;不稳定(flaky)指对同样的代码有时通过、有时失败。</aside>
+</section>
+
+<section>
+  <h2>为什么重要</h2>
+  <p>大多数流入生产环境的缺陷都藏在组件之间的<b>接缝</b>处。糟糕的测试策略会以两种方式之一失败:</p>
+  <div class="cols" style="margin-top:16px">
+    <div class="card fragment"><h4>失败 1 · 绿色的谎言</h4>成千上万个快速、过度 mock 的单元测试全部通过,而真实的系统却在重复预订座位。</div>
+    <div class="card fragment"><h4>失败 2 · 红色的噪声</h4>一套缓慢、不稳定、没人信任的端到端测试。大家都反复重跑直到变绿。</div>
+  </div>
+  <div class="callout ai fragment smaller">智能体生成测试很快,而生成的测试往往很<b>浅</b>:它们把一切都 mock 掉,只断言某个方法被调用过,或者复述实现。一套测试可以显示 95% 的覆盖率,却几乎没有验证什么。<b>正是测试让你无需同等仔细地阅读每一行,就能接受 AI 的代码</b>,所以评判测试是一项核心技能。</div>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks">
+    <li><b>设计</b>测试策略,把每个风险分配给单元、集成、契约、E2E 或性能测试</li>
+    <li><b>解释</b>金字塔及其替代模型,并<b>论证</b>一种分布</li>
+    <li>在真实依赖、伪实现和模拟对象之间<b>做出选择</b>,并<b>识别</b>过度 mock</li>
+    <li>为使用真实依赖的集成测试和消费者驱动的契约测试<b>编写规格说明</b></li>
+    <li><b>规划并解读</b>负载测试:开放与封闭负载、百分位数、拐点</li>
+    <li><b>诊断并管理</b>不稳定的测试</li>
+    <li>利用变异测试、覆盖率和评审<b>评估</b> AI 生成的测试套件</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 PURPOSE -->
+<section class="section-slide">
+  <h2>1 · 测试是为了什么</h2>
+  <p>单位成本所发现的缺陷与获得的信心</p>
+</section>
+
+<section>
+  <h2>三项职责,四种成本</h2>
+  <div class="cols">
+    <div>
+      <h4>测试做什么</h4>
+      <ol>
+        <li><b>捕获回归</b>:一次变更破坏了原本能工作的东西(即<i>回归</i>)</li>
+        <li><b>规定行为</b>:可执行的文档</li>
+        <li><b>使变更成为可能</b>:放心地重构(或让智能体重构)</li>
+      </ol>
+    </div>
+    <div>
+      <h4>测试的代价</h4>
+      <ul>
+        <li><b>编写</b>的时间(有了 AI,现在很便宜)</li>
+        <li><b>运行</b>的时间(每个 PR,永远)</li>
+        <li><b>维护</b>的时间(在无害的重构,即不改变行为的结构调整时也会失败?)</li>
+        <li><b>误报</b>:最昂贵的。它们教人无视红色。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn fragment smaller">AI 让编写测试几乎免费。它<b>没有</b>让运行、维护或信任测试变得免费。测试越多并不自动意味着越好。</div>
+  <aside class="notes">通俗地说:PR(拉取请求)是提议的变更,由队友评审;CI 对每一个 PR 自动运行测试。误报是在其实没有任何问题时测试却失败了。</aside>
+</section>
+
+<section>
+  <h2>核心权衡:保真度与速度</h2>
+  <div id="viz-tradeoff" class="svgframe"></div>
+  <aside class="notes">逐步讲解。每种测试类型落在不同的位置。没有哪一种在整体上最好;每个风险都需要既足够便宜、又有足够保真度能看到它的那个点。保真度指测试环境与真实生产环境有多接近。确定性指同样的代码总是给出同样的结果。</aside>
+</section>
+
+<!-- ============================================================ 2 PYRAMID -->
+<section class="section-slide">
+  <h2>2 · 测试金字塔</h2>
+  <p>……及其批评者</p>
+</section>
+
+<section>
+  <h2>金字塔、冰淇淋筒、奖杯</h2>
+  <div id="viz-pyramid" class="svgframe"></div>
+  <aside class="notes">金字塔(Mike Cohn):大量快速的单元测试。冰淇淋筒:反模式,以手工测试和 E2E 为主。奖杯(Kent C. Dodds):大部分精力放在集成测试上,因为大多数服务代码是胶水。重点不在形状。</aside>
+</section>
+
+<section>
+  <h2>真正的规则:能发现它的最低层级</h2>
+  <p class="smaller"><span class="tag green">✓ 能发现它的最低层级</span> <span class="tag blue">也能发现,但更慢</span> <span class="tag">✕ 看不到这个缺陷</span></p>
+  <div id="viz-levels" class="levels"></div>
+  <aside class="notes">逐个讲解每个风险。注意带 mock 的单元测试根本看不到 SQL 或约束方面的缺陷。注意 E2E 几乎什么都能看到,这正是它诱人的原因,也是它成为发现缺陷的最慢、最不稳定之处的原因。</aside>
+</section>
+
+<!-- ============================================================ 3 DOUBLES -->
+<section class="section-slide">
+  <h2>3 · 测试替身</h2>
+  <p>真实、伪实现、桩、模拟对象、间谍</p>
+</section>
+
+<section>
+  <h2>提供依赖的五种方式</h2>
+  <div id="viz-doubles"></div>
+  <aside class="notes">定义每种替身:真实(real)是实际的依赖;伪实现(fake)是可工作的简化版本(例如内存数据库);桩(stub)返回预设的答案;模拟对象(mock)记录调用,让测试可以检查它们;间谍(spy)是被包装起来的真实对象,在继续履行职责的同时记录自己被如何调用。</aside>
+</section>
+
+<section>
+  <h2>mock 实际上验证了什么</h2>
+  <div id="viz-mockseq"></div>
+  <aside class="notes">mock 会回答我们告诉它的任何内容。测试得到的唯一新信息是服务调用了 reserve。关于 SQL、约束或事务的任何东西都没有被执行到。</aside>
+</section>
+
+<section>
+  <h2>演示:mock 的测试通过了,系统却是坏的</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim data-line-numbers="9-11|15">
+class SqliteSeatRepo:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.execute("CREATE TABLE bookings "
+                     "(seat_id INT, user_id INT, status TEXT)")
+
+    def is_free(self, seat_id):
+        row = self.conn.execute(
+            "SELECT 1 FROM bookings WHERE seat_id = ?"
+            " AND status = 'BOOKED'", (seat_id,)
+        ).fetchone()
+        return row is None
+
+    def reserve(self, user_id, seat_id):
+        self.conn.execute("INSERT INTO bookings "
+                          "VALUES (?, ?, 'booked')", ...)
+    </code></pre>
+    <div id="viz-term-mock"></div>
+  </div>
+  <aside class="notes">真实运行,Python 3.12,pytest 9。缺陷是大小写不一致:我们写入 'booked' 却检查 'BOOKED'。于是 is_free 总是 True,每个座位都能被卖两次。对仓储做的 mock 永远看不到这一点。通俗地说:SQLite 是一个微型数据库引擎;repo(仓储)类封装对数据库的访问;大小写不一致指在数据库比较中 'booked' 和 'BOOKED' 是不同的字符串。</aside>
+</section>
+
+<section>
+  <h2>使用替身的经验法则</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>对你拥有且能运行的东西,用真实或伪实现</b>:数据库、缓存、队列。容器让这变得廉价。mock 数据库测试的是你对 SQL 的<i>假设</i>,而不是 SQL。</li>
+      <li><b>在你无法控制的边界处用伪实现或桩</b>(第三方 API),并用契约测试让伪实现保持真实。</li>
+      <li><b>少用 mock</b>,主要用于<b>向外的效果</b>(“向这个地址发出了一封邮件”)。</li>
+    </ul>
+    <div class="callout bad smaller">
+      <b>断言内部调用序列</b>会使测试与实现耦合。它们<b>在无害的重构时失败</b>,又<b>在真正的缺陷出现时通过</b>:两头都是最糟的。
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>不要 mock 你不拥有的东西</h2>
+  <p class="smaller">mock <code>boto3</code> 或支付 SDK 的调用链会把你的测试冻结在服务商的内部 API 上。用你自己的小接口把它封装起来,再对<b>那个接口</b>做伪实现。</p>
+  <div id="viz-adapter"></div>
+</section>
+
+<!-- ============================================================ 4 INTEGRATION -->
+<section class="section-slide">
+  <h2>4 · 集成测试</h2>
+  <p>一个服务,连同它真实的基础设施</p>
+</section>
+
+<section>
+  <h2>集成测试剖析</h2>
+  <div id="viz-integ"></div>
+  <aside class="notes">服务在测试中以进程内方式运行。Postgres 运行在由 Testcontainers 或 Docker Compose 启动的一次性容器中。先运行真实的迁移,这样迁移的缺陷也能被发现。通俗地说:Postgres 是一个数据库程序;容器是运行它的一种打包的、隔离的方式;Testcontainers 是在测试期间启动容器的库;迁移是改变数据库结构的脚本。</aside>
+</section>
+
+<section>
+  <h2>CI 中的真实 Postgres <span class="tag amber">示意</span></h2>
+  <div class="cols">
+    <pre><code class="language-yaml" data-trim>
+# docker-compose.test.yml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: test        # 仅用于测试的密钥
+      POSTGRES_DB: tixd_test
+    ports: ["127.0.0.1:55432:5432"]  # 仅限本地
+    tmpfs: /var/lib/postgresql/data  # 快速、一次性
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 1s
+      retries: 30
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+# conftest.py
+@pytest.fixture(scope="session")
+def engine():
+    eng = create_engine(TEST_DSN)
+    run_migrations(eng)          # 真实的迁移
+    return eng
+
+@pytest.fixture
+def db(engine):
+    conn = engine.connect()
+    tx = conn.begin()
+    yield conn                   # 测试在这里运行
+    tx.rollback()                # 不会留下任何东西
+    conn.close()
+    </code></pre>
+  </div>
+  <p class="smaller muted">示意:制作这些幻灯片的机器上没有 Docker。实验 21.1 会让你针对 P2 真正运行它。</p>
+  <aside class="notes">大声念出这个文件:services 列出要启动的容器;image 是要运行的程序;environment 设置变量;ports 只在 127.0.0.1(你自己的机器)上发布端口;tmpfs 把数据保存在内存中所以是一次性的;healthcheck 反复询问数据库是否就绪。pytest 中的夹具(fixture)是测试复用的准备代码;scope=session 表示整个运行期间只准备一次。</aside>
+</section>
+
+<section>
+  <h2>隔离测试数据:每个测试都回滚</h2>
+  <div id="viz-rollback"></div>
+  <aside class="notes">通俗地说:事务把数据库变更分成一组,要么全部成功要么全部失败;回滚撤销它们,所以每个测试都不留痕迹。</aside>
+</section>
+
+<section>
+  <h2>只有真实的依赖才能让你看到……</h2>
+  <div class="cols c3">
+    <div class="card"><h4>约束</h4>数据库强制执行的规则:唯一、外键(必须指向已存在的行)、检查、<code>NOT NULL</code>。真正防止重复预订的东西。</div>
+    <div class="card"><h4>事务</h4>同时进行的变更如何相互作用:隔离级别、锁等待、死锁(两个等待者互相阻塞)、<code>SELECT … FOR UPDATE</code>。</div>
+    <div class="card"><h4>查询行为</h4>大小写敏感、NULL 语义、排序规则、时区,SQLite ≠ Postgres。</div>
+  </div>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card"><h4>序列化</h4>小数精度、JSON 列、时间戳的往返转换。</div>
+    <div class="card"><h4>超时</h4>语句超时、并发测试下连接池耗尽。</div>
+    <div class="card"><h4>迁移</h4>迁移能在非空的表上运行吗?</div>
+  </div>
+  <aside class="notes">通俗地说:排序规则(collation)是排序和比较文本的规则;序列化是把数据转换成可存储或可发送的形式,例如 JSON;连接池是一组数量有限、可复用的数据库连接;超时是放弃之前等待多久。</aside>
+</section>
+
+<section>
+  <h2>并发测试:50 个人,一个座位</h2>
+  <div id="viz-conc"></div>
+  <aside class="notes">这是小规模的 P2 测试框架。不变量是恰好一个 201 和 49 个 409。针对真实的 Postgres 运行它;在 SQLite 上,加锁方式不同,测试什么也证明不了。通俗地说:并发指许多事情同时发生;HTTP 201 表示已创建,409 表示冲突(座位已被占用);不变量是必须始终成立的规则。</aside>
+</section>
+
+<!-- ============================================================ 5 CONTRACT -->
+<section class="section-slide">
+  <h2>5 · 契约测试与端到端测试</h2>
+  <p>在 CI 而不是生产环境中发现被破坏的边界</p>
+</section>
+
+<section>
+  <h2>契约测试所防止的失败</h2>
+  <div id="viz-rename"></div>
+  <aside class="notes">通俗地说:字段是消息中一项具名的数据,例如 payment_id;消费者是发起调用的服务,提供者是应答的服务。</aside>
+</section>
+
+<section>
+  <h2>消费者驱动的契约(例如 Pact)</h2>
+  <div id="viz-pact"></div>
+  <aside class="notes">消费者的测试记录它们所依赖的内容。提供者的 CI 针对真实的提供者回放这些记录。被重命名的字段会让提供者的构建在部署之前就失败,而且没人需要把两个服务一起搭起来。</aside>
+</section>
+
+<section>
+  <h2>更轻量的替代方式:基于模式的契约</h2>
+  <div class="cols">
+    <pre><code class="language-yaml" data-trim>
+# openapi.yaml(假支付服务商)
+paths:
+  /payments:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              required: [amount_cents, currency, idempotency_key]
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                required: [payment_id, status]
+    </code></pre>
+    <div class="smaller">
+      <ol>
+        <li>发布一份规格:对请求与响应的机器可读描述(OpenAPI、protobuf、JSON Schema)</li>
+        <li><b>提供者</b>测试:根据它验证真实的响应</li>
+        <li><b>消费者</b>测试:根据它验证其伪实现的响应和它自己的请求</li>
+        <li>重命名一个字段 → 一方的 CI 变红</li>
+      </ol>
+      <div class="callout smaller">与模块 16 相关:新增型变更是兼容的;重命名和删除则不是。</div>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:YAML 是一种纯文本配置格式,用缩进表示嵌套;paths 列出 API 提供的 URL(端点);post 表示发送数据的 HTTP 请求;required 列出必须存在的字段;201 是表示已创建的状态码;idempotency_key 是一个唯一令牌,使重试的请求能被识别出来,从而不会被应用两次。</aside>
+</section>
+
+<section>
+  <h2>端到端测试:少、专注、有韧性</h2>
+  <div id="viz-journey"></div>
+  <div class="cols c3 smaller" style="margin-top:4px">
+    <div><b>少:</b>只测关键旅程(注册、预订、支付、取消)</div>
+    <div><b>有韧性:</b>等待条件、稳定的选择器、自己的测试数据</div>
+    <div><b>部署后:</b>在预发布和金丝雀中做冒烟测试(模块 20)</div>
+  </div>
+  <aside class="notes">通俗地说:UI 是用户看到的界面;选择器是测试在页面上找到按钮的方式;预发布是生产环境的演练副本;金丝雀是面向真实流量的小规模首次发布。</aside>
+</section>
+
+<!-- ============================================================ 7 LOAD -->
+<section class="section-slide">
+  <h2>6 · 性能与负载测试</h2>
+  <p>在我们预期的负载下够不够快?超出之后会怎样?</p>
+</section>
+
+<section>
+  <h2>四个问题,四种负载形状</h2>
+  <div id="viz-shapes"></div>
+  <aside class="notes">通俗地说:负载测试 = 预期的峰值流量;压力测试 = 一直加压直到崩溃;浸泡测试 = 运行数小时以暴露泄漏;尖峰测试 = 流量突然跃升。SLO 指服务等级目标,是一个承诺的目标,例如 99% 的请求在 300 毫秒以内。</aside>
+</section>
+
+<section>
+  <h2>封闭与开放的工作负载模型</h2>
+  <div id="viz-openclosed"></div>
+  <aside class="notes">封闭:20 个虚拟用户各自等到收到响应后才发送下一个请求。当服务器从 50 毫秒变慢到 1 秒时,这些用户发送的请求少了 20 倍。测试很“礼貌”地退让,从而掩盖了问题。真实用户不会互相等待。</aside>
+</section>
+
+<section>
+  <h2>协调遗漏,用数字说话</h2>
+  <div class="cols middle">
+    <div class="smaller">
+      <p>30 秒的测试。服务器从 <b>50 毫秒</b>变慢到 <b>1 秒</b>,持续 10 秒。</p>
+      <table>
+        <tr><th></th><th>封闭(20 个用户)</th><th>开放(400 请求/秒)</th></tr>
+        <tr><td>发送的请求数</td><td>8,000 + 200 = 8,200</td><td>12,000</td></tr>
+        <tr><td>落在缓慢窗口内的请求</td><td>200 (2.4%)</td><td>4,000 (33%)</td></tr>
+        <tr><td>报告的 p95</td><td class="good">50 毫秒</td><td class="bad">≥ 1 秒</td></tr>
+      </table>
+    </div>
+    <div class="callout warn smaller">封闭测试<b>遗漏</b>了真实用户在服务器变慢期间本会发出的请求,因为它的虚拟用户被卡住在等待。这就是<b>协调遗漏</b>(Gil Tene)。使用<b>恒定到达速率</b>的执行器(k6、Locust)并报告百分位数。</div>
+  </div>
+</section>
+
+<section>
+  <h2>找到拐点</h2>
+  <p class="smaller">排队模型(M/M/1):一台服务器,每个请求 10 毫秒,因此容量 μ = 100 请求/秒。系统内停留时间 $W = \dfrac{1}{\mu - \lambda}$。按下播放来提高施加的负载 λ。</p>
+  <div id="viz-knee"></div>
+  <aside class="notes">通俗地说:拐点是图上延迟突然飙升的弯折处;M/M/1 是只有一台服务器、请求随机到达的基本排队模型;吞吐量是每秒处理的请求数;饱和指某个资源完全繁忙。</aside>
+</section>
+
+<section>
+  <h2>为什么永远不要在 99% 利用率下运行</h2>
+  <div class="cols middle">
+    <table>
+      <tr><th>利用率 ρ</th><th>排队因子 ρ/(1−ρ)</th><th>延迟(服务时间 10 毫秒)</th></tr>
+      <tr><td>50%</td><td>1</td><td>20 毫秒</td></tr>
+      <tr><td>80%</td><td>4</td><td>50 毫秒</td></tr>
+      <tr><td>90%</td><td>9</td><td>100 毫秒</td></tr>
+      <tr><td>95%</td><td>19</td><td>200 毫秒</td></tr>
+      <tr class="fragment"><td>99%</td><td><b>99</b></td><td class="bad">1,000 毫秒</td></tr>
+    </table>
+    <div class="callout smaller">最后 10% 的容量要付出 10 倍的延迟。负载测试分步增加负载(10、25、50、100、200 请求/秒),找出这条曲线<b>在你的系统上</b>于何处弯折,然后把容量规划在远低于它的位置。</div>
+  </div>
+</section>
+
+<section>
+  <h2>为工作负载建模:热点</h2>
+  <p class="smaller">人人都想要前排。如果每个虚拟用户都预订均匀随机的座位,这样的负载测试永远发现不了热点行上的锁争用。</p>
+  <div id="viz-hot" class="small-cells"></div>
+</section>
+
+<section>
+  <h2>用百分位数,而不是平均值</h2>
+  <p class="smaller">一个现实的(对数正态)延迟分布。用户感受到的是长尾。</p>
+  <div id="viz-pct"></div>
+  <aside class="notes">通俗地说:百分位数 pN 是 N% 的请求都比它快的那个值,所以 p99 = 最慢的 1% 从这里开始;对数正态是带有一条缓慢请求长尾的偏斜形状;平均值会掩盖这条长尾。</aside>
+</section>
+
+<section>
+  <h2>做好负载测试</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>现实的<b>端点比例</b>:80% 浏览、15% 座位图、5% 预订</li>
+      <li>现实的<b>数据分布</b>:热门活动和热门座位</li>
+      <li>以分步递增的到达速率使用<b>开放模型</b></li>
+      <li><b>p50 / p95 / p99 和错误率</b>对照 SLO</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>测试期间<b>观察资源</b>(USE 方法:利用率、饱和度、错误),找出<i>哪一个</i>饱和了</li>
+      <li><b>接近生产</b>的环境</li>
+      <li>对<b>第三方 API 做伪实现</b></li>
+      <li>绝不要对你不拥有或未被授权测试的系统做负载测试</li>
+    </ul>
+  </div>
+  <aside class="notes">通俗地说:USE 方法指检查每种资源的利用率(Utilization)、饱和度(Saturation)和错误(Errors);虚拟用户是模拟的客户端;端点是服务应答的一个 URL。</aside>
+</section>
+
+<!-- ============================================================ 8 FLAKY -->
+<section class="section-slide">
+  <h2>7 · 不稳定的测试</h2>
+  <p>同样的代码,不同的结果</p>
+</section>
+
+<section>
+  <h2>一个不稳定的测试,在 20 次 CI 运行中的表现</h2>
+  <div id="viz-flaky" class="small-cells"></div>
+  <aside class="notes">逐次讲解这些运行。有一个测试大约每五次运行失败一次:典型的不稳定。另一个只在 CI 并行负载下失败:结果它是代码中真正的竞态。一刀切的重试会把它隐藏起来。通俗地说:CI 是自动化的测试服务器;一次运行(run)是测试套件的一次执行;竞态(race)是结果取决于时序的缺陷。</aside>
+</section>
+
+<section>
+  <h2>常见原因</h2>
+  <table class="tiny">
+    <tr><th>原因</th><th>示例</th><th>修复</th></tr>
+    <tr><td>时序假设</td><td><code>sleep(1)</code> 然后断言作业已完成</td><td>带超时地等待某个条件;假时钟</td></tr>
+    <tr><td>顺序依赖</td><td>测试 B 依赖测试 A 的数据</td><td>每个测试自己准备数据;随机顺序</td></tr>
+    <tr><td>共享状态</td><td>全局变量、共享的行、固定的端口</td><td>隔离;唯一 ID;由操作系统分配端口</td></tr>
+    <tr><td>并发</td><td>代码中真正的竞态</td><td><b>调查:测试可能是对的</b></td></tr>
+    <tr><td>时间与日期</td><td>在午夜前后、2 月 29 日、其他时区失败</td><td>注入时钟(把时间传入);使用 UTC(没有时区)</td></tr>
+    <tr><td>随机性</td><td>未设种子的随机数据</td><td>设定种子(固定其起始值)并记录种子</td></tr>
+    <tr><td>外部服务</td><td>调用真实的第三方 API</td><td>用伪实现替代;对伪实现做契约测试</td></tr>
+    <tr><td>资源限制</td><td>CI 机器繁忙时失败</td><td>现实的超时;减少争用</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>演示:真实地测量不稳定性</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim data-line-numbers="10-13|15-21">
+def start_job(results):
+    def work():
+        time.sleep(random.uniform(0.02, 0.06))
+        results.append("done")
+    threading.Thread(target=work).start()
+
+def test_job_finishes_sleep():
+    results = []
+    start_job(results)
+    time.sleep(0.05)       # “应该够了”
+    assert results == ["done"]
+
+def test_job_finishes_wait_for_condition():
+    results = []
+    start_job(results)
+    deadline = time.monotonic() + 2.0
+    while not results and time.monotonic() &lt; deadline:
+        time.sleep(0.005)
+    assert results == ["done"]
+    </code></pre>
+    <div id="viz-term-flaky"></div>
+  </div>
+  <aside class="notes">真实运行:每个测试在全新的进程中运行 40 次。sleep 版本在 40 次中失败了 10 次。条件等待版本在作业快时很快,作业慢时也有耐心。</aside>
+</section>
+
+<section>
+  <h2>作为团队管理不稳定性</h2>
+  <div id="viz-quarantine"></div>
+  <div class="callout bad smaller">绝不要用<b>重试直到变绿</b>来掩盖它。重试政策会隐藏真正的竞态条件,而这恰恰是以后最难找到的缺陷。</div>
+</section>
+
+<!-- ============================================================ 9 MUTATION -->
+<section class="section-slide">
+  <h2>8 · 评判测试套件</h2>
+  <p>覆盖率说明什么运行过。变异得分说明什么被检查过。</p>
+</section>
+
+<section>
+  <h2>覆盖率与变异得分</h2>
+  <div class="cols middle">
+    <div class="smaller">
+      <ul>
+        <li><b>行覆盖率</b>:哪些行<i>运行过</i>。一个不做任何断言的测试也能得到 100%。</li>
+        <li><b>分支覆盖率</b>:更严格、更有用;检查每个 <code>if</code> 的两边是否都运行过。</li>
+        <li><b>变异得分</b>:植入小缺陷(<i>变异体</i>);测试套件能发现(“杀死”)多大比例?(<code>mutmut</code>、<code>cosmic-ray</code>、Stryker)</li>
+      </ul>
+      <p class="muted">变异测试很慢;应在改动过的文件或关键模块上运行。</p>
+    </div>
+    <div id="viz-quad" class="svgframe"></div>
+  </div>
+  <aside class="notes">通俗地说:覆盖率是测试期间运行过的代码行或分支所占的比例;分支是 if 语句的一种结果。</aside>
+</section>
+
+<section>
+  <h2>对预订代码做变异</h2>
+  <p class="smaller">在 <code>booking.py</code> 中植入八个小缺陷(修复 <code>'BOOKED'</code> 缺陷之后)。哪个测试套件能注意到?</p>
+  <div id="viz-mutants" class="wide-cells"></div>
+</section>
+
+<section>
+  <h2>演示:微型变异运行</h2>
+  <div id="viz-term-mut"></div>
+  <aside class="notes">来自一个 25 行变异脚本的真实输出:应用每个变异体,运行一个测试文件,统计失败数。用 mock 的测试套件覆盖了 BookingService 的每一行,却仍然放过了一半的缺陷。</aside>
+</section>
+
+<section>
+  <h2>评审断言</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_cancel(mocker):
+    repo = mocker.Mock()
+    svc = BookingService(repo)
+    svc.cancel(booking_id=7, user_id=3)
+    repo.delete.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>问:<b>如果代码以某种现实的方式出错,这个测试会失败吗?</b></p>
+      <ul>
+        <li class="fragment">用户 3 取消了<b>别人的</b>预订 → 通过</li>
+        <li class="fragment">删除了<b>错误的行</b> → 通过</li>
+        <li class="fragment">座位从未恢复为<b>可用</b> → 通过</li>
+        <li class="fragment">从未发放退款 → 通过</li>
+      </ul>
+      <p class="fragment"><b>重写:</b>针对真实数据库,以用户 3 的身份预订、取消,断言预订行已消失、座位可用,并且用户 4 去取消它会得到 404。</p>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:assert 指检查某件事为真,否则让测试失败;mocker.Mock() 创建一个假对象;assert_called_once 检查它恰好被调用了一次。</aside>
+</section>
+
+<!-- ============================================================ 10 STRATEGY -->
+<section class="section-slide">
+  <h2>9 · 测试策略</h2>
+  <p>一页纸,七个问题</p>
+</section>
+
+<section>
+  <h2>P2 的测试策略</h2>
+  <div id="viz-strategy"></div>
+</section>
+
+<section>
+  <h2>七个问题</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>主要的<b>风险</b>是什么(需求、威胁模型、SLO)?</li>
+      <li>每个风险由哪个<b>测试层级</b>覆盖?</li>
+      <li>哪些依赖是<b>真实的、伪实现的,或经过契约测试的</b>?</li>
+      <li>每个测试套件在<b>何处何时</b>运行?</li>
+    </ol>
+    <ol class="smaller" start="5">
+      <li><b>时间预算</b>是多少(PR 测试套件不到 10 分钟)?</li>
+      <li>如何处理<b>不稳定性、测试数据、环境</b>?</li>
+      <li>发布的<b>退出标准</b>是什么?</li>
+    </ol>
+  </div>
+  <div class="pipeline" style="margin-top:20px">
+    <div><b>提交前</b><small>lint、单元 · &lt;30 秒</small></div>
+    <div class="on"><b>PR CI</b><small>单元 + 集成 + 契约 · &lt;10 分钟</small></div>
+    <div><b>合并后</b><small>完整集成、对改动做变异</small></div>
+    <div><b>每晚</b><small>负载、浸泡、完整变异</small></div>
+    <div><b>金丝雀</b><small>E2E 冒烟、SLO</small></div>
+  </div>
+  <aside class="notes">通俗地说:提交前(pre-commit)指检查在变更被保存到 git 之前运行;合并后(post-merge)指变更并入主分支之后;每晚(nightly)指按计划定时运行;退出标准是发布前必须成立的条件;威胁模型是攻击者可能如何滥用系统的清单。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我们略过的内容(及原因)</h2>
+  <ul class="crosses smaller">
+    <li><b>形式化验证与模型检验。</b>对协议和硬件很强大;不属于入门级实践。延伸方向:TLA+。</li>
+    <li><b>人工 QA 流程与测试用例管理工具。</b>产品团队已自动化;探索性测试仍有价值。</li>
+    <li><b>详尽的 UI 测试框架。</b>我们讲 E2E 的原则;工具变化很快。</li>
+    <li><b>高级性能工程</b>(微架构剖析、内核调优)。专家的工作。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 在测试上如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>表现</th><th>发现 / 预防</th></tr>
+    <tr><td>同义反复的测试</td><td>断言 mock 被告知要返回的值</td><td>根据需求写规格;变异测试</td></tr>
+    <tr><td>过度 mock</td><td>mock 数据库、时钟、HTTP 客户端,一切</td><td>集成测试使用真实数据库;评审 mock 清单</td></tr>
+    <tr><td>只断言交互</td><td><code>assert_called_once_with</code>,不检查结果</td><td>“什么可观察的结果能证明它能工作?”</td></tr>
+    <tr><td>只走正常路径</td><td>没有错误、边界、认证、并发</td><td>给智能体你明确的用例清单</td></tr>
+    <tr><td>为迁就缺陷而改测试</td><td>为了变绿而修改期望值</td><td>以格外怀疑的态度评审测试差异</td></tr>
+    <tr><td>基于 <code>sleep</code> 的等待</td><td>断言前 <code>time.sleep(2)</code></td><td>基于条件的等待;标出测试中的 <code>sleep</code></td></tr>
+    <tr><td>封闭模型的负载脚本</td><td>N 个用户循环,只看平均延迟</td><td>到达速率执行器;百分位数</td></tr>
+    <tr><td>覆盖率刷分</td><td>没有断言的测试,只为达到 90%</td><td>改为要求变异得分</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>留意这样的差异</h2>
+  <div class="cols">
+    <pre><code class="language-diff" data-trim>
+ def test_total_with_group_discount():
+     order = make_order(seats=6, price_cents=4000)
+-    assert pricing.total(order) == 21600
++    assert pricing.total(order) == 24000
+    </code></pre>
+    <div class="callout ai smaller">被要求“让 CI 通过”的智能体常常修改<b>期望值</b>而不是代码。这里团购折扣悄悄消失了。规则:
+      <ul class="tight">
+        <li>测试与代码的变更放在<b>不同的提交</b>中</li>
+        <li>任何被修改的期望值都要<b>在 PR 中说明理由</b></li>
+        <li>告诉智能体:“不要修改测试”</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>评审检查清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>每个测试都对应一个风险;会因现实的缺陷而失败</li>
+      <li>断言结果(值、持久化的状态、事件),而不只是调用</li>
+      <li>mock 只用于你无法控制的边界;数据库和队列用真实的</li>
+      <li>覆盖错误、边界、授权失败、并发</li>
+      <li>相互独立;任意顺序;创建自己的数据</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>没有固定的 <code>sleep</code>;时间和随机性受到控制</li>
+      <li>被修改的期望值都有理由</li>
+      <li>每个服务边界都有契约或模式</li>
+      <li>负载测试:开放模型、现实的比例、对照 SLO 的百分位数</li>
+      <li>各测试套件在正确的位置并在时间预算内运行</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>21.1 审计 AI 生成的测试套件</b><br>让小模型为 P2 的预订编写“全面的”测试。测量覆盖率和变异得分,对每个测试分类,然后根据你自己列出的 10 个行为、用真实的 Postgres 重建它。</div>
+    <div class="callout lab smaller"><b>21.2 找到拐点</b><br>编写带热点的工作负载规格。以递增的速率对 P2 做开放模型的负载测试。绘制 p99 随施加负载变化的图,找出饱和的资源,修复,重新运行。★ 与封闭模型比较。</div>
+    <div class="callout lab smaller"><b>21.3 契约测试 + 不稳定测试诊所</b><br>为假支付服务商编写 OpenAPI 契约;证明重命名会被发现。然后把 AI 编写的“现实时序”测试运行 50 次,并修复每一个不稳定。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>每一项的最低测试层级:(a) 折扣舍入到了错误的分,(b) 缺失唯一约束,(c) 移动应用发送了 API 拒绝的日期,(d) 结账只在支付 API 变慢时失败,(e) 内存每小时增长 2%。</li>
+      <li class="fragment" data-fragment-index="1">一个模块有 98% 的行覆盖率和 41% 的变异得分。你信任哪一个?</li>
+      <li class="fragment" data-fragment-index="2">用 ρ/(1−ρ),比较 60% 和 95% 利用率下的排队延迟。</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) (a) 单元,(b) 带真实数据库的集成,(c) 契约,(d) 故障注入,(e) 浸泡测试。(2) 变异得分:测试运行了代码,却没怎么检查。查看关键路径上存活的变异体并添加断言。(3) 0.6/0.4 = 1.5 对 0.95/0.05 = 19,等待时间约多 13 倍。</p>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>一个 50 用户的封闭模型测试报告 p99 = 120 毫秒。生产环境在同样的平均速率下 p99 = 2 秒。给出两种解释。</li>
+      <li class="fragment" data-fragment-index="1">一个测试在本地通过,但在 CI 中有 3% 的时间失败,总是时间戳恰好相差一小时。原因和修复是什么?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>答案:</b>(4) 协调遗漏:封闭模型在系统变慢时发送的请求更少,所以缓慢时段采样不足。或者工作负载不现实:没有热点、缓存是热的、端点比例不对。用恒定到达速率的执行器重新运行来确认第一种;通过把请求比例和键分布与生产日志比较来确认第二种。(5) 时区或夏令时处理:CI 运行在不同的时区或临近夏令时切换。注入时钟并处处使用 UTC。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>在<b>能真正发现某个风险的最低层级</b>上测试它;金字塔是一种启发式</li>
+    <li>缺陷藏在<b>接缝</b>处:集成测试要使用容器中的真实依赖</li>
+    <li><b>少用 mock</b>;断言结果,而不是调用序列</li>
+    <li><b>契约测试</b>在 CI 而不是生产环境中发现被破坏的边界</li>
+    <li>用<b>开放模型</b>、热点和百分位数做负载测试;接近 100% 时延迟会爆炸</li>
+    <li>不稳定的测试会摧毁信任:<b>检测、带着负责人隔离、修复</b>;有些不稳定是真正的竞态</li>
+    <li>是<b>变异得分</b>而不是覆盖率告诉你是否应该信任 AI 编写的测试套件</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+
+  // ---------------------------------------------------------------- fidelity vs speed scatter
+  (() => {
+    const pts = [
+      { name: '单元(纯逻辑)', x: 0.92, y: 0.18, c: '#2563eb', cap: '单元测试:毫秒级、确定、精确。它们只能看到一个函数内部的逻辑。' },
+      { name: '单元 + mock', x: 0.86, y: 0.08, c: '#dc2626', cap: '过度 mock 的单元测试:同样快,保真度却<b>更低</b>。它们测试的是你对依赖的假设。' },
+      { name: '集成(真实数据库)', x: 0.6, y: 0.55, c: '#059669', cap: '使用容器中真实 Postgres 的集成测试:秒级、仍然确定,能看到 SQL、约束、事务。' },
+      { name: '契约', x: 0.75, y: 0.42, c: '#7c3aed', cap: '契约测试:很快,无需两边都部署就能精确检查一个边界。' },
+      { name: '端到端', x: 0.18, y: 0.85, c: '#d97706', cap: 'E2E:分钟级、保真度最高、最不稳定。失败只告诉你有东西坏了,而不是坏在哪里。' },
+      { name: '负载 / 浸泡', x: 0.06, y: 0.7, c: '#0891b2', cap: '负载与浸泡测试:几分钟到几小时,是发现饱和与泄漏的唯一方式。' },
+    ];
+    const W = 960, H = 420, L = 90, B = 360, R = 920, T = 30;
+    const px = (x) => L + x * (R - L), py = (y) => B - y * (B - T);
+    const axes = `<line x1="${L}" y1="${B}" x2="${R}" y2="${B}" stroke="#94a3b8" stroke-width="2"/><line x1="${L}" y1="${B}" x2="${L}" y2="${T}" stroke="#94a3b8" stroke-width="2"/>` +
+      text((L + R) / 2, B + 40, '速度与确定性 →', { fill: '#5b6475' }) +
+      `<text x="30" y="${(B + T) / 2}" font-size="18" font-weight="600" fill="#5b6475" text-anchor="middle" transform="rotate(-90 30 ${(B + T) / 2})">对生产环境的保真度 →</text>` +
+      `<rect x="${px(0.5)}" y="${py(1)}" width="${px(1) - px(0.5)}" height="${py(0.5) - py(1)}" fill="#ecfdf5" stroke="#a7f3d0" stroke-dasharray="6 4"/>` + text(px(0.75), py(0.95), '最佳点(很少是免费的)', { size: 15, fill: '#059669' });
+    const frames = [{ html: svg(W, H, axes), caption: '两种品质决定测试的价值。它们需要权衡。' }];
+    pts.forEach((_, k) => {
+      const dots = pts.slice(0, k + 1).map((p, j) => `<circle cx="${px(p.x)}" cy="${py(p.y)}" r="${j === k ? 13 : 10}" fill="${p.c}" stroke="#fff" stroke-width="3"/>` + text(px(p.x) + (p.x > 0.8 ? -16 : 16), py(p.y) - 16, p.name, { size: 17, anchor: p.x > 0.8 ? 'end' : 'start', fill: p.c })).join('');
+      frames.push({ html: svg(W, H, axes + dots), caption: pts[k].cap });
+    });
+    frames.push({ html: frames[frames.length - 1].html, caption: '<b>策略问题:</b>对每个风险,哪个点是仍能看到它的最便宜的那个?' });
+    Viz.frames('#viz-tradeoff', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- pyramid / cone / trophy
+  (() => {
+    const W = 960, H = 420, cx = 480;
+    const layer = (y, h, wTop, wBot, fill, label, sub) => {
+      const pts = `${cx - wTop / 2},${y} ${cx + wTop / 2},${y} ${cx + wBot / 2},${y + h} ${cx - wBot / 2},${y + h}`;
+      return `<polygon points="${pts}" fill="${fill}" stroke="#fff" stroke-width="3"/>` + text(cx, y + h / 2 + 2, label, { size: 20, weight: 800, fill: '#fff' }) + (sub ? text(cx, y + h / 2 + 22, sub, { size: 14, fill: '#fff' }) : '');
+    };
+    const side = (y, t, c) => text(780, y, t, { size: 16, anchor: 'start', fill: c || '#5b6475' });
+    const pyr = [
+      layer(250, 120, 520, 700, '#2563eb', '单元', '多 · 毫秒 · 精确'),
+      layer(140, 110, 320, 520, '#059669', '集成', '一些 · 秒级'),
+      layer(40, 100, 60, 320, '#d97706', 'E2E', '少'),
+    ];
+    const frames = [
+      { html: svg(W, H, pyr[0]), caption: '金字塔(Mike Cohn):底层是大量快速、隔离的单元测试……' },
+      { html: svg(W, H, pyr[0] + pyr[1]), caption: '……较少的、使用真实依赖的集成测试……' },
+      { html: svg(W, H, pyr.join('') + side(80, '慢、宽泛、更不稳定', '#d97706') + side(320, '快、狭窄、精确', '#2563eb')), caption: '……以及极少的端到端测试。较低层级更快、更具确定性,并且能指向确切的原因。' },
+      { html: svg(W, H, layer(40, 130, 700, 500, '#dc2626', '手工 + E2E', '慢、不稳定、太晚') + layer(170, 100, 500, 300, '#d97706', '集成', '少量') + layer(270, 70, 300, 120, '#2563eb', 'Unit', '') + `<polygon points="${cx - 60},340 ${cx + 60},340 ${cx},410" fill="#e8ecf3"/>` + side(100, '反模式', '#dc2626')), caption: '<b>冰淇淋筒</b>反模式:以手工测试和 E2E 为主。反馈慢、不稳定,大家反复重跑直到变绿。' },
+      { html: svg(W, H, layer(30, 60, 80, 220, '#d97706', 'E2E', '') + layer(90, 170, 380, 420, '#059669', '集成', '大部分精力在这里') + layer(260, 70, 300, 200, '#2563eb', 'Unit', '') + layer(330, 50, 420, 420, '#64748b', '静态:类型、lint', '') + side(170, '大多数服务代码是胶水', '#059669')), caption: '<b>测试奖杯</b>(Kent C. Dodds):对胶水较多的服务,把大部分精力放进使用真实依赖的集成测试。' },
+      { html: svg(W, H, pyr.join('') + text(cx, 395, '在能真正发现某个风险的最低层级上测试它。', { size: 22, weight: 800, fill: '#1d2433' })), caption: '有用的启示不是一种形状,而是一条规则。' },
+    ];
+    Viz.frames('#viz-pyramid', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- level table
+  (() => {
+    const levels = ['单元', '集成', '契约', 'E2E', '负载', '故障注入'];
+    const risks = [
+      ['团购折扣计算错误', 0, [0, 1, 3]],
+      ['SQL 错误;约束未被强制执行', 1, [1, 3]],
+      ['两个并发预订,同一个座位', 1, [1, 3, 4]],
+      ['客户端发送了支付 API 拒绝的字段', 2, [2, 3]],
+      ['部署后 登录 → 预订 → 支付 流程坏了', 3, [3]],
+      ['在 500 请求/秒时 p99 超过 SLO', 4, [4]],
+      ['在支付服务商变慢时仍能存活', 5, [5]],
+    ];
+    const head = { label: '<b>风险 ↓ / 层级 →</b>', cells: levels.map((l) => ({ v: l, cls: 'ghost' })) };
+    const frames = [{ rows: [head], caption: '逐步讲解:对每个风险,哪些层级根本能看到这个缺陷?' }];
+    risks.forEach((_, k) => {
+      const rows = [head].concat(risks.slice(0, k + 1).map(([name, low, can], j) => ({
+        label: name,
+        cells: levels.map((_, c) => (c === low ? { v: '✓', cls: 'ok' } : can.includes(c) ? { v: '更慢', cls: 'blue' } : { v: '✕', cls: 'dim' })),
+      })));
+      const [name, low] = risks[k];
+      frames.push({ rows, caption: `${name}:最低层级是<b>${levels[low]}</b>。` + (low === 0 ? '纯函数不需要任何基础设施。' : low === 1 ? '带 mock 的单元测试根本看不到它。' : '') });
+    });
+    Viz.cells('#viz-levels', { frames, interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- doubles compared
+  (() => {
+    const d = [
+      ['真实(Real)', '实际的依赖,通常运行在容器中。', '<span class="k">def</span> test_book(db):            <span class="c"># 真实的 Postgres</span>\n    repo = PgSeatRepo(db)\n    ...', '你拥有的数据库、缓存、队列', '较慢(秒级);需要 Docker'],
+      ['伪实现(Fake)', '一个可工作的简化实现。', '<span class="k">class</span> <span class="g">InMemorySeatRepo</span>:\n    <span class="k">def</span> reserve(self, u, s):\n        <span class="k">if</span> s <span class="k">in</span> self.seats: <span class="k">raise</span> Taken\n        self.seats[s] = u', '第三方 API;快速的单元测试', '可能偏离现实 → 对它做契约测试'],
+      ['桩(Stub)', '返回预设的答案。没有逻辑。', 'rates = Mock()\nrates.get_rate.return_value = <span class="s">1.25</span>', '提供输入(汇率、开关)', '会隐藏你没有预设的所有行为'],
+      ['模拟对象(Mock)', '记录调用;测试对它们做断言。', 'mailer = Mock()\nsvc.confirm(booking)\nmailer.send.assert_called_once_with(\n    <span class="s">"ada@example.com"</span>, ANY)', '向外的效果:“发出了一封邮件”', '与实现耦合;容易被滥用'],
+      ['间谍(Spy)', '包装真实对象并记录调用。', 'spy = Mock(wraps=real_mailer)\nsvc.confirm(booking)\n<span class="k">assert</span> spy.send.call_count == <span class="s">1</span>', '真实行为 + 验证某个效果', '仍然是对调用做断言;少用'],
+    ];
+    const frames = d.map(([name, what, code, good, risk]) => ({
+      html: `<div class="double-grid"><div><h3>${name}</h3><p>${what}</p><p class="smaller"><b class="good">适用于:</b> ${good}</p><p class="smaller"><b class="bad">风险:</b> ${risk}</p></div><pre class="codebox">${code}</pre></div>`,
+      caption: `${name}: ${what}`,
+    }));
+    frames.push({ html: `<table><tr><th></th><th>真实</th><th>伪实现</th><th>桩</th><th>模拟对象</th><th>间谍</th></tr><tr><td>有真实行为</td><td>✓</td><td>✓(简化)</td><td>✕</td><td>✕</td><td>✓</td></tr><tr><td>快</td><td>~</td><td>✓</td><td>✓</td><td>✓</td><td>~</td></tr><tr><td>验证调用</td><td>✕</td><td>✕</td><td>✕</td><td>✓</td><td>✓</td></tr><tr><td>重构时会失败</td><td>很少</td><td>很少</td><td>有时</td><td><b>经常</b></td><td>经常</td></tr></table>`, caption: '对你拥有的东西优先选这个列表靠前的;只有在你无法控制的边界才往下选。' });
+    Viz.frames('#viz-doubles', { frames, interval: 2500 });
+  })();
+
+  // ---------------------------------------------------------------- mock sequence
+  Viz.sequence('#viz-mockseq', {
+    actors: [{ id: 't', label: '测试', cls: 'blue' }, { id: 's', label: 'BookingService' }, { id: 'm', label: 'Mock 仓储', cls: 'amber' }, { id: 'db', label: '真实数据库', cls: 'purple' }],
+    intro: '使用 mock 仓储的 test_book_seat',
+    steps: [
+      { from: 't', to: 'm', label: 'is_free → True(预设)', cls: 'amber', caption: '测试告诉 mock 该怎么回答' },
+      { from: 't', to: 's', label: 'book(user=1, seat=5)' },
+      { from: 's', to: 'm', label: 'is_free(5)?' },
+      { from: 'm', to: 's', label: 'True(按预设)', dashed: true, cls: 'amber', caption: 'mock 回答我们告诉它的任何内容。没有运行任何 SQL。' },
+      { from: 's', to: 'm', label: 'reserve(1, 5)' },
+      { from: 's', to: 't', label: 'True', dashed: true },
+      { from: 't', to: 'm', label: '断言 reserve 被调用一次?', cls: 'green', caption: '唯一学到的东西:服务调用了它本来就会调用的那个方法' },
+      { note: '从未被执行到:SQL、状态值、约束、事务、并发', over: ['m', 'db'], cls: 'bad', caption: '真实依赖中的每个缺陷对这个测试都是不可见的' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-mock', {
+    title: 'zsh · /tmp/slides-21', interval: 1700,
+    steps: [
+      { comment: 'AI 生成的、完全 mock 的测试套件', cmd: 'python3 -m pytest -q test_mocked.py', out: '..                                       [100%]\n2 passed in 0.02s', cls: 'ok', caption: '绿的。发布吗?' },
+      { comment: '一个针对真实(SQLite)数据库的测试', cmd: 'python3 -m pytest -q test_real_db.py', out: '>       assert svc.book(user_id=2, seat_id=5) is False\nE       assert True is False\nE        +  where True = book(user_id=2, seat_id=5)\n1 failed in 0.01s', cls: 'err', caption: '用户 2 刚刚买下了用户 1 已经拥有的座位。mock 的测试套件永远不会发现。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- adapter graph
+  Viz.graph('#viz-adapter', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'svc', x: 110, y: 150, shape: 'rect', w: 170, label: 'BookingService' },
+      { id: 'port', x: 360, y: 150, shape: 'rect', w: 180, label: 'PaymentGateway', sub: '你自己的接口', cls: 'blue' },
+      { id: 'adapter', x: 620, y: 80, shape: 'rect', w: 170, label: 'VendorAdapter', sub: '约 40 行' },
+      { id: 'sdk', x: 850, y: 80, shape: 'rect', w: 150, label: '服务商 SDK', sub: '不是你的' },
+      { id: 'fake', x: 620, y: 230, shape: 'rect', w: 190, label: 'FakePaymentGateway', sub: '内存中', cls: 'green' },
+    ],
+    edges: [{ from: 'svc', to: 'port' }, { from: 'port', to: 'adapter' }, { from: 'adapter', to: 'sdk' }, { from: 'port', to: 'fake', cls: 'dashed' }],
+    frames: [
+      { nodes: { fake: { hidden: true }, port: { hidden: true }, adapter: { hidden: true } }, edges: { 'svc-sdk': {} }, caption: '之前:业务逻辑直接调用服务商 SDK。测试最终只能 mock <code>client.charges.create(...)</code> 这样的调用链。' },
+      { nodes: { port: { hidden: false }, adapter: { hidden: false } }, caption: '引入一个你自己拥有的小接口:<code>charge(amount_cents, key) → PaymentResult</code>' },
+      { nodes: { fake: { hidden: false } }, packets: [{ from: 'svc', to: 'fake', via: ['port'], label: 'charge()', cls: 'ok' }], caption: '单元测试和集成测试使用你这个接口的<b>伪实现</b>,带有真实的行为(拒绝、幂等)。' },
+      { nodes: { adapter: 'amber' }, packets: [{ from: 'adapter', to: 'sdk', label: '契约测试', cls: 'purple' }], caption: '少量契约测试(针对服务商沙箱或其规格)让适配器和伪实现保持真实。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- integration anatomy
+  Viz.graph('#viz-integ', {
+    width: 960, height: 360, directed: true, interval: 1400,
+    groups: [{ x: 20, y: 40, w: 470, h: 280, label: 'pytest 进程', cls: 'blue' }, { x: 560, y: 40, w: 380, h: 280, label: '一次性容器', cls: 'green' }],
+    nodes: [
+      { id: 'test', x: 130, y: 120, shape: 'rect', w: 160, label: 'test_hold_seat' },
+      { id: 'app', x: 370, y: 200, shape: 'rect', w: 170, label: 'tixd 应用', sub: '进程内客户端' },
+      { id: 'mig', x: 130, y: 260, shape: 'rect', w: 160, label: '迁移', sub: '真实的那些' },
+      { id: 'pg', x: 750, y: 180, shape: 'db', w: 160, h: 90, label: 'Postgres 16' },
+    ],
+    edges: [{ from: 'test', to: 'app' }, { from: 'app', to: 'pg' }, { from: 'mig', to: 'pg' }],
+    frames: [
+      { caption: '会话开始:启动一个全新的 Postgres 容器(Testcontainers 或 Compose)' },
+      { nodes: { mig: 'current' }, packets: [{ from: 'mig', to: 'pg', label: 'CREATE TABLE …' }], caption: '运行真实的迁移,让迁移的缺陷在这里失败,而不是在生产环境中' },
+      { nodes: { mig: 'visited', test: 'current' }, packets: [{ from: 'test', to: 'app', label: 'POST /v1/holds' }], caption: '测试通过应用真实的 HTTP 接口驱动它' },
+      { nodes: { app: 'current' }, packets: [{ from: 'app', to: 'pg', label: 'INSERT … ON CONFLICT', cls: 'purple' }], caption: '真实的 SQL、真实的约束、真实的事务语义' },
+      { nodes: { pg: 'ok', app: 'visited' }, packets: [{ from: 'app', to: 'test', label: '201 + 409', cls: 'ok' }], caption: '对结果做断言:状态码、响应体,以及数据库中的行' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rollback sequence
+  Viz.sequence('#viz-rollback', {
+    actors: [{ id: 'f', label: '夹具', cls: 'purple' }, { id: 't', label: '测试', cls: 'blue' }, { id: 'db', label: 'Postgres', cls: 'green' }],
+    steps: [
+      { from: 'f', to: 'db', label: 'BEGIN', caption: '每个测试都有自己的事务' },
+      { from: 't', to: 'db', label: 'INSERT 活动 42,座位 1–10', caption: '测试恰好创建它所需的数据(唯一 ID)' },
+      { from: 't', to: 'db', label: '占座 3、4' },
+      { from: 'db', to: 't', label: '行', dashed: true },
+      { from: 't', to: 't', label: '断言状态' },
+      { from: 'f', to: 'db', label: 'ROLLBACK', cls: 'amber', caption: '回滚:没有任何测试会看到另一个测试的行' },
+      { note: '下一个测试从干净的模式开始,顺序任意', over: ['f', 'db'], cls: 'ok' },
+      { note: '注意:自己提交事务或使用多个连接的代码,需要每个测试一个模式或清空表', over: ['f', 'db'], caption: '并发测试会打开多个连接,所以改用唯一 ID 加清理' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrency test
+  (() => {
+    const nodes = [{ id: 'api', x: 520, y: 200, shape: 'rect', w: 140, label: 'tixd API' }, { id: 'db', x: 830, y: 200, shape: 'db', w: 150, h: 90, label: 'Postgres', sub: 'UNIQUE(seat)' }];
+    const edges = [{ from: 'api', to: 'db' }];
+    for (let k = 0; k < 6; k++) { nodes.push({ id: 'c' + k, x: 110, y: 40 + k * 64, r: 20, label: 'u' + (k + 1) }); edges.push({ from: 'c' + k, to: 'api' }); }
+    const all = (cls, label) => Array.from({ length: 6 }, (_, k) => ({ from: 'c' + k, to: 'api', label: k === 0 ? label : '', cls }));
+    Viz.graph('#viz-conc', {
+      nodes, edges, width: 960, height: 400, interval: 1500, directed: true,
+      frames: [
+        { caption: '一道屏障让 50 个客户端在同一时刻出发(显示 6 个),全都试图占座 12' },
+        { packets: all('blue', '占座 12'), caption: '50 个同时发出的 <code>POST /v1/holds</code>' },
+        { nodes: { api: 'current' }, packets: [{ from: 'api', to: 'db', label: '50 × INSERT', cls: 'purple' }], caption: '全部 50 个请求在彼此相差几毫秒内到达数据库' },
+        { nodes: { db: 'ok', c0: 'ok', c1: 'bad', c2: 'bad', c3: 'bad', c4: 'bad', c5: 'bad' }, packets: [{ from: 'api', to: 'c0', label: '201', cls: 'ok' }].concat([1, 2, 3, 4, 5].map((k) => ({ from: 'api', to: 'c' + k, label: '409', cls: 'bad' }))), caption: '唯一约束让恰好一个插入获胜' },
+        { caption: '<b>断言不变量</b>,而不是某个样本:恰好 1 个 201、49 个 409,并且座位 12 恰好有 1 行。重复 100 次。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- field rename
+  Viz.graph('#viz-rename', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'cons', x: 160, y: 150, shape: 'rect', w: 200, h: 64, label: 'tixd 结账', sub: '消费者' },
+      { id: 'prov', x: 760, y: 150, shape: 'rect', w: 220, h: 64, label: '支付服务', sub: '提供者 · 其他团队' },
+    ],
+    edges: [{ from: 'cons', to: 'prov', label: 'POST /payments' }],
+    frames: [
+      { packets: [{ from: 'cons', to: 'prov', label: '{amount_cents, …}' }], caption: '结账调用支付服务,后者返回 <code>{"payment_id": …, "status": …}</code>' },
+      { nodes: { prov: { cls: 'amber', badge: 'v2: payment_id → id' } }, caption: '另一个团队“整理”了一个字段名。<b>他们的</b>所有测试都通过了,因为他们同步更新了测试。' },
+      { nodes: { cons: 'bad' }, packets: [{ from: 'prov', to: 'cons', label: '{"id": …}', cls: 'bad' }], caption: '已部署。结账读取 <code>resp["payment_id"]</code> → 每次购买都出现 <code>KeyError</code>。' },
+      { nodes: { cons: '', prov: { cls: 'ok', badge: 'CI 中契约检查 ✕' } }, caption: '有了契约测试,提供者自己的 CI 会失败:“这个变更会破坏 tixd 结账。”在部署之前就被发现。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pact sequence
+  Viz.sequence('#viz-pact', {
+    actors: [{ id: 'ct', label: '消费者测试', cls: 'blue' }, { id: 'mp', label: 'Mock 提供者' }, { id: 'br', label: '契约中介', cls: 'purple' }, { id: 'pv', label: '提供者 CI', cls: 'green' }],
+    steps: [
+      { from: 'ct', to: 'mp', label: '期望 POST /payments → 201 {payment_id, status}', caption: '消费者明确声明它所依赖的内容' },
+      { from: 'ct', to: 'mp', label: '针对它运行结账代码' },
+      { from: 'mp', to: 'ct', label: '预设的 201', dashed: true, caption: '消费者测试通过,并且这次交互被记录下来……' },
+      { from: 'ct', to: 'br', label: '发布契约(pact 文件)', cls: 'purple' },
+      { from: 'pv', to: 'br', label: '获取所有消费者的契约' },
+      { from: 'pv', to: 'pv', label: '针对真实提供者回放' },
+      { note: 'v1:payment_id 存在 ✓', over: ['br', 'pv'], cls: 'ok' },
+      { from: 'pv', to: 'pv', label: '重命名 payment_id → id' },
+      { note: '契约验证失败:tixd-checkout 期望 payment_id', over: ['br', 'pv'], cls: 'bad', caption: '提供者在合并之前,就在自己的 CI 中得知它会破坏某个消费者' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- e2e journey
+  (() => {
+    const steps = ['注册', '浏览', '占座', '支付', '出票'];
+    const nodes = steps.map((s, k) => ({ id: 's' + k, x: 100 + k * 190, y: 110, shape: 'pill', w: 150, h: 50, label: s }));
+    const edges = steps.slice(1).map((_, k) => ({ from: 's' + k, to: 's' + (k + 1) }));
+    const frames = [{ caption: '一条关键的用户旅程,通过真实的 UI 或公开的 API 驱动(例如 Playwright)' }];
+    steps.forEach((_, k) => {
+      const f = { nodes: { ['s' + k]: k === 3 ? 'bad' : 'current' } };
+      if (k > 0) f.nodes['s' + (k - 1)] = 'ok';
+      f.caption = k === 3 ? '部署后<b>支付</b>失败。E2E 看到了它,却不知道<i>为什么</i>:是支付适配器?配置?迁移?现在开始调试。' : `步骤:${steps[k]}`;
+      frames.push(f);
+      if (k === 3) return;
+    });
+    frames.splice(5);
+    frames.push({ caption: '作为每次部署的少量冒烟测试是值得的。作为你主要的安全网则太昂贵、太含糊。' });
+    Viz.graph('#viz-journey', { nodes, edges, frames, width: 960, height: 200, directed: true, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- load shapes
+  Viz.plot('#viz-shapes', {
+    x: [0, 60], y: [0, 1100], height: 340, xlabel: '分钟', ylabel: '请求 / 秒', interval: 1600,
+    series: [
+      { label: '负载:保持在预期峰值', f: (t) => (t < 5 ? t * 100 : 500), color: 0, caption: '<b>负载测试:</b>在预期峰值下,我们是否满足延迟和错误率 SLO?' },
+      { label: '压力:持续攀升', f: (t) => Math.min(1050, t * 18), color: 3, caption: '<b>压力测试:</b>崩溃点在哪里?失败是优雅的(返回 429)还是灾难性的?' },
+      { label: '浸泡:平稳运行数小时', f: () => 250, color: 1, dashed: true, caption: '<b>浸泡测试:</b>随时间推移有没有东西退化:内存泄漏、队列增长、磁盘被填满?' },
+      { label: '尖峰:几秒内 10 倍', f: (t) => (t > 30 && t < 36 ? 1000 : 100), color: 2, caption: '<b>尖峰测试:</b>演唱会开票。自动扩缩容、队列和缓存能及时反应吗?' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- open vs closed
+  (() => {
+    const slow = (t) => t >= 10 && t < 20;
+    const closed = [], open = [];
+    for (let t = 0; t <= 30; t += 0.25) { closed.push([t, slow(t) ? 20 : 400]); open.push([t, 400]); }
+    Viz.plot('#viz-openclosed', {
+      x: [0, 30], y: [0, 500], height: 330, xlabel: '测试开始后的秒数', ylabel: '发送的请求 / 秒', interval: 1800,
+      series: [
+        { label: '开放模型:无论如何每秒到达 400 个请求', points: open, color: 1, caption: '开放模型:请求按某个速率到达,就像真实的互联网流量。在缓慢窗口内,有 4,000 个请求堆积。' },
+        { label: '封闭模型:20 个用户,各自等待自己的回复', points: closed, color: 3, caption: '封闭模型:从 t = 10 秒到 20 秒,服务器处理每个请求要 1 秒,所以 20 个等待中的用户只能发送 20 请求/秒。<b>测试恰恰在最关键的时候退让了。</b>' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- knee
+  Viz.plot('#viz-knee', {
+    x: [0, 100], y: [0, 400], height: 330, mode: 'sweep', sweepSteps: 45, interval: 160,
+    xlabel: '施加的负载 λ(请求 / 秒)', ylabel: '平均延迟(毫秒)',
+    series: [
+      { label: 'M/M/1 延迟 1000 / (μ − λ)', f: (l) => (l < 100 ? 1000 / (100 - l) : Infinity), color: 3 },
+      { label: '仅服务时间(10 毫秒)', f: () => 10, color: 6, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((l) => {
+      const rho = l / 100;
+      return l >= 99.5 ? '已达容量:队列无限增长。' : `λ = ${l.toFixed(0)} 请求/秒 → 利用率 ρ = ${(rho * 100).toFixed(0)}% → 延迟 ${(1000 / (100 - l)).toFixed(0)} 毫秒,是纯服务时间的 ${(1 / (1 - rho)).toFixed(1)} 倍` + (rho > 0.8 ? ' <b>(已过拐点)</b>' : '');
+    })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- hot seats
+  (() => {
+    const rows = 8, cols = 18;
+    const rand = Viz.util.rng(5);
+    const sim = (hot) => {
+      const c = Array.from({ length: rows }, () => new Array(cols).fill(0));
+      for (let i = 0; i < 3000; i++) {
+        let r, s;
+        if (hot && rand() < 0.5) { r = Math.floor(rand() * 1); s = Math.floor(rand() * cols * 0.8); } // front row, central seats
+        else { r = Math.floor(rand() * rows); s = Math.floor(rand() * cols); }
+        c[r][s]++;
+      }
+      return c;
+    };
+    const toRows = (c, label) => c.map((row, r) => ({ label: r === 0 ? `A 排(前排)` : `${String.fromCharCode(65 + r)} 排`, cells: row.map((n) => ({ v: '', cls: n > 60 ? 'bad' : n > 30 ? 'hl' : n > 18 ? 'blue' : '' })) }));
+    const u = sim(false), hot = sim(true);
+    const maxU = Math.max(...u.flat()), maxH = Math.max(...hot.flat());
+    Viz.cells('#viz-hot', {
+      interval: 2200,
+      frames: [
+        { rows: toRows(u), caption: `朴素的负载脚本:对均匀随机的座位发起 3,000 次预订尝试。最忙的座位得到 ${maxU} 次尝试。没有争用,所以测试看起来很棒。` },
+        { rows: toRows(hot), caption: `现实情形:50% 的尝试针对前排。最忙的座位得到 <b>${maxH}</b> 次尝试:行锁、409 风暴、重试。这才是会让开票崩溃的负载。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- percentiles
+  (() => {
+    const med = 80, sig = 0.6, mu = Math.log(med);
+    const pdf = (x) => (x <= 0 ? 0 : (1000 / (x * sig * Math.sqrt(2 * Math.PI))) * Math.exp(-((Math.log(x) - mu) ** 2) / (2 * sig * sig)));
+    const mean = Math.exp(mu + sig * sig / 2), p99 = med * Math.exp(2.326 * sig), p95 = med * Math.exp(1.645 * sig);
+    const vline = (x) => [[x, 0], [x, 11]];
+    Viz.plot('#viz-pct', {
+      x: [0, 450], y: [0, 11], height: 320, xlabel: '延迟(毫秒)', ylabel: '出现频率', interval: 1600,
+      series: [
+        { label: '请求延迟的分布', f: pdf, color: 0, caption: '大多数请求很快;长尾部分很慢' },
+        { label: `中位数(p50)= ${med} 毫秒`, points: vline(med), color: 1, dashed: true, caption: '一半的请求比 80 毫秒快' },
+        { label: `平均值 = ${mean.toFixed(0)} 毫秒`, points: vline(mean), color: 6, dashed: true, caption: '平均值被长尾向右拉动,但仍然掩盖了它' },
+        { label: `p95 = ${p95.toFixed(0)} 毫秒`, points: vline(p95), color: 2, dashed: true, caption: '每 20 个请求中有 1 个比这更慢' },
+        { label: `p99 = ${p99.toFixed(0)} 毫秒`, points: vline(p99), color: 3, dashed: true, caption: `p99 是平均值的 ${(p99 / mean).toFixed(1)} 倍。一个有 10 次后端调用的页面,大约有 10% 的概率碰上 p99 级的慢调用。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- flaky timeline
+  (() => {
+    const tests = ['test_hold_seat', 'test_confirm', 'test_job_finishes', 'test_expiry_sweep', 'test_parallel_confirm'];
+    const R = 20;
+    const fail = {
+      test_job_finishes: [2, 6, 11, 13, 17],
+      test_parallel_confirm: [9, 15],
+    };
+    const frames = [];
+    for (let run = 0; run <= R; run++) {
+      const rows = tests.map((t) => ({
+        label: t,
+        cells: Array.from({ length: R }, (_, k) => (k >= run ? { v: '' } : (fail[t] || []).includes(k) ? { v: '✕', cls: 'bad' } : { v: '✓', cls: 'ok' })),
+        note: run === R ? (t === 'test_job_finishes' ? '25%:sleep 等待' : t === 'test_parallel_confirm' ? '10%:真竞态!' : '') : '',
+      }));
+      frames.push({ rows, caption: run === 0 ? '一个测试文件的 CI 历史,同一个提交,20 次运行' : run === R ? '两种不稳定。一种是糟糕的测试。另一种发现了 confirm() 中真正的竞态;重试直到变绿本会把它隐藏起来。' : `第 ${run} 次运行` });
+    }
+    Viz.cells('#viz-flaky', { frames, interval: 320 });
+  })();
+
+  Viz.terminal('#viz-term-flaky', {
+    title: 'zsh · /tmp/slides-21/flaky', interval: 1700,
+    steps: [
+      { comment: '每个测试运行 40 次,每次都用全新的进程', cmd: 'for t in sleep wait_for_condition; do …; done', out: 'test_job_finishes_sleep: failed 10/40 runs\ntest_job_finishes_wait_for_condition: failed 0/40 runs' },
+      { comment: '顺序依赖:共享的模块级 CART', cmd: 'python3 -m pytest -q test_order.py', out: '1 failed, 1 passed in 0.01s', cls: 'err' },
+      { cmd: 'python3 -m pytest -q test_order.py::test_cart_starts_empty test_order.py::test_add_item', out: '2 passed in 0.00s', cls: 'ok', caption: '同样的测试,不同的顺序,不同的结果。CI 中的随机顺序(pytest-randomly)能及早发现这类问题。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quarantine state machine
+  Viz.graph('#viz-quarantine', {
+    width: 960, height: 280, directed: true, interval: 1500,
+    nodes: [
+      { id: 'h', x: 100, y: 140, shape: 'pill', w: 130, h: 50, label: '健康' },
+      { id: 's', x: 330, y: 140, shape: 'pill', w: 150, h: 50, label: '疑似' },
+      { id: 'q', x: 580, y: 140, shape: 'pill', w: 170, h: 50, label: '已隔离', sub: '工单 + 负责人' },
+      { id: 'f', x: 840, y: 60, shape: 'pill', w: 120, h: 50, label: '已修复' },
+      { id: 'd', x: 840, y: 220, shape: 'pill', w: 120, h: 50, label: '已删除' },
+    ],
+    edges: [{ from: 'h', to: 's', label: '失败,重跑后通过' }, { from: 's', to: 'q', label: '不稳定率 > 1%' }, { from: 'q', to: 'f', label: '找到原因' }, { from: 'q', to: 'd', label: '没人信任它' }, { from: 'f', to: 'h', id: 'fh' }],
+    frames: [
+      { nodes: { h: 'ok' }, caption: '跟踪每个测试的通过/失败历史' },
+      { nodes: { h: '', s: 'amber' }, edges: { 'h-s': 'active' }, caption: '<b>检测:</b>自动重跑只用于把失败<i>归类</i>为不稳定,绝不用来让构建变绿' },
+      { nodes: { s: '', q: 'blue' }, edges: { 'h-s': '', 's-q': 'active' }, caption: '<b>隔离:</b>把它移出阻塞性的测试套件,附带工单、负责人和截止日期。隔离是暂时的。' },
+      { nodes: { q: '', f: 'ok' }, edges: { 's-q': '', 'q-f': 'tree', fh: 'tree' }, caption: '<b>修复</b>原因(并检查:它是不是产品中真正的竞态?)……' },
+      { nodes: { d: 'bad' }, edges: { 'q-d': 'bad' }, caption: '……或者<b>删除</b>它。一个没人信任、也没人修复的测试价值为负。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- coverage/mutation quadrants
+  (() => {
+    const W = 520, H = 400, L = 60, B = 350, R = 500, T = 20;
+    const base = `<rect x="${L}" y="${T}" width="${R - L}" height="${B - T}" fill="#fff" stroke="#94a3b8" stroke-width="2"/>` +
+      `<line x1="${(L + R) / 2}" y1="${T}" x2="${(L + R) / 2}" y2="${B}" stroke="#d4dae4" stroke-dasharray="5 5"/><line x1="${L}" y1="${(T + B) / 2}" x2="${R}" y2="${(T + B) / 2}" stroke="#d4dae4" stroke-dasharray="5 5"/>` +
+      text((L + R) / 2, B + 34, '行覆盖率 →', { size: 16, fill: '#5b6475' }) +
+      `<text x="24" y="${(T + B) / 2}" font-size="16" font-weight="600" fill="#5b6475" text-anchor="middle" transform="rotate(-90 24 ${(T + B) / 2})">变异得分 →</text>`;
+    const q = (x, y, t, c, sub) => text(x, y, t, { size: 17, fill: c, weight: 800 }) + text(x, y + 22, sub, { size: 14, fill: '#5b6475' });
+    const quads = [
+      q(170, 110, '罕见', '#64748b', '检查得好,但漏掉代码'),
+      q(390, 110, '值得信赖', '#059669', '运行了它,也检查了它'),
+      q(170, 270, '未测试', '#64748b', '坦白承认'),
+      q(390, 270, '绿色的谎言', '#dc2626', '运行了它,却几乎没检查'),
+    ];
+    const dot = (x, y, c, label) => `<circle cx="${L + x * (R - L)}" cy="${B - y * (B - T)}" r="10" fill="${c}" stroke="#fff" stroke-width="3"/>` + text(L + x * (R - L) - 14, B - y * (B - T) + 6, label, { size: 14, anchor: 'end', fill: c });
+    Viz.frames('#viz-quad', {
+      interval: 1800,
+      frames: [
+        { html: svg(W, H, base + quads.join('')), caption: '两种相互独立的度量' },
+        { html: svg(W, H, base + quads.join('') + dot(0.98, 0.41, '#dc2626', 'AI 套件 98% / 41%')), caption: '一套典型的未经引导的 AI 测试:覆盖率近乎完整,检查却很弱' },
+        { html: svg(W, H, base + quads.join('') + dot(0.98, 0.41, '#dc2626', 'AI 套件 98% / 41%') + dot(0.9, 0.86, '#059669', '评审之后')), caption: '根据需求编写测试并杀死重要的变异体之后' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- mutants table
+  (() => {
+    const ms = [
+      ['if not self.repo.is_free(seat_id)', 1, 1],
+      ['第一个 return True → return False', 1, 1],
+      ['最后一个 return False → return True', 1, 1],
+      ['移除 reserve(...) 调用', 1, 1],
+      ["is_free 中的 status = 'BOOKED'", 0, 1],
+      ['return row is not None', 0, 1],
+      ["INSERT 写入 'held' 而不是 'booked'", 0, 1],
+      ['INSERT 参数互换', 0, 1],
+    ];
+    const head = { label: '<b>变异体</b>', cells: [{ v: 'mock 的测试套件', cls: 'ghost' }, { v: '真实数据库测试', cls: 'ghost' }] };
+    const cell = (k) => (k ? { v: '被杀死', cls: 'ok' } : { v: '存活', cls: 'bad' });
+    const frames = [{ rows: [head], caption: '每个变异体都是一个现实的缺陷。好的测试套件会为每一个失败。' }];
+    for (let k = 1; k <= ms.length; k++) {
+      frames.push({ rows: [head].concat(ms.slice(0, k).map(([m, a, b]) => ({ label: m, cells: [cell(a), cell(b)] }))), caption: ms[k - 1][1] ? '两个套件都发现了它' : '<b>mock 的测试套件看不到仓储内部的缺陷</b>' });
+    }
+    frames.push({ rows: frames[frames.length - 1].rows, caption: 'mock 的测试套件:4/8(50%),尽管覆盖了 BookingService 的每一行。一个真实数据库测试:8/8。' });
+    Viz.cells('#viz-mutants', { frames, interval: 1300 });
+  })();
+
+  Viz.terminal('#viz-term-mut', {
+    title: 'zsh · /tmp/slides-21', interval: 1800,
+    steps: [
+      { comment: '修复 BOOKED 缺陷后,两个套件都通过', cmd: 'python3 -m pytest -q', out: '...                                      [100%]\n3 passed in 0.02s', cls: 'ok' },
+      { comment: '把 8 个变异体逐个应用到 booking.py,并运行每个套件', cmd: 'python3 mutate.py test_mocked.py test_real_db.py', out: 'test_mocked.py   killed 4/8 mutants  (score 50%)\ntest_real_db.py  killed 8/8 mutants  (score 100%)', caption: '真实输出。覆盖率会认为这两个套件差不多。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- P2 strategy
+  (() => {
+    const L = [
+      ['unit', '单元', '定价、占座过期的计算'],
+      ['integ', '集成 · Postgres', 'SQL、约束、迁移'],
+      ['conc', '并发测试框架', '不重复预订(I1–I4)'],
+      ['contract', '契约 · 支付', '两侧都用 OpenAPI'],
+      ['e2e', 'E2E 冒烟', '预订 → 支付 旅程'],
+      ['load', '负载 / 尖峰(k6)', 'p99 对照 SLO、热点座位'],
+      ['fault', '故障注入', '支付变慢 / 宕机'],
+    ];
+    const S = [['pr', 'PR CI', '< 10 分钟'], ['merge', '合并后', ''], ['nightly', '每晚', ''], ['canary', '预发布 + 金丝雀', '部署之后']];
+    const nodes = L.map(([id, label, sub], k) => ({ id, x: 170, y: 30 + k * 56, shape: 'rect', w: 270, h: 46, label, sub }))
+      .concat(S.map(([id, label, sub], k) => ({ id, x: 800, y: 60 + k * 100, shape: 'pill', w: 200, h: 50, label, sub, cls: 'blue' })));
+    const map = { unit: ['pr'], integ: ['pr'], conc: ['pr', 'merge'], contract: ['pr'], e2e: ['canary'], load: ['nightly'], fault: ['nightly'] };
+    const edges = [];
+    Object.entries(map).forEach(([a, bs]) => bs.forEach((b) => edges.push({ from: a, to: b })));
+    const hiddenEdges = Object.fromEntries(edges.map((e) => [`${e.from}-${e.to}`, { hidden: true }]));
+    const frames = [{ edges: hiddenEdges, caption: '左:测试层级及各自负责的风险。右:各测试套件的运行位置。' }];
+    L.forEach(([id, label, sub]) => {
+      const f = { nodes: { [id]: 'current' }, edges: {} };
+      map[id].forEach((b) => { f.edges[`${id}-${b}`] = { hidden: false, cls: 'active' }; });
+      f.caption = `${label}:${sub}。运行于 ${map[id].map((b) => S.find((x) => x[0] === b)[1]).join(' 和 ')}。`;
+      frames.push(f);
+      frames.push({ nodes: { [id]: 'visited' }, edges: Object.fromEntries(map[id].map((b) => [`${id}-${b}`, { cls: '' }])) });
+    });
+    frames.push({ caption: '快速、确定的测试套件把守每个 PR。缓慢、高保真的套件运行在其成本值得的地方。' });
+    Viz.graph('#viz-strategy', { nodes, edges, frames, width: 960, height: 420, directed: true, interval: 1200 });
+  })();
+});
+</script>
+</body>
+</html>

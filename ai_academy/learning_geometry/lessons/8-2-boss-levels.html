@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boss Levels · Learning Geometry</title>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  .lvl-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; margin: 14px 0; }
+  .lvl { position: relative; text-decoration: none; color: var(--ink); border: 3px solid var(--line); border-radius: 16px; padding: 10px 12px; background: #fff; box-shadow: 0 4px 0 var(--line); text-align: center; transition: transform .2s; }
+  .lvl:hover { transform: translateY(-2px); }
+  .lvl .em { font-size: 34px; line-height: 1.1; }
+  .lvl .nm { font-weight: 900; font-size: 15px; }
+  .lvl .st { font-size: 13px; font-weight: 800; color: var(--muted); }
+  .lvl.ready { border-color: #f59e0b; background: #fffbeb; animation: pulse 1.6s ease-in-out infinite; }
+  .lvl.won { border-color: var(--green); background: #f0fdf4; }
+  .lvl.lock { opacity: .55; filter: grayscale(.8); }
+  @keyframes pulse { 50% { box-shadow: 0 4px 0 #f59e0b, 0 0 0 6px rgba(245, 158, 11, .2); } }
+  .lvl-path { height: 10px; border-radius: 999px; background: var(--gray-s); overflow: hidden; margin: 6px 0 2px; }
+  .lvl-path i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #16a34a); transition: width .6s; }
+  section.boss { position: relative; }
+  section.boss.locked > :not(.lock-cover) { filter: blur(5px) grayscale(.7); pointer-events: none; user-select: none; }
+  .lock-cover { display: none; position: absolute; inset: 0; z-index: 5; border-radius: var(--radius); background: rgba(255, 253, 240, .55); }
+  section.boss.locked .lock-cover { display: block; }
+  .lock-cover > div { position: sticky; top: 90px; margin: 60px auto; max-width: 360px; text-align: center; background: #fff; border: 3px solid #fde68a; border-radius: 18px; padding: 16px; font-weight: 800; box-shadow: 0 6px 0 #fde68a; }
+  .lock-cover .big { font-size: 48px; }
+  .hp { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; font-weight: 900; font-size: 15px; }
+  .hp .bar { flex: 1; height: 16px; border-radius: 999px; background: var(--gray-s); overflow: hidden; border: 2px solid var(--line); }
+  .hp .bar i { display: block; height: 100%; background: linear-gradient(90deg, #ef4444, #f97316); transition: width .6s; }
+  section.boss.defeated .hp .bar i { background: var(--green); }
+  .ribbon { display: none; position: absolute; right: 16px; top: 14px; background: var(--green); color: #fff; font-weight: 900; padding: 4px 12px; border-radius: 999px; }
+  section.boss.defeated .ribbon { display: block; }
+  .solution { display: none; border: 3px solid var(--green); border-radius: 16px; background: #f0fdf4; padding: 10px 16px; margin-top: 12px; }
+  section.boss.defeated .solution { display: block; }
+  .solution h3 { margin-top: .2em; }
+  .smash { position: fixed; left: 50%; top: 40%; z-index: 120; transform: translate(-50%, -50%); text-align: center; pointer-events: none; animation: smash 2.6s ease-out forwards; }
+  .smash b { display: block; font-size: clamp(36px, 8vw, 72px); font-weight: 900; color: #fff; background: linear-gradient(135deg, #ef4444, #f59e0b); border-radius: 24px; padding: 10px 30px; box-shadow: 0 10px 0 #b45309; letter-spacing: .03em; }
+  .smash span { display: block; font-size: 60px; }
+  @keyframes smash { 0% { transform: translate(-50%, -50%) scale(.2) rotate(-12deg); opacity: 0; } 15% { transform: translate(-50%, -50%) scale(1.15) rotate(3deg); opacity: 1; } 25% { transform: translate(-50%, -50%) scale(1) rotate(0); } 80% { opacity: 1; } 100% { transform: translate(-50%, -50%) scale(1.1); opacity: 0; } }
+  .trophy { text-align: center; }
+  .trophy .cup { font-size: 90px; line-height: 1; }
+  .trophy.won .cup { animation: bump 1s infinite; }
+  .rb-link { display: inline-block; margin-top: 10px; font-weight: 900; font-size: 20px; text-decoration: none; color: #fff; background: var(--purple); border-radius: 999px; padding: 12px 24px; box-shadow: 0 4px 0 #6d28d9; }
+  .teacher { font-size: 14px; text-align: right; }
+  .teacher button { border: none; background: none; color: var(--muted); text-decoration: underline; font-weight: 700; font-size: 14px; }
+  .example-list { grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); }
+</style>
+</head>
+<body data-lesson="8-2">
+<main class="lesson">
+
+  <section class="story">
+    <span class="tag">Story</span>
+    <h2>🏰 The Castle of Nine Bosses</h2>
+    <p>You have built a whole Rulebook, card by card, from a few axioms. Now nine bosses guard the castle. Each boss needs <b>several</b> rules from different units. Beat a boss to unlock the next door.</p>
+    <div class="lvl-path"><i id="lvl-bar" style="width:0"></i></div>
+    <div class="lvl-map" id="map"></div>
+    <div data-dot="wow">Each boss has an <b>HP bar</b>. Every puzzle you solve knocks some HP off. Solve them all and the boss is defeated! Stuck? Use the Strategies from the last lesson: work backwards, draw a helper line, hunt for copycats, chase angles.</div>
+    <div class="teacher"><button id="unlock-all" type="button">Teacher? Open every door</button></div>
+  </section>
+
+  <section class="example">
+    <span class="tag example">Training room</span>
+    <h2>🥋 Bosses hide in real life</h2>
+    <div class="example-list">
+      <div><div id="pic-star"></div><b>Boss 1.</b> The five tip angles of any star add up to just 180°.</div>
+      <div><div id="pic-ladder"></div><b>Boss 4.</b> As a ladder slides down, its middle rung moves along a perfect circle.</div>
+      <div><div id="pic-river"></div><b>Boss 5.</b> The quickest way from the tent, to the river, to the house bounces like light off a mirror.</div>
+      <div><div id="pic-bag"></div><b>Boss 6.</b> A handbag shaped like a trapezoid with equal sides has equal corner angles.</div>
+    </div>
+    <h3>Worked example: how high does the ladder reach?</h3>
+    <div class="two">
+      <div id="wex"></div>
+      <div><div id="wex-steps"></div></div>
+    </div>
+    <div id="wex-q"></div>
+  </section>
+
+  <section class="boss" id="boss1"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 1</span>
+    <h2>⭐ The Star Spell</h2>
+    <div class="hp"></div>
+    <p>Join five dots, skipping one each time, and you get a star. Drag the five dots. What do the five <b>tip angles</b> add up to?</p>
+    <div id="b1-q"></div>
+    <div id="b1"></div>
+    <div id="b1-ch"></div>
+    <div id="b1-pf"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>The line BE cuts off a small triangle at the top tip A. Each of its other two corners is an <b>outside angle</b> of a little triangle, so it equals two tips added together. So the small triangle holds all five tips, and a triangle holds 180°.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss2"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 2</span>
+    <h2>🟦 The Square Knight</h2>
+    <div class="hp"></div>
+    <p>A <b>square</b> is a member of two families at once. Drag A and B to change the square. Watch the diagonals.</p>
+    <div id="b2"></div>
+    <div id="b2-pf"></div>
+    <div id="b2-q"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>A square is a rectangle <b>and</b> a rhombus, so it gets both sets of powers: equal diagonals (rectangle), perpendicular diagonals (rhombus), and diagonals that cut each other in half (every parallelogram). For the area, the diagonals are perpendicular, so area = ½ × 10 × 10 = <b>50</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss3"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 3</span>
+    <h2>🔺 The Triforce</h2>
+    <div class="hp"></div>
+    <p>Join the midpoints D, E, F of the sides of any triangle. You get four little triangles. Drag A, B and C: the four always look like copies!</p>
+    <div id="b3"></div>
+    <div id="b3-ch"></div>
+    <div id="b3-pf"></div>
+    <div id="b3-q"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>Each midpoint segment is half of a side (Midpoint Theorem for Triangles). So every little triangle has sides ½·AB, ½·BC, ½·CA: four copies by SSS. Four equal pieces fill the triangle, so each is a quarter: 36 ÷ 4 = <b>9</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss4"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 4</span>
+    <h2>🪜 The Sliding Ladder</h2>
+    <div class="hp"></div>
+    <p>A ladder slides down a wall. A paint pot hangs at its <b>middle</b>. Guess first: what path will the paint pot draw?</p>
+    <div id="b4-q"></div>
+    <div id="b4"></div>
+    <div id="b4-pf"></div>
+    <div id="b4-q2"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>Wall, floor and ladder make a right triangle. Copy it into a rectangle: the ladder is one diagonal and the line from the corner O is the other. Rectangle diagonals are equal and cut each other in half, so the middle M is always <b>½ × ladder</b> from O. A 6 m ladder: always <b>3 m</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss5"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 5</span>
+    <h2>🏞️ The River Run</h2>
+    <div class="hp"></div>
+    <p>You are at the tent <b>A</b>. You must fill a bucket at the river, then carry it to the house <b>B</b>. Where should you touch the river bank to walk the <b>shortest</b> total path?</p>
+    <div id="b5"></div>
+    <div id="b5-ch"></div>
+    <div id="b5-pf"></div>
+    <div id="b5-q"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>Reflect B in the bank to get B′. Every path A → P → B is exactly as long as A → P → B′. The straight line AB′ is shortest (triangle inequality), so aim at B′! With the numbers: A is 3 from the river, B′ is 5 below it, so the vertical gap is 8 and the side gap is 6: 6² + 8² = 100, so the path is <b>10</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss6"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 6</span>
+    <h2>👜 The Trapezoid Twins</h2>
+    <div class="hp"></div>
+    <p>An <b>isosceles trapezoid</b>: AB ∥ DC, and the slanted sides are equal (AD = BC), but it is not a parallelogram. Drag A, B and D. The bottom angles always match, and so do the diagonals.</p>
+    <div id="b6"></div>
+    <div id="b6-ch"></div>
+    <div id="b6-pf"></div>
+    <div id="b6-q"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>The helper line CE, parallel to AD, makes a parallelogram AECD and an isosceles triangle EBC. That gives ∠A = ∠B. Then SAS makes the diagonals equal. For the angles: top and bottom angles on one slanted side add to 180° (C-angles), so 180 − 65 = <b>115°</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss7"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 7</span>
+    <h2>🎯 The Circle Wizard</h2>
+    <div class="hp"></div>
+    <p>Four points on a circle make a <b>cyclic quadrilateral</b> ABCD. Side AD is stretched past D to E. Drag the four points around the circle.</p>
+    <div id="b7"></div>
+    <div id="b7-ch"></div>
+    <div id="b7-pf"></div>
+    <div class="two">
+      <div id="b7-pic"></div>
+      <div><div id="b7-q1"></div><div id="b7-q2"></div></div>
+    </div>
+    <div class="solution"><h3>🗝️ How it works</h3>∠ABC stands on the same arc as the central angle 130°, so it is half: <b>65°</b>. Opposite angles of a cyclic quadrilateral add to 180°, so ∠ADC = <b>115°</b>. And the outside angle at D is 180 − 115 = 65°, the same as ∠ABC, just like the proof says.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss8"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Boss 8</span>
+    <h2>💎 The Diamond Golem</h2>
+    <div class="hp"></div>
+    <p>A <b>rhombus</b> (four equal sides) is held by its two diagonals. Drag A and B to change the diagonals.</p>
+    <div class="two">
+      <div id="b8"></div>
+      <div><div id="b8-ch"></div><div id="b8-q1"></div><div id="b8-q2"></div></div>
+    </div>
+    <div id="b8-pf"></div>
+    <h3>Bonus round: the treasure box</h3>
+    <p>Will a long magic wand fit in a box? The longest straight line inside a box goes from a bottom corner to the opposite top corner. Use the sliders. Pythagoras works <b>twice</b>: first across the floor (red), then up to the top (purple).</p>
+    <div id="b8-box"></div>
+    <div id="b8-q3"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>The diagonals cut each other in half at 90°, so each side is the long side of a right triangle with legs 3 and 4: 3² + 4² = 25, side <b>5</b>. Area = ½ × 6 × 8 = <b>24</b>. Box: floor diagonal² = 2² + 3² = 13, then wand² = 13 + 6² = 49, wand = <b>7</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="boss" id="boss9"><span class="ribbon">👑 Defeated</span>
+    <span class="tag boss">Final boss</span>
+    <h2>🐉 The Tangent Dragon</h2>
+    <div class="hp"></div>
+    <p>A circle sits inside a four-sided shape, touching all four sides at P, Q, R and S. Drag the touching points around the circle. Compare the two <b>opposite</b> pairs of sides.</p>
+    <div id="b9"></div>
+    <div id="b9-pf"></div>
+    <div id="b9-q"></div>
+    <div class="solution"><h3>🗝️ How it works</h3>From each corner, the two tangent pieces are equal. AB + CD and AD + BC each use exactly one piece from every corner, so they are equal. With numbers: 7 + 8 = AD + 9, so AD = <b>6</b>.</div>
+    <div class="lock-cover"><div><div class="big">🔒</div>Defeat the boss before to open this door.</div></div>
+  </section>
+
+  <section class="story" id="finale">
+    <span class="tag">Trophy room</span>
+    <div class="trophy" id="trophy"></div>
+  </section>
+
+  <section id="finish"></section>
+</main>
+
+<script src="../js/course.js"></script>
+<script src="../js/geo.js"></script>
+<script src="../js/game.js"></script>
+<script>
+const { V } = Geo;
+const rad = Math.PI / 180;
+const at = (P, deg, r) => ({ x: P.x + r * Math.cos(deg * rad), y: P.y - r * Math.sin(deg * rad) });
+const inB = (p, w, h, m = 28) => p && isFinite(p.x) && p.x > m && p.x < w - m && p.y > m && p.y < h - m;
+function pic(sel, w = 300, h = 200) { return Geo.board(sel, { width: w, height: h, grid: false, hint: false, reset: false }); }
+
+// ---------------------------------------------------------------- the bosses and their stars
+const BOSSES = [
+  { n: 1, emoji: '⭐', name: 'Star Spell', keys: ['b1-q', 'b1-ch', 'b1-pf'] },
+  { n: 2, emoji: '🟦', name: 'Square Knight', keys: ['b2-pf', 'b2-q'] },
+  { n: 3, emoji: '🔺', name: 'Triforce', keys: ['b3-ch', 'b3-pf', 'b3-q'] },
+  { n: 4, emoji: '🪜', name: 'Sliding Ladder', keys: ['b4-q', 'b4-pf', 'b4-q2'] },
+  { n: 5, emoji: '🏞️', name: 'River Run', keys: ['b5-ch', 'b5-pf', 'b5-q'] },
+  { n: 6, emoji: '👜', name: 'Trapezoid Twins', keys: ['b6-ch', 'b6-pf', 'b6-q'] },
+  { n: 7, emoji: '🎯', name: 'Circle Wizard', keys: ['b7-ch', 'b7-pf', 'b7-q1', 'b7-q2'] },
+  { n: 8, emoji: '💎', name: 'Diamond Golem', keys: ['b8-ch', 'b8-q1', 'b8-q2', 'b8-pf', 'b8-q3'] },
+  { n: 9, emoji: '🐉', name: 'Tangent Dragon', keys: ['b9-pf', 'b9-q'] },
+];
+
+// ---------------------------------------------------------------- training room pictures
+(() => { // star sticker
+  const b = pic('#pic-star');
+  b.custom((g, mk) => { mk('rect', { x: 0, y: 0, width: 300, height: 200, fill: '#1e1b4b' }, g); [[30, 30], [270, 40], [50, 170], [260, 160], [120, 20]].forEach(([x, y]) => mk('circle', { cx: x, cy: y, r: 2, fill: '#fff' }, g)); }, { layer: 'fills' });
+  const P = [90, 18, -54, -126, 162].map((d) => at({ x: 150, y: 96 }, d, 82)).map((p) => b.point(p.x, p.y, { fixed: true, hidden: true }));
+  const st = [0, 2, 4, 1, 3].map((i) => P[i]);
+  b.polygon(st, { fill: 'gold' });
+  for (let i = 0; i < 5; i++) b.segment(st[i], st[(i + 1) % 5], { color: 'gold' });
+  for (let i = 0; i < 5; i++) b.angle(P[(i + 2) % 5], P[i], P[(i + 3) % 5], { color: 'orange', fill: 'orange', radius: 20 });
+  b.text({ x: 150, y: 194 }, '36° × 5 = 180°', { color: 'gold', size: 14 });
+})();
+(() => { // ladder with the midpoint path
+  const b = pic('#pic-ladder');
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 0, width: 300, height: 200, fill: '#f0f9ff' }, g);
+    mk('rect', { x: 0, y: 0, width: 50, height: 180, fill: '#fca5a5' }, g);
+    for (let y = 4; y < 175; y += 20) for (let x = Math.round(y / 20) % 2 ? -12 : 2; x < 50 - 4; x += 28) mk('rect', { x, y, width: Math.min(24, 48 - x), height: 16, fill: '#f87171', rx: 2 }, g);
+    mk('rect', { x: 0, y: 180, width: 300, height: 20, fill: '#bbf7d0' }, g);
+    mk('path', { d: 'M50 100 A80 80 0 0 1 130 180', fill: 'none', stroke: '#8b5cf6', 'stroke-width': 3, 'stroke-dasharray': '6 5' }, g);
+    [[0.6, '#cbd5e1'], [1.0, '#78350f']].forEach(([k, col]) => {
+      const fx = 50 + 160 * Math.cos((k === 1 ? 50 : 72) * rad), ty = 180 - 160 * Math.sin((k === 1 ? 50 : 72) * rad);
+      mk('line', { x1: 50, y1: ty, x2: fx, y2: 180, stroke: col, 'stroke-width': 7, 'stroke-linecap': 'round' }, g);
+      mk('circle', { cx: (50 + fx) / 2, cy: (ty + 180) / 2, r: 7, fill: k === 1 ? '#ef4444' : '#fecaca' }, g);
+    });
+  }, { layer: 'fills' });
+  b.text({ x: 210, y: 70 }, 'middle → circle!', { color: 'purple', size: 15 });
+})();
+(() => { // tent, river, house
+  const b = pic('#pic-river');
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 0, width: 300, height: 140, fill: '#dcfce7' }, g);
+    mk('rect', { x: 0, y: 140, width: 300, height: 60, fill: '#60a5fa' }, g);
+    for (let x = 10; x < 300; x += 40) mk('path', { d: `M${x} 165 q10 -6 20 0`, stroke: '#dbeafe', 'stroke-width': 3, fill: 'none' }, g);
+    mk('path', { d: 'M30 70 L55 30 L80 70 Z', fill: '#f97316' }, g); mk('path', { d: 'M50 70 L55 50 L60 70 Z', fill: '#7c2d12' }, g);
+    mk('rect', { x: 225, y: 75, width: 46, height: 35, fill: '#fde68a' }, g); mk('path', { d: 'M218 77 L248 52 L278 77 Z', fill: '#dc2626' }, g);
+    mk('rect', { x: 242, y: 90, width: 12, height: 20, fill: '#92400e' }, g);
+  }, { layer: 'fills' });
+  const A = b.point(55, 72, { fixed: true, label: 'A', labelDir: 180 }), B = b.point(248, 112, { fixed: true, label: 'B', labelDir: 0 });
+  const Bp = { x: 248, y: 168 }, P = Geo.meet(A, Bp, { x: 0, y: 140 }, { x: 300, y: 140 });
+  const Pp = b.point(P.x, P.y, { fixed: true, label: 'P' });
+  b.segment(A, Pp, { color: 'purple', thick: true }); b.segment(Pp, B, { color: 'purple', thick: true });
+  const L = b.point(0, 140, { fixed: true, hidden: true }), R = b.point(300, 140, { fixed: true, hidden: true });
+  b.angle(A, Pp, L, { color: 'orange', fill: 'orange', radius: 22, marks: 1 }); b.angle(R, Pp, B, { color: 'orange', fill: 'orange', radius: 22 });
+})();
+(() => { // trapezoid handbag
+  const b = pic('#pic-bag');
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 0, width: 300, height: 200, fill: '#fdf2f8' }, g);
+    mk('path', { d: 'M110 70 C110 15, 190 15, 190 70', stroke: '#831843', 'stroke-width': 9, fill: 'none' }, g);
+    mk('rect', { x: 140, y: 100, width: 20, height: 14, rx: 3, fill: '#fde68a' }, g);
+  }, { layer: 'fills' });
+  const A = b.point(50, 175, { fixed: true, label: 'A' }), Bq = b.point(250, 175, { fixed: true, label: 'B' }), C = b.point(205, 70, { fixed: true, label: 'C' }), D = b.point(95, 70, { fixed: true, label: 'D' });
+  b.polygon([A, Bq, C, D], { fill: 'pink', outline: true, color: 'pink' });
+  b.segment(A, D, { ticks: 1, color: 'pink' }); b.segment(Bq, C, { ticks: 1, color: 'pink' });
+  b.angle(Bq, A, D, { label: '67°', color: 'orange', fill: 'orange', radius: 26 }); b.angle(C, Bq, A, { label: '67°', color: 'orange', fill: 'orange', radius: 26 });
+})();
+
+// worked example: a 13 m ladder
+(() => {
+  const b = Geo.board('#wex', { width: 420, height: 340, grid: false, hint: false, reset: false });
+  const s = 22, O = { x: 90, y: 310 };
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 0, width: 90, height: 310, fill: '#fca5a5' }, g);
+    for (let y = 4; y < 305; y += 22) for (let x = Math.round(y / 22) % 2 ? -14 : 2; x < 90 - 4; x += 30) mk('rect', { x, y, width: Math.min(26, 88 - x), height: 18, fill: '#f87171', rx: 2 }, g);
+    mk('rect', { x: 0, y: 310, width: 420, height: 30, fill: '#bbf7d0' }, g);
+  }, { layer: 'fills' });
+  const Op = b.point(O.x, O.y, { fixed: true, label: 'O', labelDir: 225 });
+  const A = b.point(O.x, O.y - 12 * s, { fixed: true, label: 'A', labelDir: 0 }), Bp = b.point(O.x + 5 * s, O.y, { fixed: true, label: 'B', labelDir: -60 });
+  let st = 0;
+  b.segment(A, Bp, { color: 'orange', thick: true, name: 'ld' });
+  b.text(() => V.add(Geo.mid(A, Bp), { x: 38, y: 4 }), '13 m', { color: 'orange' });
+  b.segment(Op, Bp, { label: '5 m', name: 'fl' });
+  b.segment(Op, A, { label: () => (st >= 3 ? '12 m' : '?'), color: 'purple', name: 'wl', labelSide: -1 });
+  b.angle(Bp, Op, A, { color: 'blue', fill: 'blue', radius: 18 });
+  const go = (k, hl) => () => { st = k; b.updateNow(); b.highlight(hl); };
+  Game.steps('#wex-steps', [
+    { html: 'A <b>13 m</b> ladder leans on a wall. Its foot is <b>5 m</b> from the wall. How high up the wall does it reach?', do: go(0, ['ld', 'fl']) },
+    { html: 'Wall and floor meet at a right angle, so O, A, B is a right triangle with hypotenuse 13. ' + Game.chip('thm-pythagoras'), do: go(1, ['ld']) },
+    { html: '<span class="math">5² + h² = 13²</span>, so <span class="math">25 + h² = 169</span>, so <span class="math">h² = 144</span>.', do: go(2, ['fl', 'wl']) },
+    { html: '<span class="math">h = 12</span>, because 12 × 12 = 144. The ladder reaches <b>12 m</b> up. ✔ Check: 25 + 144 = 169.', do: go(3, ['wl']) },
+  ]);
+  Game.numberQuiz('#wex-q', { id: 'wex-q', q: 'Your turn! A <b>10 m</b> ladder has its foot <b>6 m</b> from the wall. How high does it reach?', answer: 8, unit: 'm',
+    explain: '6² + h² = 10², so 36 + h² = 100, h² = 64 and h = 8.', hint: 'Use a² + b² = c² with c = 10 (the ladder is the hypotenuse).' });
+})();
+
+// ---------------------------------------------------------------- Boss 1: star
+(() => {
+  const W = 640, H = 440, Cn = { x: 320, y: 250 };
+  const b = Geo.board('#b1', { width: W, height: H, shuffle: true, valid: () => ok(pts.map((p) => p.p)) });
+  function ok(ps) {
+    let s = 0;
+    for (let i = 0; i < 5; i++) {
+      const a = ps[i], q = ps[(i + 1) % 5], c = ps[(i + 2) % 5];
+      const cr = V.cross(V.sub(q, a), V.sub(c, q)); if (Math.abs(cr) < 1) return false;
+      if (!s) s = Math.sign(cr); else if (Math.sign(cr) !== s) return false;
+      const ang = Geo.angle(a, q, c); if (ang < 50 || ang > 165) return false;
+      if (Geo.dist(a, q) < 80) return false;
+    }
+    return true;
+  }
+  const start = [[90, 165], [22, 165], [-60, 170], [-128, 160], [165, 150]].map(([d, r]) => at(Cn, d, r));
+  const pts = [];
+  'ABCDE'.split('').forEach((L, i) => pts.push(b.point(start[i].x, start[i].y, { label: L, color: 'orange',
+    constrain: (q) => { const ps = pts.map((p) => p.p); ps[i] = q; return ok(ps) ? q : null; } })));
+  const [A, B, C, D, E] = pts;
+  b.polygon([A, C, E, B, D], { fill: 'gold' });
+  [[A, C], [C, E], [E, B], [B, D], [D, A]].forEach(([p, q]) => b.segment(p, q, { color: 'ink' }));
+  const P = b.derived(() => Geo.meet(A, C, B, E), { label: 'P', name: 'P', hidden: true });
+  const Q = b.derived(() => Geo.meet(A, D, B, E), { label: 'Q', name: 'Q', hidden: true });
+  b.polygon([A, P, Q], { fill: 'purple', name: 'tAPQ', hidden: true });
+  b.polygon([P, C, E], { fill: 'blue', name: 'tPCE', hidden: true });
+  b.polygon([Q, B, D], { fill: 'green', name: 'tQBD', hidden: true });
+  const tips = [[C, A, D], [E, B, D], [E, C, A], [A, D, B], [B, E, C]].map(([p, v, q], i) => b.angle(p, v, q, { label: 'measure', color: 'red', fill: 'red', radius: 26, name: 't' + 'ABCDE'[i] }));
+  b.angleGroup(tips, 180);
+  b.angle(A, P, Q, { color: 'blue', fill: 'blue', radius: 18, name: 'xP', hidden: true });
+  b.angle(A, Q, P, { color: 'green', fill: 'green', radius: 18, name: 'xQ', hidden: true });
+  b.readout(() => tips.map((t) => t._shown + '°').join(' + ') + ` = <b>${tips.reduce((s, t) => s + t._shown, 0)}°</b>`, 'big');
+  Game.quiz('#b1-q', { id: 'b1-q', icon: '🔮', q: 'Guess before you drag: the five tip angles of a star always add up to…', options: ['180°', '360°', '540°', 'It depends on the star'], answer: 0,
+    explain: 'Just 180°, the same as one triangle! Drag the star and check. Then prove it below.', why: { 1: 'Drag the dots and read the total under the board.', 2: '540° is the inside of the pentagon. The tips are much smaller.', 3: 'Drag the dots: the total never changes!' } });
+  Game.challenge('#b1-ch', { board: b, id: 'b1-ch', text: 'Make the tip at <b>A</b> exactly <b>60°</b>. What happens to the other four tips?', hint: 'Pull A down towards the middle of the star to make its tip wider.',
+    check: () => Math.abs(tips[0].value() - 60) < 1, success: 'A = 60°, so the other four tips share the remaining 120°.' });
+  Game.proof('#b1-pf', {
+    board: b, id: 'b1-pf', title: '⚔️ Defeat the Star Spell', given: 'A star ABCDE (five points, joined skipping one each time).', prove: 'the five tips add up to 180°.',
+    steps: [
+      { say: 'Line BE crosses AC at P and AD at Q.', why: 'thm-lines-meet-once', show: ['P', 'Q', 'tAPQ'], hl: ['tAPQ'], choices: ['thm-lines-meet-once', 'ax-line', 'thm-one-parallel', 'given'], note: 'We can see where the lines cross. Two different lines cross at only one point, so P and Q are well defined.' },
+      { say: 'In △PCE, the outside angle ∠APQ = ∠C + ∠E', why: 'thm-exterior-angle', show: ['tPCE', 'xP'], hl: ['tPCE', 'xP', 'tC', 'tE'], choices: ['thm-exterior-angle', 'thm-triangle-sum', 'thm-vertical-angles', 'ax-linear-pair'], hint: 'A, P, C lie on one line, so ∠APQ is outside the blue triangle PCE.' },
+      { say: 'In △QBD, the outside angle ∠AQP = ∠B + ∠D', why: 'thm-exterior-angle', show: ['tQBD', 'xQ'], hl: ['tQBD', 'xQ', 'tB', 'tD'], choices: ['thm-exterior-angle', 'thm-isosceles', 'thm-alternate-angles', 'ax-protractor'], hint: 'A, Q, D lie on one line: ∠AQP is outside the green triangle QBD.' },
+      { say: 'In △APQ: ∠A + ∠APQ + ∠AQP = 180°', why: 'thm-triangle-sum', hl: ['tAPQ', 'tA', 'xP', 'xQ'], choices: ['thm-triangle-sum', 'thm-polygon-sum', 'thm-around-a-point', 'thm-exterior-sum'] },
+      { say: 'So ∠A + ∠B + ∠C + ∠D + ∠E = 180°', why: 'algebra', hl: ['tA', 'tB', 'tC', 'tD', 'tE'], choices: ['algebra', 'given', 'thm-exterior-angle', 'cpct'], hint: 'Swap in the two sums from steps 2 and 3.' },
+    ],
+    onReset: (bb) => bb.hide(['P', 'Q', 'tAPQ', 'tPCE', 'tQBD', 'xP', 'xQ']),
+  });
+})();
+
+// ---------------------------------------------------------------- Boss 2: square
+(() => {
+  const W = 640, H = 400;
+  const b = Geo.board('#b2', { width: W, height: H });
+  let A, B;
+  const corners = (a, bb) => { const r = V.rot(V.sub(bb, a), 90); return [V.add(bb, r), V.add(a, r)]; };
+  const ok = (a, bb) => Geo.dist(a, bb) > 120 && Geo.dist(a, bb) < 250 && [a, bb, ...corners(a, bb)].every((p) => inB(p, W, H, 25));
+  A = b.point(230, 330, { label: 'A', color: 'blue', constrain: (q) => (ok(q, B.p) ? q : null) });
+  B = b.point(430, 300, { label: 'B', color: 'blue', constrain: (q) => (ok(A.p, q) ? q : null) });
+  const C = b.derived(() => corners(A.p, B.p)[0], { label: 'C' }), D = b.derived(() => corners(A.p, B.p)[1], { label: 'D' });
+  const M = b.midpoint(A, C, { label: 'M', labelDir: 90 });
+  b.polygon([A, B, C, D], { fill: 'blue', outline: true, color: 'blue', name: 'sq' });
+  b.polygon([A, B, M], { fill: 'orange', name: 'tABM', hidden: true });
+  b.segment(A, M, { color: 'red', ticks: 1, name: 'AM' }); b.segment(M, C, { color: 'red', ticks: 1, name: 'MC' });
+  b.segment(B, M, { color: 'green', ticks: 1, name: 'BM' }); b.segment(M, D, { color: 'green', ticks: 1, name: 'MD' });
+  b.angle(A, M, B, { color: 'purple', fill: 'purple', radius: 18, name: 'aM' });
+  b.angle(M, A, B, { label: 'measure', color: 'orange', fill: 'orange', radius: 36, name: 'aA' });
+  b.angle(A, B, M, { label: 'measure', color: 'orange', fill: 'orange', radius: 36, name: 'aB' });
+  b.readout(() => `AC = <b>${b.fmtLen(Geo.dist(A, C))}</b> &nbsp; BD = <b>${b.fmtLen(Geo.dist(B, D))}</b> &nbsp; ∠AMB = <b>${Math.round(Geo.angle(A, M, B))}°</b>`, 'big');
+  Game.proof('#b2-pf', {
+    board: b, id: 'b2-pf', title: '⚔️ Defeat the Square Knight', given: 'ABCD is a square; its diagonals meet at M.', prove: 'AC = BD, AC ⊥ BD, they cut each other in half, and ∠MAB = 45°.',
+    steps: [
+      { say: 'ABCD has four right angles and four equal sides, so it is a rectangle <b>and</b> a rhombus.', why: 'word-quadrilaterals', hl: ['sq'], choices: ['word-quadrilaterals', 'thm-parallelogram-tests', 'thm-kite', 'given'], hint: 'What does the word “square” mean in the quadrilateral family?' },
+      { say: 'AC = BD', why: 'thm-rectangle-diagonals', hl: ['AM', 'MC', 'BM', 'MD'], choices: ['thm-rectangle-diagonals', 'thm-rhombus-diagonals', 'thm-parallelogram', 'cpct'], hint: 'Which family member has equal diagonals?' },
+      { say: 'AM = MC and BM = MD', why: 'thm-parallelogram', hl: ['AM', 'MC', 'BM', 'MD'], choices: ['thm-parallelogram', 'word-midpoint', 'thm-midsegment', 'thm-kite'], note: 'A rectangle is a parallelogram, and parallelogram diagonals cut each other in half.' },
+      { say: 'AC ⊥ BD', why: 'thm-rhombus-diagonals', hl: ['aM'], choices: ['thm-rhombus-diagonals', 'thm-rectangle-diagonals', 'thm-perpendicular', 'thm-kite'] },
+      { say: 'AM = BM (halves of equal diagonals)', why: 'algebra', hl: ['AM', 'BM'], choices: ['algebra', 'given', 'thm-isosceles', 'word-midpoint'] },
+      { say: '∠MAB = ∠MBA', why: 'thm-isosceles', show: ['tABM'], hl: ['tABM', 'aA', 'aB'], choices: ['thm-isosceles', 'thm-isosceles-converse', 'thm-alternate-angles', 'cpct'], hint: '△ABM has two equal sides, MA and MB.' },
+      { say: '∠MAB + ∠MBA = 180° − 90° = 90°, so each is 45°', why: 'thm-triangle-sum', hl: ['aA', 'aB', 'aM'], choices: ['thm-triangle-sum', 'ax-linear-pair', 'thm-exterior-angle', 'thm-around-a-point'] },
+    ],
+    onReset: (bb) => bb.hide('tABM'),
+  });
+  Game.numberQuiz('#b2-q', { id: 'b2-q', q: 'A square’s diagonals are each <b>10 cm</b> long. What is its area?', answer: 50, unit: 'cm²', explain: 'The diagonals are perpendicular, so area = ½ × d₁ × d₂ = ½ × 10 × 10 = 50.', hint: 'You have a card for shapes with perpendicular diagonals: ½ × d₁ × d₂.' });
+})();
+
+// ---------------------------------------------------------------- Boss 3: midpoints
+(() => {
+  const W = 640, H = 400;
+  const b = Geo.board('#b3', { width: W, height: H, shuffle: true, valid: () => Geo.minAngle(A, B, C) > 25 });
+  let A, B, C;
+  const ok = (a, bb, c) => Geo.minAngle(a, bb, c) > 22;
+  A = b.point(90, 330, { label: 'A', color: 'blue', constrain: (q) => (ok(q, B.p, C.p) ? q : null) });
+  B = b.point(540, 350, { label: 'B', color: 'blue', constrain: (q) => (ok(A.p, q, C.p) ? q : null) });
+  C = b.point(390, 85, { label: 'C', color: 'blue', constrain: (q) => (ok(A.p, B.p, q) ? q : null) });
+  const D = b.midpoint(B, C, { label: 'D' }), E = b.midpoint(C, A, { label: 'E' }), F = b.midpoint(A, B, { label: 'F' });
+  b.polygon([A, F, E], { fill: 'blue', name: 'pA' }); b.polygon([F, B, D], { fill: 'green', name: 'pB' });
+  b.polygon([E, D, C], { fill: 'orange', name: 'pC' }); b.polygon([D, E, F], { fill: 'purple', name: 'pM' });
+  b.segment(A, F, { ticks: 1, name: 'AF' }); b.segment(F, B, { ticks: 1, name: 'FB' });
+  b.segment(B, D, { ticks: 2, name: 'BD' }); b.segment(D, C, { ticks: 2, name: 'DC' });
+  b.segment(C, E, { ticks: 3, name: 'CE' }); b.segment(E, A, { ticks: 3, name: 'EA' });
+  b.segment(E, F, { ticks: 2, color: 'purple', name: 'EF' }); b.segment(F, D, { ticks: 3, color: 'purple', name: 'FD' }); b.segment(D, E, { ticks: 1, color: 'purple', name: 'DE' });
+  const mA = b.angle(E, D, F, { label: 'measure', color: 'purple', fill: false, radius: 22 });
+  const mB = b.angle(F, E, D, { label: 'measure', color: 'purple', fill: false, radius: 22 });
+  const mC = b.angle(D, F, E, { label: 'measure', color: 'purple', fill: false, radius: 22 });
+  b.angleGroup([mA, mB, mC], 180);
+  b.readout(() => { const w = Math.round(b.areaU([A, B, C]) * 10) / 10; return `whole △ABC: <b>${w.toFixed(1)}</b> &nbsp; each small one: ${w.toFixed(1)} ÷ 4 = <b>${(w / 4).toFixed(2)}</b>`; }, 'big');
+  Game.challenge('#b3-ch', { board: b, id: 'b3-ch', text: 'Make the middle (purple) triangle have a <b>right angle</b>.', hint: 'The purple triangle has the same angles as the big one. Make a corner of △ABC 90°.',
+    check: () => [mA, mB, mC].some((a) => Math.abs(a.value() - 90) < 1), success: 'A right angle in the middle, and the big triangle got one too, in the matching corner!' });
+  Game.proof('#b3-pf', {
+    board: b, id: 'b3-pf', title: '⚔️ Defeat the Triforce', given: 'D, E, F are the midpoints of BC, CA, AB.', prove: 'the four small triangles are congruent, and each is ¼ of △ABC.',
+    steps: [
+      { say: 'EF = ½ BC', why: 'thm-midsegment', hl: ['EF', 'BD', 'DC'], choices: ['thm-midsegment', 'thm-midpoint', 'thm-parallelogram', 'thm-side-splitter'] },
+      { say: 'FD = ½ CA', why: 'thm-midsegment', hl: ['FD', 'CE', 'EA'], choices: ['thm-midsegment', 'word-midpoint', 'thm-varignon', 'thm-centroid'] },
+      { say: 'DE = ½ AB', why: 'thm-midsegment', hl: ['DE', 'AF', 'FB'], choices: ['thm-midsegment', 'ax-ruler', 'thm-parallelogram', 'cpct'] },
+      { say: 'AF = FB = ½ AB, BD = DC = ½ BC, CE = EA = ½ CA', why: 'word-midpoint', hl: ['AF', 'FB', 'BD', 'DC', 'CE', 'EA'], choices: ['word-midpoint', 'thm-midsegment', 'given', 'thm-perp-bisector'] },
+      { say: 'All four small triangles have sides ½AB, ½BC, ½CA, so they are congruent.', why: 'thm-sss', hl: ['pA', 'pB', 'pC', 'pM'], choices: ['thm-sss', 'ax-sas', 'thm-aa', 'thm-asa'], hint: 'Matching tick marks: three pairs of sides.' },
+      { say: 'So the four triangles have equal areas.', why: 'ax-area', hl: ['pA', 'pB', 'pC', 'pM'], choices: ['ax-area', 'thm-triangle-area', 'thm-same-height', 'thm-area-scale'], hint: 'Which rule says copies have the same area?' },
+      { say: 'Their four areas add up to △ABC, so each is ¼ of it.', why: 'ax-area', hl: ['pA', 'pB', 'pC', 'pM'], choices: ['ax-area', 'algebra', 'thm-triangle-area', 'thm-polygon-sum'], note: 'We can see the four pieces fill △ABC with no gaps or overlaps.' },
+    ],
+  });
+  Game.numberQuiz('#b3-q', { id: 'b3-q', q: '△ABC has area <b>36</b>. What is the area of the middle triangle DEF?', answer: 9, explain: 'Four equal pieces: 36 ÷ 4 = 9.', hint: 'The four small triangles are copies that fill the big one.' });
+})();
+
+// ---------------------------------------------------------------- Boss 4: ladder
+(() => {
+  const W = 640, H = 400, O = { x: 110, y: 370 }, L = 280;
+  const b = Geo.board('#b4', { width: W, height: H, grid: false, hint: '👆 Slide the foot of the ladder' });
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 0, width: W, height: H, fill: '#f0f9ff' }, g);
+    mk('rect', { x: 0, y: 0, width: O.x, height: O.y, fill: '#fca5a5' }, g);
+    for (let y = 4; y < O.y - 4; y += 22) for (let x = Math.round(y / 22) % 2 ? -14 : 2; x < O.x - 4; x += 30) mk('rect', { x, y, width: Math.min(26, O.x - 2 - x), height: 18, fill: '#f87171', rx: 2 }, g);
+    mk('rect', { x: 0, y: O.y, width: W, height: H - O.y, fill: '#bbf7d0' }, g);
+  }, { layer: 'grid' });
+  const Op = b.point(O.x, O.y, { fixed: true, label: 'O', labelDir: 225 });
+  const B = b.point(O.x + 170, O.y, { label: 'B', color: 'orange', labelDir: -60, constrain: (q) => ({ x: Math.max(O.x + 40, Math.min(O.x + L - 30, q.x)), y: O.y }) });
+  const A = b.derived(() => ({ x: O.x, y: O.y - Math.sqrt(Math.max(0, L * L - (B.x - O.x) ** 2)) }), { label: 'A', labelDir: 0 });
+  b.custom((g, mk) => {
+    const n = V.scale(V.norm(V.perp(V.sub(A.p, B.p))), 8);
+    for (const s of [1, -1]) mk('line', { x1: B.x + s * n.x, y1: B.y + s * n.y, x2: A.x + s * n.x, y2: A.y + s * n.y, stroke: '#92400e', 'stroke-width': 5, 'stroke-linecap': 'round' }, g);
+    for (let t = 0.07; t < 1; t += 0.1) { const p = V.lerp(B.p, A.p, t); mk('line', { x1: p.x + n.x, y1: p.y + n.y, x2: p.x - n.x, y2: p.y - n.y, stroke: '#92400e', 'stroke-width': 4 }, g); }
+  }, { layer: 'lines' });
+  const M = b.midpoint(A, B, { label: 'M', color: 'red', size: 8, trace: true });
+  const Cp = b.derived(() => ({ x: B.x, y: A.y }), { label: 'C', name: 'Cpt', hidden: true });
+  b.segment(A, B, { color: 'orange', thin: true, name: 'AB' });
+  b.segment(A, Cp, { color: 'green', dash: true, name: 'AC', hidden: true }); b.segment(B, Cp, { color: 'green', dash: true, name: 'BC', hidden: true });
+  b.segment(Op, Cp, { color: 'purple', dash: true, name: 'OC', hidden: true });
+  b.segment(Op, M, { color: 'red', name: 'OM' });
+  b.custom((g, mk) => { mk('path', { d: `M${O.x} ${O.y - L / 2} A${L / 2} ${L / 2} 0 0 1 ${O.x + L / 2} ${O.y}`, class: 'circ c-red dash' }, g); }, { name: 'arc', hidden: true });
+  b.angle(B, Op, A, { color: 'blue', fill: 'blue', radius: 18, name: 'aO' });
+  b.angle(Op, A, Cp, { color: 'green', fill: 'green', radius: 16, name: 'aA', hidden: true });
+  b.angle(Op, B, Cp, { color: 'green', fill: 'green', radius: 16, name: 'aB', hidden: true });
+  b.angle(A, Cp, B, { color: 'green', fill: 'green', radius: 16, name: 'aC', hidden: true });
+  b.readout(() => `ladder AB = <b>${b.fmtLen(L)}</b> &nbsp; OM = <b>${b.fmtLen(Geo.dist(Op, M))}</b>`, 'big');
+  Game.quiz('#b4-q', { id: 'b4-q', icon: '🔮', q: 'What path does the paint pot M draw as the ladder slides?', options: ['A straight line', 'Part of a circle around the corner O', 'A curve that bulges towards the corner', 'A zigzag'], answer: 1,
+    explain: 'A quarter circle around O! Slide the ladder below and watch the trail. Then prove it.', why: { 0: 'Slide the ladder and look at the dotted trail.', 2: 'Close, but look at the trail: it bulges <b>away</b> from the corner.', 3: 'The ladder moves smoothly, so the trail is smooth too.' } });
+  Game.proof('#b4-pf', {
+    board: b, id: 'b4-pf', title: '⚔️ Defeat the Sliding Ladder', given: 'The wall OA ⊥ the floor OB; M is the midpoint of the ladder AB.', prove: 'OM = ½ AB, whatever the position of the ladder.',
+    steps: [
+      { say: 'Draw a line through A parallel to the floor and a line through B parallel to the wall. They meet at C.', why: 'thm-one-parallel', show: ['AC', 'BC', 'Cpt'], hl: ['AC', 'BC'], choices: ['thm-one-parallel', 'ax-line', 'ax-parallel', 'given'] },
+      { say: '∠OAC = 180° − 90° = 90°', why: 'thm-co-interior', show: ['aA'], hl: ['aA', 'aO'], choices: ['thm-co-interior', 'thm-alternate-angles', 'ax-linear-pair', 'thm-perpendicular'], hint: 'AC ∥ OB, and OA crosses both. ∠OAC and ∠AOB make a C shape.' },
+      { say: '∠OBC = 90°', why: 'thm-co-interior', show: ['aB'], hl: ['aB', 'aO'], choices: ['thm-co-interior', 'thm-vertical-angles', 'ax-parallel', 'thm-tangent'], hint: 'BC ∥ OA, and OB crosses both.' },
+      { say: '∠ACB = 360° − 3 × 90° = 90°, so OACB is a rectangle.', why: 'thm-polygon-sum', show: ['aC'], hl: ['aC'], choices: ['thm-polygon-sum', 'thm-exterior-sum', 'thm-around-a-point', 'thm-triangle-sum'], hint: 'The four angles of a four-sided shape add to 360°.' },
+      { say: 'The diagonals OC and AB cut each other in half, so M is also the midpoint of OC.', why: 'thm-parallelogram', show: ['OC'], hl: ['OC', 'AB', 'OM'], choices: ['thm-parallelogram', 'thm-midpoint', 'thm-midsegment', 'thm-rhombus-diagonals'], note: 'A rectangle is a parallelogram (Rectangle Diagonals card), so it has all parallelogram powers.' },
+      { say: 'OC = AB', why: 'thm-rectangle-diagonals', hl: ['OC', 'AB'], choices: ['thm-rectangle-diagonals', 'thm-parallelogram', 'cpct', 'thm-pythagoras'] },
+      { say: 'OM = ½ OC = ½ AB. The ladder never changes length, so M stays on a circle around O.', why: 'algebra', show: ['arc'], hl: ['OM', 'arc'], choices: ['algebra', 'word-circle', 'given', 'thm-chord'], note: 'Every point at the same distance from O lies on one circle (Circle words).' },
+    ],
+    onReset: (bb) => bb.hide(['AC', 'BC', 'Cpt', 'OC', 'arc', 'aA', 'aB', 'aC']),
+  });
+  Game.numberQuiz('#b4-q2', { id: 'b4-q2', q: 'A <b>6 m</b> ladder has its foot 2 m from the wall. How far is its middle from the corner O?', answer: 3, unit: 'm',
+    explain: 'Always half the ladder: 3 m. The 2 m doesn’t matter at all!', hint: 'Look at what you just proved. Does the position of the foot matter?' });
+})();
+
+// ---------------------------------------------------------------- Boss 5: river
+(() => {
+  const W = 640, H = 460, yR = 280;
+  const b = Geo.board('#b5', { width: W, height: H, grid: false });
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 0, width: W, height: yR, fill: '#dcfce7' }, g);
+    mk('rect', { x: 0, y: yR, width: W, height: H - yR, fill: '#bfdbfe' }, g);
+    for (let y = yR + 30; y < H; y += 40) for (let x = 20 + (y % 80); x < W; x += 90) mk('path', { d: `M${x} ${y} q12 -7 24 0`, stroke: '#eff6ff', 'stroke-width': 3, fill: 'none' }, g);
+  }, { layer: 'grid' });
+  const L0 = b.point(0, yR, { fixed: true, hidden: true }), L1 = b.point(W, yR, { fixed: true, hidden: true });
+  const bank = b.line(L0, L1, { color: 'blue', name: 'bank' });
+  const A = b.point(130, 110, { label: 'A', color: 'orange', labelDir: 90, constrain: (q) => (q.x > 80 && q.y > 70 && q.y < yR - 50 ? q : null) });
+  const B = b.point(500, 190, { label: 'B', color: 'red', labelDir: 90, constrain: (q) => (q.x < 560 && q.y > yR - 150 && q.y < yR - 40 ? q : null) });
+  const P = b.glider(bank, 220, yR, { label: 'P', color: 'purple', labelDir: -100 });
+  const B2 = b.derived(() => ({ x: B.x, y: 2 * yR - B.y }), { label: 'B′', name: 'B2', hidden: true });
+  const Q = b.derived(() => Geo.meet(A, B2, L0, L1), { label: 'Q', name: 'Q', hidden: true, labelDir: 90 });
+  b.segment(A, P, { color: 'purple', thick: true, name: 'AP' }); b.segment(P, B, { color: 'purple', thick: true, name: 'PB' });
+  b.segment(B, B2, { color: 'gray', dash: true, name: 'BB2', hidden: true });
+  b.segment(P, B2, { color: 'purple', dash: true, name: 'PB2', hidden: true });
+  b.segment(A, B2, { color: 'green', dash: true, name: 'AB2', hidden: true });
+  b.segment(Q, B, { color: 'green', name: 'QB', hidden: true });
+  b.polygon([A, P, B2], { fill: 'purple', name: 'tri', hidden: true });
+  b.custom((g, mk) => {
+    const t = V.add(A.p, { x: -42, y: 8 }), h = V.add(B.p, { x: 44, y: 8 });
+    mk('path', { d: `M${t.x - 22} ${t.y} L${t.x} ${t.y - 34} L${t.x + 22} ${t.y} Z`, fill: '#f97316' }, g);
+    mk('path', { d: `M${t.x - 6} ${t.y} L${t.x} ${t.y - 16} L${t.x + 6} ${t.y} Z`, fill: '#7c2d12' }, g);
+    mk('rect', { x: h.x - 20, y: h.y - 26, width: 40, height: 26, fill: '#fde68a' }, g);
+    mk('path', { d: `M${h.x - 26} ${h.y - 24} L${h.x} ${h.y - 46} L${h.x + 26} ${h.y - 24} Z`, fill: '#dc2626' }, g);
+    mk('rect', { x: h.x - 5, y: h.y - 14, width: 10, height: 14, fill: '#92400e' }, g);
+  }, { layer: 'fills' });
+  const best = () => Geo.dist(A, Q) + Geo.dist(Q, B);
+  b.readout(() => `path A → P → B = <b>${b.fmtLen(Geo.dist(A, P) + Geo.dist(P, B))}</b>`, 'big');
+  let mirror = false;
+  b.button('🪞 Show the mirror trick', (btn) => { mirror = !mirror; btn.classList.toggle('on', mirror); b.show(['B2', 'BB2', 'PB2'], mirror); });
+  Game.challenge('#b5-ch', { board: b, id: 'b5-ch', text: 'Slide <b>P</b> along the bank to make the path as short as possible.', hint: 'Press 🪞: the path to B is as long as the path to the mirror house B′. Make A, P, B′ line up.',
+    check: () => Geo.dist(A, P) + Geo.dist(P, B) - best() < 0.04 * b.unit, success: 'Shortest! Notice the path hits the bank and leaves it at equal angles, just like light bouncing off a mirror.' });
+  Game.proof('#b5-pf', {
+    board: b, id: 'b5-pf', title: '⚔️ Defeat the River Run', given: 'A and B are on the same side of the bank. B′ is the mirror image of B, and AB′ crosses the bank at Q. P is any other point on the bank.', prove: 'AP + PB > AQ + QB.',
+    steps: [
+      { say: 'Draw B′: drop a perpendicular from B to the bank, and mark off the same length on the other side. So the bank is the fair-share line of BB′.', why: 'construction', show: ['B2', 'BB2'], hl: ['BB2', 'bank'], choices: ['construction', 'given', 'thm-chord', 'thm-tangent'], note: 'The Ruler Axiom lets us mark off an equal length.' },
+      { say: 'PB = PB′', why: 'thm-perp-bisector', show: ['PB2'], hl: ['PB', 'PB2'], choices: ['thm-perp-bisector', 'thm-perp-bisector-converse', 'thm-isosceles', 'cpct'], hint: 'P is on the fair-share line of BB′.' },
+      { say: 'QB = QB′', why: 'thm-perp-bisector', show: ['Q', 'AB2', 'QB'], hl: ['QB', 'AB2'], choices: ['thm-perp-bisector', 'thm-kite', 'word-midpoint', 'given'] },
+      { say: 'AQ + QB′ = AB′', why: 'ax-ruler', hl: ['AB2'], choices: ['ax-ruler', 'thm-triangle-inequality', 'thm-pythagoras', 'algebra'], note: 'Q is between A and B′ on a straight segment.', hint: 'Segment addition: Q lies on segment AB′.' },
+      { say: 'AP + PB′ > AB′', why: 'thm-triangle-inequality', show: ['tri'], hl: ['tri', 'AP', 'PB2', 'AB2'], choices: ['thm-triangle-inequality', 'thm-bigger-side', 'ax-ruler', 'thm-exterior-angle'], note: 'When P isn’t Q, the points A, P, B′ make a real triangle.' },
+      { say: 'So AP + PB = AP + PB′ > AB′ = AQ + QB′ = AQ + QB', why: 'algebra', hl: ['AP', 'PB', 'AB2', 'QB'], choices: ['algebra', 'given', 'thm-perp-bisector', 'cpct'] },
+    ],
+    onReset: (bb) => { if (!mirror) bb.hide(['B2', 'BB2', 'PB2']); bb.hide(['Q', 'AB2', 'QB', 'tri']); },
+  });
+  Game.numberQuiz('#b5-q', { id: 'b5-q', q: 'The tent is <b>3</b> km from the river and the house is <b>5</b> km from it. Along the bank they are <b>6</b> km apart. How long is the shortest path?', answer: 10, unit: 'km',
+    explain: 'Reflect the house: A to B′ goes 6 km along and 3 + 5 = 8 km across. 6² + 8² = 100, so the path is 10 km.', hint: 'Mirror the house to B′. Then use Pythagoras on the straight line AB′.' });
+})();
+
+// ---------------------------------------------------------------- Boss 6: isosceles trapezoid
+(() => {
+  const W = 640, H = 400;
+  const b = Geo.board('#b6', { width: W, height: H });
+  let A, B, D;
+  const good = (a, bx, d) => bx - a.x > 220 && d.y < a.y - 90 && d.y > 40 && d.x > a.x + 40 && d.x < (a.x + bx) / 2 - 30 && a.y < 370 && a.x > 30 && bx < W - 30;
+  A = b.point(110, 330, { label: 'A', color: 'blue', constrain: (q) => (good(q, q.x + (B.x - A.x), D.p) ? q : null) });
+  const Ah = b.derived(() => ({ x: A.x + 100, y: A.y }), { hidden: true });
+  const base = b.line(A, Ah, { hidden: true });
+  B = b.glider(base, 540, 330, { label: 'B', color: 'blue', constrain: (q) => (good(A.p, q.x, D.p) ? q : null) });
+  D = b.point(240, 130, { label: 'D', color: 'blue', constrain: (q) => (good(A.p, B.x, q) ? q : null) });
+  const C = b.derived(() => ({ x: A.x + B.x - D.x, y: D.y }), { label: 'C' });
+  const E = b.derived(() => V.add(A.p, V.sub(C.p, D.p)), { label: 'E', name: 'Ept', hidden: true, labelDir: -90 });
+  b.polygon([A, B, C, D], { fill: 'pink', outline: true, color: 'pink', name: 'trap' });
+  b.polygon([E, B, C], { fill: 'orange', name: 'tEBC', hidden: true });
+  b.polygon([D, A, B], { fill: 'blue', name: 'tDAB', hidden: true });
+  b.polygon([C, B, A], { fill: 'red', name: 'tCBA', hidden: true });
+  b.segment(A, B, { arrows: 1, name: 'AB' }); b.segment(D, C, { arrows: 1, name: 'DC' });
+  b.segment(A, D, { ticks: 1, name: 'AD' }); b.segment(B, C, { ticks: 1, name: 'BC' });
+  b.segment(E, C, { color: 'orange', dash: true, ticks: 1, name: 'CE', hidden: true });
+  b.segment(A, C, { color: 'purple', thin: true, name: 'diagAC' }); b.segment(B, D, { color: 'teal', thin: true, name: 'diagBD' });
+  const aA = b.angle(B, A, D, { label: 'measure', color: 'green', fill: 'green', radius: 34, name: 'aA' });
+  const aB = b.angle(C, B, A, { label: 'measure', color: 'green', fill: 'green', radius: 34, name: 'aB' });
+  b.angle(B, E, C, { color: 'green', fill: 'green', radius: 24, name: 'aE', hidden: true });
+  const X = b.derived(() => Geo.meet(A, C, B, D), { hidden: true });
+  b.readout(() => `AC = <b>${b.fmtLen(Geo.dist(A, C))}</b> &nbsp; BD = <b>${b.fmtLen(Geo.dist(B, D))}</b> &nbsp; diagonals meet at <b>${Math.round(Geo.angle(A, X, B))}°</b>`, 'big');
+  Game.challenge('#b6-ch', { board: b, id: 'b6-ch', text: 'Drag until the two diagonals cross at exactly <b>90°</b>.', hint: 'Make the trapezoid flatter or taller. When is the height half of the two bases added together?',
+    check: () => X.p && Math.abs(Geo.angle(A, X, B) - 90) < 1, success: 'Perpendicular diagonals! (That happens when the height is the average of the two parallel sides.)' });
+  Game.proof('#b6-pf', {
+    board: b, id: 'b6-pf', title: '⚔️ Defeat the Trapezoid Twins', given: 'AB ∥ DC, AD = BC, and AB is the longer parallel side.', prove: '∠A = ∠B and AC = BD.',
+    steps: [
+      { say: 'Draw the line through C parallel to AD. It meets AB at E.', why: 'thm-one-parallel', show: ['CE', 'Ept'], hl: ['CE'], choices: ['thm-one-parallel', 'ax-line', 'thm-alternate-angles', 'given'] },
+      { say: 'AECD is a parallelogram, so EC = AD', why: 'thm-parallelogram', hl: ['CE', 'AD'], choices: ['thm-parallelogram', 'thm-parallelogram-tests', 'cpct', 'thm-midsegment'], note: 'AE ∥ DC and EC ∥ AD: both pairs of opposite sides are parallel, which is what “parallelogram” means.' },
+      { say: 'EC = BC', why: 'algebra', hl: ['CE', 'BC'], choices: ['algebra', 'given', 'thm-isosceles-converse', 'cpct'], hint: 'EC = AD and AD = BC.' },
+      { say: '∠CEB = ∠CBE', why: 'thm-isosceles', show: ['tEBC', 'aE'], hl: ['tEBC', 'aE', 'aB'], choices: ['thm-isosceles', 'thm-isosceles-converse', 'thm-vertical-angles', 'thm-asa'], hint: '△EBC has two equal sides.' },
+      { say: '∠DAB = ∠CEB', why: 'ax-parallel', hl: ['aA', 'aE', 'AD', 'CE'], choices: ['ax-parallel', 'thm-co-interior', 'thm-alternate-angles', 'thm-exterior-angle'], hint: 'AD ∥ EC and AB crosses both: an F shape.' },
+      { say: '∠DAB = ∠CBA', why: 'algebra', hl: ['aA', 'aB'], choices: ['algebra', 'cpct', 'thm-isosceles', 'given'] },
+      { say: '△DAB ≅ △CBA', why: 'ax-sas', hide: ['tEBC'], show: ['tDAB', 'tCBA'], hl: ['tDAB', 'tCBA'], choices: ['ax-sas', 'thm-sss', 'thm-asa', 'thm-hl'], hint: 'DA = CB, ∠DAB = ∠CBA, and AB is shared.' },
+      { say: 'BD = AC', why: 'cpct', hl: ['diagAC', 'diagBD'], choices: ['cpct', 'thm-rectangle-diagonals', 'thm-parallelogram', 'given'] },
+    ],
+    onReset: (bb) => bb.hide(['CE', 'Ept', 'tEBC', 'aE', 'tDAB', 'tCBA']),
+  });
+  Game.numberQuiz('#b6-q', { id: 'b6-q', q: 'An isosceles trapezoid has a bottom angle of <b>65°</b>. How big is each <b>top</b> angle?', answer: 115, unit: '°',
+    explain: '∠A and ∠D are C-angles between the parallel sides, so they add to 180°: 180 − 65 = 115. Both top angles are 115°.', hint: 'A bottom angle and the top angle on the same slanted side add to 180°.' });
+})();
+
+// ---------------------------------------------------------------- Boss 7: circle
+(() => {
+  const W = 640, H = 440, R = 150;
+  const b = Geo.board('#b7', { width: W, height: H });
+  const O = b.point(300, 215, { fixed: true, label: 'O', labelDir: 90, color: 'ink' });
+  const ring = b.circle(O, R, { color: 'gray' });
+  const pts = [];
+  const order = [0, 3, 2, 1]; // A, D, C, B in counterclockwise order
+  const ok = (cand) => { let s = 0; for (let k = 0; k < 4; k++) { const g = Geo.angleCCW(cand[order[k]], O, cand[order[(k + 1) % 4]]); if (g < 28) return false; s += g; } return Math.abs(s - 360) < 1; };
+  [[235, 'A'], [125, 'B'], [20, 'C'], [300, 'D']].forEach(([d, L], i) => { const p = at(O.p, d, R);
+    pts.push(b.glider(ring, p.x, p.y, { label: L, color: 'blue', constrain: (q) => { const c = pts.map((t) => t.p); c[i] = q; return ok(c) ? q : null; } })); });
+  const [A, B, C, D] = pts;
+  const E = b.derived(() => Geo.along(D, V.add(D.p, V.sub(D.p, A.p)), 80), { label: 'E' });
+  b.polygon([A, B, C, D], { fill: 'blue', outline: true, color: 'blue' });
+  b.segment(D, E, { dash: true, color: 'gray', name: 'DE' });
+  const aB = b.angle(A, B, C, { label: 'measure', color: 'orange', fill: 'orange', radius: 30, name: 'aB' });
+  b.angle(C, D, A, { label: 'measure', color: 'purple', fill: 'purple', radius: 26, name: 'aD' });
+  b.angle(E, D, C, { label: 'measure', color: 'orange', fill: 'orange', radius: 30, name: 'aE' });
+  Game.challenge('#b7-ch', { board: b, id: 'b7-ch', text: 'Make <b>∠ABC exactly 90°</b>. Where must A and C be?', hint: 'Remember Thales: an angle in a semicircle…',
+    check: () => Math.abs(aB.value() - 90) < 1, success: 'AC is now a diameter, through O: an angle in a semicircle is a right angle!' });
+  Game.proof('#b7-pf', {
+    board: b, id: 'b7-pf', title: '⚔️ Defeat the Circle Wizard', given: 'A, B, C, D are on a circle in that order; E is on AD stretched past D.', prove: '∠CDE = ∠ABC.',
+    steps: [
+      { say: '∠ABC + ∠ADC = 180°', why: 'thm-cyclic-quad', hl: ['aB', 'aD'], choices: ['thm-cyclic-quad', 'thm-inscribed-angle', 'thm-same-arc', 'thm-co-interior'], hint: 'B and D are opposite corners of a four-sided shape on a circle.' },
+      { say: '∠ADC + ∠CDE = 180°', why: 'ax-linear-pair', hl: ['aD', 'aE', 'DE'], choices: ['ax-linear-pair', 'thm-vertical-angles', 'thm-exterior-angle', 'thm-around-a-point'], hint: 'A, D, E are on one straight line.' },
+      { say: '∠CDE = ∠ABC', why: 'algebra', hl: ['aB', 'aE'], choices: ['algebra', 'thm-same-arc', 'cpct', 'given'], hint: 'Both equal 180° − ∠ADC.' },
+    ],
+  });
+  const p = pic('#b7-pic', 420, 330);
+  const O2 = p.point(210, 165, { fixed: true, label: 'O', labelDir: -60 }); p.circle(O2, 130, { color: 'gray' });
+  const [A2, B2, C2, D2] = [[230, 'A'], [95, 'B'], [-10, 'C'], [300, 'D']].map(([d, L]) => { const q = at(O2.p, d, 130); return p.point(q.x, q.y, { fixed: true, label: L }); });
+  // make ∠AOC (through D's side) exactly 130°: place A and C 130° apart around D
+  A2.set(at(O2.p, 235, 130)); C2.set(at(O2.p, 5, 130)); D2.set(at(O2.p, 300, 130)); B2.set(at(O2.p, 110, 130));
+  p.polygon([A2, B2, C2, D2], { fill: 'blue', outline: true, color: 'blue' });
+  p.segment(O2, A2, { color: 'red' }); p.segment(O2, C2, { color: 'red' });
+  p.angle(A2, O2, C2, { label: '130°', color: 'red', fill: 'red', radius: 26, ccw: true });
+  p.angle(A2, B2, C2, { label: '?', color: 'orange', fill: 'orange', radius: 30 });
+  p.angle(C2, D2, A2, { label: '?', color: 'purple', fill: 'purple', radius: 24 });
+  Game.numberQuiz('#b7-q1', { id: 'b7-q1', q: 'In the picture, the central angle ∠AOC is <b>130°</b>. How big is <span class="c-orange-t">∠ABC</span>?', answer: 65, unit: '°', explain: 'An inscribed angle is half the central angle on the same arc: 130 ÷ 2 = 65.', hint: 'Inscribed Angle Theorem: half of the central angle.' });
+  Game.numberQuiz('#b7-q2', { id: 'b7-q2', q: 'And how big is <span class="c-purple-t">∠ADC</span>?', answer: 115, unit: '°', explain: 'Opposite angles of a cyclic quadrilateral add to 180°: 180 − 65 = 115.', hint: 'ABCD is a cyclic quadrilateral. What do opposite angles add to?' });
+})();
+
+// ---------------------------------------------------------------- Boss 8: rhombus + box
+(() => {
+  const W = 420, H = 400, M = { x: 200, y: 200 };
+  const b = Geo.board('#b8', { width: W, height: H, hint: false });
+  const Mp = b.point(M.x, M.y, { fixed: true, label: 'M', labelDir: -45, color: 'ink' });
+  const h0 = b.point(M.x - 100, M.y, { fixed: true, hidden: true }), v0 = b.point(M.x, M.y - 100, { fixed: true, hidden: true });
+  const hl = b.line(Mp, h0, { hidden: true }), vl = b.line(Mp, v0, { hidden: true });
+  const A = b.glider(hl, M.x - 100, M.y, { label: 'A', color: 'blue', snap: 0.5, constrain: (q) => (q.x < M.x - 40 && q.x > 30 ? q : null) });
+  const B = b.glider(vl, M.x, M.y - 120, { label: 'B', color: 'red', snap: 0.5, constrain: (q) => (q.y < M.y - 40 && q.y > 30 ? q : null) });
+  const C = b.derived(() => ({ x: 2 * M.x - A.x, y: M.y }), { label: 'C' }), D = b.derived(() => ({ x: M.x, y: 2 * M.y - B.y }), { label: 'D' });
+  b.polygon([A, B, C, D], { fill: 'teal', outline: true, color: 'teal', name: 'rh' });
+  b.polygon([A, Mp, B], { fill: 'orange', name: 'tAMB', hidden: true });
+  b.segment(A, Mp, { color: 'blue', ticks: 1, name: 'AM' }); b.segment(Mp, C, { color: 'blue', ticks: 1, name: 'MC' });
+  b.segment(B, Mp, { color: 'red', ticks: 2, name: 'BM' }); b.segment(Mp, D, { color: 'red', ticks: 2, name: 'MD' });
+  b.segment(A, B, { color: 'teal', thick: true, name: 'AB', label: 'length' });
+  b.angle(A, Mp, B, { color: 'purple', fill: 'purple', radius: 16, name: 'aM' });
+  b.readout(() => `AC = <b>${b.fmtLen(Geo.dist(A, C))}</b> &nbsp; BD = <b>${b.fmtLen(Geo.dist(B, D))}</b>`, 'big');
+  const near = (v, t) => Math.abs(v - t * b.unit) < 3;
+  Game.challenge('#b8-ch', { board: b, id: 'b8-ch', text: 'Make the diagonals exactly <b>6</b> and <b>8</b> long.', hint: 'The dots snap to half-squares. AC = 6 means AM = 3.',
+    check: () => { const p = Geo.dist(A, C), q = Geo.dist(B, D); return (near(p, 6) && near(q, 8)) || (near(p, 8) && near(q, 6)); }, success: 'Look at the side: exactly 5.0!' });
+  Game.numberQuiz('#b8-q1', { id: 'b8-q1', q: 'A rhombus has diagonals 6 and 8. How long is each side?', answer: 5, explain: 'Half-diagonals 3 and 4 meet at 90°: 3² + 4² = 25, so the side is 5.', hint: 'The diagonals cut each other in half at a right angle. Use Pythagoras on one quarter.' });
+  Game.numberQuiz('#b8-q2', { id: 'b8-q2', q: 'And what is its area?', answer: 24, explain: 'Perpendicular diagonals: ½ × 6 × 8 = 24.', hint: '½ × d₁ × d₂.' });
+  Game.proof('#b8-pf', {
+    board: b, id: 'b8-pf', title: '⚔️ Defeat the Diamond Golem', given: 'ABCD is a rhombus; its diagonals meet at M.', prove: 'AB² = (½AC)² + (½BD)².',
+    steps: [
+      { say: 'AM = ½AC and BM = ½BD', why: 'thm-parallelogram', hl: ['AM', 'MC', 'BM', 'MD'], choices: ['thm-parallelogram', 'thm-midsegment', 'word-midpoint', 'thm-kite'], note: 'A rhombus is a parallelogram (Rhombus Diagonals card), so its diagonals cut each other in half.' },
+      { say: 'AC ⊥ BD, so ∠AMB = 90°', why: 'thm-rhombus-diagonals', hl: ['aM'], choices: ['thm-rhombus-diagonals', 'thm-rectangle-diagonals', 'thm-perpendicular', 'thm-thales'] },
+      { say: 'AB² = AM² + BM²', why: 'thm-pythagoras', show: ['tAMB'], hl: ['tAMB', 'AB'], choices: ['thm-pythagoras', 'thm-pythagoras-converse', 'thm-triangle-inequality', 'thm-area-scale'], hint: '△AMB has a right angle at M.' },
+      { say: 'AB² = (½AC)² + (½BD)²', why: 'algebra', hl: ['AB', 'AM', 'BM'], choices: ['algebra', 'given', 'thm-diagonal-area', 'cpct'] },
+    ],
+    onReset: (bb) => bb.hide('tAMB'),
+  });
+  // the treasure box
+  const bx = Geo.board('#b8-box', { width: 640, height: 340, grid: false, hint: false });
+  const sa = bx.slider('length', 1, 8, 4, 1), sb = bx.slider('depth', 1, 6, 3, 1), sc = bx.slider('height', 1, 6, 5, 1);
+  const u = 34, k = 0.55, F0 = { x: 190, y: 300 };
+  const P3 = (x, y, z) => ({ x: F0.x + x * u + y * u * k * 0.87, y: F0.y - z * u - y * u * k * 0.5 });
+  bx.custom((g, mk) => {
+    const a = sa.value, d = sb.value, c = sc.value;
+    const poly = (ps, fill, op) => mk('polygon', { points: ps.map((p) => `${p.x},${p.y}`).join(' '), fill, 'fill-opacity': op, stroke: '#92400e', 'stroke-width': 3, 'stroke-linejoin': 'round' }, g);
+    poly([P3(0, 0, 0), P3(a, 0, 0), P3(a, d, 0), P3(0, d, 0)], '#fde68a', 0.6);
+    poly([P3(0, d, 0), P3(a, d, 0), P3(a, d, c), P3(0, d, c)], '#fcd34d', 0.25);
+    poly([P3(0, 0, 0), P3(0, d, 0), P3(0, d, c), P3(0, 0, c)], '#fcd34d', 0.25);
+    const ln = (p, q, col, w, dash) => mk('line', { x1: p.x, y1: p.y, x2: q.x, y2: q.y, stroke: col, 'stroke-width': w, 'stroke-dasharray': dash || null, 'stroke-linecap': 'round' }, g);
+    ln(P3(0, 0, 0), P3(a, d, 0), '#ef4444', 5);
+    ln(P3(a, d, 0), P3(a, d, c), '#3b82f6', 5);
+    ln(P3(0, 0, 0), P3(a, d, c), '#8b5cf6', 6);
+    poly([P3(0, 0, c), P3(a, 0, c), P3(a, d, c), P3(0, d, c)], '#fef3c7', 0.35);
+    poly([P3(0, 0, 0), P3(a, 0, 0), P3(a, 0, c), P3(0, 0, c)], '#fbbf24', 0.18);
+    poly([P3(a, 0, 0), P3(a, d, 0), P3(a, d, c), P3(a, 0, c)], '#f59e0b', 0.18);
+    const q = P3(a, d, 0), r = 12, u1 = V.norm(V.sub(P3(0, 0, 0), q)), u2 = { x: 0, y: -1 }, cpt = V.add(q, V.add(V.scale(u1, r), V.scale(u2, r)));
+    mk('path', { d: `M${q.x + u1.x * r},${q.y + u1.y * r} L${cpt.x},${cpt.y} L${q.x},${q.y - r}`, stroke: '#23264a', 'stroke-width': 2, fill: 'none' }, g);
+    const t = (p, s, col) => { const e = mk('text', { x: p.x, y: p.y, class: 'gtext', 'text-anchor': 'middle', fill: col }, g); e.textContent = s; };
+    t(V.add(P3(a / 2, 0, 0), { x: 0, y: 24 }), a, '#23264a'); t(V.add(P3(a, d / 2, 0), { x: 22, y: 12 }), d, '#23264a'); t(V.add(P3(0, 0, c / 2), { x: -18, y: 0 }), c, '#23264a');
+  }, { layer: 'fills' });
+  bx.readout(() => { const a = sa.value, d = sb.value, c = sc.value, f = a * a + d * d; return `<span class="c-red-t">floor²</span> = ${a}² + ${d}² = ${f} &nbsp; <span class="c-purple-t">wand²</span> = ${f} + ${c}² = ${f + c * c} &nbsp; wand ≈ <b>${Math.sqrt(f + c * c).toFixed(1)}</b>`; }, 'big');
+  Game.numberQuiz('#b8-q3', { id: 'b8-q3', q: 'A box is <b>2</b> long, <b>3</b> deep and <b>6</b> high. How long is the longest wand that fits, corner to corner?', answer: 7,
+    explain: 'Floor diagonal² = 4 + 9 = 13. Then wand² = 13 + 36 = 49, so the wand is 7. (In a real box we can see the upright edge meets the floor diagonal at 90°. Proving that needs 3-D rules, which our flat course doesn’t have.)', hint: 'Pythagoras twice: across the floor, then up.' });
+})();
+
+// ---------------------------------------------------------------- Boss 9: tangent quadrilateral
+(() => {
+  const W = 640, H = 480, r = 108;
+  const b = Geo.board('#b9', { width: W, height: H });
+  const O = b.point(320, 240, { fixed: true, label: 'O', labelDir: 90, color: 'ink' });
+  const ring = b.circle(O, r, { color: 'gray' });
+  const T = [];
+  const ok = (c) => { let s = 0; for (let k = 0; k < 4; k++) { const g = Geo.angleCCW(c[k], O, c[(k + 1) % 4]); if (g < 58 || g > 114) return false; s += g; } return Math.abs(s - 360) < 1; };
+  [[-30, 'P'], [80, 'Q'], [160, 'R'], [245, 'S']].forEach(([d, L], i) => { const p = at(O.p, d, r);
+    T.push(b.glider(ring, p.x, p.y, { label: L, color: 'red', labelDir: d + 180, labelDist: 16, constrain: (q) => { const c = T.map((t) => t.p); c[i] = q; return ok(c) ? q : null; } })); });
+  const corner = (t1, t2) => () => { const g = Geo.angleCCW(t1, O, t2), mid = Geo.heading(O, t1) + g / 2; return at(O.p, mid, r / Math.cos((g / 2) * rad)); };
+  const [P, Q, R, S] = T;
+  const B = b.derived(corner(P, Q), { label: 'B' }), C = b.derived(corner(Q, R), { label: 'C' }), D = b.derived(corner(R, S), { label: 'D' }), A = b.derived(corner(S, P), { label: 'A' });
+  b.polygon([A, B, C, D], { fill: 'gold' });
+  const seg = (p, q, col, tk, nm) => b.segment(p, q, { color: col, thick: true, ticks: tk, name: nm });
+  seg(A, P, 'blue', 1, 'AP'); seg(A, S, 'blue', 1, 'AS'); seg(B, P, 'green', 2, 'BP'); seg(B, Q, 'green', 2, 'BQ');
+  seg(C, Q, 'orange', 3, 'CQ'); seg(C, R, 'orange', 3, 'CR'); seg(D, R, 'purple', 0, 'DR'); seg(D, S, 'purple', 0, 'DS');
+  const L = (p, q) => Geo.dist(p, q);
+  b.readout(() => `AB + CD = <b>${b.fmtLen(L(A, B) + L(C, D))}</b> &nbsp; AD + BC = <b>${b.fmtLen(L(A, D) + L(B, C))}</b>`, 'big');
+  Game.proof('#b9-pf', {
+    board: b, id: 'b9-pf', title: '🐉 Defeat the Tangent Dragon', given: 'Each side of ABCD touches the circle: AB at P, BC at Q, CD at R, DA at S.', prove: 'AB + CD = AD + BC.',
+    steps: [
+      { say: 'AP = AS', why: 'thm-tangent-lengths', hl: ['AP', 'AS'], choices: ['thm-tangent-lengths', 'thm-tangent', 'word-circle', 'thm-isosceles'], hint: 'Two tangent pieces from the same outside point A.' },
+      { say: 'BP = BQ', why: 'thm-tangent-lengths', hl: ['BP', 'BQ'], choices: ['thm-tangent-lengths', 'thm-chord', 'thm-perp-bisector', 'given'] },
+      { say: 'CQ = CR', why: 'thm-tangent-lengths', hl: ['CQ', 'CR'], choices: ['thm-tangent-lengths', 'thm-hl', 'thm-same-arc', 'cpct'] },
+      { say: 'DR = DS', why: 'thm-tangent-lengths', hl: ['DR', 'DS'], choices: ['thm-tangent-lengths', 'thm-tangent', 'thm-kite', 'given'] },
+      { say: 'AB + CD = AP + PB + CR + RD', why: 'ax-ruler', hl: ['AP', 'BP', 'CR', 'DR'], choices: ['ax-ruler', 'thm-triangle-inequality', 'algebra', 'thm-midpoint'], note: 'We can see each touching point lies on its side, between the corners: segment addition.' },
+      { say: 'AP + PB + CR + RD = AS + BQ + CQ + DS', why: 'algebra', hl: ['AS', 'BQ', 'CQ', 'DS'], choices: ['algebra', 'thm-tangent-lengths', 'cpct', 'same'], hint: 'Swap each piece for its equal partner from steps 1–4.' },
+      { say: 'AS + SD = AD and BQ + QC = BC, so AB + CD = AD + BC', why: 'ax-ruler', hl: ['AS', 'DS', 'BQ', 'CQ'], choices: ['ax-ruler', 'algebra', 'thm-triangle-inequality', 'given'] },
+    ],
+  });
+  Game.numberQuiz('#b9-q', { id: 'b9-q', icon: '🐉', q: 'A four-sided shape has a circle touching all four sides. AB = 7, BC = 9 and CD = 8. How long is DA?', answer: 6,
+    explain: 'AB + CD = AD + BC, so 7 + 8 = AD + 9, and AD = 6.', hint: 'Use what you just proved: opposite sides add to the same total.' });
+})();
+
+// ---------------------------------------------------------------- level map, locks, HP and the big moments
+(() => {
+  let openAll = false;
+  const won = (B) => B.keys.every((k) => Game.hasStar(k));
+  const unlocked = (i) => openAll || i === 0 || won(BOSSES[i - 1]);
+  const seen = {};
+  let first = true;
+  const map = document.querySelector('#map');
+  function smash(B) {
+    const d = document.createElement('div'); d.className = 'smash';
+    d.innerHTML = `<span>${B.emoji}💥</span><b>BOSS DEFEATED!</b>`;
+    document.body.appendChild(d); setTimeout(() => d.remove(), 2700);
+    Game.burst(d, 80);
+    const next = BOSSES[B.n];
+    setTimeout(() => Game.toast(next ? `🔓 The door to <b>Boss ${next.n}: ${next.name}</b> is open!` : '🏆 You beat every boss! The trophy room is open.', 3500), 1200);
+  }
+  function refresh() {
+    let wins = 0;
+    map.innerHTML = '';
+    BOSSES.forEach((B, i) => {
+      const w = won(B), u = unlocked(i), got = B.keys.filter((k) => Game.hasStar(k)).length;
+      if (w) wins++;
+      const sec = document.querySelector('#boss' + B.n);
+      sec.classList.toggle('locked', !u); sec.classList.toggle('defeated', w);
+      sec.querySelector('.lock-cover .big').nextSibling.textContent = `Defeat Boss ${B.n - 1} to open this door.`;
+      sec.querySelector('.hp').innerHTML = `<span>${w ? '💀' : '❤️'} Boss HP</span><span class="bar"><i style="width:${100 * (1 - got / B.keys.length)}%"></i></span><span>${B.keys.length - got} / ${B.keys.length}</span>`;
+      const a = document.createElement('a'); a.href = '#boss' + B.n; a.className = 'lvl ' + (w ? 'won' : u ? 'ready' : 'lock');
+      a.innerHTML = `<div class="em">${u ? B.emoji : '🔒'}</div><div class="nm">${B.n === 9 ? 'Final boss' : 'Boss ' + B.n}</div><div class="nm">${B.name}</div><div class="st">${w ? '👑 defeated' : u ? `⚔️ ${got}/${B.keys.length} ⭐` : 'locked'}</div>`;
+      a.onclick = (e) => { if (!u) { e.preventDefault(); Game.shake(a); Game.toast(`🔒 Defeat <b>Boss ${B.n - 1}</b> first!`); } };
+      map.appendChild(a);
+      if (w && !seen[B.n] && !first) smash(B);
+      seen[B.n] = w;
+    });
+    first = false;
+    document.querySelector('#lvl-bar').style.width = (100 * wins / BOSSES.length) + '%';
+    const all = wins === BOSSES.length, tr = document.querySelector('#trophy');
+    const st = all ? 'won' : 'not';
+    if (tr.dataset.st !== st) {
+      tr.dataset.st = st; tr.classList.toggle('won', all);
+      tr.innerHTML = all
+        ? `<div class="cup">🏆</div><h2>Champion of Geometry Land!</h2><p>You beat all nine bosses using rules you proved yourself, all the way back to a handful of axioms. Every theorem you used stands on earlier ones, like a family tree. Go and see it!</p><a class="rb-link" href="${Game.ROOT}rulebook.html">🌳 Open the Rulebook family tree</a>`
+        : `<div class="cup" style="filter:grayscale(1);opacity:.5">🏆</div><h2>The trophy room is locked</h2><p>Defeat all nine bosses to claim the trophy. Bosses beaten: <b>${wins} / 9</b>.</p><p class="small">While you wait: every card in your <a href="${Game.ROOT}rulebook.html">Rulebook</a> shows the rules it was built from.</p>`;
+    }
+  }
+  window.__unlockAll = () => { openAll = true; refresh(); };
+  document.querySelector('#unlock-all').onclick = window.__unlockAll;
+  const later = () => { setTimeout(refresh, 120); setTimeout(refresh, 800); };
+  ['click', 'keyup', 'pointerup'].forEach((ev) => document.addEventListener(ev, later));
+  setInterval(refresh, 1500);
+  refresh();
+})();
+
+Game.finish('#finish', { recap: `<ul>
+  <li><b>Star:</b> outside angles and the 180° rule: the tips add to 180°.</li>
+  <li><b>Square:</b> it is a rectangle and a rhombus, so its diagonals are equal, perpendicular and cut each other in half.</li>
+  <li><b>Triforce:</b> midpoint segments are half the sides, so four copycat triangles, each ¼ of the area.</li>
+  <li><b>Ladder:</b> a rectangle’s equal diagonals keep the middle on a circle.</li>
+  <li><b>River:</b> reflect, then the triangle inequality finds the shortest path.</li>
+  <li><b>Trapezoid, circle, rhombus, tangents:</b> helper lines, cyclic quadrilaterals, Pythagoras and equal tangents.</li></ul>
+  <p class="center"><a class="rb-link" href="${Game.ROOT}rulebook.html">🌳 See the family tree of every rule</a></p>` });
+</script>
+</body>
+</html>

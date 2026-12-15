@@ -1,0 +1,1358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>09 · How Computers Execute Programs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .stage-out { font-size: 30px; }
+  .stage-out .pipeline { margin-bottom: 10px; }
+  .stage-out pre { font-size: 0.5em; margin: 0; }
+  .stage-out pre code { max-height: 330px; overflow: auto; padding: 10px 14px; }
+  .stage-out .note { font-size: 0.55em; color: var(--muted); margin-top: 6px; }
+  .asm-cols pre code { max-height: 470px; font-size: 0.82em; }
+  .latbar { display: grid; grid-template-columns: 300px 1fr 230px; gap: 10px; align-items: center; font-size: 17px; margin: 5px 0; transition: opacity 300ms; }
+  .latbar .lb { text-align: right; font-weight: 600; }
+  .latbar .track { background: var(--surface); height: 22px; border-radius: 4px; position: relative; }
+  .latbar .fill { height: 100%; border-radius: 4px; background: var(--accent); transition: width 600ms ease-out; }
+  .latbar .hum { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .latbar.off { opacity: 0.12; }
+  .latbar.new .fill { background: var(--amber); }
+  .bitgrid .cell { min-width: 64px; }
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  #cells-cache .cell, #cells-cache .ptr { min-width: 60px; font-size: 16px; }
+  #cells-cache .cells-wrap { gap: 3px; }
+  .wheel text { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+  .wheel .slot { fill: #fff; stroke: #94a3b8; stroke-width: 2; }
+  .wheel .slot.neg { fill: var(--bad-soft); }
+  .wheel .slot.pos { fill: var(--ok-soft); }
+  .wheel .slot.cur { fill: #fde68a; stroke: var(--amber); stroke-width: 4; }
+  .wheel .bits { font-size: 12px; fill: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body data-footer="Module 09 · How Computers Execute Programs">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 3 · Computer systems · Module 09</div>
+  <h1>How Computers Execute Programs</h1>
+  <p class="subtitle">What the code <i>says</i> vs. what the machine <i>does</i></p>
+  <p class="meta">AI-Assisted Software Development · Semester 1, Week 10</p>
+  <aside class="notes">This module opens Unit 3. Everything today is about the gap between source code and the machine: representation, memory, and execution.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>08</b><small>Algorithms</small></div>
+    <div class="on"><b>09</b><small>Execution</small></div>
+    <div><b>10</b><small>Operating systems</small></div>
+    <div><b>11</b><small>Concurrency</small></div>
+    <div><b>12</b><small>Networking</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>Bits, bytes, and bases</li>
+        <li>Integers and overflow</li>
+        <li>Floating point</li>
+        <li>Text: Unicode and UTF-8</li>
+        <li>The memory hierarchy</li>
+        <li>From source code to running program</li>
+        <li>Stack, heap, and garbage collection</li>
+        <li>Time is data, too</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">Every terminal demo in this deck is <b>real output</b> captured on an ARM64 Mac (Apple clang 21, Python 3.12, Node 20). Your numbers may differ slightly; the lessons won't.</div>
+      <div class="callout smaller">Animation controls: <b>▶</b> play, <b>▶|</b> step. Keyboard: <code>]</code> step, <code>[</code> back, <code>\</code> play/pause.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <div class="cols c3" style="margin-top:10px">
+    <div class="card fragment"><h4>Ariane 5, 1996</h4>A 64-bit float was converted to a 16-bit integer that couldn't hold it. The rocket self-destructed 37 seconds after launch.</div>
+    <div class="card fragment"><h4>$0.30000000000000004</h4>Shopping carts, invoices, and ledgers that are off by a fraction of a cent, which adds up to real money.</div>
+    <div class="card fragment"><h4>IDs that change</h4>A 64-bit user ID parsed by JavaScript silently becomes a <i>different</i> number.</div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="card fragment"><h4>Identical-looking strings</h4>"José" ≠ "José": same pixels, different bytes. Duplicate accounts and failed lookups.</div>
+    <div class="card fragment"><h4>The 100× cliff</h4>A service is fast until its data stops fitting in memory, then throughput collapses.</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:14px"><b>None of these bugs is visible in the source code.</b> AI assistants write at the "says" level and test with friendly values like <code>1.0</code> and <code>"hello"</code>.</p>
+  <aside class="notes">Terms for beginners: float = a number with a decimal point stored in binary; integer = a whole number; parse = read text and turn it into a value; JavaScript is the language that runs in web browsers; 'memory' means RAM, the computer's fast working storage; 'source code' is the text programmers write.</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>Convert</b> between binary, decimal, and hex; explain fixed-width integers</li>
+    <li><b>Predict</b> integer overflow and how it differs across Python, JavaScript, C/Java, and databases</li>
+    <li><b>Explain</b> IEEE 754 floats well enough to predict rounding errors; choose types for money and IDs</li>
+    <li><b>Explain</b> Unicode, UTF-8, and normalization, and where text handling breaks</li>
+    <li><b>Use</b> the latency hierarchy (cache, RAM, SSD, network) to estimate performance</li>
+    <li><b>Describe</b> compilation, interpretation, bytecode, JIT, and the stack vs. heap</li>
+    <li><b>Explain</b> garbage collection and diagnose leaks in garbage-collected languages</li>
+    <li><b>Handle</b> time correctly: UTC, time zones, wall-clock vs. monotonic clocks</li>
+  </ul>
+</section>
+
+<!-- ============================================================ BITS -->
+<section class="section-slide">
+  <h2>1 · Bits, bytes, and bases</h2>
+  <p>Everything is numbers. Numbers are bits.</p>
+</section>
+
+<section>
+  <h2>Binary is place value with base 2</h2>
+  <p class="smaller">Each bit is worth twice the one to its right. Toggle bits on and watch the value.</p>
+  <div id="cells-binary" class="bitgrid"></div>
+  <aside class="notes">Same idea as decimal place value (ones, tens, hundreds), but with powers of two. 8 bits = 1 byte = 256 values (0 to 255). Terms for beginners: a bit is one binary digit, 0 or 1 (a switch that is off or on); a byte is 8 bits. 'Base 2' means each place is worth a power of 2, as base 10 uses powers of 10.</aside>
+</section>
+
+<section>
+  <h2>Hexadecimal: 4 bits per digit</h2>
+  <div class="cols w60">
+    <div id="cells-hex" class="bitgrid"></div>
+    <div class="smaller">
+      <p>One hex digit = exactly 4 bits, so one byte = two hex digits: <code>0xff</code> = 255.</p>
+      <p>You'll see hex in colors (<code>#ff8800</code>), memory addresses, hashes, UUIDs, and byte dumps.</p>
+      <table class="smaller">
+        <tr><th>bits</th><th>values</th><th>≈</th></tr>
+        <tr><td>2¹⁰</td><td>1,024</td><td>10³ (kilo)</td></tr>
+        <tr><td>2²⁰</td><td>1,048,576</td><td>10⁶ (mega)</td></tr>
+        <tr><td>2³⁰</td><td>≈ 1.07 × 10⁹</td><td>10⁹ (giga)</td></tr>
+        <tr><td>2³²</td><td>≈ 4.3 × 10⁹</td><td>"4 billion"</td></tr>
+        <tr><td>2⁶⁴</td><td>≈ 1.8 × 10¹⁹</td><td></td></tr>
+      </table>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: hex (base 16) uses digits 0-9 and a-f; memory address = the numbered location of a spot in memory; hash = a fixed-size fingerprint of some data; UUID = a long random-looking unique ID; 'kilo/mega/giga' are thousand/million/billion.</aside>
+</section>
+
+<!-- ============================================================ INTEGERS -->
+<section class="section-slide">
+  <h2>2 · Integers and overflow</h2>
+  <p>Fixed width means a fixed range</p>
+</section>
+
+<section>
+  <h2>Fixed-width integers</h2>
+  <p class="smaller">A <i>k</i>-bit <b>unsigned</b> integer holds $0 \ldots 2^k - 1$. A <i>k</i>-bit <b>signed</b> integer (two's complement) holds $-2^{k-1} \ldots 2^{k-1} - 1$.</p>
+  <table>
+    <tr><th>Type</th><th>Bits</th><th>Signed range</th><th>Typical use</th></tr>
+    <tr><td><code>int8</code> / byte</td><td>8</td><td>−128 … 127</td><td>raw bytes, pixels</td></tr>
+    <tr><td><code>int16</code></td><td>16</td><td>−32,768 … 32,767</td><td>audio samples (and Ariane 5's fatal conversion)</td></tr>
+    <tr><td><code>int32</code></td><td>32</td><td>−2,147,483,648 … 2,147,483,647</td><td>Java/C# <code>int</code>, many SQL <code>INTEGER</code>s</td></tr>
+    <tr><td><code>int64</code></td><td>64</td><td>≈ ±9.2 × 10¹⁸</td><td>Java <code>long</code>, <code>BIGINT</code>, timestamps in ns</td></tr>
+  </table>
+  <div class="callout warn smaller fragment">Ask of every counter, ID, and column: <b>"What's the largest value in five years?"</b> 2³¹ milliseconds is only <b>24.9 days</b>.</div>
+  <aside class="notes">Terms for beginners: 'fixed width' = the number always uses exactly that many bits, so there is a largest and smallest value; signed = can be negative; unsigned = zero and up; BIGINT/INTEGER are database column types (a database stores organized records; Module 15); 'ns' = nanoseconds, billionths of a second.</aside>
+</section>
+
+<section>
+  <h2>Two's complement: how negatives are stored</h2>
+  <p class="smaller">To negate: <b>flip every bit, then add 1</b>. The top bit is worth $-2^{k-1}$ instead of $+2^{k-1}$.</p>
+  <div id="cells-twos" class="bitgrid"></div>
+  <aside class="notes">Python confirms: bin(-5 &amp; 0xFF) is 0b11111011. The beauty: the same adder circuit works for signed and unsigned numbers. You never need to do this by hand at work, but it explains why overflow wraps to a large negative number.</aside>
+</section>
+
+<section>
+  <h2>Overflow wraps around</h2>
+  <div class="cols w60 middle">
+    <div id="wheel"></div>
+    <div class="smaller">
+      <p>A 4-bit signed integer has only 16 slots: −8 … 7. Adding 1 to the largest value lands on the smallest.</p>
+      <p>32-bit: <code>2,147,483,647 + 1 → −2,147,483,648</code>.</p>
+      <div class="callout bad">In C/C++, signed overflow is <b>undefined behavior</b>: the compiler may assume it never happens and optimize your bounds check away.</div>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: overflow = a result too big for the bits available; 'undefined behavior' = the language makes no promise about what happens; a compiler is the program that translates source code into machine instructions (slides 30-33).</aside>
+</section>
+
+<section>
+  <h2>Demo: overflow across languages</h2>
+  <div id="term-int"></div>
+  <aside class="notes">Real outputs. ctypes simulates C's fixed-width types from Python. The Node example is the classic: JSON.parse turns a 64-bit ID into a float and silently rounds it to a neighbouring even number. Terms for beginners: ctypes = a Python module that gives C-style fixed-size numbers; Node is a program that runs JavaScript outside a browser; JSON is a text format for sending structured data between programs.</aside>
+</section>
+
+<section>
+  <h2>Same number, different languages</h2>
+  <table class="smaller">
+    <tr><th>Language / system</th><th>Integer behavior</th></tr>
+    <tr><td>Python</td><td>Arbitrary precision. Never overflows; just gets slower.</td></tr>
+    <tr><td>JavaScript</td><td>Numbers are 64-bit floats. Exact only up to $2^{53} - 1$ = 9,007,199,254,740,991. Beyond that, silent precision loss.</td></tr>
+    <tr><td>Java, C#, Go</td><td>Fixed width; wraps on overflow.</td></tr>
+    <tr><td>C / C++</td><td>Signed overflow is undefined behavior.</td></tr>
+    <tr><td>SQL databases</td><td><code>INTEGER</code> is often 32-bit; too-large values error or truncate, depending on settings.</td></tr>
+  </table>
+  <div class="callout smaller fragment">Multi-language systems inherit the <b>weakest</b> link. Python back end + JavaScript front end = 53-bit IDs unless you <b>send large IDs as strings</b> (Twitter added <code>id_str</code> for exactly this reason).</div>
+  <aside class="notes">Terms for beginners: a back end is the server-side program; a front end is the part the user sees, here in the browser; 'send IDs as strings' means put them in quotes so they are treated as text, not numbers.</aside>
+</section>
+
+<!-- ============================================================ FLOATS -->
+<section class="section-slide">
+  <h2>3 · Floating point</h2>
+  <p>Scientific notation, in base 2, with 53 bits of precision</p>
+</section>
+
+<section>
+  <h2>Anatomy of a 64-bit float</h2>
+  <p class="smaller">$\text{value} = (-1)^{\text{sign}} \times 1.\text{fraction}_2 \times 2^{\text{exponent} - 1023}$. These are the real bits of <code>0.1</code>:</p>
+  <div id="cells-floatbits"></div>
+  <aside class="notes">Bits from struct.pack('>d', 0.1). Exponent 01111111011 = 1019, minus the bias 1023 = -4. Fraction is 1001 1001 1001 … repeating, rounded at the end (…1010). That rounding is why 0.1 isn't exactly 0.1. Python: (0.1).hex() = 0x1.999999999999ap-4. Terms for beginners: IEEE 754 is the standard that defines how nearly all computers store decimal-point numbers; sign, exponent, and fraction are the three parts, like scientific notation (1.5 x 10^3) in base 2; 'bias' is a fixed offset added to the exponent.</aside>
+</section>
+
+<section>
+  <h2>Why 0.1 can't be exact</h2>
+  <p class="smaller">Convert a fraction to binary by repeatedly doubling: the integer part is the next bit. For 0.1 the pattern <b>repeats forever</b>, just like 1/3 = 0.333… in decimal.</p>
+  <div id="cells-tenth"></div>
+</section>
+
+<section>
+  <h2>The gaps between floats grow with size</h2>
+  <p class="smaller">There are only 2⁵² floats between each pair of powers of two. The gap between neighbours (one "ulp") doubles every power of two.</p>
+  <div id="plot-ulp"></div>
+  <aside class="notes">At 1e16 the gap between adjacent doubles is 2, so 1e16 + 1 rounds back to 1e16. That's also why integers above 2^53 aren't exact in JavaScript: the gap exceeds 1. Terms for beginners: ulp = 'unit in the last place', the gap between one float and the next; the gap grows as numbers get bigger, so large floats cannot represent every integer.</aside>
+</section>
+
+<section>
+  <h2>Demo: floats in real Python</h2>
+  <div id="term-float"></div>
+</section>
+
+<section>
+  <h2>Money: never floats</h2>
+  <div class="cols">
+    <div id="term-money"></div>
+    <div class="smaller">
+      <ul>
+        <li>Store <b>integer minor units</b> (cents) or a <b>decimal type</b> (<code>Decimal</code>, SQL <code>NUMERIC</code>)</li>
+        <li>Decide the <b>rounding rule</b> explicitly: half-up? banker's? per line or per order?</li>
+        <li>Note: <code>round(2.675, 2) == 2.67</code> because 2.675 is really 2.67499999…</li>
+      </ul>
+      <div class="callout ok">Floats are fine for <b>measurements</b>: statistics, graphics, ML, sensor data. Anywhere a small relative error is acceptable.</div>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: minor units = the smallest currency unit (cents); Decimal / SQL NUMERIC store base-10 digits exactly; banker's rounding rounds an exact half to the nearest even digit; half-up rounds .5 up.</aside>
+</section>
+
+<section>
+  <h2>Rules for floats</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li><b>Never compare with <code>==</code>.</b> Use <code>math.isclose(a, b, rel_tol=1e-9)</code>.</li>
+      <li><b>Never store money in floats.</b></li>
+      <li><b>Beware large + small.</b> <code>1e16 + 1 == 1e16</code>. Use <code>math.fsum</code> for long sums.</li>
+      <li><b>Special values:</b> <code>inf</code>, <code>-inf</code>, <code>NaN</code>.</li>
+    </ol>
+    <div class="callout bad smaller">
+      <b>NaN is contagious and breaks equality.</b><br>
+      <code>NaN != NaN</code> is <code>True</code>, so sorting, deduplication, set membership, and <code>==</code> checks all misbehave (Module 08 showed sorting returning garbage). JSON can't represent NaN or inf at all; many encoders emit invalid JSON.
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: NaN = 'not a number'; inf = infinity; deduplication = removing duplicates; a set is a collection that keeps no duplicates.</aside>
+</section>
+
+<!-- ============================================================ TEXT -->
+<section class="section-slide">
+  <h2>4 · Text: Unicode and UTF-8</h2>
+  <p>Text is numbers too</p>
+</section>
+
+<section>
+  <h2>Code points → bytes</h2>
+  <p class="smaller">Unicode gives every character a number (a <b>code point</b>). UTF-8 encodes it as 1–4 bytes. Real <code>.encode('utf-8')</code> output:</p>
+  <div id="cells-utf8"></div>
+  <aside class="notes">Terms for beginners: Unicode is the list that gives every character a number (code point); UTF-8 is the rule that turns those numbers into 1-4 bytes for storage; ASCII is the old English-only subset.</aside>
+</section>
+
+<section>
+  <h2>How UTF-8 packs a code point</h2>
+  <p class="smaller">Prefix bits say how many bytes follow. Encoding <b>é</b> = U+00E9:</p>
+  <div id="cells-utf8bits" class="bitgrid"></div>
+  <aside class="notes">ASCII stays 1 byte (0xxxxxxx), which is why plain English text is identical in ASCII and UTF-8. The continuation bytes always start with 10, which is why truncating in the middle produces an invalid sequence. Terms for beginners: 'continuation byte' = a follow-on byte of a multi-byte character; 'invalid sequence' = bytes that do not decode to any character.</aside>
+</section>
+
+<section>
+  <h2>Demo: where text breaks</h2>
+  <div id="term-text"></div>
+</section>
+
+<section>
+  <h2>Text pitfalls, summarized</h2>
+  <table class="tiny">
+    <tr><th>Problem</th><th>Example</th><th>Fix</th></tr>
+    <tr><td>Bytes vs. characters</td><td>"é" is 2 bytes; a 10-<i>byte</i> column can't hold 10 accented characters</td><td>Know which limit you mean</td></tr>
+    <tr><td>What is a "character"?</td><td><code>len("👍🏽") == 2</code>; JS <code>"😀".length === 2</code></td><td>Count grapheme clusters for user-facing limits</td></tr>
+    <tr><td>Normalization</td><td>U+00E9 vs. "e" + U+0301: look identical, <code>==</code> is False</td><td><code>unicodedata.normalize("NFC", s)</code> for identifiers</td></tr>
+    <tr><td>Case</td><td><code>"ß".upper() == "SS"</code>; Turkish dotless ı</td><td><code>str.casefold()</code> for matching</td></tr>
+    <tr><td>Mojibake</td><td>"cafÃ©": UTF-8 read as Latin-1</td><td>Always pass <code>encoding="utf-8"</code></td></tr>
+    <tr><td>Truncation</td><td>Cutting bytes mid-character → invalid UTF-8</td><td>Truncate characters, not bytes</td></tr>
+    <tr><td>Lookalikes</td><td>Cyrillic "а" vs. Latin "a" in usernames</td><td>Security issue (Module 18)</td></tr>
+  </table>
+  <aside class="notes">Terms for beginners: normalization = converting equivalent spellings of the same text to one canonical form; casefold = a case-insensitive comparison done properly for all languages; grapheme cluster = what a user sees as one character; mojibake = garbled text from decoding with the wrong encoding; Latin-1 is an older single-byte encoding; homoglyph = lookalike character.</aside>
+</section>
+
+<!-- ============================================================ MEMORY HIERARCHY -->
+<section class="section-slide">
+  <h2>5 · The memory hierarchy</h2>
+  <p>Computing is cheap. Fetching data is not.</p>
+</section>
+
+<section>
+  <h2>Latency numbers every engineer should know</h2>
+  <p class="smaller">Log scale. Approximate orders of magnitude; real numbers vary by hardware. Right column: if 1 ns were 1 second.</p>
+  <div id="lat-bars"></div>
+  <aside class="notes">Step through slowly. The jump from RAM to network is the one that matters most in day-to-day work: one cross-region call costs as much as roughly a million RAM accesses. Terms for beginners: latency = how long one operation takes; register and cache = tiny, very fast memory inside or beside the CPU (the chip that runs instructions); RAM = main memory; SSD = solid-state drive, flash storage for files; NVMe = a fast SSD connection; 'data center' = a building full of servers; µs = millionth of a second, ms = thousandth.</aside>
+</section>
+
+<section>
+  <h2>Caches load memory in lines</h2>
+  <p class="smaller">The CPU fetches a whole <b>cache line</b> at a time (64 bytes on most x86 chips, 128 on Apple M-series). Neighbours come for free.</p>
+  <div id="cells-cache"></div>
+  <aside class="notes">Terms for beginners: a cache line is the chunk of memory the CPU loads at one time; 'cache miss' means the data was not in the fast cache and had to be fetched from slower RAM; x86 and Apple M-series are two CPU families.</aside>
+</section>
+
+<section>
+  <h2>Demo: same work, different order</h2>
+  <div class="cols w60">
+    <div id="term-locality"></div>
+    <div class="smaller">
+      <p>Sum a 4096 × 4096 grid of integers (64 MB) two ways. Same additions, same result.</p>
+      <p><b>Row order</b> walks memory sequentially. <b>Column order</b> jumps 16 KB each step, so nearly every access is a cache miss.</p>
+      <p class="good">≈ 10× difference, purely from memory layout.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Consequences you'll actually use</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Locality matters</h4>Contiguous arrays beat pointer-chasing structures (linked lists, trees of small objects) far more often than big-O suggests (Module 07).</div>
+    <div class="card"><h4>Fitting in memory is a cliff</h4>Working set in RAM: fast. Spilling to disk (swapping): throughput can collapse 100×.</div>
+    <div class="card"><h4>The network is slowest</h4>Batch network calls. A database query inside a loop is the most common performance bug in AI-written code.</div>
+  </div>
+  <div id="plot-cliff"></div>
+  <aside class="notes">Terms for beginners: contiguous = stored side by side; pointer-chasing = following references scattered around memory; linked list and tree = data structures built from small objects that point to each other (Module 07); working set = the data a program is actively using; swapping = the OS moving memory to disk when RAM is full (Module 10).</aside>
+</section>
+
+<!-- ============================================================ EXECUTION -->
+<section class="section-slide">
+  <h2>6 · From source code to running program</h2>
+  <p>The CPU only runs machine code</p>
+</section>
+
+<section>
+  <h2>Three ways to get to machine code</h2>
+  <table class="smaller">
+    <tr><th></th><th>Ahead-of-time compiled</th><th>Interpreted (bytecode VM)</th><th>JIT compiled</th></tr>
+    <tr><td>Examples</td><td>C, C++, Rust, Go</td><td>CPython, Ruby</td><td>Java (JVM), JavaScript (V8), PyPy</td></tr>
+    <tr><td>When translated</td><td>Before running</td><td>To bytecode, then executed one instruction at a time</td><td>Interpreted first, hot code compiled at runtime</td></tr>
+    <tr><td>Speed</td><td>Fast from the start</td><td>Often 10–100× slower in tight loops</td><td>Fast <b>after warm-up</b></td></tr>
+    <tr><td>Errors caught</td><td>Many at compile time</td><td>At runtime</td><td>Depends on the language</td></tr>
+    <tr><td>Portability</td><td>Rebuild per platform (ARM vs. x86)</td><td>Runs wherever the VM runs</td><td>Runs wherever the VM runs</td></tr>
+  </table>
+  <aside class="notes">Terms for beginners: machine code = the binary instructions a CPU runs; AOT = compiled to machine code before running; VM (virtual machine) = a program that simulates a simple computer to run bytecode; bytecode = compact instructions for that VM; JIT = 'just in time', compiled while running; CPython is the standard Python; JVM runs Java; V8 runs JavaScript in Chrome; ARM and x86 are CPU families that need different machine code.</aside>
+</section>
+
+<section>
+  <h2>Demo: the C pipeline, stage by stage</h2>
+  <div id="frames-c" class="stage-out"></div>
+  <aside class="notes">Every output here is real: clang -E, clang -S at -O0, nm on the object file, and running the linked binary. Step through and point at what each stage adds. Terms for beginners: clang is a C compiler; the stages are: preprocessing (paste in #include files, expand macros), compiling to assembly (human-readable machine instructions), assembling into an object file (machine code for one source file, with gaps for outside references), and linking (joining object files and libraries into one runnable program). A symbol is a name of a function or variable inside an object file.</aside>
+</section>
+
+<section>
+  <h2>What the optimizer did</h2>
+  <div class="cols asm-cols">
+    <div>
+      <h4>-O0: a literal translation</h4>
+<pre><code class="language-x86asm" data-trim>
+_scaled_sum:
+	sub	sp, sp, #16
+	str	w0, [sp, #12]     ; n -> stack
+	str	wzr, [sp, #8]     ; total = 0
+	mov	w8, #1
+	str	w8, [sp, #4]      ; i = 1
+	b	LBB0_1
+LBB0_1:                   ; loop test
+	ldr	w8, [sp, #4]
+	ldr	w9, [sp, #12]
+	subs	w8, w8, w9
+	b.gt	LBB0_4
+	b	LBB0_2
+LBB0_2:                   ; total += i * 3
+	ldr	w8, [sp, #4]
+	mov	w9, #3
+	mul	w9, w8, w9
+	ldr	w8, [sp, #8]
+	add	w8, w8, w9
+	str	w8, [sp, #8]
+	b	LBB0_3
+LBB0_3:                   ; i++
+	ldr	w8, [sp, #4]
+	add	w8, w8, #1
+	str	w8, [sp, #4]
+	b	LBB0_1
+LBB0_4:
+	ldr	w0, [sp, #8]
+	add	sp, sp, #16
+	ret
+</code></pre>
+    </div>
+    <div>
+      <h4>-O2: the loop is gone</h4>
+<pre><code class="language-x86asm" data-trim>
+_scaled_sum:
+	subs	w8, w0, #1
+	b.lt	LBB0_2            ; n &lt; 1 -> return 0
+	mov	w9, #6
+	sub	w10, w0, #2
+	umull	x8, w8, w10
+	lsr	x8, x8, #1
+	add	w8, w8, w8, lsl #1
+	madd	w8, w0, w9, w8
+	sub	w0, w8, #3
+	ret
+LBB0_2:
+	mov	w0, #0
+	ret
+</code></pre>
+      <div class="callout smaller">The compiler recognized $\sum_{i=1}^{n} 3i$ and replaced the loop with a closed-form formula: <b>O(n) became O(1)</b>. ARM64 assembly; comments after <code>;</code> in the -O0 listing are ours, the instructions are real.</div>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: assembly = readable text form of machine instructions; -O0 and -O2 are compiler flags meaning 'no optimization' and 'optimize'; registers (w8, w9, x8) are the CPU's tiny named storage slots; the stack here is the call stack (slide 43); 'closed-form formula' = a direct calculation replacing a loop.</aside>
+</section>
+
+<section>
+  <h2>The linker connects the pieces</h2>
+  <p class="smaller"><code>nm</code> shows each object file's symbols: <b>T</b> = defined here, <b>U</b> = undefined, needed from elsewhere.</p>
+  <div id="graph-link"></div>
+  <aside class="notes">Terms for beginners: the linker joins object files and libraries into one program by matching each 'undefined' symbol to a place where it is defined; a library is a bundle of reusable code written by others.</aside>
+</section>
+
+<section>
+  <h2>Demo: when linking fails</h2>
+  <div id="term-link"></div>
+  <div class="callout ai smaller">When an AI says "add this function" and you get <code>Undefined symbols</code> or <code>undefined reference</code>, the code compiled fine. A file or library wasn't included in the build. That's a build-configuration problem, not a code bug.</div>
+</section>
+
+<section>
+  <h2>Demo: the Python pipeline</h2>
+  <div id="frames-py" class="stage-out"></div>
+  <aside class="notes">Real outputs from python3.12: python -m tokenize, ast.dump with indent=2, and dis.dis. CPython caches the bytecode in __pycache__/*.pyc files. Terms for beginners: tokenize = split source text into words and symbols; the parser builds a tree (AST, abstract syntax tree) showing how they nest; dis (disassembler) prints the bytecode; .pyc files are cached bytecode; __pycache__ is the folder where Python stores them.</aside>
+</section>
+
+<section>
+  <h2>The syntax tree for <code>total += i * 3</code></h2>
+  <p class="smaller">The parser turns tokens into a tree. Operator precedence (× before +) is now <b>structure</b>, not text.</p>
+  <div id="graph-ast"></div>
+</section>
+
+<section>
+  <h2>The interpreter is a stack machine</h2>
+  <p class="smaller">Stepping through the real bytecode for <code>total += i * 3</code> with <code>total = 3</code>, <code>i = 2</code>. Each instruction pushes or pops the <b>value stack</b>.</p>
+  <div id="trace-bytecode"></div>
+  <aside class="notes">Every one of these instructions goes through the interpreter's main loop: fetch the opcode, dispatch, check types at runtime, allocate result objects. That per-instruction overhead is why pure-Python loops are slow. Terms for beginners: a 'stack machine' keeps a pile of values: instructions push values on and pop them off; this pile is the 'value stack', not the same as the call stack.</aside>
+</section>
+
+<section>
+  <h2>Why pure-Python loops are slow</h2>
+  <div class="cols w60">
+    <div id="term-numpy"></div>
+    <div class="smaller">
+      <p>Same sum of 10 million integers. The Python loop runs ~6 bytecode instructions per iteration, each with type checks and object allocation.</p>
+      <p>NumPy runs one compiled C loop over a contiguous array of raw 64-bit integers.</p>
+      <div class="callout ai">AI happily writes pure-Python loops over 10⁸ elements. Vectorize (NumPy), or move the work into the database.</div>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: NumPy is a library of fast array math written in C; 'vectorize' = do the work on a whole array at once; allocation = reserving memory for a new object.</aside>
+</section>
+
+<section>
+  <h2>JIT compilation (illustrative)</h2>
+  <p class="smaller">JavaScript engines like V8 start interpreting, count how often code runs, and compile <b>hot</b> functions with optimizations based on the types they've seen.</p>
+  <div id="graph-jit"></div>
+  <div class="callout smaller">This is why benchmarks need <b>warm-up runs</b> (Module 06): the first thousand calls measure the interpreter, not the optimized code.</div>
+  <aside class="notes">Terms for beginners: 'hot' code runs very often; warm-up = the early period before the JIT has optimized; benchmark = a timing test.</aside>
+</section>
+
+<section>
+  <h2>Static vs. dynamic typing</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>Static</b> (Java, Go, Rust, TypeScript): types are checked <b>before</b> running.</p>
+      <p><b>Dynamic</b> (Python, JavaScript): types are checked <b>at runtime</b>, when the bad line executes. Maybe in production.</p>
+      <p>Python <b>type hints</b> + a checker (<code>mypy</code>, <code>pyright</code>) give you static checking for free.</p>
+    </div>
+    <div>
+<pre><code class="language-python" data-trim>
+def total_cents(prices: list[int]) -> int:
+    return sum(prices)
+
+# An AI "fix" elsewhere in the codebase:
+total_cents([19.99, 5.00])
+# A type checker flags this before it runs:
+# list[float] is not list[int]
+</code></pre>
+      <div class="callout ok smaller">For AI-generated code, a type checker is a <b>free, automatic reviewer</b>. Turn it on in CI (Module 20).</div>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: type = the kind of value (number, text, list); a type hint is an optional label like x: int; mypy and pyright are tools that read code and report type mismatches without running it; CI (continuous integration, Module 20) automatically runs checks on every change.</aside>
+</section>
+
+<!-- ============================================================ STACK & HEAP -->
+<section class="section-slide">
+  <h2>7 · Stack, heap, and garbage collection</h2>
+  <p>Where your variables actually live</p>
+</section>
+
+<section>
+  <h2>Stack frames and heap objects</h2>
+  <p class="smaller">In Python, variables are <b>names on the stack</b> bound to <b>references to objects on the heap</b>.</p>
+  <div id="graph-stackheap"></div>
+  <aside class="notes">The stack is small (1–8 MB per thread), fast, and freed automatically when a function returns. The heap holds anything whose lifetime isn't tied to one call. Note how y = x copies the reference, not the list. That's aliasing (Module 07). Real Python output: after y.append(4), x is [1, 2, 3, 4]. Terms for beginners: stack = fast memory for each running function call's local variables, freed automatically on return; heap = memory for longer-lived objects; reference = a pointer saying where an object lives; thread = an independent line of execution in a program (Module 11); alias = two names for the same object.</aside>
+</section>
+
+<section>
+  <h2>Who frees heap memory?</h2>
+  <table class="smaller">
+    <tr><th>Strategy</th><th>Languages</th><th>How</th><th>Failure mode</th></tr>
+    <tr><td>Manual</td><td>C</td><td><code>malloc</code> / <code>free</code></td><td>Leaks; <b>use-after-free</b> security holes</td></tr>
+    <tr><td>Reference counting</td><td>CPython, Swift</td><td>Free when the count hits 0</td><td>Cycles need a separate collector</td></tr>
+    <tr><td>Tracing GC</td><td>Java, Go, JS, C#</td><td>Mark everything reachable from roots, free the rest</td><td>GC pauses → latency spikes (Module 19)</td></tr>
+    <tr><td>Ownership</td><td>Rust</td><td>The compiler proves when to free</td><td>Steeper learning curve</td></tr>
+  </table>
+  <p class="smaller fragment">Memory-safety bugs are a large share of serious security vulnerabilities, which is why governments and large companies now push for <b>memory-safe languages</b> in new code.</p>
+  <aside class="notes">Terms for beginners: malloc/free = ask for/give back memory in C; leak = memory never returned; use-after-free = using memory already given back; reference counting = each object tracks how many things point to it; 'roots' = global variables and the stack, where reachability starts; latency = delay.</aside>
+</section>
+
+<section>
+  <h2>Reference counting</h2>
+  <div id="graph-refcount"></div>
+</section>
+
+<section>
+  <h2>Tracing GC: mark from the roots</h2>
+  <div id="graph-gc"></div>
+</section>
+
+<section>
+  <h2>Garbage collection doesn't prevent leaks</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">If <b>something still references</b> an object, it stays alive forever.</p>
+      <ul class="smaller">
+        <li>Caches with no size limit or expiry</li>
+        <li>Event listeners that are added but never removed</li>
+        <li>Global registries keyed by request or user</li>
+        <li>Large objects captured in closures</li>
+      </ul>
+<pre><code class="language-python" data-trim>
+_cache = {}
+def get_user(user_id):
+    if user_id not in _cache:        # grows forever
+        _cache[user_id] = load(user_id)
+    return _cache[user_id]
+</code></pre>
+    </div>
+    <div id="plot-leak"></div>
+  </div>
+  <aside class="notes">Terms for beginners: a listener/callback is a function registered to run when something happens; a closure is a function that remembers variables from where it was defined; a registry is a shared lookup table; 'cache' here means saved results, not CPU cache.</aside>
+</section>
+
+<!-- ============================================================ TIME -->
+<section class="section-slide">
+  <h2>8 · Time is data, too</h2>
+  <p>A classic source of production incidents</p>
+</section>
+
+<section>
+  <h2>Storing time correctly</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Unix time</b>: seconds since 1970-01-01 00:00 UTC. One number, no time zone. The right way to store an <b>instant</b>.</li>
+      <li><b>Store in UTC, display in local time.</b> Convert at the edges.</li>
+      <li>Use <b>aware</b> datetimes: <code>datetime.now(timezone.utc)</code>, never bare <code>datetime.now()</code>.</li>
+      <li>Time zones are political. Use the IANA database (<code>zoneinfo</code>), never hard-coded offsets like <code>-5</code>.</li>
+    </ul>
+    <div id="term-2038"></div>
+  </div>
+  <aside class="notes">Terms for beginners: UTC = the world reference time zone; Unix time = seconds since 1970-01-01 UTC; 'naive' datetime = has no time zone attached; 'aware' = has one; IANA database = the shared list of every time zone's rules.</aside>
+</section>
+
+<section>
+  <h2>Demo: a DST trap in real Python</h2>
+  <div class="cols w60">
+    <div id="term-dst"></div>
+    <div class="smaller">
+      <p>On 2025-03-09 New York clocks jumped from 01:59 to 03:00. So 01:00 → 03:00 is <b>one</b> real hour.</p>
+      <p>Python subtracts two datetimes that share a <code>tzinfo</code> as <b>wall-clock</b> times and gets 2 hours. Converting to UTC first gives the true elapsed time.</p>
+      <div class="callout ai">Ask an AI for "hours between two local times" and you'll usually get the 2-hour answer. Test across a DST boundary.</div>
+    </div>
+  </div>
+  <aside class="notes">Terms for beginners: DST = daylight saving time; tzinfo = the time zone attached to a Python datetime; 'wall clock time' = the time shown on a clock on the wall.</aside>
+</section>
+
+<section>
+  <h2>Wall clock vs. monotonic clock (illustrative)</h2>
+  <p class="smaller">NTP correction pulls the wall clock back 2 seconds mid-request. A timeout measured with <code>time.time()</code> is now wrong; <code>time.monotonic()</code> only moves forward.</p>
+  <div id="plot-clock"></div>
+  <aside class="notes">Terms for beginners: NTP = network time protocol, how a computer corrects its clock over the network; wall clock = the adjustable system time; monotonic clock = a counter that only moves forward, for measuring durations.</aside>
+</section>
+
+<section>
+  <h2>Clocks on different machines disagree (illustrative)</h2>
+  <p class="smaller">Server B's clock runs 40 ms behind. Ordering events by timestamp puts the reply <b>before</b> the request.</p>
+  <div id="seq-clock"></div>
+  <div class="callout smaller">Don't order events across machines by wall-clock timestamp alone. Use sequence numbers, a single source of order, or logical clocks (Module 24).</div>
+  <aside class="notes">Terms for beginners: 'logical clock' = a counter used to order events without trusting real time.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="crosses smaller">
+    <li><b>Writing assembly.</b> You can now recognize what a compiler produces; writing it isn't an entry-level skill.</li>
+    <li><b>Digital logic and CPU design</b> (pipelines, branch prediction). Rarely actionable outside performance engineering. We kept the latency hierarchy, which <i>is</i> actionable.</li>
+    <li><b>Bit-level float details</b> beyond "53 bits of precision" and its consequences.</li>
+    <li><b>Writing a compiler or interpreter.</b> A fine elective; here we only need the execution model.</li>
+    <li><b>Manual memory management in C.</b> We explain why it's hazardous; we don't practice it.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Example</th><th>Detect / prevent</th></tr>
+    <tr><td>Floats for money</td><td><code>price: float</code>, <code>sum(prices)</code></td><td>Require <code>Decimal</code> or integer cents in the spec</td></tr>
+    <tr><td>Float equality</td><td><code>if balance == 0.0</code></td><td>Look for <code>==</code> on computed floats</td></tr>
+    <tr><td>Large IDs through JavaScript</td><td><code>JSON.parse</code> of 64-bit IDs</td><td>IDs are strings in JSON; test IDs &gt; 2⁵³</td></tr>
+    <tr><td>32-bit columns or counters</td><td><code>INT</code> primary keys, 32-bit ms timers</td><td>"What's the max value in 5 years?"</td></tr>
+    <tr><td>Ignoring encodings</td><td><code>open(path)</code> without <code>encoding=</code></td><td>Test with non-ASCII, emoji, combining marks</td></tr>
+    <tr><td>Naive datetimes</td><td><code>datetime.now()</code>, hard-coded offsets</td><td>Require UTC, aware datetimes, <code>zoneinfo</code></td></tr>
+    <tr><td>Wall clock for durations</td><td><code>start = time.time()</code> for timeouts</td><td>Require <code>time.monotonic()</code></td></tr>
+    <tr><td>Unbounded memory</td><td>Caches and listener lists that only grow</td><td>"What evicts this?"; soak test</td></tr>
+    <tr><td>Python speed = C speed</td><td>Pure-Python loops over 10⁸ items</td><td>Vectorize or push to the database</td></tr>
+    <tr><td>Friendly test values only</td><td>Tests with 1.0, 2.0, "hello"</td><td>Demand adversarial values in test specs</td></tr>
+  </table>
+  <aside class="notes">Terms for beginners: ORM, JSON, and similar terms appear later; INT primary key = a database column of 32-bit whole numbers that uniquely identifies each row.</aside>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Money:</b> integer cents or decimal, with an explicit rounding rule?</li>
+      <li><b>Floats:</b> no <code>==</code> on computed values; NaN/inf handled?</li>
+      <li><b>Integers:</b> max values considered; large IDs as strings for JS?</li>
+      <li><b>Text:</b> encoding on all I/O; NFC for identifiers; <code>casefold()</code>; byte vs. character limits?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Time:</b> UTC, aware datetimes, IANA zones, monotonic for durations?</li>
+      <li><b>Memory:</b> are long-lived collections bounded?</li>
+      <li><b>Performance:</b> tight pure-Python loops? Network calls inside loops?</li>
+      <li><b>Tests:</b> big numbers, non-ASCII, DST boundaries?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>9.1 Floating point and money</b><br>Predict float outputs, then ask a local model for a shopping-cart total with tax, without mentioning money handling. Break it, then re-prompt with an integer-cents spec.</div>
+    <div class="callout lab smaller"><b>9.2 Integers across languages</b><br>Watch 32-bit wraparound and JavaScript's 2⁵³ limit. Ask the AI for a Python service plus JS client and check whether its "fix" for large IDs actually works.</div>
+  </div>
+  <div class="cols">
+    <div class="callout lab smaller"><b>9.3 Text and time traps</b><br>Break a case-insensitive username check with "José" written two ways and "straße", then an hours-between function across DST.</div>
+    <div class="callout lab smaller"><b>9.4 (optional) Memory hierarchy</b><br>Time sequential vs. shuffled access in <code>lab/experiments.py</code>, with and without NumPy.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>A service stores "milliseconds since process start" in a signed 32-bit integer. When does it break?</li>
+      <li class="fragment" data-fragment-index="1">A JavaScript dashboard shows user 9007199254740993 as 9007199254740992. Why, and what's the fix?</li>
+      <li class="fragment" data-fragment-index="2">Two usernames render identically but the "already taken" check says they're different. Name two possible causes.</li>
+      <li class="fragment" data-fragment-index="3">Why can the <code>-O2</code> build of <code>scaled_sum</code> be faster for large <i>n</i> no matter how fast the CPU is?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Answers:</b> (1) After 2³¹ ms ≈ <b>24.9 days</b> of uptime it wraps negative. (2) JS numbers are 64-bit floats, exact only to 2⁵³ − 1; send IDs as <b>strings</b>. (3) Unicode normalization (precomposed vs. combining accent), lookalike characters from another script, or case differences without <code>casefold()</code>. (4) The optimizer replaced the O(n) loop with an O(1) formula; it does less work, not the same work faster.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Fixed-width integers <b>wrap</b>; JavaScript is exact only to <b>2⁵³</b>. Send big IDs as strings.</li>
+    <li>Floats are <b>approximations</b>: no <code>==</code>, no money. Use cents or <code>Decimal</code>.</li>
+    <li>Text is bytes: <b>normalize</b>, <b>casefold</b>, and always specify <b>UTF-8</b></li>
+    <li><b>Locality</b> and the <b>latency hierarchy</b> explain most "mysterious" slowness</li>
+    <li>Compilers translate and optimize ahead of time; CPython runs <b>bytecode</b> on a VM; JITs need <b>warm-up</b></li>
+    <li>GC frees unreachable objects, but <b>reachable garbage leaks</b></li>
+    <li>Store <b>UTC</b>; measure durations with a <b>monotonic</b> clock</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- binary place value
+  (() => {
+    const weights = [128, 64, 32, 16, 8, 4, 2, 1];
+    const frames = [];
+    const show = (bits, cap) => {
+      const val = bits.reduce((s, b, k) => s + b * weights[k], 0);
+      frames.push({
+        rows: [
+          { label: 'weight', cells: weights.map((w) => ({ v: w, cls: 'ghost' })) },
+          { label: 'bit', cells: bits.map((b) => ({ v: b, cls: b ? 'blue' : '' })), note: `= <b>${val}</b>` },
+        ],
+        caption: cap.replace('$V', val),
+      });
+    };
+    let bits = [0, 0, 0, 0, 0, 0, 0, 0];
+    show(bits, 'All bits off: 0');
+    [[7, 'Turn on the 1s bit: $V'], [6, 'Add the 2s bit: 1 + 2 = $V'], [4, 'Add the 8s bit: 8 + 2 + 1 = $V, which is 1011₂ = eleven'], [0, 'The top bit is worth 128: 128 + 11 = $V']].forEach(([k, cap]) => { bits = bits.slice(); bits[k] = 1; show(bits, cap); });
+    show([1, 1, 1, 1, 1, 1, 1, 1], 'All eight bits on: 128 + 64 + … + 1 = 2⁸ − 1 = $V, the largest byte');
+    Viz.cells('#cells-binary', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- hex nibbles
+  (() => {
+    const bin = (n, w) => n.toString(2).padStart(w, '0');
+    const frames = [];
+    const color = [0xff, 0x88, 0x00];
+    frames.push({ rows: [{ label: 'byte', cells: [{ v: '11111111', w: 4 }] }], caption: 'One byte: 8 bits. Hard to read.' });
+    frames.push({ rows: [{ label: 'nibbles', cells: [{ v: '1111', cls: 'blue' }, { v: '1111', cls: 'purple' }] }, { label: 'hex', cells: [{ v: 'f', cls: 'blue' }, { v: 'f', cls: 'purple' }] }], caption: 'Split into two 4-bit halves. Each is one hex digit: 1111₂ = 15 = f' });
+    frames.push({ rows: [{ label: 'hex', cells: [{ v: '0xff', w: 2, cls: 'ok' }] }, { label: 'decimal', cells: [{ v: 255, w: 2 }] }], caption: '0xff = 15 × 16 + 15 = 255' });
+    frames.push({
+      html: '<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span style="display:inline-block;width:64px;height:40px;border-radius:8px;background:#ff8800"></span><code>#ff8800</code> orange</div>',
+      rows: [
+        { label: 'hex', cells: color.map((c) => ({ v: c.toString(16).padStart(2, '0'), sub: ['red', 'green', 'blue'][color.indexOf(c)] })) },
+        { label: 'bits', cells: color.map((c) => ({ v: bin(c, 8), cls: 'dim' })) },
+        { label: 'decimal', cells: color.map((c) => c) },
+      ],
+      caption: 'A CSS color is three bytes written in hex: red 255, green 136, blue 0',
+    });
+    Viz.cells('#cells-hex', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- two's complement
+  (() => {
+    const row = (label, bits, cls, note) => ({ label, cells: bits.split('').map((b) => ({ v: b, cls: b === '1' ? cls : '' })), note });
+    Viz.cells('#cells-twos', {
+      interval: 1700,
+      frames: [
+        { rows: [{ label: 'weight', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue', '= 4 + 1 = 5')], caption: 'Start with +5 in 8 bits' },
+        { rows: [{ label: 'weight', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('flip', '11111010', 'amber', 'every bit inverted')], caption: 'Step 1: flip every bit' },
+        { rows: [{ label: 'weight', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('flip', '11111010', 'amber'), row('+1', '11111011', 'bad', '= −128 + 123 = <b>−5</b>')], caption: 'Step 2: add 1. Reading it back: −128 + 64 + 32 + 16 + 8 + 2 + 1 = −5. Python agrees: bin(-5 &amp; 0xFF) = 0b11111011' },
+        { rows: [{ label: 'weight', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('−5', '11111011', 'bad'), row('sum', '00000000', 'ok', '(carry out of the top is dropped)')], caption: 'Check: 5 + (−5) in binary is 1 00000000. The 9th bit falls off, leaving 0. The same adder works for signed and unsigned numbers.' },
+        { rows: [{ label: 'weight', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('127', '01111111', 'blue', 'largest'), row('−128', '10000000', 'bad', 'smallest')], caption: 'Range: 01111111 = 127 is the largest; 10000000 = −128 the smallest. There is one more negative than positive.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- overflow wheel (custom)
+  (() => {
+    const vals = Array.from({ length: 16 }, (_, k) => k); // unsigned 0..15 around the circle
+    const signed = (u) => (u >= 8 ? u - 16 : u);
+    const seq = [4, 5, 6, 7, 8, 9];
+    const frames = seq.map((u, k) => ({
+      u,
+      caption: k === 0 ? 'Start at 4. Count up by 1…' : u === 8 ? '<b>7 + 1 = −8.</b> 0111 + 1 = 1000: the bit pattern just counts up, but the top bit now means −8.' : u === 9 ? 'Keep going: −7. In 32 bits the same thing happens at 2,147,483,647 + 1.' : `${signed(seq[k - 1])} + 1 = ${signed(u)}`,
+    }));
+    Viz.custom('#wheel', {
+      frames, interval: 1300,
+      init(stage) {
+        const s = Viz.util.s;
+        const svg = s('svg', { viewBox: '0 0 440 440', class: 'wheel', style: 'width:100%;max-height:420px' });
+        this.slots = vals.map((u) => {
+          const ang = (u / 16) * 2 * Math.PI - Math.PI / 2;
+          const x = 220 + 165 * Math.cos(ang), y = 220 + 165 * Math.sin(ang);
+          const g = s('g');
+          const c = s('circle', { cx: x, cy: y, r: 30, class: 'slot ' + (u >= 8 ? 'neg' : 'pos') });
+          const t = s('text', { x, y: y + 2, 'text-anchor': 'middle' }); t.textContent = signed(u);
+          const b = s('text', { x, y: y + 16, 'text-anchor': 'middle', class: 'bits' }); b.textContent = u.toString(2).padStart(4, '0');
+          g.append(c, t, b); svg.append(g);
+          return c;
+        });
+        const mid = s('text', { x: 220, y: 214, 'text-anchor': 'middle', style: 'font-size:18px;fill:#5b6475' }); mid.textContent = '4-bit signed';
+        const mid2 = s('text', { x: 220, y: 238, 'text-anchor': 'middle', style: 'font-size:15px;fill:#9aa3b2' }); mid2.textContent = 'green ≥ 0, red < 0';
+        svg.append(mid, mid2);
+        stage.append(svg);
+      },
+      render(f) { this.slots.forEach((c, u) => c.setAttribute('class', 'slot ' + (u === f.u ? 'cur' : u >= 8 ? 'neg' : 'pos'))); },
+    });
+  })();
+
+  Viz.terminal('#term-int', {
+    title: 'python3.12 · node 20', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: 'Python ints never overflow', cmd: '2**64', out: '18446744073709551616', cls: 'ok' },
+      { comment: "Simulate C's fixed-width types with ctypes", cmd: 'ctypes.c_int32(2147483647 + 1).value', out: '-2147483648', cls: 'err' },
+      { cmd: 'ctypes.c_uint8(255 + 1).value', out: '0', cls: 'err' },
+      { comment: 'JavaScript: a 64-bit ID arrives as JSON', prompt: '$', cmd: `node -e 'console.log(JSON.parse("{\\"id\\": 9007199254740993}").id)'`, out: '9007199254740992', cls: 'err', caption: 'Silently a different user ID. No error, no warning.' },
+      { prompt: '$', cmd: "node -e 'console.log(Number.MAX_SAFE_INTEGER)'", out: '9007199254740991', caption: '2⁵³ − 1: beyond this, JavaScript numbers skip integers' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- float bits of 0.1 (real)
+  (() => {
+    const sign = '0', exp = '01111111011', frac = '1001100110011001100110011001100110011001100110011010';
+    const grp = (s, n) => s.match(new RegExp(`.{1,${n}}`, 'g'));
+    const fracCells = (cls) => grp(frac, 4).map((g, k, arr) => ({ v: g, cls: k === arr.length - 1 ? (cls === 'last' ? 'bad' : 'purple') : 'purple' }));
+    Viz.cells('#cells-floatbits', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: 'sign', cells: [{ v: sign, cls: 'blue' }], note: '1 bit' }, { label: 'exponent', cells: [{ v: exp, cls: 'amber', w: 3 }], note: '11 bits' }, { label: 'fraction', cells: fracCells(), note: '52 bits' }], caption: 'The real 64 bits of 0.1 (from struct.pack)' },
+        { rows: [{ label: 'sign', cells: [{ v: 0, cls: 'blue' }], note: 'positive' }, { label: 'exponent', cells: [{ v: exp, cls: 'amber', w: 3, sub: '= 1019' }], note: '1019 − 1023 = <b>−4</b>' }, { label: 'fraction', cells: fracCells(), note: '1.1001 1001 1001 …₂' }], caption: 'Exponent 1019 minus the bias 1023 = −4, so the value is 1.1001100…₂ × 2⁻⁴ = 1.6 × 1/16 ≈ 0.1' },
+        { rows: [{ label: 'sign', cells: [{ v: 0, cls: 'blue' }] }, { label: 'exponent', cells: [{ v: exp, cls: 'amber', w: 3 }] }, { label: 'fraction', cells: fracCells('last'), note: '…1001 rounded up to …1010' }], caption: 'The pattern 1001 repeats forever, but there are only 52 bits. The last group is rounded. Stored value: 0.1000000000000000055511151231257827…' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- 0.1 to binary by doubling
+  (() => {
+    const frames = [];
+    let x = 1, d = 10; // x/d = 0.1 exactly, as a fraction
+    const bits = [];
+    const seen = {};
+    frames.push({ rows: [{ label: 'value', cells: [{ v: '0.1', cls: 'blue' }] }, { label: 'bits', cells: [{ v: '0.', cls: 'ghost' }] }], caption: 'Double the fraction; the integer part (0 or 1) is the next binary digit' });
+    for (let k = 0; k < 10; k++) {
+      const before = (x / d).toFixed(1);
+      x *= 2;
+      const bit = x >= d ? 1 : 0;
+      if (bit) x -= d;
+      bits.push(bit);
+      const after = (x / d).toFixed(1);
+      const rep = seen[after] != null;
+      if (!rep) seen[after] = k;
+      frames.push({
+        rows: [
+          { label: 'step', cells: [{ v: `${before} × 2 = ${(2 * +before).toFixed(1)}`, w: 4, cls: bit ? 'amber' : '' }] },
+          { label: 'bits', cells: [{ v: '0.', cls: 'ghost' }].concat(bits.map((b, j) => ({ v: b, cls: j === bits.length - 1 ? 'hl' : b ? 'blue' : '' }))) },
+        ],
+        caption: `${(2 * +before).toFixed(1)}: bit <b>${bit}</b>, carry on with ${after}` + (k >= 5 && after === '0.2' ? '. <b>We\'ve seen 0.2 before: the digits 0011 repeat forever.</b>' : ''),
+      });
+    }
+    frames.push({ rows: [{ label: '0.1 =', cells: [{ v: '0.0 0011 0011 0011 0011 0011 …₂', w: 8, cls: 'bad' }] }], caption: 'An infinite repeating binary fraction. With 53 bits of precision it must be cut off and rounded, so 0.1 is stored as a nearby number.' });
+    Viz.cells('#cells-tenth', { frames, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- ulp plot
+  Viz.plot('#plot-ulp', {
+    x: [1, 1e17], y: [1e-16, 100], logX: true, logY: true, mode: 'sweep', sweepSteps: 34, interval: 220,
+    xlabel: 'magnitude of the number', ylabel: 'gap to next float',
+    series: [
+      { label: 'gap between adjacent doubles', f: (x) => Math.pow(2, Math.floor(Math.log2(x)) - 52), color: 0 },
+      { label: 'gap = 1 (integers stop being exact)', f: () => 1, color: 3, dashed: true },
+    ],
+    sweepCaption: (x) => {
+      const g = Math.pow(2, Math.floor(Math.log2(x)) - 52);
+      return `Near ${x.toExponential(0)}, the next float is ${g.toExponential(1)} away` + (g >= 2 ? '. Adding 1 does nothing: <b>1e16 + 1 == 1e16</b>.' : g >= 1 ? '. Past 2⁵³ the gap reaches 1.' : '');
+    },
+  });
+
+  Viz.terminal('#term-float', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: '0.1 + 0.2', out: '0.30000000000000004', cls: 'err' },
+      { cmd: '0.1 + 0.2 == 0.3', out: 'False', cls: 'err' },
+      { comment: 'what is really stored', cmd: "f'{0.1:.20f}'", out: "'0.10000000000000000555'" },
+      { cmd: 'math.isclose(0.1 + 0.2, 0.3)', out: 'True', cls: 'ok', caption: 'Compare with a tolerance, never ==' },
+      { cmd: '1e16 + 1 == 1e16', out: 'True', cls: 'err', caption: 'The 1 is below the gap between floats at that size' },
+      { cmd: "float('nan') == float('nan')", out: 'False', cls: 'err' },
+    ],
+  });
+
+  Viz.terminal('#term-money', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: 'sum([0.10, 0.10, 0.10])', out: '0.30000000000000004', cls: 'err' },
+      { comment: 'integer cents', cmd: 'sum([10, 10, 10])', out: '30', cls: 'ok' },
+      { cmd: "sum([Decimal('0.10')] * 3)", out: "Decimal('0.30')", cls: 'ok' },
+      { comment: '7.25% tax on $19.99, half-up to the cent', cmd: "(Decimal('19.99') * Decimal('0.0725')).quantize(Decimal('0.01'), ROUND_HALF_UP)", out: "Decimal('1.45')", cls: 'ok' },
+      { cmd: 'round(2.675, 2)', out: '2.67', cls: 'err', caption: 'Not 2.68: the float closest to 2.675 is slightly below it' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- UTF-8 cells (real bytes)
+  (() => {
+    const chars = [
+      { c: 'A', cp: 'U+0041', bytes: ['41'] },
+      { c: 'é', cp: 'U+00E9', bytes: ['c3', 'a9'] },
+      { c: '€', cp: 'U+20AC', bytes: ['e2', '82', 'ac'] },
+      { c: '😀', cp: 'U+1F600', bytes: ['f0', '9f', '98', '80'] },
+    ];
+    const frames = [];
+    for (let k = 0; k <= chars.length; k++) {
+      const rows = chars.slice(0, k).map((ch, j) => ({
+        label: `${ch.c} ${ch.cp}`,
+        cells: ch.bytes.map((b) => ({ v: b, cls: ['blue', 'ok', 'amber', 'purple'][j] })),
+        note: `${ch.bytes.length} byte${ch.bytes.length > 1 ? 's' : ''}`,
+      }));
+      frames.push({ rows: rows.length ? rows : [{ label: '', cells: [] }], caption: k === 0 ? 'Four characters, four very different sizes' : ['ASCII characters are 1 byte: identical to ASCII', 'Latin letters with accents: 2 bytes', 'Most other scripts and symbols: 3 bytes', 'Emoji and rare scripts: 4 bytes. len("😀") is 1 in Python but "😀".length is 2 in JavaScript (UTF-16)'][k - 1] });
+    }
+    Viz.cells('#cells-utf8', { frames, interval: 1500, cellWidth: 70 });
+  })();
+
+  (() => {
+    const row = (label, cells, note) => ({ label, cells, note });
+    const b = (s, cls) => s.split('').map((x) => ({ v: x, cls }));
+    Viz.cells('#cells-utf8bits', {
+      interval: 1900,
+      frames: [
+        { rows: [row('U+00E9', b('00011101001', 'blue'), '= 233, needs 11 bits')], caption: 'é is code point 233 = 11101001₂. Pad to 11 bits.' },
+        { rows: [row('U+00E9', b('00011', 'amber').concat(b('101001', 'purple')), 'split 5 + 6 bits')], caption: 'A 2-byte sequence carries 11 payload bits: 5 in the first byte, 6 in the second' },
+        { rows: [row('byte 1', b('110', 'ghost').concat(b('00011', 'amber')), '110xxxxx = "2-byte start"'), row('byte 2', b('10', 'ghost').concat(b('101001', 'purple')), '10xxxxxx = "continuation"')], caption: 'Add the prefixes: 110 means "start of a 2-byte character", 10 means "continuation"' },
+        { rows: [row('byte 1', b('11000011', 'amber'), '= <b>0xc3</b>'), row('byte 2', b('10101001', 'purple'), '= <b>0xa9</b>')], caption: "Result: c3 a9, exactly what Python's 'é'.encode('utf-8') printed. Cut after c3 and you get invalid UTF-8." },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-text', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { comment: 'two ways to write é', cmd: "'\\u00e9' == 'e\\u0301'", out: 'False', cls: 'err' },
+      { cmd: "unicodedata.normalize('NFC', 'e\\u0301') == '\\u00e9'", out: 'True', cls: 'ok' },
+      { cmd: "len('👍🏽')", out: '2', caption: 'Thumbs up + skin tone modifier: two code points, one visible character' },
+      { cmd: "'ß'.upper()", out: "'SS'" },
+      { comment: 'UTF-8 bytes decoded with the wrong encoding', cmd: "'café'.encode('utf-8').decode('latin-1')", out: "'cafÃ©'", cls: 'err' },
+      { comment: 'truncating by bytes', cmd: "'é'.encode('utf-8')[:1].decode('utf-8')", out: "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 in position 0: unexpected end of data", cls: 'err' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency bars (custom, log scale)
+  (() => {
+    const rows = [
+      ['L1 cache reference', 1, '1 second'],
+      ['L2 cache', 4, '4 seconds'],
+      ['L3 cache', 20, '~20 seconds'],
+      ['Main memory (RAM)', 100, '~2 minutes'],
+      ['Read 1 MB from RAM', 25e3, '~7 hours'],
+      ['NVMe SSD random read', 50e3, '~14 hours'],
+      ['Same-datacenter round trip', 500e3, '~6 days'],
+      ['Read 1 MB from SSD', 500e3, '~6 days'],
+      ['Spinning disk seek', 7e6, '~3 months'],
+      ['Round trip US East ↔ Europe', 80e6, '~2.5 years'],
+    ];
+    const fmt = (ns) => ns < 1e3 ? `${ns} ns` : ns < 1e6 ? `${ns / 1e3} µs` : `${ns / 1e6} ms`;
+    const frames = rows.map((r, k) => ({ k, caption: `${r[0]}: ~${fmt(r[1])}` + (k === 3 ? '. 100× slower than L1.' : k === 6 ? '. One network hop ≈ 5,000 RAM accesses.' : k === 9 ? '. ≈ 800,000 RAM accesses. Batch your network calls.' : '') }));
+    Viz.custom('#lat-bars', {
+      frames, interval: 1300,
+      init(stage) {
+        const h = Viz.util.h;
+        const max = Math.log10(80e6) + 0.3;
+        this.els = rows.map((r) => {
+          const fill = h('div', { class: 'fill' });
+          const el = h('div', { class: 'latbar off' }, h('div', { class: 'lb', text: r[0] }), h('div', { class: 'track' }, fill), h('div', { class: 'hum', html: `${fmt(r[1])} · <b>${r[2]}</b>` }));
+          el._w = Math.max(1.5, ((Math.log10(r[1]) + 0.3) / max) * 100);
+          el._fill = fill;
+          stage.append(el);
+          return el;
+        });
+      },
+      render(f) {
+        this.els.forEach((el, k) => {
+          el.className = 'latbar' + (k > f.k ? ' off' : '') + (k === f.k ? ' new' : '');
+          el._fill.style.width = k <= f.k ? el._w + '%' : '0%';
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache line cells
+  (() => {
+    const N = 16;
+    const frames = [];
+    const mk = (state, ptr, cap, extra) => ({
+      rows: [{ label: 'memory', cells: Array.from({ length: N }, (_, k) => ({ v: `a[${k}]`, top: `+${k * 8}`, cls: state[k] || '' })) }].concat(extra || []),
+      pointers: ptr != null ? [{ col: ptr, label: 'read' }] : [],
+      caption: cap,
+    });
+    let st = {};
+    frames.push(mk(st, null, 'An array of 8-byte numbers, contiguous in memory. Cache lines here hold 8 elements (64 bytes).'));
+    st = {}; frames.push(mk(Object.assign(st, { 0: 'bad' }), 0, 'Read a[0]: <b>miss</b>, ~100 ns trip to RAM…'));
+    st = {}; for (let k = 0; k < 8; k++) st[k] = k === 0 ? 'bad' : 'blue'; frames.push(mk(st, 0, '…which brings in the whole 64-byte line: a[0]…a[7]'));
+    for (let k = 1; k < 8; k++) { st = Object.assign({}, st); st[k - 1] = 'ok'; st[k] = 'hl'; frames.push(mk(st, k, `Read a[${k}]: <b>hit</b>, ~1 ns`)); }
+    st = Object.assign({}, st); st[7] = 'ok'; st[8] = 'bad'; frames.push(mk(st, 8, 'a[8] is in the next line: one miss, then 7 more hits. 1 miss per 8 reads.'));
+    frames.push({ rows: [{ label: 'linked list', cells: [{ v: 'n1', cls: 'bad', top: '0x1a40' }, { v: '', cls: 'ghost' }, { v: '', cls: 'ghost' }, { v: 'n3', cls: 'bad', top: '0x9f00' }, { v: '', cls: 'ghost' }, { v: 'n2', cls: 'bad', top: '0x4c80' }, { v: '', cls: 'ghost' }, { v: 'n4', cls: 'bad', top: '0x7310' }] }], caption: 'Pointer chasing: each node lives somewhere else, so <b>every</b> read can miss. Same O(n), up to ~100× slower.' });
+    Viz.cells('#cells-cache', { frames, interval: 900 });
+  })();
+
+  Viz.terminal('#term-locality', {
+    title: 'zsh · clang -O1 locality.c', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'clang -O1 locality.c -o locality', out: '' },
+      { cmd: './locality', out: 'row order:    0.006 s (sum=16777216)\ncolumn order: 0.055 s (sum=16777216)' },
+      { cmd: './locality', out: 'row order:    0.005 s (sum=16777216)\ncolumn order: 0.054 s (sum=16777216)', caption: 'Repeatable: about 10× slower for the same 16.7 million additions' },
+    ],
+  });
+
+  Viz.plot('#plot-cliff', {
+    x: [0, 64], y: [0, 110], height: 230, interval: 1500,
+    frames: [{ show: 1, caption: 'Throughput is flat while data fits in RAM, then collapses once the OS starts swapping to disk' }],
+    xlabel: 'working set (GB) on a 32 GB machine · illustrative', ylabel: 'requests/s (k)',
+    series: [{ label: 'throughput', f: (gb) => (gb <= 30 ? 100 - gb * 0.3 : Math.max(1, 91 * Math.exp(-(gb - 30) * 0.9))), color: 0, caption: 'Throughput is flat while data fits in RAM, then collapses once the OS starts swapping to disk' }],
+  });
+
+  // ---------------------------------------------------------------- C pipeline (real outputs)
+  (() => {
+    const SRC = `#define SCALE 3
+
+int scaled_sum(int n) {
+    int total = 0;
+    for (int i = 1; i <= n; i++)
+        total += i * SCALE;
+    return total;
+}`;
+    const PRE = `int scaled_sum(int n) {
+    int total = 0;
+    for (int i = 1; i <= n; i++)
+        total += i * 3;
+    return total;
+}`;
+    const ASM = `_scaled_sum:
+	sub	sp, sp, #16
+	str	w0, [sp, #12]
+	str	wzr, [sp, #8]
+	mov	w8, #1
+	str	w8, [sp, #4]
+	b	LBB0_1
+LBB0_1:
+	ldr	w8, [sp, #4]
+	ldr	w9, [sp, #12]
+	subs	w8, w8, w9
+	b.gt	LBB0_4
+	...                (33 lines in total)`;
+    const OBJ = `$ clang -c -O2 add.c -o add.o
+$ file add.o
+add.o: Mach-O 64-bit object arm64
+$ xxd add.o | head -2
+00000000: cffa edfe 0c00 0001 0000 0000 0100 0000  ................
+00000010: 0400 0000 6801 0000 0020 0000 0000 0000  ....h.... ......
+$ nm add.o
+0000000000000000 T _scaled_sum`;
+    const LINK = `$ clang -c -O2 main.c -o main.o
+$ nm main.o
+0000000000000000 T _main
+                 U _printf
+                 U _scaled_sum
+$ clang add.o main.o -o app
+$ ./app
+30
+$ ls -l add.c add.o app        (sizes in bytes)
+141 add.c   560 add.o   33456 app`;
+    const stages = ['Source', 'Preprocess', 'Compile', 'Assemble', 'Link &amp; run'];
+    const sub = ['add.c', 'clang -E', 'clang -S', 'clang -c', 'clang *.o'];
+    const pipe = (on) => '<div class="pipeline">' + stages.map((s, k) => `<div class="${k === on ? 'on' : ''}"><b>${s}</b><small>${sub[k]}</small></div>`).join('') + '</div>';
+    const block = (lang, code) => `<pre><code class="hljs">${esc(code)}</code></pre>`;
+    Viz.frames('#frames-c', {
+      interval: 2600,
+      frames: [
+        { html: pipe(0) + block('c', SRC), caption: 'Input: a C file with a macro. You write this.' },
+        { html: pipe(1) + block('c', PRE) + '<div class="note">Real <code>clang -E -P add.c</code>: the preprocessor did text substitution. SCALE is gone; it is literally 3 now.</div>', caption: 'Preprocessing: macros expanded, #includes pasted in. Still C.' },
+        { html: pipe(2) + block('asm', ASM) + '<div class="note">Real <code>clang -S -O0</code> output (ARM64). Human-readable machine instructions: load, store, multiply, add, branch.</div>', caption: 'Compiling: C becomes assembly for one specific CPU architecture' },
+        { html: pipe(3) + block('', OBJ) + '<div class="note"><code>cffa edfe</code> is the Mach-O magic number. On Linux you would see <code>7f 45 4c 46</code> ("ELF").</div>', caption: 'Assembling: assembly becomes binary machine code in an object file, with a symbol table' },
+        { html: pipe(4) + block('', LINK) + '<div class="note">main.o needs two symbols it doesn\'t define (U). The linker finds _scaled_sum in add.o and _printf in the system C library.</div>', caption: 'Linking: object files and libraries are joined into one executable. It runs: scaled_sum(4) = 3 + 6 + 9 + 12 = 30.' },
+      ],
+    });
+  })();
+
+  Viz.graph('#graph-link', {
+    width: 960, height: 330, directed: true, interval: 1500,
+    nodes: [
+      { id: 'main', x: 150, y: 165, shape: 'rect', w: 200, h: 90, label: 'main.o', sub: 'T _main · U _printf · U _scaled_sum' },
+      { id: 'add', x: 520, y: 70, shape: 'rect', w: 200, h: 64, label: 'add.o', sub: 'T _scaled_sum' },
+      { id: 'libc', x: 520, y: 270, shape: 'rect', w: 200, h: 64, label: 'libSystem (C library)', sub: 'T _printf' },
+      { id: 'app', x: 840, y: 165, shape: 'rect', w: 150, h: 64, label: 'app', sub: 'executable' },
+    ],
+    edges: [{ from: 'main', to: 'add', label: '_scaled_sum?' }, { from: 'main', to: 'libc', label: '_printf?' }, { from: 'add', to: 'app' }, { from: 'libc', to: 'app', dashed: true }],
+    frames: [
+      { nodes: { app: { hidden: true } }, caption: 'Each object file was compiled separately and knows nothing about the others' },
+      { nodes: { main: 'current' }, edges: { 'main-add': 'active' }, packets: [{ from: 'main', to: 'add', label: '_scaled_sum?' }], caption: 'The linker resolves main.o\'s undefined _scaled_sum…' },
+      { nodes: { add: 'ok' }, edges: { 'main-add': 'ok' }, caption: '…found, defined (T) in add.o' },
+      { edges: { 'main-libc': 'active' }, packets: [{ from: 'main', to: 'libc', label: '_printf?' }], caption: '_printf comes from the system C library (linked dynamically, at load time)' },
+      { nodes: { libc: 'ok', main: 'ok', app: { hidden: false, cls: 'blue' } }, edges: { 'main-libc': 'ok', 'add-app': 'ok', 'libc-app': 'ok' }, caption: 'Every symbol resolved: one executable' },
+    ],
+  });
+
+  Viz.terminal('#term-link', {
+    title: 'zsh', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'forget to include add.o', cmd: 'clang main.o -o broken', out: 'Undefined symbols for architecture arm64:\n  "_scaled_sum", referenced from:\n      _main in main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)', cls: 'err' },
+      { cmd: 'clang add.o main.o -o app && ./app', out: '30', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Python pipeline (real outputs)
+  (() => {
+    const SRC = `def scaled_sum(n):
+    total = 0
+    for i in range(1, n + 1):
+        total += i * 3
+    return total`;
+    const TOK = `4,8-4,13:           NAME           'total'
+4,14-4,16:          OP             '+='
+4,17-4,18:          NAME           'i'
+4,19-4,20:          OP             '*'
+4,21-4,22:          NUMBER         '3'
+4,22-4,23:          NEWLINE        '\\n'
+   … (the whole file: 39 tokens, including INDENT and DEDENT)`;
+    const AST = `Module(
+  body=[
+    AugAssign(
+      target=Name(id='total', ctx=Store()),
+      op=Add(),
+      value=BinOp(
+        left=Name(id='i', ctx=Load()),
+        op=Mult(),
+        right=Constant(value=3)))],
+  type_ignores=[])`;
+    const DIS = `  2           2 LOAD_CONST               1 (0)
+              4 STORE_FAST               1 (total)
+
+  3           6 LOAD_GLOBAL              1 (NULL + range)
+             16 LOAD_CONST               2 (1)
+             18 LOAD_FAST                0 (n)
+             20 LOAD_CONST               2 (1)
+             22 BINARY_OP                0 (+)
+             26 CALL                     2
+             34 GET_ITER
+        >>   36 FOR_ITER                10 (to 60)
+             40 STORE_FAST               2 (i)
+
+  4          42 LOAD_FAST                1 (total)
+             44 LOAD_FAST                2 (i)
+             46 LOAD_CONST               3 (3)
+             48 BINARY_OP                5 (*)
+             52 BINARY_OP               13 (+=)
+             56 STORE_FAST               1 (total)
+             58 JUMP_BACKWARD           12 (to 36)`;
+    const stages = ['Source', 'Tokens', 'AST', 'Bytecode', 'VM executes'];
+    const sub = ['scaled.py', 'python -m tokenize', 'ast.dump', 'dis.dis', 'ceval loop'];
+    const pipe = (on) => '<div class="pipeline">' + stages.map((s, k) => `<div class="${k === on ? 'on' : ''}"><b>${s}</b><small>${sub[k]}</small></div>`).join('') + '</div>';
+    const block = (code) => `<pre><code class="hljs">${esc(code)}</code></pre>`;
+    Viz.frames('#frames-py', {
+      interval: 2600,
+      frames: [
+        { html: pipe(0) + block(SRC), caption: 'The same function in Python' },
+        { html: pipe(1) + block(TOK) + '<div class="note">Real <code>python -m tokenize scaled.py</code>, line 4 only. Each token has a type, a position (line,col), and text.</div>', caption: 'Tokenizing: characters become words: names, operators, numbers' },
+        { html: pipe(2) + block(AST) + '<div class="note">Real <code>ast.dump(ast.parse("total += i * 3"), indent=2)</code>.</div>', caption: 'Parsing: tokens become a tree that captures structure and precedence' },
+        { html: pipe(3) + block(DIS) + '<div class="note">Real <code>dis.dis(scaled_sum)</code> on Python 3.12. Left column: source line number. Cached in <code>__pycache__/*.pyc</code>.</div>', caption: 'Compiling: CPython compiles the tree to bytecode for its own virtual machine, not for the CPU' },
+        { html: pipe(4) + '<div class="callout" style="font-size:0.6em">The CPython interpreter (a C program, compiled ahead of time) runs a loop: <b>fetch</b> the next bytecode instruction, <b>dispatch</b> on its opcode, <b>execute</b> it (checking types at runtime), repeat. The CPU never sees your Python code, only the interpreter\'s machine code.</div>', caption: 'Executing: no machine code is generated for your function. That is the difference from C.' },
+      ],
+    });
+  })();
+
+  Viz.graph('#graph-ast', {
+    width: 960, height: 360, directed: true, interval: 1200,
+    nodes: [
+      { id: 'aug', x: 480, y: 40, shape: 'rect', w: 150, h: 46, label: 'AugAssign' },
+      { id: 'tgt', x: 210, y: 150, shape: 'rect', w: 170, h: 46, label: "Name 'total'", sub: 'Store' },
+      { id: 'op', x: 480, y: 150, shape: 'pill', w: 90, h: 40, label: 'Add' },
+      { id: 'bin', x: 750, y: 150, shape: 'rect', w: 130, h: 46, label: 'BinOp' },
+      { id: 'l', x: 590, y: 280, shape: 'rect', w: 130, h: 46, label: "Name 'i'", sub: 'Load' },
+      { id: 'm', x: 750, y: 280, shape: 'pill', w: 90, h: 40, label: 'Mult' },
+      { id: 'r', x: 900, y: 280, shape: 'rect', w: 110, h: 46, label: 'Constant 3' },
+    ],
+    edges: [{ from: 'aug', to: 'tgt', label: 'target' }, { from: 'aug', to: 'op', label: 'op' }, { from: 'aug', to: 'bin', label: 'value' }, { from: 'bin', to: 'l', label: 'left' }, { from: 'bin', to: 'm' }, { from: 'bin', to: 'r', label: 'right' }],
+    frames: [
+      { nodes: { tgt: { hidden: true }, op: { hidden: true }, bin: { hidden: true }, l: { hidden: true }, m: { hidden: true }, r: { hidden: true } }, caption: 'Root: an augmented assignment (+=)' },
+      { nodes: { tgt: { hidden: false, cls: 'blue' }, op: { hidden: false } }, caption: 'What to store into (total) and which operator (Add)' },
+      { nodes: { bin: { hidden: false, cls: 'amber' } }, caption: 'The value to add is itself an expression…' },
+      { nodes: { l: { hidden: false }, m: { hidden: false }, r: { hidden: false } }, caption: '…i × 3. Because Mult sits deeper in the tree, it is evaluated first. Precedence is now structure.' },
+      { nodes: { l: 'visited', m: 'visited', r: 'visited', bin: 'visited', tgt: '', aug: 'visited' }, caption: 'The compiler walks this tree bottom-up to emit bytecode: load i, load 3, multiply, then add into total' },
+    ],
+  });
+
+  Viz.trace('#trace-bytecode', {
+    lang: '',
+    code: `LOAD_FAST                1 (total)
+LOAD_FAST                2 (i)
+LOAD_CONST               3 (3)
+BINARY_OP                5 (*)
+BINARY_OP               13 (+=)
+STORE_FAST               1 (total)`,
+    varsLabel: 'Interpreter state',
+    frames: [
+      { line: null, vars: { locals: '{total: 3, i: 2}', stack: '[]' }, caption: 'Before: total = 3, i = 2. The value stack is empty.' },
+      { line: 1, vars: { locals: '{total: 3, i: 2}', stack: '[3]' }, caption: 'Push the value of local variable total' },
+      { line: 2, vars: { locals: '{total: 3, i: 2}', stack: '[3, 2]' }, caption: 'Push i' },
+      { line: 3, vars: { locals: '{total: 3, i: 2}', stack: '[3, 2, 3]' }, caption: 'Push the constant 3' },
+      { line: 4, vars: { locals: '{total: 3, i: 2}', stack: '[3, 6]' }, caption: 'Pop two, multiply (after checking both are ints at runtime), push 6' },
+      { line: 5, vars: { locals: '{total: 3, i: 2}', stack: '[9]' }, caption: 'Pop two, add, push 9' },
+      { line: 6, vars: { locals: '{total: 9, i: 2}', stack: '[]' }, caption: 'Pop into total. Six dispatches of the interpreter loop for one line of Python.' },
+    ],
+  });
+
+  Viz.terminal('#term-numpy', {
+    title: 'python3.12 · numpy 2.5', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'sum 0 … 9,999,999', cmd: 'python3 loop_vs_numpy.py', out: 'python loop: 0.465 s   numpy: 0.0010 s   ratio 452x  equal=True', caption: 'Real measurement: same answer, about 450× faster' },
+    ],
+  });
+
+  Viz.graph('#graph-jit', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'src', x: 90, y: 150, shape: 'rect', w: 130, h: 52, label: 'JS source' },
+      { id: 'interp', x: 330, y: 150, shape: 'rect', w: 170, h: 64, label: 'Interpreter', sub: 'bytecode + counters' },
+      { id: 'base', x: 590, y: 60, shape: 'rect', w: 180, h: 60, label: 'Baseline JIT', sub: 'quick machine code' },
+      { id: 'opt', x: 850, y: 150, shape: 'rect', w: 170, h: 64, label: 'Optimizing JIT', sub: 'assumes seen types' },
+    ],
+    edges: [{ from: 'src', to: 'interp' }, { from: 'interp', to: 'base', label: 'warm' }, { from: 'base', to: 'opt', label: 'hot' }, { from: 'opt', to: 'interp', label: 'deoptimize', cls: 'dashed' }],
+    frames: [
+      { caption: 'Start fast: parse and interpret immediately, counting how often each function runs' },
+      { nodes: { interp: 'current' }, packets: [{ from: 'src', to: 'interp', label: 'call ×1' }], caption: 'Cold code stays in the interpreter' },
+      { nodes: { interp: '', base: 'current' }, packets: [{ from: 'interp', to: 'base', label: 'call ×100' }], caption: 'Warm code gets cheap machine code' },
+      { nodes: { base: '', opt: 'ok' }, packets: [{ from: 'base', to: 'opt', label: 'call ×10,000' }], caption: 'Hot code gets heavily optimized machine code, specialized for the types it has seen (e.g., "x is always an integer")' },
+      { nodes: { opt: 'bad', interp: 'amber' }, edges: { 'opt-interp': 'bad' }, packets: [{ from: 'opt', to: 'interp', label: 'x is a string?!', cls: 'bad' }], caption: 'If an assumption breaks, the engine deoptimizes back to the interpreter. Tier names and thresholds vary by engine (illustrative).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stack & heap
+  Viz.graph('#graph-stackheap', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    groups: [{ x: 20, y: 20, w: 300, h: 340, label: 'STACK (frames)', cls: 'blue' }, { x: 380, y: 20, w: 560, h: 340, label: 'HEAP (objects)', cls: 'amber' }],
+    nodes: [
+      { id: 'mod', x: 170, y: 310, shape: 'rect', w: 250, h: 60, label: '<module>', sub: 'x, y' },
+      { id: 'fn', x: 170, y: 200, shape: 'rect', w: 250, h: 60, label: 'add_item(items)', sub: 'items' },
+      { id: 'list', x: 560, y: 260, shape: 'rect', w: 220, h: 60, label: '[1, 2, 3]', sub: 'list object' },
+      { id: 'str', x: 800, y: 120, shape: 'rect', w: 160, h: 56, label: "'hello'", sub: 'str object' },
+    ],
+    edges: [
+      { from: 'mod', to: 'list', id: 'x', label: 'x' },
+      { from: 'mod', to: 'list', id: 'y', label: '' },
+      { from: 'fn', to: 'list', id: 'items', label: 'items' },
+      { from: 'fn', to: 'str', id: 's', label: 's' },
+    ],
+    frames: [
+      { nodes: { fn: { hidden: true }, str: { hidden: true } }, edges: { y: { hidden: true } }, caption: '<code>x = [1, 2, 3]</code>: the list lives on the heap; the name x in the module frame refers to it' },
+      { edges: { y: { hidden: false, cls: 'amber', label: 'y' } }, caption: '<code>y = x</code> copies the <b>reference</b>, not the list. Two names, one object.' },
+      { nodes: { list: { label: '[1, 2, 3, 4]', cls: 'amber' } }, caption: "<code>y.append(4)</code>, then <code>print(x)</code> → <code>[1, 2, 3, 4]</code> (real output). That's aliasing." },
+      { nodes: { fn: { hidden: false, cls: 'current' }, str: { hidden: false } }, edges: { items: 'blue', s: 'blue' }, caption: 'Calling a function pushes a frame. Its local names refer to heap objects too, including the same list.' },
+      { nodes: { fn: { hidden: true }, str: 'down' }, caption: "Return pops the frame. Nothing refers to 'hello' any more, so it can be freed. The list survives: x and y still refer to it." },
+    ],
+  });
+
+  Viz.graph('#graph-refcount', {
+    width: 960, height: 360, directed: true, interval: 1500,
+    nodes: [
+      { id: 'a', x: 120, y: 90, shape: 'rect', w: 110, h: 50, label: 'name a', cls: 'blue' },
+      { id: 'b', x: 120, y: 270, shape: 'rect', w: 110, h: 50, label: 'name b', cls: 'blue' },
+      { id: 'o', x: 450, y: 180, shape: 'rect', w: 170, h: 60, label: 'dict object' },
+      { id: 'p', x: 760, y: 90, shape: 'rect', w: 150, h: 56, label: 'node P' },
+      { id: 'q', x: 760, y: 280, shape: 'rect', w: 150, h: 56, label: 'node Q' },
+    ],
+    edges: [{ from: 'a', to: 'o' }, { from: 'b', to: 'o' }, { from: 'p', to: 'q', id: 'pq', label: 'next' }, { from: 'q', to: 'p', id: 'qp' }, { from: 'o', to: 'p', id: 'op' }],
+    frames: [
+      { nodes: { b: { hidden: true }, p: { hidden: true }, q: { hidden: true }, o: { badge: 'refs = 1' } }, caption: '<code>a = {}</code>: one reference' },
+      { nodes: { b: { hidden: false }, o: { badge: 'refs = 2' } }, caption: '<code>b = a</code>: two references' },
+      { nodes: { a: { hidden: true }, o: { badge: 'refs = 1' } }, caption: '<code>del a</code>: back to one' },
+      { nodes: { b: { hidden: true }, o: { badge: 'refs = 0', cls: 'down' } }, caption: '<code>del b</code>: zero references, freed immediately' },
+      { reset: true, nodes: { a: { hidden: true }, b: { hidden: true }, o: { hidden: true }, p: { badge: 'refs = 1' }, q: { badge: 'refs = 1' } }, caption: 'A cycle: P refers to Q and Q refers to P. No variable refers to either…' },
+      { nodes: { a: { hidden: true }, b: { hidden: true }, o: { hidden: true }, p: { badge: 'refs = 1', cls: 'bad' }, q: { badge: 'refs = 1', cls: 'bad' } }, caption: '…but each count is 1, never 0. Pure reference counting leaks this; CPython runs a separate cycle collector to find it.' },
+    ],
+  });
+
+  (() => {
+    const nodes = [
+      { id: 'roots', x: 90, y: 190, shape: 'rect', w: 120, h: 70, label: 'Roots', sub: 'globals, stacks', cls: 'blue' },
+      { id: 'A', x: 300, y: 90 }, { id: 'B', x: 300, y: 290 }, { id: 'C', x: 500, y: 90 }, { id: 'D', x: 500, y: 290 },
+      { id: 'E', x: 720, y: 90 }, { id: 'F', x: 720, y: 290 }, { id: 'G', x: 880, y: 190 },
+    ];
+    const edges = [{ from: 'roots', to: 'A' }, { from: 'roots', to: 'B' }, { from: 'A', to: 'C' }, { from: 'B', to: 'D' }, { from: 'D', to: 'C' }, { from: 'E', to: 'F' }, { from: 'F', to: 'G' }, { from: 'G', to: 'E' }];
+    Viz.graph('#graph-gc', {
+      nodes, edges, directed: true, width: 960, height: 380, interval: 1300,
+      frames: [
+        { caption: 'The heap: some objects are reachable from the program, some are not' },
+        { nodes: { A: 'frontier', B: 'frontier' }, edges: { 'roots-A': 'tree', 'roots-B': 'tree' }, caption: 'Mark phase: start at the roots (global variables, every thread\'s stack)' },
+        { nodes: { A: 'visited', B: 'visited', C: 'frontier', D: 'frontier' }, edges: { 'A-C': 'tree', 'B-D': 'tree' }, caption: 'Follow every reference, marking what you reach' },
+        { nodes: { C: 'visited', D: 'visited' }, edges: { 'D-C': 'tree' }, caption: 'C is reached twice; mark it once. Marking is a graph traversal (BFS or DFS from Module 08).' },
+        { nodes: { E: 'bad', F: 'bad', G: 'bad' }, caption: 'Sweep phase: E, F, G were never marked. They refer to each other, but nothing reachable refers to them: garbage.' },
+        { nodes: { E: { hidden: true }, F: { hidden: true }, G: { hidden: true } }, caption: 'Freed. Cycles are no problem for tracing GC. The cost: the work happens in bursts, causing pauses.' },
+      ],
+    });
+  })();
+
+  Viz.plot('#plot-leak', {
+    x: [0, 48], y: [0, 4], height: 330, interval: 1500,
+    frames: [{ show: 2, caption: 'Memory climbs with every new user ID until it hits the limit and the OS kills the process (OOM, Module 10)…' }, { show: 3, caption: '…a bounded cache (functools.lru_cache(maxsize=…)) plateaus' }],
+    xlabel: 'hours since deploy (illustrative)', ylabel: 'memory (GB)',
+    series: [
+      { label: 'unbounded cache', f: (h) => Math.min(3.9, 0.4 + h * 0.08), color: 3, caption: 'Memory climbs with every new user ID until the OS kills the process (OOM, Module 10)…' },
+      { label: 'memory limit', f: () => 3.9, color: 6, dashed: true },
+      { label: 'LRU cache, max 10,000 entries', f: (h) => 0.4 + 0.6 * (1 - Math.exp(-h / 3)), color: 1, caption: '…a bounded cache (functools.lru_cache(maxsize=…)) plateaus' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- time
+  Viz.terminal('#term-2038', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: 'largest signed 32-bit Unix time', cmd: 'datetime.fromtimestamp(2**31 - 1, timezone.utc)', out: 'datetime.datetime(2038, 1, 19, 3, 14, 7, tzinfo=datetime.timezone.utc)', caption: 'The Year 2038 problem: one second later, a 32-bit time_t wraps to 1901' },
+      { comment: '2^31 milliseconds, in days', cmd: '2**31 / 1000 / 86400', out: '24.855134814814814', caption: 'The "crashes after ~25 days of uptime" bug' },
+    ],
+  });
+
+  Viz.terminal('#term-dst', {
+    title: 'python3.12', prompt: '>>>', interval: 1800,
+    steps: [
+      { cmd: 'ny = ZoneInfo("America/New_York")', out: '' },
+      { cmd: 'a = datetime(2025, 3, 9, 1, 0, tzinfo=ny)', out: '' },
+      { cmd: 'b = datetime(2025, 3, 9, 3, 0, tzinfo=ny)', out: '' },
+      { cmd: 'b - a', out: 'datetime.timedelta(seconds=7200)', cls: 'err', caption: '2 hours: wall-clock arithmetic' },
+      { cmd: 'b.astimezone(timezone.utc) - a.astimezone(timezone.utc)', out: 'datetime.timedelta(seconds=3600)', cls: 'ok', caption: '1 hour: the real elapsed time' },
+    ],
+  });
+
+  Viz.plot('#plot-clock', {
+    x: [0, 10], y: [0, 10], height: 340, interval: 1500,
+    frames: [{ show: 1, caption: 'A monotonic clock advances steadily. Use it for durations, timeouts, and benchmarks.' }, { show: 2, caption: 'At t = 5 s an NTP correction moves the wall clock back. A timeout computed as time.time() − start is now 2 s too short, and a duration can even come out negative.' }],
+    xlabel: 'real elapsed time (s)', ylabel: 'clock reading (s)',
+    series: [
+      { label: 'time.monotonic(): only moves forward', f: (t) => t, color: 1, caption: 'A monotonic clock advances steadily. Use it for durations, timeouts, and benchmarks.' },
+      { label: 'time.time(): wall clock, NTP steps it back 2 s at t = 5', f: (t) => (t < 5 ? t + 0.0 : t - 2), color: 3, caption: 'At t = 5 s an NTP correction moves the wall clock back. A timeout computed as time.time() − start is now 2 s too short, and a duration can even come out negative.' },
+    ],
+  });
+
+  Viz.sequence('#seq-clock', {
+    actors: [{ id: 'a', label: 'Server A (correct)', cls: 'blue' }, { id: 'b', label: 'Server B (−40 ms)', cls: 'amber' }, { id: 'log', label: 'Log aggregator' }],
+    steps: [
+      { from: 'a', to: 'b', label: 'request', time: 'A: 12:00:00.000', caption: 'A sends a request at 12:00:00.000 by its own clock' },
+      { from: 'b', to: 'b', label: 'handle (5 ms)' },
+      { from: 'b', to: 'a', label: 'reply', dashed: true, time: 'B: 11:59:59.975', caption: "B replies 10 ms later in real time, but B's clock reads 11:59:59.975" },
+      { from: 'a', to: 'log', label: 'event @ .000' },
+      { from: 'b', to: 'log', label: 'event @ 59.975' },
+      { note: 'Sorted by timestamp: reply (59.975) before request (.000) ✕', over: ['b', 'log'], cls: 'bad', caption: 'The merged log shows the reply happening before the request. Debugging from this log will mislead you.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

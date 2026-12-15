@@ -1,0 +1,1154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>06 · Cost Models &amp; Complexity</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-n1 .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-n1 .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  #cells-pairs .cell { min-width: 44px; min-height: 40px; }
+  #cells-ladder .cell, #cells-hours .cell { min-height: 38px; }
+  #cells-ai .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-ai .cell-v { font-size: 16px; text-align: left; }
+  #cells-shift .cell, #cells-grow .cell { min-width: 46px; }
+  #cells-stack .cell { min-height: 34px; padding: 2px 8px; }
+  #cells-stack .cell-v { font-size: 15px; }
+  #term-mem .term-body, #term-deep .term-body, #term-ops .term-body, #term-fib .term-body, #term-lies .term-body, #term-queue .term-body { height: auto; min-height: 60px; }
+</style>
+</head>
+<body data-footer="Module 06 · Cost Models &amp; Complexity">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 1 · Foundations · Module 06</div>
+  <h1>Cost Models &amp; Complexity</h1>
+  <p class="subtitle">How does this scale? And how do I know?</p>
+  <p class="meta">AI-Assisted Software Development · Semester 1, Week 7</p>
+  <aside class="notes">Every timing in this deck was measured on one laptop (Python 3.12) in a scratch directory, using the lab's bench.py plus small scripts. Absolute numbers will differ on your machine. The ratios and slopes are what transfer.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>04</b><small>Tools</small></div>
+    <div><b>05</b><small>Testing</small></div>
+    <div class="on"><b>06</b><small>Cost models</small></div>
+    <div><b>07</b><small>Data structures</small></div>
+    <div><b>08</b><small>Algorithms</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>Counting steps, not seconds</li>
+        <li>Big-O: the shape of growth</li>
+        <li>The complexity ladder</li>
+        <li>Reading complexity off code</li>
+        <li>Hidden costs in innocent calls</li>
+        <li>Worst, average, amortized</li>
+        <li>Space</li>
+        <li>When constants and I/O win</li>
+        <li>Measuring correctly</li>
+      </ol>
+    </div>
+    <div class="callout q smaller">
+      <b>The two review questions</b><br>
+      1. How does this scale?<br>
+      2. How do I know?<br><br>
+      Analysis answers the first in seconds. Measurement settles the second.
+    </div>
+  </div>
+  <aside class="notes">Plain terms: complexity describes how a program's cost (steps or memory) grows as its input gets bigger. n always means the input size, such as the number of items in a list. Scale means "what happens as the data gets much bigger".</aside>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>Passes every test</h4>The AI's function is correct on your 20-item test list…</div>
+    <div class="card fragment"><h4>…unusable in production</h4>…and takes eleven minutes on the 2-million-row file your users upload.</div>
+    <div class="card fragment"><h4>Nothing looks wrong</h4>A loop inside a loop reads as naturally as a single loop. <code>x in seen</code> looks like one step.</div>
+  </div>
+  <div class="callout warn fragment smaller" style="margin-top:20px">Measured later in this deck: replacing <code>seen = []</code> with <code>seen = set()</code> took one function from <b>2.07 s to 0.004 s</b>. A one-word diff.</div>
+  <aside class="notes">Define on first use: a loop is code that repeats a block of steps; a set is a collection with fast "is this in here?" lookup that holds each value once (Module 07); a list is an ordered sequence; x in seen asks whether x is already there, which on a list means checking items one by one.</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>Explain</b> big-O, big-Θ, big-Ω, and why we drop constants and lower-order terms</li>
+    <li><b>Determine</b> time and space complexity by reading short programs, including library calls</li>
+    <li><b>Recognize</b> O(1), O(log n), O(n), O(n log n), O(n²), O(2ⁿ), and the input sizes each can handle</li>
+    <li><b>Identify</b> hidden costs: <code>in</code> on a list, string concatenation, <code>pop(0)</code>, repeated sorting</li>
+    <li><b>Distinguish</b> worst-case, average-case, and amortized cost</li>
+    <li><b>Measure</b> runtime correctly: repetition, input scaling, log-log plots</li>
+    <li><b>Decide</b> when optimization matters and when it doesn't</li>
+  </ul>
+  <aside class="notes">Plain terms: big-O, big-Theta, and big-Omega are notations for how fast cost grows (upper bound, tight bound, lower bound). Amortized means averaged over a sequence of operations. Optimization means making code faster or smaller.</aside>
+</section>
+
+<!-- ============================================================ 1 COUNTING -->
+<section class="section-slide">
+  <h2>1 · Counting steps, not seconds</h2>
+  <p>Seconds depend on the machine. Step counts depend only on the input size n.</p>
+</section>
+
+<section>
+  <h2>Best case and worst case</h2>
+  <div id="trace-contains"></div>
+  <aside class="notes">Worst case is the usual default because it's a guarantee. An attacker, or simply bad luck, picks your worst case. Plain terms: a trace is a step-by-step record of running code; a comparison is checking whether two values are equal or which is larger; return ends the function immediately. Best case is the luckiest input, worst case the unluckiest.</aside>
+</section>
+
+<section>
+  <h2>Nested loops: counting comparisons</h2>
+  <div id="trace-dup"></div>
+  <aside class="notes">Nested loops means one loop inside another, so the inner body runs (outer count) x (inner count) times. range(n) counts 0 up to n-1.</aside>
+</section>
+
+<section>
+  <h2>Why it's n(n−1)/2</h2>
+  <div class="cols">
+    <div id="cells-pairs"></div>
+    <div class="smaller">
+      <p>Each pair (i, j) with i &lt; j is compared once: the cells above the diagonal.</p>
+      <p>$$\underbrace{(n-1) + (n-2) + \dots + 1}_{\text{inner loop runs}} = \frac{n(n-1)}{2}$$</p>
+      <table class="tiny">
+        <tr><th>n</th><th>comparisons</th></tr>
+        <tr><td>6</td><td>15</td></tr>
+        <tr><td>1,000</td><td>499,500 <span class="muted">(counted by running it)</span></td></tr>
+        <tr><td>10⁶</td><td>≈ 5 × 10¹¹: minutes to hours</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 2 BIG-O -->
+<section class="section-slide">
+  <h2>2 · Big-O</h2>
+  <p>The shape of growth, ignoring constants</p>
+</section>
+
+<section>
+  <h2>The definition, as a picture</h2>
+  <p class="smaller">$f(n) = O(g(n))$ if for some constant $c$ and all large enough $n$: $f(n) \le c \cdot g(n)$.</p>
+  <div id="plot-def"></div>
+  <aside class="notes">Here f(n) = n² + 40n + 400 and c·g(n) = 2n². They cross at about n = 48. After that, f stays below 2n² forever, so f is O(n²). The 40n and 400 matter at small n and are irrelevant at large n. Read it as: "beyond some point, f never exceeds a constant multiple of g". A constant is a fixed number that does not depend on n.</aside>
+</section>
+
+<section>
+  <h2>Why we drop constants</h2>
+  <p class="smaller">A linear algorithm with a big constant (100n) vs. a quadratic one with a small constant (n²).</p>
+  <div id="plot-const"></div>
+  <aside class="notes">A constant factor is a fixed multiplier (like the 100 in 100n). Crossovers happen at some n; after that the faster-growing curve loses forever.</aside>
+</section>
+
+<section>
+  <h2>O, Ω, Θ</h2>
+  <table class="smaller">
+    <tr><th>Notation</th><th>Meaning</th><th>Informal</th><th>Example</th></tr>
+    <tr><td><b>O(g)</b></td><td>upper bound</td><td>"grows at most this fast"</td><td>½n² − ½n is O(n²), and also O(n³)</td></tr>
+    <tr><td><b>Ω(g)</b></td><td>lower bound</td><td>"grows at least this fast"</td><td>Any comparison sort is Ω(n log n)</td></tr>
+    <tr><td><b>Θ(g)</b></td><td>tight bound</td><td>"exactly this shape"</td><td>½n² − ½n is Θ(n²), not Θ(n³)</td></tr>
+  </table>
+  <ul class="smaller">
+    <li>3n + 100 is O(n). 5 is O(1). ½n² − ½n is O(n²).</li>
+    <li>Engineers say "O(n)" when they mean Θ(n). Fine in conversation; know the difference when someone is being precise.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 3 LADDER -->
+<section class="section-slide">
+  <h2>3 · The complexity ladder</h2>
+  <p>Six shapes cover almost everything you'll review</p>
+</section>
+
+<section>
+  <h2>Growth curves, small n</h2>
+  <div id="plot-ladder"></div>
+  <aside class="notes">Sweep slowly. At n = 5 they're all close together; that's why small tests never reveal complexity problems. By n = 20, 2ⁿ has left the chart (over a million).</aside>
+</section>
+
+<section>
+  <h2>Growth curves, log scale</h2>
+  <p class="smaller">Log axes make enormous ranges visible. On log-log axes, a power law $n^k$ is a straight line with slope $k$.</p>
+  <div id="plot-ladder-log"></div>
+  <aside class="notes">Plain terms: a logarithm answers "how many times can I halve n?"; on a log scale each gridline is 10 times the previous one, so huge ranges fit on one chart; log-log means both axes are logarithmic.</aside>
+</section>
+
+<section>
+  <h2>1 second ≈ 10⁸ simple operations</h2>
+  <div id="cells-ladder"></div>
+  <aside class="notes">10⁸ is generous for Python and conservative for compiled languages (10⁹+). Memorize the shape of this table, not the digits. Plain terms: a simple operation is one addition, comparison, or element read. Binary search repeatedly halves a sorted list; a dict (dictionary) maps keys to values with fast lookup; an array is a numbered row of items; a matrix is a grid of numbers; a compiled language is translated to machine instructions ahead of time, making it faster than Python.</aside>
+</section>
+
+<section>
+  <h2>Check the rule of thumb</h2>
+  <div class="cols">
+    <div id="term-ops"></div>
+    <div class="smaller">
+      <p>Measured: plain Python manages about <b>6 × 10⁷</b> simple additions per second on this laptop. "10⁸" is the right order of magnitude, a little generous.</p>
+      <p>Same machine, n = 10⁶, if each class costs exactly its formula in operations:</p>
+      <div id="cells-hours"></div>
+    </div>
+  </div>
+  <aside class="notes">Order of magnitude means "right to within a factor of ten". A terminal window (term) shows the real commands and output.</aside>
+</section>
+
+<section>
+  <h2>Logarithms: how many halvings?</h2>
+  <div class="cols">
+    <div id="cells-halve"></div>
+    <div class="smaller">
+      <p>$\log_2 n$ = how many times you can halve n before reaching 1.</p>
+      <ul>
+        <li>log₂ 1,024 = 10 · log₂ 10⁶ ≈ 20 · log₂ 10⁹ ≈ 30</li>
+        <li>Anything that halves the problem each step is O(log n): binary search, balanced trees</li>
+        <li>The base doesn't matter: $\log_2 n = \log_{10} n / \log_{10} 2$, a constant factor</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 4 READING -->
+<section class="section-slide">
+  <h2>4 · Reading complexity off code</h2>
+  <p>Function calls cost what the function costs. That's where mistakes hide.</p>
+</section>
+
+<section>
+  <h2>Rules of thumb</h2>
+  <div id="cells-rules"></div>
+  <aside class="notes">Plain terms: sequential blocks run one after another so their costs add; nested ones multiply; halving loops (while n > 1: n //= 2, where //= divides and drops the remainder) take log n steps; recursion means a function that calls itself.</aside>
+</section>
+
+<section>
+  <h2>One loop, still quadratic</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="4|5|1-8">
+def unique_in_order(items):
+    seen = []
+    result = []
+    for x in items:          # n iterations
+        if x not in seen:    # scans seen: O(n)
+            seen.append(x)
+            result.append(x)
+    return result
+    </code></pre>
+    <div id="cells-scan"></div>
+  </div>
+  <aside class="notes">This is the single most common performance defect in AI-generated Python. The fix is one word: seen = set(). Order is preserved by result, not by seen.</aside>
+</section>
+
+<section>
+  <h2>Recursion: calls × work per call</h2>
+  <div class="cols">
+    <div id="graph-fib"></div>
+    <div>
+      <pre><code class="language-python" data-trim>
+def fib(n):
+    return n if n &lt; 2 else fib(n-1) + fib(n-2)
+      </code></pre>
+      <div id="term-fib"></div>
+    </div>
+  </div>
+  <aside class="notes">Calls grow by about 1.6× (the golden ratio φ) per step of n. Memoization makes it O(n): Module 08. Plain terms: fib is the Fibonacci function (each number is the sum of the previous two); memoization means saving each answer the first time so it is never recomputed (Module 08); the golden ratio is about 1.618.</aside>
+</section>
+
+<section>
+  <h2>Practice: predict before you look</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+# (b)
+i = 1
+while i &lt; n:
+    i *= 2
+
+# (c)
+for i in range(n):
+    j = i
+    while j &gt; 0:
+        j //= 2
+
+# (e)  b is a list of length m
+for x in a:          # len(a) = n
+    if x in b:
+        print(x)
+    </code></pre>
+    <div class="smaller">
+      <p class="fragment"><b>(b)</b> O(log n): i doubles each step</p>
+      <p class="fragment"><b>(c)</b> O(n log n): n outer iterations, inner halves j (≤ log n steps)</p>
+      <p class="fragment"><b>(e)</b> O(n · m): <code>in</code> on a list scans it. If <code>b</code> is a set: O(n + m) (building the set costs m).</p>
+      <div class="callout ai fragment">Ask a small model for these. It often says "(c) is O(n²): nested loops." Nested loops multiply <b>iteration counts</b>, not loop keywords.</div>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: while repeats as long as its condition holds; *= 2 doubles a variable; print shows a value; len(a) is the number of items; a comment after # is ignored by Python.</aside>
+</section>
+
+<!-- ============================================================ 5 HIDDEN COSTS -->
+<section class="section-slide">
+  <h2>5 · Hidden costs</h2>
+  <p>Innocent-looking calls that are secretly O(n)</p>
+</section>
+
+<section>
+  <h2>Python operation costs</h2>
+  <table class="tiny">
+    <tr><th>Operation</th><th>Cost</th><th>Notes</th></tr>
+    <tr><td><code>lst[i]</code>, <code>lst.append(x)</code>, <code>lst.pop()</code>, <code>len(lst)</code></td><td>O(1)</td><td>append is <i>amortized</i> O(1)</td></tr>
+    <tr><td><code>lst.pop(0)</code>, <code>lst.insert(0, x)</code></td><td class="bad"><b>O(n)</b></td><td>shifts every element; use <code>collections.deque</code></td></tr>
+    <tr><td><code>x in lst</code>, <code>lst.index(x)</code></td><td class="bad"><b>O(n)</b></td><td>linear scan</td></tr>
+    <tr><td><code>x in s</code> (set), <code>d[k]</code> (dict)</td><td>O(1) average</td><td>O(n) worst case: Module 07</td></tr>
+    <tr><td><code>lst.sort()</code>, <code>sorted(lst)</code></td><td>O(n log n)</td><td>inside a loop: O(n² log n)</td></tr>
+    <tr><td><code>lst[a:b]</code></td><td>O(b − a)</td><td>slicing <b>copies</b></td></tr>
+    <tr><td><code>s1 + s2</code> (str, bytes)</td><td>O(len s1 + len s2)</td><td>immutable: a new object each time; use <code>"".join(parts)</code></td></tr>
+    <tr><td><code>min</code>, <code>max</code>, <code>sum</code></td><td>O(n)</td><td>inside a loop: O(n²)</td></tr>
+  </table>
+  <p class="tiny muted">Same idea everywhere: JavaScript <code>includes</code>, <code>indexOf</code>, <code>shift()</code> are linear; SQL without an index scans the table (Module 15).</p>
+  <aside class="notes">Plain terms: lst is a Python list; append adds to the end; pop removes (pop() the last, pop(0) the first); slicing lst[a:b] takes a sub-range; immutable means cannot be changed in place, so a new string is built each time; a deque (double-ended queue) is list-like but fast at both ends; an index (in SQL) is a lookup structure that speeds up queries, like a book's index; SQL is the language for querying databases (Module 15); JavaScript is another programming language.</aside>
+</section>
+
+<section>
+  <h2><code>in</code> on a list vs. a set (measured)</h2>
+  <p class="smaller">n lookups into a collection of size n. Real timings.</p>
+  <div id="plot-member"></div>
+</section>
+
+<section>
+  <h2>Why <code>list.pop(0)</code> is O(n)</h2>
+  <div id="cells-shift"></div>
+  <div class="cols smaller" style="margin-top:16px">
+    <div class="card"><h4>list</h4>Contiguous slots. O(1) at the end, O(n) at the front: everything after the change must move.</div>
+    <div class="card"><h4>collections.deque</h4>Blocks with head and tail pointers. O(1) at both ends. Trade-off: indexing into the middle is O(n).</div>
+  </div>
+  <aside class="notes">Contiguous means stored side by side in memory; a pointer is a reference to where something lives in memory; a queue is a first-in, first-out line (Module 07).</aside>
+</section>
+
+<section>
+  <h2>A queue of jobs: list vs. deque (measured)</h2>
+  <div class="cols">
+    <div id="term-queue"></div>
+    <div class="smaller">
+      <p>Doubling n multiplies <code>pop(0)</code> time by ≈ 4: quadratic. <code>deque.popleft()</code> doubles: linear.</p>
+      <p>At 1 million jobs, extrapolate: <code>pop(0)</code> ≈ 60 s; deque ≈ 0.02 s.</p>
+      <pre><code class="language-python" data-trim>
+from collections import deque
+queue = deque()
+queue.append(job)
+job = queue.popleft()   # O(1)
+      </code></pre>
+    </div>
+  </div>
+  <aside class="notes">A job here is just a unit of work waiting to be processed; extrapolate means extend the measured trend to a larger n.</aside>
+</section>
+
+<section>
+  <h2>Building strings: a surprise (measured)</h2>
+  <div id="plot-strings"></div>
+  <aside class="notes">CPython has a special optimization: when a str has only one reference, += can resize it in place. That makes the common loop linear in CPython, but it's an implementation detail: it disappears if another reference exists, on PyPy, and for bytes. Measured: bytes += is clearly quadratic. join is linear and fastest. Teach the rule, mention the exception.</aside>
+</section>
+
+<section>
+  <h2>Recomputing inside the loop</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">O(n²)</h4>
+      <pre><code class="language-python" data-trim>
+# "for each score, how far below the max?"
+gaps = [max(scores) - s for s in scores]
+      </code></pre>
+    </div>
+    <div>
+      <h4 class="good">O(n)</h4>
+      <pre><code class="language-python" data-trim>
+top = max(scores)            # hoisted
+gaps = [top - s for s in scores]
+      </code></pre>
+    </div>
+  </div>
+  <ul class="smaller">
+    <li>AI translates the English spec literally: "for each item, compare with the max" becomes a <code>max</code> call per item</li>
+    <li>Look for <code>max</code>, <code>min</code>, <code>sum</code>, <code>sorted</code>, <code>len</code> of a recomputed thing, <code>re.compile</code>, and file reads inside loops</li>
+  </ul>
+  <aside class="notes">Plain terms: hoisting means moving a computation that doesn't change out of the loop; a list comprehension like [top - s for s in scores] builds a new list; re.compile prepares a text-search (regular expression) pattern; a file read inside a loop touches the disk each time.</aside>
+</section>
+
+<!-- ============================================================ 6 AMORTIZED -->
+<section class="section-slide">
+  <h2>6 · Worst, average, amortized</h2>
+  <p>Three different promises</p>
+</section>
+
+<section>
+  <h2>Three kinds of cost</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Worst case</h4>Maximum over all inputs of size n. Use for guarantees and adversarial input.<br><br><i>Linear search: n comparisons.</i></div>
+    <div class="card"><h4>Average case</h4>Expected cost over a distribution of inputs. Only as good as the assumption about the inputs.<br><br><i>Hash lookup: O(1) on average, O(n) worst.</i></div>
+    <div class="card"><h4>Amortized</h4>Average per operation over a <b>sequence</b>, guaranteed. No probability involved.<br><br><i><code>list.append</code>: occasionally O(n), O(1) amortized.</i></div>
+  </div>
+  <aside class="notes">Plain terms: a hash lookup is the dict/set lookup (Module 07); an adversarial input is one deliberately chosen to be the worst case; capacity is the memory a list has reserved.</aside>
+</section>
+
+<section>
+  <h2>A dynamic array that doubles</h2>
+  <div id="cells-grow"></div>
+  <div class="callout smaller" style="margin-top:16px">Copying is expensive but rare, and each copy is twice as far apart as the last. Most appends are a single write into spare capacity.</div>
+  <aside class="notes">Gray dashed cells are allocated capacity not yet used. When there's no room, allocate double and copy everything. Count copies. Allocate means reserve a new block of memory; "copy everything" means move every existing element into that new block.</aside>
+</section>
+
+<section>
+  <h2>Cost per append</h2>
+  <div class="cols">
+    <div class="w60"><div id="plot-amort"></div></div>
+    <div class="w40 smaller">
+      <p>Copies at sizes 1, 2, 4, 8, …, n/2 total</p>
+      <p>$$1 + 2 + 4 + \dots + \tfrac{n}{2} < n$$</p>
+      <p>A geometric series sums to less than twice its last term. So n appends cost &lt; n writes + n copies = O(n) total: <b>O(1) amortized</b>.</p>
+      <p class="muted">Growing by a <i>constant</i> (+10 each time) gives 10 + 20 + 30 + … = O(n²). The geometric growth is what makes it work.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>What CPython actually does (measured)</h2>
+  <div class="cols">
+    <div id="term-grow"></div>
+    <div class="smaller">
+      <p>CPython grows lists by about <b>1.125×</b>, not 2×: less wasted memory, more frequent copies. Still geometric, so still O(1) amortized.</p>
+      <p>Time per append stays flat as n grows 1000×: the signature of amortized O(1).</p>
+    </div>
+  </div>
+  <aside class="notes">CPython is the standard implementation of Python (the program that actually runs your Python code).</aside>
+</section>
+
+<!-- ============================================================ 7 SPACE -->
+<section class="section-slide">
+  <h2>7 · Space complexity</h2>
+  <p>Memory is a cost too</p>
+</section>
+
+<section>
+  <h2>Read it all, or stream it? (measured)</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def read_all(p):                     # O(file size) memory
+    with open(p) as f:
+        return sum(1 for line in f.read().splitlines()
+                   if 'status=500' in line)
+
+def stream(p):                       # O(one line) memory
+    with open(p) as f:
+        return sum(1 for line in f if 'status=500' in line)
+      </code></pre>
+    </div>
+    <div>
+    <div id="term-mem"></div>
+    <ul class="smaller">
+      <li>Does it hold all input in memory at once? <code>f.read()</code>, <code>fetchall()</code>, <code>list(…)</code></li>
+      <li>Does it copy? Slices, <code>sorted()</code> vs <code>.sort()</code>, intermediate lists</li>
+      <li>How deep does recursion go? Each level is a stack frame.</li>
+    </ul>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: RAM is the computer's working memory; f.read() loads a whole file at once, while looping over f reads one line at a time; with open(...) opens a file and closes it afterwards; a stack frame is the memory record for one active function call.</aside>
+</section>
+
+<section>
+  <h2>Recursion depth is space</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def total(items):
+    if not items:
+        return 0
+    return items[0] + total(items[1:])
+
+print(total(list(range(500))))
+print(total(list(range(5000))))
+      </code></pre>
+      <div id="term-deep"></div>
+    </div>
+    <div id="cells-stack"></div>
+  </div>
+  <aside class="notes">Two hidden costs in one function: depth n (Python's default limit is 1,000 frames) and items[1:] copies, so time and memory are both O(n²). A loop or sum(items) fixes both. Plain terms: the call stack is the memory that tracks which functions are currently running (Module 09); Python refuses to go much deeper than 1,000 calls and raises RecursionError.</aside>
+</section>
+
+<!-- ============================================================ 8 REALITY -->
+<section class="section-slide">
+  <h2>8 · When constants and reality win</h2>
+  <p>Big-O tells you about growth, not about everything</p>
+</section>
+
+<section>
+  <h2>I/O dwarfs computation</h2>
+  <div id="cells-latency"></div>
+  <aside class="notes">I/O means input/output: reading a disk, calling over a network, or querying a database. These are millions of times slower than in-memory operations.</aside>
+</section>
+
+<section>
+  <h2>The N+1 query problem</h2>
+  <div id="graph-n1"></div>
+  <aside class="notes">Exercise 7 in the README. The loop is O(n) in CPU terms; nobody would flag it in a complexity review. It's still ten seconds per request. Plain terms: a query is a request to a database; N+1 means one query to fetch a list plus one more query for each of its N items, instead of one query that fetches everything; latency is the waiting time for a response.</aside>
+</section>
+
+<section>
+  <h2>Small n, constant factors, memory</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Constant factors:</b> a tuned O(n log n) sort in C beats a naive O(n) Python loop at practical sizes</li>
+      <li><b>Memory hierarchy:</b> scanning an array beats following pointers scattered around memory (Module 09)</li>
+      <li><b>Small n:</b> below ~50 items almost anything is fine. Don't let an AI over-engineer it.</li>
+    </ul>
+    <div class="callout ok smaller"><b>The workflow</b><br>1. Analyze to find suspects<br>2. Measure to confirm<br>3. Optimize only what matters<br><br>And put the expected n in your prompts: "n is up to 2 million rows".</div>
+  </div>
+  <aside class="notes">Memory hierarchy: a computer keeps recently used data in small, very fast storage close to the processor, so sequential access is faster than jumping around. Over-engineer means making something more complicated than needed.</aside>
+</section>
+
+<!-- ============================================================ 9 MEASURING -->
+<section class="section-slide">
+  <h2>9 · Measuring correctly</h2>
+  <p>Vary n geometrically. Repeat. Plot on log-log axes.</p>
+</section>
+
+<section>
+  <h2>The lab harness</h2>
+  <div class="cols">
+    <pre class="w60" style="font-size:0.62em"><code class="language-python" data-trim data-line-numbers="1|3-6|8-9|11-12">
+SIZES = [1_000 * 2**k for k in range(7)]  # 1k .. 64k
+
+def make_input(n, seed=0):
+    rng = random.Random(seed)
+    # values from a range of n/2: many repeats
+    return [rng.randrange(max(1, n // 2)) for _ in range(n)]
+
+def measure(fn, data, repeat=3):
+    return min(timeit.repeat(lambda: fn(data), number=1, repeat=repeat))
+
+# slope from the last two points on log-log axes
+k = (log(t2) - log(t1)) / (log(n2) - log(n1))
+    </code></pre>
+    <ul class="smaller">
+      <li><b>Geometric sizes</b> so the ratio between runs is meaningful</li>
+      <li><b>Seeded input</b>: reproducible</li>
+      <li><b>min of several runs</b> filters out noise from other processes</li>
+      <li><b>Setup outside the timed region</b>: <code>make_input</code> isn't measured</li>
+    </ul>
+  </div>
+  <aside class="notes">Plain terms: timeit is Python's timing module; lambda: fn(data) is a tiny unnamed function timeit calls; seeded means the random numbers are the same every run; ln or log is the natural logarithm.</aside>
+</section>
+
+<section>
+  <h2>Lab 6.1: three implementations (real run)</h2>
+  <div id="term-bench"></div>
+  <aside class="notes">count_repeated with a dict, nested loops, and sort-then-scan. All three pass the five Module 05 test cases (empty, no repeats, all same, negatives, triple). Real output of lab/bench.py with the two extra implementations added. Plain terms: bench.py is the lab's benchmarking program (a benchmark times code on inputs of growing size); a nested-loop version compares every pair; a sorted version sorts first so equal values sit side by side.</aside>
+</section>
+
+<section>
+  <h2>Measured vs. predicted</h2>
+  <div id="plot-bench"></div>
+  <aside class="notes">Dashed curves are fits through the last point: c·n, c·n log n, c·n². The measured points follow their predicted shapes over a 64× range of n. On log-log axes, slope 1 vs. slope 2 is obvious at a glance.</aside>
+</section>
+
+<section>
+  <h2>Read the doubling ratios</h2>
+  <div id="cells-ratio"></div>
+</section>
+
+<section>
+  <h2>Slopes on log-log axes</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p>If $t = c \cdot n^k$, take logs:</p>
+      <p>$$\log t = \log c + k \log n$$</p>
+      <p>A straight line with slope $k$. High-school algebra doing real work.</p>
+      <p>From the real data, nested loops, n = 32k → 64k:</p>
+      <p>$$k = \frac{\ln 17.27 - \ln 4.352}{\ln 64000 - \ln 32000} = 1.99$$</p>
+    </div>
+    <div class="callout q smaller">
+      <b>Your turn (Exercise 2)</b><br>2 s at n = 10,000; 8 s at n = 20,000. Complexity? Time at n = 10⁶?
+      <p class="fragment">Doubling n → 4× time: quadratic. 10⁶ is 100× bigger, so 100² × 2 s = 20,000 s ≈ <b>5.6 hours</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Profile before optimizing (real <code>cProfile</code>)</h2>
+  <div id="term-prof"></div>
+  <aside class="notes">Two functions both use "in" on a list. events_by_user checks per-user lists of at most 40 events: harmless. first_seen checks a list that grows to 4,000 users: 2 seconds, 85% of the run. Reading alone wouldn't tell you which one matters. The profiler does. A profiler measures which functions a program spends its time in. cProfile is Python's built-in one; cumtime is the total time including the functions a function calls.</aside>
+</section>
+
+<section>
+  <h2>Benchmarks that lie</h2>
+  <div class="cols">
+    <div id="term-lies"></div>
+    <ul class="smaller">
+      <li>Timing a <b>lazy generator</b> that never runs</li>
+      <li><b>One run</b> with <code>time.time()</code>: noise</li>
+      <li><b>Tiny input</b>: n = 100 says nothing about n = 10⁷</li>
+      <li>Measuring <b>setup</b> (input generation, imports) with the work</li>
+      <li><b>Unrealistic shape</b>: random input when production data is sorted or full of duplicates</li>
+    </ul>
+  </div>
+  <div class="callout review smaller">Review benchmark code as carefully as product code. AI-written benchmarks make all of these mistakes.</div>
+  <aside class="notes">A generator produces values only when asked, so timing its creation measures nothing. time.time() reads the clock; imports load code libraries, which takes time.</aside>
+</section>
+
+<section>
+  <h2>When to care</h2>
+  <table class="smaller">
+    <tr><th>Situation</th><th>Care about complexity?</th></tr>
+    <tr><td>One-off script on 100 rows</td><td>No. Readability wins.</td></tr>
+    <tr><td>Code inside a request handler</td><td class="bad"><b>Yes.</b> It runs millions of times.</td></tr>
+    <tr><td>Anything over user-uploaded or growing data</td><td class="bad"><b>Yes.</b> n will grow.</td></tr>
+    <tr><td>Nested loops over two collections from a database</td><td class="bad"><b>Yes.</b> N+1 or n × m blowup.</td></tr>
+    <tr><td>Startup code that runs once</td><td>Rarely.</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>What it looks like</th><th>Detect / prevent</th></tr>
+    <tr><td>Accidentally quadratic</td><td><code>in</code> on a list in a loop; <code>pop(0)</code>; <code>+=</code> on bytes</td><td>Cost every call in every loop body; benchmark at 10× and 100× expected n</td></tr>
+    <tr><td>Wrong complexity claims</td><td>Comment says "O(n)" over O(n²) code</td><td>Never trust complexity comments; derive them</td></tr>
+    <tr><td>Recomputing in loops</td><td><code>max(lst)</code> or <code>sorted(lst)</code> per iteration</td><td>Hoist invariants; look for library calls in loops</td></tr>
+    <tr><td>Everything in memory</td><td><code>f.read()</code>, <code>fetchall()</code> on unbounded data</td><td>Ask "what's the largest input?"; test with a big file</td></tr>
+    <tr><td>Premature optimization</td><td>Caching and bit tricks for n = 30</td><td>Specify n; prefer clarity unless measured</td></tr>
+    <tr><td>Benchmarks that lie</td><td>Single run, tiny input, lazy generator</td><td>Review benchmark code like product code</td></tr>
+    <tr><td>Exponential recursion</td><td>Naive recursive counting / paths</td><td>Count calls for small n; memoize (Module 08)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Practice: check the AI's complexity claims</h2>
+  <div id="cells-ai"></div>
+</section>
+
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="smaller">
+    <li><b>Formal proofs with explicit c and n₀:</b> engineers need the intuition and the rules</li>
+    <li><b>The Master Theorem and solving recurrences by hand:</b> recursion trees intuitively in Module 08; in practice you recognize the pattern or measure</li>
+    <li><b>Little-o and little-ω:</b> rarely used outside theory</li>
+    <li><b>Detailed machine models (RAM, word-RAM):</b> "one basic operation" plus awareness of memory effects is enough</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>What is n in production, today and in two years?</li>
+      <li>For each loop: what does the body cost, including every call?</li>
+      <li>Membership tests on lists inside loops?</li>
+      <li><code>pop(0)</code>, <code>insert(0, …)</code>, slicing, string/bytes <code>+=</code> in loops?</li>
+      <li>Invariant computations repeated inside loops?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Unbounded input read entirely into memory?</li>
+      <li>I/O (database, network, disk) inside a loop?</li>
+      <li>Recursion depth bounded? Could it be exponential?</li>
+      <li>Do complexity comments match reality?</li>
+      <li>If it claims to be optimized, is there a measurement showing it was needed?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>6.1 Three implementations, one problem</b><br>Lists, sorting, Counter. Predict, test, benchmark 1k → 64k, plot log-log, estimate slopes.</div>
+    <div class="callout lab smaller"><b>6.2 Find the hidden quadratic</b><br>AI-written CSV grouping code on 500,000 rows. Annotate costs, profile, fix with <i>your</i> diagnosis vs. "make it faster".</div>
+    <div class="callout lab smaller"><b>6.3 Interrogate complexity claims</b><br>Eight snippets. Grade a small and a large model against your own answers.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>A log-log plot is a straight line through (log₁₀ n, log₁₀ t) = (3, −2) and (5, 2). What's k? What's t at n = 10⁴?</li>
+      <li class="fragment" data-fragment-index="1">100 ms budget, 10⁷ ops/s. Largest n for O(n), O(n log n), O(n²)?</li>
+      <li class="fragment" data-fragment-index="2">5,000 users, one 2 ms SQL query each. How long? Fix?</li>
+      <li class="fragment" data-fragment-index="3">What is the complexity of <code>f(n) = f(n-1) + f(n-1)</code>?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Answers:</b> (1) k = (2 − (−2)) / (5 − 3) = 2; at log n = 4, log t = 0, so t = 1 s. (2) 10⁶ ops: n ≈ 10⁶; n log n ≈ 6 × 10⁴; n ≈ 1,000. (3) 10 s; one query with <code>WHERE id IN (…)</code> or a join. (4) Two calls per level, n levels: O(2ⁿ).</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Complexity describes how cost <b>grows</b>. Growth class beats constants at scale.</li>
+    <li>Learn the ladder (1, log n, n, n log n, n², 2ⁿ) and the max n each supports</li>
+    <li>Most real performance bugs are <b>hidden costs in innocent-looking calls</b></li>
+    <li>Amortized O(1) comes from <b>geometric</b> growth</li>
+    <li>Analyze to find suspects, <b>measure</b> to confirm; log-log slopes are exponents</li>
+    <li>I/O inside loops usually dwarfs CPU costs</li>
+    <li>Optimize only what matters, and put the expected n in your prompts</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const L2 = Math.log2;
+
+  // ---------------------------------------------------------------- contains trace
+  (() => {
+    const code = `
+def contains(items, target):
+    for x in items:
+        if x == target:
+            return True
+    return False`;
+    const items = [7, 3, 9, 4, 1];
+    const frames = [];
+    frames.push({ line: 1, vars: { items: '[7, 3, 9, 4, 1]', target: 7, comparisons: 0 }, caption: '<b>Best case</b>: target = 7, the first element' });
+    frames.push({ line: 2, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 0 } });
+    frames.push({ line: 3, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 1 } });
+    frames.push({ line: 4, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 1 }, out: 'True', caption: 'Best case: 1 comparison, whatever n is' });
+    let c = 0;
+    frames.push({ line: 1, vars: { items: '[7, 3, 9, 4, 1]', target: 8, comparisons: 0 }, caption: '<b>Worst case</b>: target = 8, not present' });
+    items.forEach((x) => {
+      frames.push({ line: 2, vars: { items: '[7, 3, 9, 4, 1]', target: 8, x, comparisons: c } });
+      c++;
+      frames.push({ line: 3, vars: { items: '[7, 3, 9, 4, 1]', target: 8, x, comparisons: c } });
+    });
+    frames.push({ line: 5, vars: { items: '[7, 3, 9, 4, 1]', target: 8, comparisons: c }, out: 'False', caption: `Worst case: ${c} comparisons = n. We usually quote the worst case: it's a guarantee.` });
+    Viz.trace('#trace-contains', { code, frames, interval: 700, outputLabel: 'returns' });
+  })();
+
+  // ---------------------------------------------------------------- has_duplicate trace
+  (() => {
+    const code = `
+def has_duplicate(items):
+    n = len(items)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if items[i] == items[j]:
+                return True
+    return False`;
+    const items = [3, 1, 4, 2];
+    const frames = [{ line: 2, vars: { items: '[3, 1, 4, 2]', n: 4, comparisons: 0 }, caption: 'No duplicates: the worst case. Count the comparisons.' }];
+    let c = 0;
+    for (let i = 0; i < 4; i++) {
+      frames.push({ line: 3, vars: { n: 4, i, comparisons: c }, caption: i === 3 ? 'i = 3: the inner range(4, 4) is empty' : '' });
+      for (let j = i + 1; j < 4; j++) {
+        c++;
+        frames.push({ line: 5, vars: { n: 4, i, j, [`items[${i}] == items[${j}]`]: `${items[i]} == ${items[j]}`, comparisons: c }, caption: `inner loop for i = ${i} runs ${3 - i} times` });
+      }
+    }
+    frames.push({ line: 7, vars: { n: 4, comparisons: c }, out: 'False', caption: '3 + 2 + 1 + 0 = 6 = 4·3/2 comparisons' });
+    Viz.trace('#trace-dup', { code, frames, interval: 800, outputLabel: 'returns' });
+  })();
+
+  // ---------------------------------------------------------------- pair grid
+  (() => {
+    const n = 6, frames = [];
+    const grid = (k, cap) => ({
+      rows: Array.from({ length: n }, (_, i) => ({ label: `i=${i}`, cells: Array.from({ length: n }, (_, j) => {
+        const idx = j > i ? (i * (2 * n - i - 1)) / 2 + (j - i - 1) : -1;
+        if (i === j) return { v: '', cls: 'ghost' };
+        if (j < i) return { v: '', cls: 'empty' };
+        return idx < k ? { v: '✓', cls: idx === k - 1 ? 'cur' : 'blue' } : { v: '' };
+      }) })),
+      caption: cap,
+    });
+    frames.push(grid(0, 'n = 6: rows are i, columns are j'));
+    let k = 0;
+    for (let i = 0; i < n - 1; i++) { k += n - i - 1; frames.push(grid(k, `after i = ${i}: ${k} comparisons`)); }
+    frames.push(grid(15, 'Upper triangle: 15 = 6 × 5 / 2. About half of the n² grid: O(n²).'));
+    Viz.cells('#cells-pairs', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- definition plot
+  Viz.plot('#plot-def', {
+    x: [0, 100], y: [0, 20000], mode: 'sweep', sweepSteps: 50, interval: 220, height: 360,
+    xlabel: 'n', ylabel: 'operations',
+    series: [
+      { label: 'f(n) = n² + 40n + 400', f: (n) => n * n + 40 * n + 400, color: 3 },
+      { label: 'c · g(n) = 2n²', f: (n) => 2 * n * n, color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() overwrites sweepCaption with an empty frame caption, so use opts.caption
+
+    caption: (f, _i, n = f.sweep) => (n < 48.3 ? `n = ${n.toFixed(0)}: f(n) is still above 2n², because the 40n + 400 terms dominate` : `n = ${n.toFixed(0)}: from n₀ ≈ 48 on, f(n) ≤ 2n² forever. So f(n) is O(n²).`),
+  });
+
+  Viz.plot('#plot-const', {
+    x: [0, 200], y: [0, 40000], interval: 1600, height: 360, xlabel: 'n', ylabel: 'operations',
+    frames: [{ show: 0, caption: '' }, { show: 1, caption: '100n: steep start, linear growth' }, { show: 2, caption: 'n²: cheaper for n &lt; 100, then it overtakes for good. The crossover moves with the constants; the overtaking doesn\'t.' }],
+    series: [
+      { label: '100n', f: (n) => 100 * n, color: 0 },
+      { label: 'n²', f: (n) => n * n, color: 3 },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ladder
+  const ladder = [
+    { label: 'O(1)', f: () => 1, color: 2 },
+    { label: 'O(log n)', f: (n) => L2(n), color: 6 },
+    { label: 'O(n)', f: (n) => n, color: 0 },
+    { label: 'O(n log n)', f: (n) => n * L2(n), color: 5 },
+    { label: 'O(n²)', f: (n) => n * n, color: 1 },
+    { label: 'O(2ⁿ)', f: (n) => Math.pow(2, n), color: 3 },
+  ];
+  Viz.plot('#plot-ladder', {
+    x: [1, 20], y: [0, 120], mode: 'sweep', sweepSteps: 38, interval: 260, xlabel: 'n', ylabel: 'operations',
+    series: ladder,
+    caption: (f, _i, n = f.sweep) => (n < 6 ? `n = ${n.toFixed(1)}: all close together. Small tests never reveal complexity.` : n < 12 ? `n = ${n.toFixed(1)}: 2ⁿ and n² separate from the pack` : `n = ${n.toFixed(1)}: 2ⁿ is off the chart (2²⁰ ≈ a million); n² heading out too`),
+  });
+  Viz.plot('#plot-ladder-log', {
+    x: [1, 1e6], y: [1, 1e12], logX: true, logY: true, interval: 1200, xlabel: 'n (log scale)', ylabel: 'operations (log scale)', samples: 400,
+    series: ladder.map((s, k) => Object.assign({}, s, { caption: ['Constant: flat', 'log n: barely rises. log₂ 10⁶ ≈ 20.', 'n: slope 1', 'n log n: just above slope 1', 'n²: slope 2. At n = 10⁶: 10¹²', '2ⁿ: vertical wall at about n = 40'][k] })),
+  });
+
+  (() => {
+    const rows = [
+      ['O(1)', 'constant', 'dict lookup, array index', 'any'],
+      ['O(log n)', 'logarithmic', 'binary search', 'any'],
+      ['O(n)', 'linear', 'scan a list', '~10⁸'],
+      ['O(n log n)', 'linearithmic', 'good sorting', '~5 × 10⁶'],
+      ['O(n²)', 'quadratic', 'all pairs', '~10⁴'],
+      ['O(n³)', 'cubic', 'naive matrix multiply', '~500'],
+      ['O(2ⁿ)', 'exponential', 'all subsets', '~27'],
+      ['O(n!)', 'factorial', 'all orderings', '~11'],
+    ];
+    const cls = ['ok', 'ok', 'ok', 'blue', 'hl', 'hl', 'bad', 'bad'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({
+      rows: [{ label: '', cells: [{ v: 'class', w: 2, cls: 'ghost' }, { v: 'example', w: 4, cls: 'ghost' }, { v: 'max n in 1 s', w: 3, cls: 'ghost' }] }].concat(rows.map((r, j) => ({ label: '', cells: [{ v: r[0], w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: r[2], w: 4 }, { v: j < k ? r[3] : '?', w: 3, cls: j < k ? cls[j] : 'empty' }] }))),
+      caption: k === 0 ? 'Predict each row before revealing it' : k === 8 ? 'When you see a design, ask "what is n in production?" and look up the row.' : '',
+    });
+    Viz.cells('#cells-ladder', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-ops', {
+    title: 'ops.py', interval: 1500,
+    steps: [{ cmd: 'python3 ops.py', out: 'python loop of 1e7 additions: 0.172s -> 5.80e+07 ops/s\nhas_duplicate comparisons n=1000: 499500', cls: 'ok' }],
+  });
+  (() => {
+    const rows = [['1', '10 ns'], ['log n', '0.2 µs'], ['n', '10 ms'], ['n log n', '0.2 s'], ['n²', '2.8 hours'], ['2ⁿ', 'longer than the universe']];
+    const cl = ['ok', 'ok', 'ok', 'blue', 'hl', 'bad'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({ rows: rows.map((r, j) => ({ label: r[0], cells: [{ v: j < k ? r[1] : '', w: 5, cls: j < k ? cl[j] : 'empty' }] })), caption: k === rows.length ? 'n = 10⁶ at 10⁸ ops/s' : '' });
+    Viz.cells('#cells-hours', { frames, interval: 900 });
+  })();
+
+  // ---------------------------------------------------------------- halving
+  (() => {
+    const frames = [];
+    let v = 1024, steps = 0;
+    const hist = [];
+    while (true) {
+      hist.push(v);
+      frames.push({ rows: [{ label: 'n', cells: hist.map((x, k) => ({ v: x, cls: k === hist.length - 1 ? 'cur' : 'dim' })) }], caption: v === 1 ? `Reached 1 after <b>${steps}</b> halvings: log₂ 1024 = 10` : `after ${steps} halving${steps === 1 ? '' : 's'}` });
+      if (v === 1) break;
+      v /= 2; steps++;
+    }
+    Viz.cells('#cells-halve', { frames, interval: 700 });
+  })();
+
+  // ---------------------------------------------------------------- rules
+  (() => {
+    const rules = [
+      ['Sequential blocks add', 'O(n) then O(n²) → O(n + n²) = O(n²)'],
+      ['Nested loops multiply', 'loop over n containing loop over m → O(n·m)'],
+      ['Halving loops are logarithmic', 'while n > 1: n //= 2 → O(log n)'],
+      ['Calls cost what the callee costs', 'x in lst inside a loop → O(n) per iteration'],
+      ['Recursion: calls × work per call', 'naive fib: ≈ 1.6ⁿ calls → O(1.6ⁿ)'],
+    ];
+    const frames = [];
+    for (let k = 1; k <= rules.length; k++) frames.push({ rows: rules.map((r, j) => ({ label: '', cells: [{ v: `${j + 1}`, cls: 'ghost' }, { v: j < k ? r[0] : '', w: 4, cls: j === k - 1 ? 'cur' : j < k ? 'blue' : 'empty' }, { v: j < k ? r[1] : '', w: 6, cls: j < k ? '' : 'empty' }] })), caption: k === 4 ? 'Rule 4 is where most mistakes hide, for humans and for AI' : '' });
+    Viz.cells('#cells-rules', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- scan inside loop
+  (() => {
+    const items = ['a', 'b', 'a', 'c', 'b', 'd'];
+    const frames = [];
+    const seen = [];
+    let total = 0;
+    const row = (lab, arr, hi, cls) => ({ label: lab, cells: arr.length ? arr.map((x, k) => ({ v: x, cls: k < hi ? cls : '' })) : [{ v: '', cls: 'empty' }] });
+    frames.push({ rows: [row('items', items, 0), row('seen', seen, 0)], caption: 'Each <code>x not in seen</code> walks seen from the start' });
+    items.forEach((x, i) => {
+      const idx = seen.indexOf(x);
+      const scanned = idx === -1 ? seen.length : idx + 1;
+      total += scanned;
+      frames.push({
+        rows: [{ label: 'items', cells: items.map((y, k) => ({ v: y, cls: k === i ? 'cur' : k < i ? 'dim' : '' })) }, row('seen', seen, scanned, idx === -1 ? 'hl' : 'ok')],
+        caption: `x = '${x}': ${scanned} comparison${scanned === 1 ? '' : 's'}${idx === -1 ? ', not found → append' : ', found'} · total ${total}`,
+      });
+      if (idx === -1) seen.push(x);
+    });
+    frames.push({ rows: [row('items', items, 0), row('seen', seen, 0)], caption: `Total ${total} comparisons. With n distinct items it's 0 + 1 + … + (n−1) = n(n−1)/2: O(n²). A set makes each check O(1).` });
+    Viz.cells('#cells-scan', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- fib tree
+  (() => {
+    const nodes = [], edges = [], order = [];
+    let leaf = 0, id = 0;
+    function build(n, depth, parent) {
+      const me = { id: 'f' + id++, n, depth };
+      order.push(me);
+      if (parent) edges.push({ from: parent.id, to: me.id });
+      if (n >= 2) { const a = build(n - 1, depth + 1, me); const b = build(n - 2, depth + 1, me); me.x = (a.x + b.x) / 2; }
+      else { me.x = 40 + leaf++ * 62; }
+      nodes.push(me);
+      return me;
+    }
+    build(5, 0, null);
+    const memo = {};
+    const vnodes = nodes.map((m) => ({ id: m.id, x: m.x, y: 36 + m.depth * 70, r: 22, label: `${m.n}`, hidden: true }));
+    const frames = [{ caption: 'fib(5): each call makes two more' }];
+    order.forEach((m, k) => {
+      const repeat = memo[m.n]; memo[m.n] = true;
+      frames.push({ nodes: { [m.id]: { hidden: false, cls: repeat && m.n >= 2 ? 'amber' : m.n < 2 ? 'dim' : 'blue' } }, caption: `call ${k + 1}: fib(${m.n})${repeat && m.n >= 2 ? ' (already computed before!)' : ''}` });
+    });
+    frames.push({ caption: '15 calls for fib(5). Amber: repeated work. fib(2) alone is computed 3 times.' });
+    Viz.graph('#graph-fib', { width: 600, height: 380, directed: true, nodes: vnodes, edges, frames, interval: 600 });
+  })();
+  Viz.terminal('#term-fib', {
+    title: 'counting calls', interval: 1500,
+    steps: [{ cmd: 'python3 fib.py', out: 'fib(10) calls=177\nfib(20) calls=21,891\nfib(25) calls=242,785\nfib(30) calls=2,692,537', caption: '+5 in n → ×11 calls: exponential' }],
+  });
+
+  // ---------------------------------------------------------------- membership plot (real data)
+  Viz.plot('#plot-member', {
+    x: [500, 32000], y: [0.001, 10000], logX: true, logY: true, interval: 1600, height: 380, xlabel: 'n', ylabel: 'ms for n lookups',
+    series: [
+      { label: 'x in list (measured)', points: [[1000, 4.76], [2000, 17.14], [4000, 69.16], [8000, 277.67], [16000, 1130.34]], color: 3, caption: 'list: slope 2 (n lookups × n per scan). Doubling n → 4× time. 1.13 s at n = 16,000.' },
+      { label: 'x in set (measured)', points: [[1000, 0.009], [2000, 0.016], [4000, 0.031], [8000, 0.06], [16000, 0.121]], color: 2, caption: 'set: slope 1 (n lookups × O(1)). <b>9,329× faster</b> at n = 16,000, and the gap keeps growing.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pop(0) shift
+  (() => {
+    const base = ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'];
+    const frames = [{ rows: [{ label: 'list', cells: base.map((v) => ({ v, sub: '' })) }], caption: 'A list is a contiguous block: element k lives at slot k' }];
+    frames.push({ rows: [{ label: 'list', cells: [{ v: 'j1', cls: 'bad' }].concat(base.slice(1).map((v) => ({ v }))) }], caption: '<code>pop(0)</code> removes slot 0…' });
+    let moves = 0;
+    for (let k = 1; k < base.length; k++) {
+      moves++;
+      const cells = [];
+      for (let s = 0; s < base.length; s++) {
+        if (s < k - 1) cells.push({ v: base[s + 1], cls: 'ok' });
+        else if (s === k - 1) cells.push({ v: base[k], cls: 'cur' });
+        else if (s === k) cells.push({ v: '', cls: 'empty' });
+        else cells.push({ v: base[s] });
+      }
+      frames.push({ rows: [{ label: 'list', cells }], caption: `…then shifts every remaining element left · moves: ${moves}` });
+    }
+    frames.push({ rows: [{ label: 'list', cells: base.slice(1).map((v) => ({ v, cls: 'ok' })).concat([{ v: '', cls: 'empty' }]) }], caption: `${moves} moves for one pop: O(n). Draining n jobs this way: O(n²).` });
+    frames.push({ rows: [{ label: 'deque', cells: base.map((v, k) => ({ v: k === 0 ? '' : v, cls: k === 0 ? 'empty' : '' })) }], pointers: [{ row: 0, col: 1, label: 'head', cls: 'amber' }], caption: '<code>deque.popleft()</code>: nothing moves; the head pointer advances. O(1).' });
+    Viz.cells('#cells-shift', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-queue', {
+    title: 'hidden.py', interval: 1500,
+    steps: [{ cmd: 'python3 hidden.py   # queue section', out: 'n=  25000  list.pop(0)=0.0322s  deque.popleft=0.0004s\nn=  50000  list.pop(0)=0.1485s  deque.popleft=0.0008s\nn= 100000  list.pop(0)=0.6118s  deque.popleft=0.0016s\nn= 200000  list.pop(0)=2.4417s  deque.popleft=0.0035s\nn= 400000  list.pop(0)=9.7758s  deque.popleft=0.0071s' }],
+  });
+
+  Viz.plot('#plot-strings', {
+    x: [10000, 300000], y: [0.01, 10000], logX: true, logY: true, interval: 1700, height: 380, xlabel: 'number of words appended', ylabel: 'milliseconds',
+    series: [
+      { label: 'bytes +=', points: [[25000, 22.8], [50000, 91.9], [100000, 305.2], [200000, 1107.2]], color: 3, caption: '<code>bytes +=</code>: slope 2. Each += copies everything so far: quadratic, as the rule predicts.' },
+      { label: 'str += (CPython)', points: [[25000, 0.7], [50000, 1.4], [100000, 2.6], [200000, 5.3]], color: 1, caption: '<code>str +=</code>: slope 1! CPython resizes in place when nothing else references the string. An implementation detail: gone on PyPy or if another reference exists.' },
+      { label: '"".join(words)', points: [[25000, 0.07], [50000, 0.15], [100000, 0.3], [200000, 0.58]], color: 2, caption: '<code>join</code>: linear and 10× faster than the optimized +=. The portable choice. Measure, and know why.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dynamic array growth
+  (() => {
+    const frames = [];
+    let cap = 1, arr = [], copies = 0;
+    const show = (cap, arr, cls, cap2) => ({ label: `cap ${cap}`, cells: Array.from({ length: cap }, (_, k) => (k < arr.length ? { v: arr[k], cls: cls ? cls(k) : '' } : { v: '', cls: 'empty' })) });
+    frames.push({ rows: [show(1, [])], caption: 'Start: capacity 1, size 0' });
+    for (let i = 1; i <= 9; i++) {
+      if (arr.length === cap) {
+        const old = arr.slice();
+        cap *= 2; copies += old.length;
+        frames.push({ rows: [show(cap / 2, old, () => 'dim'), show(cap, old, () => 'hl')], caption: `Full! Allocate capacity ${cap}, copy ${old.length} element${old.length === 1 ? '' : 's'} · copies so far: ${copies}` });
+      }
+      arr.push(i);
+      frames.push({ rows: [show(cap, arr, (k) => (k === arr.length - 1 ? 'cur' : ''))], caption: `append(${i}): 1 write · total copies ${copies} for ${i} appends` });
+    }
+    frames.push({ rows: [show(cap, arr)], caption: `9 appends, ${copies} copies (1 + 2 + 4 + 8). Copies stay below 2n: O(1) per append on average.` });
+    Viz.cells('#cells-grow', { frames, interval: 900 });
+  })();
+
+  (() => {
+    const cost = [], avg = [];
+    let cap = 1, size = 0, total = 0;
+    for (let i = 1; i <= 64; i++) {
+      let c = 1;
+      if (size === cap) { c += size; cap *= 2; }
+      size++; total += c;
+      cost.push([i, c]); avg.push([i, total / i]);
+    }
+    const spiky = [];
+    cost.forEach(([i, c]) => { spiky.push([i - 0.5, 1]); spiky.push([i, c]); spiky.push([i + 0.5, 1]); });
+    Viz.plot('#plot-amort', {
+      x: [0, 64], y: [0, 34], interval: 1600, height: 380, width: 640, xlabel: 'append number i', ylabel: 'cost of append i',
+      series: [
+        { label: 'cost of each append', points: spiky, color: 0, caption: 'Most appends cost 1. Spikes at 2, 3, 5, 9, 17, 33: a copy of the whole array.' },
+        { label: 'average so far', points: avg, color: 3, caption: 'The running average never exceeds 3. Amortized O(1), guaranteed, no probability involved.' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-grow', {
+    title: 'grow.py', interval: 1500,
+    steps: [{ cmd: 'python3 grow.py', out: 'resize at len -> new capacity: [(1, 4), (5, 8), (9, 16),\n  (17, 24), (25, 32), (33, 40), (41, 52), (53, 64), (65, 76),\n  (77, 92), (93, 108), (109, 128), (129, 148), (149, 172), (173, 200)]\nn=    10000  total=0.0001s  per append=13.7 ns\nn=   100000  total=0.0016s  per append=16.3 ns\nn=  1000000  total=0.0144s  per append=14.4 ns\nn= 10000000  total=0.1408s  per append=14.1 ns' }],
+  });
+
+  // ---------------------------------------------------------------- memory
+  Viz.terminal('#term-mem', {
+    title: 'tracemalloc, 109 MB log file', interval: 1500,
+    steps: [{ cmd: 'python3 mem.py', out: ' read_all: peak 314,911 KB\n   stream: peak 22 KB' }],
+  });
+  Viz.terminal('#term-deep', {
+    title: 'deep.py', interval: 1500,
+    steps: [{ cmd: 'python3 deep.py', outHtml: '124750\nTraceback (most recent call last):\n  ...\n  [Previous line repeated 996 more times]\n<span class="r">RecursionError: maximum recursion depth exceeded</span>' }],
+  });
+  (() => {
+    const frames = [];
+    const depth = [1, 2, 3, 4, 5];
+    for (let k = 1; k <= 5; k++) {
+      frames.push({ rows: depth.slice(0, k).reverse().map((d) => ({ label: d === k ? 'top' : '', cells: [{ v: `total(items[${d - 1}:])`, w: 5, cls: d === k ? 'cur' : '' }, { v: `copy of ${5000 - d + 1}`, w: 3, cls: 'dim' }] })), caption: `depth ${k}: one stack frame per element, plus a slice copy each time` });
+    }
+    frames.push({ rows: [{ label: 'top', cells: [{ v: '… frame 1000', w: 5, cls: 'bad' }, { v: 'limit', w: 3, cls: 'bad' }] }].concat(depth.slice(0, 4).reverse().map((d) => ({ label: '', cells: [{ v: `total(items[${d - 1}:])`, w: 5 }, { v: `copy of ${5000 - d + 1}`, w: 3, cls: 'dim' }] }))), caption: 'Python stops at ~1,000 frames. Space O(n) for the stack, O(n²) for all the slices. Use a loop.' });
+    Viz.cells('#cells-stack', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- latency
+  (() => {
+    const rows = [
+      ['Python simple operation', '~15 ns', 'measured: 1 append ≈ 14 ns'],
+      ['dict lookup', '~50 ns', ''],
+      ['read 1 MB from memory', '~50 µs', ''],
+      ['SSD random read', '~100 µs', ''],
+      ['database query on the same network', '1–5 ms', ''],
+      ['HTTP call to another region', '50–150 ms', ''],
+    ];
+    const ops = ['1', '3', '3,000', '7,000', '70,000–300,000', '3–10 million'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({
+      rows: [{ label: '', cells: [{ v: 'operation', w: 5, cls: 'ghost' }, { v: 'time', w: 2, cls: 'ghost' }, { v: '≈ Python ops', w: 3, cls: 'ghost' }] }].concat(rows.map((r, j) => ({ label: '', cells: [{ v: r[0], w: 5, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? r[1] : '', w: 2, cls: j < k ? (j >= 4 ? 'bad' : j >= 2 ? 'hl' : 'ok') : 'empty' }, { v: j < k ? ops[j] : '', w: 3, cls: j < k ? '' : 'empty' }] }))),
+      caption: k === rows.length ? 'Approximate orders of magnitude (the first row measured here; the rest typical published figures). One network call costs as much as millions of in-memory steps.' : '',
+    });
+    Viz.cells('#cells-latency', { frames, interval: 1200 });
+  })();
+
+  Viz.graph('#graph-n1', {
+    width: 960, height: 340, directed: true, side: true, interval: 1700,
+    nodes: [
+      { id: 'app', x: 130, y: 170, shape: 'rect', w: 180, h: 70, label: 'request handler', sub: 'loops over 5,000 users' },
+      { id: 'db', x: 560, y: 170, shape: 'db', w: 160, h: 90, label: 'database' },
+    ],
+    edges: [{ from: 'app', to: 'db', id: 'q' }],
+    frames: [
+      { side: '<code>for u in users:<br>&nbsp;&nbsp;orders = db.query(<br>&nbsp;&nbsp;&nbsp;&nbsp;"… WHERE user_id = ?", u.id)</code>', caption: 'Looks like O(n). Nobody flags it in a complexity review.' },
+      { packets: [{ from: 'app', to: 'db', label: 'q1' }, { from: 'app', to: 'db', label: 'q2', delay: 0.3 }, { from: 'app', to: 'db', label: 'q3', delay: 0.6 }], side: 'One round trip per user: <b>5,000 × 2 ms = 10 s</b> per request', caption: 'N+1: one query for the list, then one per item' },
+      { nodes: { app: 'bad' }, packets: [{ from: 'app', to: 'db', label: 'q4999', cls: 'bad' }, { from: 'app', to: 'db', label: 'q5000', cls: 'bad', delay: 0.4 }], side: '10 seconds of waiting. The CPU work is negligible; the <b>round trips</b> are the cost.', caption: 'The cost model that matters here is "number of round trips"' },
+      { nodes: { app: 'ok', db: 'ok' }, packets: [{ from: 'app', to: 'db', label: 'WHERE user_id IN (…)', cls: 'ok' }, { from: 'db', to: 'app', label: 'all rows', cls: 'ok', delay: 0.5 }], side: 'One query (or a JOIN): <b>≈ 2–20 ms</b> total. A fixed number of round trips, whatever n is.', caption: 'Fix: batch the query (Module 15)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bench
+  const BENCH = {
+    dict: [[1000, 5e-5], [2000, 1e-4], [4000, 1.9e-4], [8000, 3.7e-4], [16000, 7.2e-4], [32000, 1.39e-3], [64000, 2.92e-3]],
+    nested: [[1000, 0.00588], [2000, 0.02098], [4000, 0.0761], [8000, 0.29218], [16000, 1.13248], [32000, 4.35206], [64000, 17.27488]],
+    sorted: [[1000, 9e-5], [2000, 1.9e-4], [4000, 4e-4], [8000, 8.8e-4], [16000, 1.98e-3], [32000, 4.3e-3], [64000, 9.09e-3]],
+  };
+  const MS = (pts) => pts.map(([n, t]) => [n, t * 1000]);
+  const fmt = (name, pts) => pts.map(([n, t]) => `${name.padStart(14)}  n=${String(n).padStart(7)}  t=${t.toFixed(5)}s`).join('\n');
+  Viz.terminal('#term-bench', {
+    title: 'python3 bench.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 bench.py', out: fmt('dict', BENCH.dict) + '\n' + fmt('nested_loops', BENCH.nested) + '\n  nested_loops  stopping: exceeded 10.0s' },
+      { comment: 'last lines of the same run', out: fmt('sorted', BENCH.sorted.slice(4)) + '\n          dict  estimated exponent k ~= 1.07\n  nested_loops  estimated exponent k ~= 1.99\n        sorted  estimated exponent k ~= 1.08', cls: 'ok' },
+    ],
+  });
+  Viz.plot('#plot-bench', {
+    x: [700, 100000], y: [0.01, 100000], logX: true, logY: true, interval: 1500, height: 400, xlabel: 'n (log scale)', ylabel: 'milliseconds (log scale)',
+    frames: [
+      { show: 0, caption: 'Real timings from bench.py, log-log axes' },
+      { show: 1, caption: 'nested loops (measured)' },
+      { show: 2, caption: 'Prediction c·n², fit through the last point: the measured points sit right on it. Slope 2.' },
+      { show: 3, caption: 'sorted (measured)' },
+      { show: 4, caption: 'Prediction c·n log n. Slope just over 1.' },
+      { show: 5, caption: 'dict (measured)' },
+      { show: 6, caption: 'Prediction c·n. The dict version is 3× faster than sorting here and ~6,000× faster than nested loops at 64k.' },
+    ],
+    series: [
+      { label: 'nested (measured)', points: MS(BENCH.nested), color: 3 },
+      { label: 'c·n²', f: (n) => 17274.88 * (n / 64000) ** 2, color: 3, dashed: true },
+      { label: 'sorted (measured)', points: MS(BENCH.sorted), color: 5 },
+      { label: 'c·n log n', f: (n) => 9.09 * (n * L2(n)) / (64000 * L2(64000)), color: 5, dashed: true },
+      { label: 'dict (measured)', points: MS(BENCH.dict), color: 0 },
+      { label: 'c·n', f: (n) => 2.92 * (n / 64000), color: 0, dashed: true },
+    ],
+  });
+  (() => {
+    const names = ['dict', 'sorted', 'nested'];
+    const ratios = names.map((k) => BENCH[k].slice(1).map(([, t], i) => t / BENCH[k][i][1]));
+    const frames = [{ rows: [{ label: 'n doubles to', cells: BENCH.dict.slice(1).map(([n]) => ({ v: n / 1000 + 'k', cls: 'ghost' })) }].concat(names.map((nm) => ({ label: nm, cells: ratios[0].map(() => ({ v: '' })) }))), caption: 'Each cell: time(n) ÷ time(n/2), from the real run' }];
+    names.forEach((_, upto) => frames.push({
+      rows: [{ label: 'n doubles to', cells: BENCH.dict.slice(1).map(([n]) => ({ v: n / 1000 + 'k', cls: 'ghost' })) }].concat(names.map((nm, j) => ({ label: nm, cells: ratios[j].map((r) => (j <= upto ? { v: '×' + r.toFixed(2), cls: r > 3 ? 'bad' : r > 2.05 ? 'hl' : 'ok' } : { v: '' })) }))),
+      caption: ['≈ ×2 every time: linear (1.90 and 2.10 are measurement noise)', '×2.1–2.25: a bit more than double, n log n', '×3.6–4.0: quadratic. Small n is noisier; the ratio settles toward 4.'][upto],
+    }));
+    Viz.cells('#cells-ratio', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#term-prof', {
+    title: 'python3 -m cProfile -s cumtime dedupe.py', interval: 1800,
+    steps: [
+      { cmd: 'python3 -m cProfile -s cumtime dedupe.py | head', outHtml: '         2448152 function calls (2448120 primitive calls) in 2.357 seconds\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n        1    0.000    0.000    2.349    2.349 dedupe.py:24(main)\n<span class="r">        1    2.005    2.005    2.006    2.006 dedupe.py:15(first_seen)</span>\n        1    0.054    0.054    0.265    0.265 dedupe.py:3(load_rows)\n   400000    0.071    0.000    0.210    0.000 random.py:291(randrange)\n<span class="g">        1    0.057    0.057    0.079    0.079 dedupe.py:7(events_by_user)</span>', caption: 'Both functions use <code>in</code> on a list. Only one matters: its list grows to 4,000 entries.' },
+      { cmd: 'python3 dedupe_fix.py   # seen = set()', out: 'first_seen (list):  2.070s\nfirst_seen (set):   0.004s', cls: 'ok', caption: 'Fix the line the profiler found. Same output (asserted), 500× faster.' },
+    ],
+  });
+  Viz.terminal('#term-lies', {
+    title: 'lies.py', interval: 1500,
+    steps: [{ cmd: 'python3 lies.py', out: "generator 'computed' in 0.000002s   (nothing ran yet)\nactually consumed:     0.023494s\nsorted() on n=100:     0.0000003s   (tells you nothing about n=10^7)" }],
+  });
+
+  // ---------------------------------------------------------------- AI claims practice
+  (() => {
+    const cases = [
+      ['# O(n)\nfor u in users: if u.email in banned_list: ...', 'Wrong: O(n·m)', 'bad', '<code>banned_list</code> is a list: each <code>in</code> scans m items. Make it a set.'],
+      ['# O(n log n)\nfor q in queries: results.append(sorted(data)[q])', 'Wrong: O(q · n log n)', 'bad', 'Sorting happens once per query. Hoist <code>sorted(data)</code> out of the loop.'],
+      ['# O(log n)\ni = bisect.bisect_left(sorted_items, x)', 'Right', 'ok', 'Binary search on an already-sorted list: O(log n). (If it sorted first, O(n log n).)'],
+      ['# O(1) amortized\nwhile q: job = q.pop(0)', 'Wrong: O(n) each', 'bad', '<code>pop(0)</code> shifts everything. Use <code>deque.popleft()</code>.'],
+      ['# O(n)\nreturn "".join(parts)', 'Right', 'ok', 'join computes the total length once and copies each part once.'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) frames.push({
+      rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: Viz.util.esc(c).replace('\n', '<br>'), w: 8, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 3, cls: j < k ? cls : 'empty' }] })),
+      caption: k === 0 ? 'Each comment was written by an AI. Right or wrong?' : cases[k - 1][3],
+    });
+    Viz.cells('#cells-ai', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,1194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>13 · Code Quality &amp; Modularity</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* deck-local: moving-node diagram */
+  .mv-svg { width: 100%; height: auto; max-height: 430px; display: block; }
+  .mv-group rect { fill: var(--surface); stroke: var(--line); stroke-width: 2; stroke-dasharray: 6 4; transition: opacity 400ms; }
+  .mv-group text { font: 700 15px var(--font); fill: var(--muted); transition: opacity 400ms; }
+  .mv-group.mud rect { fill: #fef2f2; stroke: #fecaca; }
+  .mv-group.mod rect { fill: #eef4ff; stroke: #bcd0fb; stroke-dasharray: none; }
+  .mv-group.off rect, .mv-group.off text { opacity: 0; }
+  .mv-edge { stroke: #9aa3b2; stroke-width: 2.2; transition: stroke 300ms, opacity 300ms; }
+  .mv-edge.bad { stroke: var(--bad); stroke-width: 2.6; }
+  .mv-edge.ok { stroke: var(--ok); stroke-width: 3.5; }
+  .mv-edge.off { opacity: 0; }
+  .mv-node rect { fill: #fff; stroke: #64748b; stroke-width: 2; rx: 8; transition: fill 300ms, stroke 300ms; }
+  .mv-node text { font: 700 15px var(--font); fill: var(--ink); }
+  .mv-node.hl rect { fill: #fde68a; stroke: var(--amber); stroke-width: 3; }
+  .mv-node.glob rect { fill: var(--bad-soft); stroke: var(--bad); }
+  .mv-node.ok rect { fill: var(--ok-soft); stroke: var(--ok); }
+  .mv-stat { font: 700 16px var(--font); fill: var(--ink); }
+  .cells-label { width: 150px; }
+  .mod-box { display: inline-block; border: 3px solid var(--ink); background: var(--surface); margin-right: 18px; vertical-align: bottom; }
+  .codecmp pre { font-size: 0.52em; }
+  .lines-hl { font-family: var(--mono); font-size: 15px; background:#272822; color:#f8f8f2; border-radius:10px; padding:10px 14px; line-height:1.45; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.25); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .gone { background: rgba(239,68,68,.25); text-decoration: line-through; display:inline-block; width:100%; }
+</style>
+</head>
+<body data-footer="Module 13 · Code Quality &amp; Modularity">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 4 · Software design · Module 13</div>
+  <h1>Code Quality &amp; Modularity</h1>
+  <p class="subtitle">Code quality is the cost of the next change.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 1</p>
+  <aside class="notes">Welcome to semester 2. Unit 4 is software design. This module asks one question about any code: how expensive will the next change be? AI makes writing code cheap; it does not make changing code cheap.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>12</b><small>Networking</small></div>
+    <div class="on"><b>13</b><small>Code quality</small></div>
+    <div><b>14</b><small>OO &amp; functional design</small></div>
+    <div><b>15–16</b><small>Data &amp; APIs</small></div>
+    <div><b>P2</b><small>Ticketing service</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>What "complexity" really means</li>
+        <li>Readability: names, functions, nesting</li>
+        <li>Modules: cohesion and coupling</li>
+        <li>Deep modules and information hiding</li>
+        <li>DRY, and when to repeat yourself</li>
+        <li>Code smells as a review vocabulary</li>
+        <li>Refactoring safely with characterization tests</li>
+        <li>Letting tools check what tools can check</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Running example</h4>
+      <p class="smaller">The lab's <code>ticket_report.py</code>: a 76-line, "mostly working" sales report written in one shot. Every demo output in this deck comes from actually running it.</p>
+      <div class="callout smaller">Animations: <b>▶</b> play, <b>▶|</b> step, or press <code>]</code> / <code>[</code> / <code>\</code>.</div>
+    </div>
+  </div>
+  <aside class="notes">Define terms for newcomers: refactoring = reorganizing code without changing what it does. Module = a chunk of code with a clear boundary (a function, file, or service). Test = a small program that checks code gives the expected answer. CI = a server that runs checks automatically on every change. Codebase = all the source code of a project.</aside>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <p>An agent writes a thousand working lines in a few minutes. Six weeks later, someone asks: <i>"allow refunds for partially attended events."</i></p>
+  <div class="cols c3" style="margin-top:18px">
+    <div class="card fragment"><h4>Copied 4 times</h4>The refund rule lives in four places, each slightly different. Which one is right?</div>
+    <div class="card fragment"><h4>One 400-line function</h4>HTTP parsing, pricing, database writes, and email, all interleaved.</div>
+    <div class="card fragment"><h4>Every change breaks something</h4>Nobody can change it safely. Including the agent.</div>
+  </div>
+  <div class="callout fragment smaller">The model only sees part of the codebase at once (Module 03). Tangled code with hidden dependencies produces edits that are <b>locally plausible and globally wrong</b>.</div>
+  <aside class="notes">Make the point that the AI is a victim of bad structure too. It reads a window of the code; if the rules for refunds are spread across four files, it will update the one it can see.</aside>
+</section>
+
+<section>
+  <h2>The cost of the next change</h2>
+  <p class="smaller">Same team, same AI tools. Each change to tangled code makes the next one a bit more expensive; a little upkeep keeps the curve nearly flat.</p>
+  <div id="plot-debt"></div>
+  <aside class="notes">This is an illustrative model, not measured data: clean cost grows linearly at 2% per change, tangled compounds at 6% per change. The shape is what matters: compounding beats linear eventually, and then suddenly.</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks">
+    <li><b>Explain</b> complexity as change amplification, cognitive load, and unknown unknowns</li>
+    <li><b>Identify</b> code smells in AI-generated code, by name</li>
+    <li><b>Evaluate</b> module boundaries with cohesion, coupling, and "deep modules"</li>
+    <li><b>Choose</b> names, signatures, and error styles that make intent obvious</li>
+    <li><b>Plan</b> a refactoring as small, tested, behavior-preserving steps</li>
+    <li><b>Direct</b> an AI to refactor without changing behavior, and <b>verify</b> it didn't</li>
+    <li><b>Distinguish</b> refactoring from rewriting, and know when each is justified</li>
+  </ul>
+</section>
+
+<!-- ============================================================ COMPLEXITY -->
+<section class="section-slide">
+  <h2>1 · What "complexity" means</h2>
+  <p>Anything about the structure of a system that makes it hard to understand and modify</p>
+</section>
+
+<section>
+  <h2>Three symptoms (Ousterhout)</h2>
+  <table>
+    <tr><th>Symptom</th><th>What it looks like</th><th>Example</th></tr>
+    <tr><td><b>Change amplification</b></td><td>A simple change requires edits in many places</td><td>The 5% fee is hard-coded in nine files</td></tr>
+    <tr class="fragment"><td><b>Cognitive load</b></td><td>You must hold a lot in your head to change it safely</td><td><code>process()</code> mutates a global cache that <code>render()</code> reads later</td></tr>
+    <tr class="fragment"><td><b>Unknown unknowns</b></td><td>It isn't obvious what you need to know or change</td><td>Changing a log line's date format breaks a nightly report that parses it</td></tr>
+  </table>
+  <div class="callout warn fragment smaller">Unknown unknowns are the worst: with the first two, at least you know the cost up front.</div>
+</section>
+
+<section>
+  <h2>Change amplification</h2>
+  <p class="smaller">Product asks: "raise the service fee from 5% to 6%." How many files does that touch?</p>
+  <div id="graph-amp"></div>
+  <aside class="notes">First half: the fee constant is scattered, so the change request fans out to nine files and one gets missed. Second half: one pricing module owns the decision; the change touches one file.</aside>
+</section>
+
+<section>
+  <h2>Cognitive load: state you can't see</h2>
+  <p class="smaller">Nothing in <code>render()</code>'s signature says it depends on <code>process()</code> having run first.</p>
+  <div id="trace-cache"></div>
+</section>
+
+<section>
+  <h2>Unknown unknowns</h2>
+  <p class="smaller">A harmless-looking change in one module breaks a module nobody knew depended on it.</p>
+  <div id="graph-unknown"></div>
+</section>
+
+<section>
+  <h2>Complexity is incremental</h2>
+  <p class="smaller">No single commit makes a codebase unmaintainable. Each AI change is small, plausible, and reviewed on its own.</p>
+  <div id="cells-decay"></div>
+  <div class="callout ai smaller">Agents speed this up: each diff looks fine in isolation while the overall structure decays. Someone has to look at the whole, and that someone is you.</div>
+</section>
+
+<!-- ============================================================ READABILITY -->
+<section class="section-slide">
+  <h2>2 · Readability</h2>
+  <p>Names, functions, nesting, comments</p>
+</section>
+
+<section>
+  <h2>Names carry most of the meaning</h2>
+  <div class="cols codecmp">
+    <pre><code class="language-python" data-trim>
+def calc(d, f):
+    t = 0
+    for x in d:
+        if x[2] and not f:
+            t += x[1] * 1.08
+        else:
+            t += x[1]
+    return t
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+SALES_TAX_RATE = Decimal("0.08")
+
+def order_total(line_items: list[LineItem],
+                tax_exempt: bool) -> Decimal:
+    total = Decimal("0")
+    for item in line_items:
+        if item.taxable and not tax_exempt:
+            total += item.price * (1 + SALES_TAX_RATE)
+        else:
+            total += item.price
+    return total
+    </code></pre>
+  </div>
+  <p class="smaller">Same behavior and shape. Now a reader can check it against the requirement, <b>and</b> it surfaces a hidden bug: money as floats (Module 09).</p>
+</section>
+
+<section>
+  <h2>A rename, one step at a time</h2>
+  <p class="smaller">The cheapest high-value refactor. Each step is mechanical and behavior-preserving.</p>
+  <div id="frames-rename"></div>
+</section>
+
+<section>
+  <h2>Naming guidelines that hold up</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>What, not how:</b> <code>active_users</code>, not <code>filtered_list</code></li>
+      <li><b>Booleans read as questions:</b> <code>is_expired</code>, <code>has_seats_available</code></li>
+      <li><b>Units when ambiguous:</b> <code>timeout_seconds</code>, <code>price_cents</code></li>
+      <li><b>Name length ∝ scope:</b> <code>i</code> in a 3-line loop is fine; a module-level <code>d</code> is not</li>
+      <li><b>One word per concept:</b> don't mix <code>fetch_</code>, <code>get_</code>, <code>load_</code> for the same idea</li>
+    </ul>
+    <div>
+      <table class="smaller">
+        <tr><th>From the lab</th><th>Better</th></tr>
+        <tr><td><code>go(path, flag, flag2)</code></td><td><code>build_report(path, hide_empty, show_buyers)</code></td></tr>
+        <tr><td><code>data</code>, <code>d["rev"]</code></td><td><code>totals_by_event</code>, <code>t.gross</code></td></tr>
+        <tr><td><code>p[4] == "paid"</code></td><td><code>row.status is Status.PAID</code></td></tr>
+        <tr><td><code>errs</code></td><td><code>bad_row_count</code></td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Guard clauses: let the happy path read straight down</h2>
+  <div class="cols codecmp">
+    <pre><code class="language-python" data-trim data-line-numbers="2,3,4|5|1-12">
+def book(user, event, qty):
+    if user is not None:
+        if event.is_open:
+            if qty &lt;= event.remaining:
+                return reserve(user, event, qty)
+            else:
+                raise SoldOut()
+        else:
+            raise EventClosed()
+    else:
+        raise NotAuthenticated()
+    </code></pre>
+    <pre><code class="language-python" data-trim data-line-numbers="2-7|8">
+def book(user, event, qty):
+    if user is None:
+        raise NotAuthenticated()
+    if not event.is_open:
+        raise EventClosed()
+    if qty &gt; event.remaining:
+        raise SoldOut()
+    return reserve(user, event, qty)
+    </code></pre>
+  </div>
+  <p class="smaller">Left: to see which error pairs with which check, you match <code>else</code>s across 3 levels. Right: each precondition is next to its error.</p>
+  <div class="callout q smaller fragment">Does the order of the guards matter? <span class="fragment">Yes: an anonymous user asking about a closed event gets <code>NotAuthenticated</code>, not <code>EventClosed</code>. That ordering is part of the behavior (and of the security story: don't reveal event state to anonymous users).</span></div>
+</section>
+
+<section>
+  <h2>Flag arguments and comments</h2>
+  <div class="cols">
+    <div>
+      <h4>Flag arguments</h4>
+      <pre><code class="language-python" data-trim>
+send(msg, True, False)          # ?
+go("sales.csv", True, False)    # ?
+
+send(msg, urgent=True)          # readable
+send_urgent(msg)                # or two functions
+      </code></pre>
+      <p class="smaller">A boolean that switches behavior inside a function is <b>control coupling</b>: the caller is steering the callee's internals.</p>
+    </div>
+    <div>
+      <h4>Comments explain <i>why</i></h4>
+      <pre><code class="language-python" data-trim>
+i += 1   # increment i                     (noise)
+
+# The payment provider returns 503 for ~30 s
+# during its deploys; retrying is safe because
+# every charge carries an idempotency key.
+for attempt in range(3): ...               (value)
+      </code></pre>
+      <div class="callout ai smaller">AI output is full of what-comments and missing why-comments. In review, delete the first kind and ask for the second.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ MODULES -->
+<section class="section-slide">
+  <h2>3 · Modules, cohesion, coupling</h2>
+  <p>A module is anything with an interface and an implementation</p>
+</section>
+
+<section>
+  <h2>Module = interface + implementation</h2>
+  <div class="pipeline">
+    <div><b>function</b><small>signature</small></div>
+    <div><b>class</b><small>public methods</small></div>
+    <div><b>file</b><small>exported names</small></div>
+    <div><b>package</b><small><code>__init__</code> API</small></div>
+    <div><b>service</b><small>HTTP / RPC API</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="card"><h4>Cohesion: high is good</h4>How strongly a module's contents belong together. A <code>pricing</code> module with fees, discounts, and tax rules is cohesive.</div>
+    <div class="card"><h4>Coupling: low is good</h4>How much one module depends on another's internals. If <code>notifications.py</code> reads <code>booking._state["seats"]</code>, they're tightly coupled.</div>
+  </div>
+  <p class="smaller muted">The same ideas apply at every scale, from a 10-line function to a fleet of services (Unit 6).</p>
+  <aside class="notes">Interface = what outsiders may use (a function's name and parameters; a service's URLs). Implementation = the hidden inside. A leading underscore, as in _state, marks a name as private by convention. A class is a bundle of data plus the functions that use it (Module 14); a package is a folder of related files; RPC is calling a function on another machine.</aside>
+</section>
+
+<section>
+  <h2>Cohesion: dissolving <code>utils.py</code></h2>
+  <p class="smaller">Twelve functions that ended up together because "utils" accepts anything. Group them by the reason they would change.</p>
+  <div id="mv-utils"></div>
+</section>
+
+<section>
+  <h2>Kinds of coupling, worst to best</h2>
+  <div id="frames-coupling"></div>
+</section>
+
+<section>
+  <h2>Temporal coupling: "call these in order"</h2>
+  <p class="smaller">AI-generated classes often need <code>init()</code> before <code>load()</code> before <code>run()</code>. Nothing enforces it.</p>
+  <div id="trace-temporal"></div>
+  <div class="callout ok smaller">Fix: make the object ready to use as soon as it's constructed. Take the config in <code>__init__</code>, or have a factory function return a fully loaded object.</div>
+</section>
+
+<section>
+  <h2>The big ball of mud, refactored</h2>
+  <p class="smaller">Responsibilities inside <code>ticket_report.go()</code> and their dependencies. Red edges go through globals.</p>
+  <div id="mv-mud"></div>
+  <aside class="notes">Step through slowly. Each step moves one responsibility into a module that owns one decision. At the end the tangled edges are replaced by four narrow interfaces. Ask: which module changes if the fee rule changes? If the CSV format changes? If we add JSON output?</aside>
+</section>
+
+<!-- ============================================================ DEEP MODULES -->
+<section class="section-slide">
+  <h2>4 · Deep modules &amp; information hiding</h2>
+  <p>Simple interface, lots of functionality behind it</p>
+</section>
+
+<section>
+  <h2>Deep vs. shallow</h2>
+  <div class="cols middle">
+    <div class="center">
+      <div><span class="mod-box" style="width:90px;height:230px"></span><span class="mod-box" style="width:300px;height:40px"></span></div>
+      <p class="smaller"><b>Deep</b> (narrow top, tall body) &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <b>Shallow</b> (wide top, little body)</p>
+      <p class="tiny muted">Top edge = interface you must learn. Area = functionality you get.</p>
+    </div>
+    <div>
+      <div class="card fragment"><h4>Deep: a file system</h4><code>open / read / write / close</code>: four calls hide caching, disk layout, permissions, journaling.</div>
+      <div class="card fragment" style="margin-top:12px"><h4>Shallow: a getter/setter wrapper</h4><code>get_x() set_x() get_y() set_y()</code> around a dict: adds interface, hides nothing.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Information hiding: put each likely change behind a wall</h2>
+  <p class="smaller">Ask: <i>what is likely to change, and can each such decision live in exactly one module?</i> Here: P2 switches payment providers.</p>
+  <div id="graph-hide"></div>
+  <aside class="notes">Parnas 1972: decompose by design decisions likely to change, not by the steps of a flowchart. The provider decision before: four files know about the Stripe SDK. After: an adapter (Module 14) hides it.</aside>
+</section>
+
+<section>
+  <h2>Decisions to hide in P2</h2>
+  <table class="smaller">
+    <tr><th>Decision that might change</th><th>Should be known by</th><th>Hidden behind</th></tr>
+    <tr><td>Database engine &amp; SQL</td><td>1 module</td><td><code>EventRepository</code></td></tr>
+    <tr><td>Payment provider</td><td>1 module</td><td><code>PaymentGateway</code> adapter</td></tr>
+    <tr><td>Pricing &amp; fee rules</td><td>1 module</td><td><code>pricing.quote(...)</code></td></tr>
+    <tr><td>Notification channel (email, SMS)</td><td>1 module</td><td><code>Notifier</code></td></tr>
+    <tr><td>Seat-hold duration</td><td>1 constant</td><td><code>HOLD_DURATION</code> in config</td></tr>
+  </table>
+  <div class="callout lab smaller">Lab 13.3: <code>grep</code> your P2 repo for each decision, count the files that "know" about it, and propose the owning module.</div>
+</section>
+
+<!-- ============================================================ DRY -->
+<section class="section-slide">
+  <h2>5 · Don't Repeat Yourself</h2>
+  <p>…and when to repeat yourself</p>
+</section>
+
+<section>
+  <h2>DRY is about knowledge, not lines</h2>
+  <p class="smaller">The refund rule ("refund minus a non-refundable fee") was pasted into four places. Watch what a policy change does.</p>
+  <div id="cells-dry"></div>
+</section>
+
+<section>
+  <h2>When duplication is the right call</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def library_late_fee(days):
+    return min(days * 25, 1000)   # cents
+
+def transfer_late_fee(days):
+    return min(days * 25, 1000)   # cents
+      </code></pre>
+      <p class="smaller">Identical today. Merge them?</p>
+    </div>
+    <div class="fragment">
+      <p class="smaller"><b>No.</b> They're different business rules owned by different people. When the library raises its cap, the ticket fee must not change. Merging them creates a <b>false abstraction</b> that grows a <code>kind</code> parameter and then an <code>if</code>.</p>
+      <div class="callout smaller"><b>Rule of three:</b> tolerate duplication twice; abstract on the third occurrence, once you understand what really varies.</div>
+    </div>
+  </div>
+  <div class="callout ai smaller fragment">AI fails both ways: it copy-pastes logic instead of reusing a helper it can't see, and when asked to "clean up," it invents a five-parameter abstraction to cover every case.</div>
+</section>
+
+<!-- ============================================================ SMELLS -->
+<section class="section-slide">
+  <h2>6 · Code smells</h2>
+  <p>Not bugs: signs that the next change will be expensive</p>
+</section>
+
+<section>
+  <h2>A review vocabulary</h2>
+  <table class="tiny">
+    <tr><th>Smell</th><th>Signal</th><th>Typical fix</th></tr>
+    <tr><td>Long function</td><td>&gt;40 lines, comment-headed "sections"</td><td>Extract function per section</td></tr>
+    <tr><td>God object</td><td>One class every feature touches</td><td>Split by responsibility</td></tr>
+    <tr><td>Duplicated logic</td><td>Same rule in several places</td><td>Extract and reuse</td></tr>
+    <tr><td>Long parameter list</td><td>5+ params, often passed together</td><td>Parameter object</td></tr>
+    <tr><td>Primitive obsession</td><td>Money as float, status as magic strings</td><td>Value types, enums</td></tr>
+    <tr><td>Feature envy</td><td>Function mostly uses another object's data</td><td>Move it there</td></tr>
+    <tr><td>Shotgun surgery</td><td>One change → edits in many files</td><td>Consolidate the decision</td></tr>
+    <tr><td>Divergent change</td><td>One file changes for many unrelated reasons</td><td>Split it</td></tr>
+    <tr><td>Speculative generality</td><td>Hooks with one user</td><td>Remove until needed</td></tr>
+    <tr><td>Magic numbers</td><td><code>* 0.05</code>, <code>&gt; 100</code></td><td>Named constants</td></tr>
+  </table>
+  <p class="smaller">Naming a smell precisely makes your review comment, and your prompt, actionable.</p>
+  <aside class="notes">Quick glosses: a god object is one class that does everything; a parameter object bundles related arguments into one record; an enum is a fixed list of allowed values; a magic number is an unexplained literal like 0.05; a float is an inexact decimal-point number (Module 09), so it is risky for money.</aside>
+</section>
+
+<section>
+  <h2>Smell hunt: <code>ticket_report.py</code></h2>
+  <div id="trace-smells"></div>
+  <aside class="notes">Step through: each frame highlights the lines and names the smell. Ask students to call out the smell before you step.</aside>
+</section>
+
+<section>
+  <h2>Measured, not guessed</h2>
+  <div class="cols c3">
+    <div class="card center"><h4>Length</h4><p style="font-size:2em;margin:0"><b>54</b></p>lines in <code>go()</code></div>
+    <div class="card center"><h4>Cyclomatic complexity</h4><p style="font-size:2em;margin:0"><b>16</b></p>independent paths (&gt;10 deserves a look)</div>
+    <div class="card center"><h4>Repetition</h4><p style="font-size:2em;margin:0"><b>11</b></p>lines index <code>data[p[0]]</code></div>
+  </div>
+  <p class="smaller">Cyclomatic complexity = 1 + number of decision points (<code>if</code>, <code>for</code>, <code>while</code>, <code>except</code>, each extra <code>and</code>/<code>or</code>). It's roughly the minimum number of tests needed to cover every path.</p>
+  <aside class="notes">These numbers were computed by running a small ast-based script over the lab file: 54 lines, complexity 16, data[p[0]] appears on 11 lines, and the fee magic numbers 2.5/0.05/100 appear on 6 lines.</aside>
+</section>
+
+<!-- ============================================================ REFACTORING -->
+<section class="section-slide">
+  <h2>7 · Refactoring safely</h2>
+  <p>Change structure, preserve behavior, prove it</p>
+</section>
+
+<section>
+  <h2>The discipline</h2>
+  <ol>
+    <li class="fragment"><b>Tests first.</b> No tests? Write <b>characterization tests</b> that pin current behavior, including behavior you think is wrong.</li>
+    <li class="fragment"><b>One small change at a time:</b> rename, extract, move, inline, parameter object.</li>
+    <li class="fragment"><b>Run the tests after each step.</b> Commit after each green step.</li>
+    <li class="fragment"><b>Never mix refactoring with behavior changes</b> in one commit. Reviewers can't tell which lines are intentional.</li>
+  </ol>
+  <div class="callout warn smaller fragment">"Behavior you think is wrong" gets pinned too. Note it, finish the refactor, then fix it in a separate, clearly labeled commit.</div>
+  <aside class="notes">A commit is a saved snapshot of your changes in git (Toolkit T1). A characterization test records what code does today, right or wrong, so you can tell if a refactor changed anything. 'Green' means the tests pass.</aside>
+</section>
+
+<section>
+  <h2>Demo: what does it actually do?</h2>
+  <p class="smaller">Before changing anything, run it. Real output from the lab file and its <code>sales.csv</code>.</p>
+  <div id="term-quirks"></div>
+  <aside class="notes">All output captured by running the lab starter in a scratch directory. Quirks: (1) a pending row creates a phantom event E4 while also being counted as bad; (2) refunds still pay a fee; (3) calling go() twice doubles everything because state is global; (4) floats for money.</aside>
+</section>
+
+<section>
+  <h2>Characterization tests pin today's behavior</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim>
+import importlib
+import ticket_report
+
+def fresh():
+    # go() keeps state in module globals
+    return importlib.reload(ticket_report)
+
+def test_report_lines():
+    t = fresh()
+    assert t.go("sales.csv") == [
+      "E1 | Robotics Expo | tickets=4 | gross=50.0 | ...",
+      ...
+      "WARNING: 3 bad rows",
+    ]
+
+def test_refunds_still_pay_fees():   # quirk: pinned, not endorsed
+    assert "fees=5.0" in fresh().go("sales.csv")[0]
+
+def test_second_call_double_counts():  # quirk: global state
+    t = fresh(); t.go("sales.csv")
+    assert t.go("sales.csv")[0].startswith(
+        "E1 | Robotics Expo | tickets=8")
+    </code></pre>
+    <div class="smaller">
+      <p>They check <b>exact output values</b>, not "it runs."</p>
+      <p>The quirky tests are labeled. Each becomes a separate, deliberate bug fix later.</p>
+      <div class="callout review">Reviewing AI-written characterization tests: do they assert values? Do they cover empty input, refunds, events with no sales, malformed rows? Did the agent touch the file under test?</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Demo: the safety net catches a "clean" rewrite</h2>
+  <p class="smaller">Prompt: <i>"Refactor this file to be clean and well-structured."</i> The result looks great: a dataclass, named constants, f-strings. Then run the tests.</p>
+  <div id="term-pytest"></div>
+</section>
+
+<section>
+  <h2>Every behavior the one-shot refactor changed</h2>
+  <table class="smaller">
+    <tr><th>Behavior</th><th>Original</th><th>"Clean" rewrite</th></tr>
+    <tr><td>Fee on refunded rows</td><td>charged (E1 fees = 5.0)</td><td>dropped (2.50)</td></tr>
+    <tr><td>Pending row</td><td>phantom event E4 + counted bad</td><td>counted bad only</td></tr>
+    <tr><td>Second call</td><td>double counts (global state)</td><td>fresh totals</td></tr>
+    <tr><td>Number format</td><td><code>gross=50.0</code>, <code>refunds=0</code></td><td><code>gross=50.00</code>, <code>refunds=0.00</code></td></tr>
+    <tr><td><code>--buyers</code> flag</td><td>adds <code>unique_buyers=</code></td><td><b>silently removed</b></td></tr>
+  </table>
+  <div class="callout ai smaller">Some of these are improvements! That's the point: they must be <b>decisions</b>, made visibly in separate commits, not side effects of "cleanup." A downstream script parsing <code>gross=50.0</code> just broke.</div>
+</section>
+
+<section>
+  <h2>Step-by-step instead</h2>
+  <p class="smaller">One prompt per step: <i>"Perform only this refactoring: &lt;step&gt;. Do not change behavior. Do not change the tests."</i></p>
+  <div id="cells-steps"></div>
+</section>
+
+<section>
+  <h2>Extract function: before → after</h2>
+  <div id="frames-extract"></div>
+  <aside class="notes">The fee rule was duplicated in the paid and refunded branches. Extract it once, then name the magic numbers. Behavior is identical, including the quirk that refunds pay a fee: that's a separate commit.</aside>
+</section>
+
+<section>
+  <h2>Split phase: parse → compute → format</h2>
+  <p class="smaller">Separate "understand the input" from "do the math" from "present the result." Each phase has one reason to change, and the middle one is pure.</p>
+  <div id="graph-phase"></div>
+</section>
+
+<section>
+  <h2>The moves that make up most refactoring</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Extract function:</b> pull a coherent block into a named function</li>
+      <li><b>Inline:</b> the reverse, when an abstraction adds nothing</li>
+      <li><b>Rename:</b> the cheapest high-value refactor</li>
+      <li><b>Move function:</b> put behavior next to the data it uses</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>Replace conditional</b> with polymorphism or a lookup table (Module 14)</li>
+      <li><b>Introduce parameter / value object</b></li>
+      <li><b>Split phase:</b> parse → compute → format</li>
+      <li><b>Replace global with parameter</b> (how we fix <code>data</code> and <code>errs</code>)</li>
+    </ul>
+  </div>
+  <p class="smaller muted">IDEs and agents perform these mechanically and well. Your job is to plan the sequence and verify each step.</p>
+</section>
+
+<section>
+  <h2>Refactor or rewrite?</h2>
+  <div class="cols">
+    <div class="card"><h4>Refactor incrementally when…</h4>
+      <ul class="tight">
+        <li>The code is in production and has accumulated fixes</li>
+        <li>Behavior is only partly specified</li>
+        <li>Test coverage is thin (write characterization tests first)</li>
+      </ul></div>
+    <div class="card"><h4>Rewrite when…</h4>
+      <ul class="tight">
+        <li>The code is small and well specified</li>
+        <li>A test suite exists that the new version must pass</li>
+        <li>You can run old and new side by side and compare</li>
+      </ul></div>
+  </div>
+  <div class="callout ai smaller">"Just regenerate it cleanly" is tempting with AI. It throws away years of invisible edge-case handling. The test suite is what makes a rewrite safe, not the model.</div>
+</section>
+
+<!-- ============================================================ TOOLS -->
+<section class="section-slide">
+  <h2>8 · Automated quality tools</h2>
+  <p>Let machines check what machines can check</p>
+</section>
+
+<section>
+  <h2>Formatters, linters, type checkers</h2>
+  <div class="cols">
+    <div>
+      <table class="smaller">
+        <tr><th>Tool</th><th>Catches</th></tr>
+        <tr><td><b>Formatter</b> (<code>ruff format</code>, <code>prettier</code>)</td><td>Style debates, entirely</td></tr>
+        <tr><td><b>Linter</b> (<code>ruff</code>, <code>eslint</code>)</td><td>Unused names, bare <code>except</code>, risky patterns</td></tr>
+        <tr><td><b>Type checker</b> (<code>mypy</code>, <code>pyright</code>, <code>tsc</code>)</td><td>Wrong types, missing <code>None</code> checks, before running</td></tr>
+      </table>
+      <p class="smaller">Run them in CI (Module 20), so AI output is held to the same standard as everyone's.</p>
+  <aside class="notes">Formatter: rewrites code into one consistent layout. Linter: scans code without running it and flags likely mistakes. Type checker: verifies that values are used as the kind of thing they are declared to be (number, text, list) before the program runs. CI: a server that runs these checks on every change (Module 20).</aside>
+    </div>
+    <div id="term-lint"></div>
+  </div>
+  <aside class="notes">This terminal is illustrative: ruff and mypy weren't installed in the recording environment. The ruff findings are what its default rule set reports for this file (E741 ambiguous name l, E722 bare except); the mypy example shows the kind of Optional bug it catches.</aside>
+</section>
+
+<section>
+  <h2>Conventions as context</h2>
+  <div class="cols w60">
+    <pre><code class="language-markdown" data-trim>
+# CONVENTIONS.md (passed to every agent session)
+- Money is integer cents (`price_cents: int`), never float.
+- Statuses are enums in `domain/status.py`.
+- Errors: raise domain exceptions from `domain/errors.py`;
+  only the HTTP layer converts them to status codes.
+- Log with `log.info("event", key=value)`; no f-strings.
+- Shared helpers live in `lib/`; search before adding one.
+- Functions over 40 lines need a reason in review.
+- Tests: pytest, one file per module, fake clock via `Clock`.
+    </code></pre>
+    <div class="smaller">
+      <p>Each generation is independent, so without this the agent invents a new convention every session.</p>
+      <p><code>aider --read CONVENTIONS.md</code> puts it in context every time.</p>
+  <aside class="notes">Aider is a terminal AI coding assistant; --read loads a file into the model's prompt as read-only reference. 'Context' means everything the model can see in one request. pip install ruff mypy installs the two tools; pip is Python's package installer.</aside>
+      <div class="callout lab">Lab 13.2 measures it: count convention violations in two endpoints written without the file, then with it, then after <code>ruff</code> and <code>mypy</code>.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Looks like</th><th>Detect / prevent</th></tr>
+    <tr><td>Reinventing helpers</td><td>New <code>parse_date()</code> beside the existing one</td><td>Point the agent at relevant modules; grep for duplicates</td></tr>
+    <tr><td>Silent behavior change</td><td>"Refactor" drops a flag, changes a format</td><td>Characterization tests; "list every behavior difference"</td></tr>
+    <tr><td>Over-abstraction</td><td>Factories and registries for a 30-line script</td><td>"How many callers does this have?"</td></tr>
+    <tr><td>Comment noise</td><td>Comments restating each line</td><td>Ask for why-comments only</td></tr>
+    <tr><td>God functions</td><td>One prompt → one 200-line function</td><td>Specify the structure in the prompt</td></tr>
+    <tr><td>Inconsistent conventions</td><td>Mixed naming, errors, logging</td><td><code>CONVENTIONS.md</code> + linters</td></tr>
+    <tr><td>Mixing refactor and feature</td><td>"While I was here, I also…"</td><td>One task per prompt; reject mixed diffs</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Can I tell what each function does from its name and signature?</li>
+      <li>One thing per function, at one level of abstraction?</li>
+      <li>Magic numbers or strings that should be constants or enums?</li>
+      <li>Does this duplicate logic that already exists? (Search.)</li>
+      <li>Reaching into another module's internals, or shared mutable state?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Hidden temporal coupling?</li>
+      <li>New abstractions justified by more than one current use?</li>
+      <li>Comments explain <i>why</i>, and are still accurate?</li>
+      <li>If a refactor: behavior unchanged, tests unchanged, no features mixed in?</li>
+      <li>Formatter, linter, type checker pass?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>13.1 Big ball of mud</b><br>List smells by name, have the agent write characterization tests, refactor in 4–6 one-prompt steps, then compare with a one-shot "make it clean."</div>
+    <div class="callout lab smaller"><b>13.2 Conventions as context</b><br>Measure how much a 20-line <code>CONVENTIONS.md</code> improves consistency, and what <code>ruff</code>/<code>mypy</code> catch automatically.</div>
+    <div class="callout lab smaller"><b>13.3 Boundaries in P2</b><br>Five decisions that might change, the files that know about each, and a critique of the AI's proposed module boundaries.</div>
+  </div>
+  <p class="smaller muted">Use the largest model your machine runs for 13.1; a small fast one for 13.2.</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>An agent's "refactor" PR also changes a default timeout from 30 s to 10 s. What do you ask for?</li>
+      <li class="fragment" data-fragment-index="1">A <code>ReportFormatter</code> class has one public method and is used in one place. Deep or shallow? Keep it?</li>
+      <li class="fragment" data-fragment-index="2">Which Ousterhout symptom is "changing the CSV column order broke the nightly finance export"?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (1) Split it: a pure refactor PR with unchanged tests, and a separate behavior-change PR that justifies the new timeout. (2) It depends on what it hides. If the method hides real formatting logic behind a small interface, it's deep and fine. If it just forwards to <code>str.format</code>, inline it, since a single caller doesn't justify the layer. (3) Unknown unknowns: nothing told you the export depended on column order.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Code quality is <b>the cost of the next change</b>; with AI writing, humans mostly read and change</li>
+    <li>Name the symptom: <b>change amplification</b>, <b>cognitive load</b>, or <b>unknown unknowns</b></li>
+    <li>High cohesion, low coupling, <b>deep modules</b> that hide decisions likely to change</li>
+    <li><b>DRY applies to knowledge</b>, not to lines that happen to look alike</li>
+    <li>Refactor in <b>small, tested, behavior-preserving steps</b>; never mix with features</li>
+    <li>Give the AI your conventions explicitly; enforce them with tools</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Further reading</h2>
+  <ul class="smaller">
+    <li>John Ousterhout, <i>A Philosophy of Software Design</i>, 2nd ed. (2021): chapters 2–5 and 10</li>
+    <li>Martin Fowler, <i>Refactoring</i>, 2nd ed. (2018): chapters 1–3; the catalog as reference</li>
+    <li>David Parnas, "On the Criteria To Be Used in Decomposing Systems into Modules," <i>CACM</i> (1972)</li>
+    <li>Michael Feathers, <i>Working Effectively with Legacy Code</i> (2004): characterization tests</li>
+    <li>Ruff and mypy documentation</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+// Deck-local component: nodes that animate between positions (for "move into modules" refactors).
+function movingGraph(el, o) {
+  const W = o.width || 960, H = o.height || 400, NW = o.nodeW || 150, NH = 38;
+  const { s } = Viz.util;
+  const states = [];
+  let cur = { pos: {}, cls: {}, groups: {}, edges: o.edges || [] };
+  for (const f of o.frames) {
+    const n = { pos: Object.assign({}, cur.pos, f.pos || {}), cls: Object.assign({}, cur.cls, f.cls || {}), groups: Object.assign({}, cur.groups, f.groups || {}), edges: f.edges || cur.edges, stat: f.stat != null ? f.stat : cur.stat };
+    states.push(n); cur = n;
+  }
+  let svg, nodeEls = {}, groupEls = {}, edgeLayer, statEl, shown = {}, raf;
+  const draw = (pos, st) => {
+    edgeLayer.innerHTML = '';
+    for (const [a, b, c] of st.edges) {
+      if (!pos[a] || !pos[b]) continue;
+      edgeLayer.append(s('line', { class: 'mv-edge ' + (c || ''), x1: pos[a][0], y1: pos[a][1], x2: pos[b][0], y2: pos[b][1] }));
+    }
+    for (const [id, g] of Object.entries(nodeEls)) if (pos[id]) g.setAttribute('transform', `translate(${pos[id][0]},${pos[id][1]})`);
+  };
+  return Viz.custom(el, {
+    frames: o.frames, interval: o.interval || 1700,
+    init(stage) {
+      svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mv-svg' });
+      for (const g of o.groups || []) {
+        const ge = s('g', { class: 'mv-group ' + (g.cls || '') });
+        ge.append(s('rect', { x: g.x, y: g.y, width: g.w, height: g.h, rx: 12 }));
+        const t = s('text', { x: g.x + 10, y: g.y + 20 }); t.textContent = g.label; ge.append(t);
+        svg.append(ge); groupEls[g.id] = { el: ge, base: g.cls || '' };
+      }
+      edgeLayer = s('g'); svg.append(edgeLayer);
+      for (const n of o.nodes) {
+        const g = s('g', { class: 'mv-node' });
+        const w = n.w || NW;
+        g.append(s('rect', { x: -w / 2, y: -NH / 2, width: w, height: NH, rx: 8 }));
+        const t = s('text', { 'text-anchor': 'middle', y: 5 }); t.textContent = n.label; g.append(t);
+        svg.append(g); nodeEls[n.id] = g;
+      }
+      statEl = s('text', { class: 'mv-stat', x: W - 10, y: H - 10, 'text-anchor': 'end' }); svg.append(statEl);
+      stage.append(svg);
+    },
+    render(f, i, stage, prev) {
+      const st = states[i];
+      for (const [id, g] of Object.entries(groupEls)) g.el.setAttribute('class', `mv-group ${g.base} ${st.groups[id] === false ? 'off' : ''}`);
+      for (const [id, g] of Object.entries(nodeEls)) g.setAttribute('class', 'mv-node ' + (st.cls[id] || ''));
+      statEl.textContent = st.stat || '';
+      cancelAnimationFrame(raf);
+      const from = Object.assign({}, shown), to = st.pos;
+      const animate = prev === i - 1 && Object.keys(from).length;
+      if (!animate) { shown = Object.assign({}, to); draw(shown, st); return; }
+      const dur = Math.max(250, (this.opts.interval / this.speed) * 0.7), t0 = performance.now();
+      const stepFn = (now) => {
+        const u = Math.min(1, (now - t0) / dur), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+        const p = {};
+        for (const id of Object.keys(to)) { const a = from[id] || to[id], b = to[id]; p[id] = [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e]; }
+        draw(p, st);
+        if (u < 1) raf = requestAnimationFrame(stepFn); else shown = Object.assign({}, to);
+      };
+      raf = requestAnimationFrame(stepFn);
+    },
+  });
+}
+
+Deck.ready(() => {
+  // ---------------------------------------------------------------- debt plot (illustrative model)
+  Viz.plot('#plot-debt', {
+    x: [0, 60], y: [0, 40], mode: 'sweep', sweepSteps: 40, interval: 160,
+    xlabel: 'number of changes made', ylabel: 'hours per change (illustrative)',
+    series: [
+      { label: 'tangled: each change adds 6% to the next', f: (t) => 1.5 * Math.pow(1.06, t), color: 3 },
+      { label: 'maintained: +2% per change, then paid down', f: (t) => 2 * (1 + 0.02 * t), color: 1 },
+    ],
+    sweepCaption: (t) => `After ${Math.round(t)} changes: tangled ≈ ${(1.5 * Math.pow(1.06, t)).toFixed(1)} h per change, maintained ≈ ${(2 * (1 + 0.02 * t)).toFixed(1)} h. Illustrative model, not data.`,
+  });
+
+  // ---------------------------------------------------------------- change amplification
+  (() => {
+    const files = ['checkout.py', 'cart.py', 'refunds.py', 'invoice.py', 'admin.py', 'reports.py', 'email.py', 'api.py', 'mobile_api.py'];
+    const nodes = [{ id: 'req', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: 'Fee 5% → 6%', cls: 'amber' }];
+    const edges = [];
+    files.forEach((f, k) => {
+      const col = k % 3, row = Math.floor(k / 3);
+      nodes.push({ id: 'f' + k, x: 370 + col * 190, y: 80 + row * 120, shape: 'rect', w: 150, h: 46, label: f, sub: '* 0.05' });
+      edges.push({ from: 'req', to: 'f' + k, cls: 'faint' });
+    });
+    nodes.push({ id: 'pricing', x: 560, y: 200, shape: 'rect', w: 170, h: 60, label: 'pricing.py', sub: 'SERVICE_FEE_RATE', cls: 'blue' });
+    edges.push({ from: 'req', to: 'pricing', directed: true });
+    const hideP = { pricing: { hidden: true } };
+    const fadeFiles = Object.fromEntries(files.map((_, k) => ['f' + k, { hidden: true }]));
+    Viz.graph('#graph-amp', {
+      nodes, edges, height: 400, interval: 1300,
+      frames: [
+        { nodes: hideP, caption: 'The rate is written as a literal <code>0.05</code> in nine files' },
+        { packets: files.map((_, k) => ({ from: 'req', to: 'f' + k, label: '', delay: k * 0.12 })), caption: 'The change has to reach every one of them…' },
+        { nodes: Object.fromEntries(files.map((_, k) => ['f' + k, { cls: k === 6 ? 'bad' : 'ok', sub: k === 6 ? 'missed: 0.05' : '0.06' }])), caption: '…and one gets missed. Emails now quote 5% while checkout charges 6%.' },
+        { nodes: Object.assign({}, fadeFiles, { pricing: { hidden: false } }), caption: 'Alternative: one module owns the decision' },
+        { packets: [{ from: 'req', to: 'pricing', label: '6%' }], nodes: { pricing: { cls: 'ok', sub: 'SERVICE_FEE_RATE = 0.06' } }, caption: 'The change touches one line, and every caller picks it up. That is what removing change amplification buys.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cognitive load: hidden cache
+  Viz.trace('#trace-cache', {
+    code: `
+_cache = {}
+
+def process(order):
+    _cache["total"] = sum(i.price for i in order.items)
+
+def render(order):
+    return f"Total: {_cache['total']}"
+
+# a new endpoint, written by an agent that saw only render():
+print(render(order))`,
+    frames: [
+      { line: 1, vars: { _cache: '{}' }, caption: 'A module-level dictionary: shared mutable state' },
+      { line: 3, vars: { _cache: '{}' }, caption: 'process() writes to it as a side effect. Its signature doesn\'t say so.' },
+      { line: 6, vars: { _cache: '{}' }, caption: 'render() reads from it. Its signature doesn\'t say that either.' },
+      { line: 10, vars: { _cache: '{}' }, caption: 'A new caller uses render() alone. Reasonable, given what the signature promises.' },
+      { line: 7, vars: { _cache: '{}' }, error: "KeyError: 'total'", caption: 'To use render() safely you must know about process(), _cache, and the order they run in. That knowledge is the cognitive load.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- unknown unknowns
+  Viz.graph('#graph-unknown', {
+    height: 380, interval: 1400, directed: true,
+    nodes: [
+      { id: 'svc', x: 130, y: 120, shape: 'rect', w: 170, h: 56, label: 'booking service', sub: 'writes log lines' },
+      { id: 'log', x: 470, y: 120, shape: 'db', w: 140, h: 70, label: 'app.log' },
+      { id: 'dash', x: 800, y: 70, shape: 'rect', w: 170, h: 52, label: 'log viewer' },
+      { id: 'fin', x: 800, y: 260, shape: 'rect', w: 200, h: 60, label: 'nightly finance job', sub: 'regex on log text', cls: 'ghost' },
+      { id: 'dev', x: 130, y: 300, shape: 'pill', w: 170, h: 46, label: 'you', cls: 'amber' },
+    ],
+    edges: [{ from: 'svc', to: 'log' }, { from: 'log', to: 'dash' }, { from: 'log', to: 'fin', id: 'lf' }, { from: 'dev', to: 'svc', label: 'change date format', id: 'ds' }],
+    frames: [
+      { nodes: { fin: { hidden: true } }, edges: { lf: { hidden: true }, ds: { hidden: true } }, caption: 'What you can see: the service writes logs, and humans read them in a viewer' },
+      { edges: { ds: { hidden: false, cls: 'active' } }, packets: [{ from: 'dev', to: 'svc', label: 'MM/DD → ISO' }], caption: 'A sensible change: switch log timestamps to ISO 8601. Tests pass. Review passes.' },
+      { packets: [{ from: 'svc', to: 'log', label: '2026-03-01T…' }, { from: 'log', to: 'dash', label: '', delay: 1 }], nodes: { dash: 'ok' }, caption: 'The log viewer handles it fine' },
+      { nodes: { fin: { hidden: false, cls: 'bad', sub: 'parsed 0 rows' } }, edges: { lf: { hidden: false, cls: 'bad' } }, packets: [{ from: 'log', to: 'fin', label: '?', cls: 'bad' }], caption: 'At 2 a.m., a job nobody mentioned parses those lines with a regex and reports $0 revenue. <b>Nothing told you it existed.</b>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- incremental decay
+  (() => {
+    const commits = ['add refund', 'fix tz bug', 'VIP pricing', 'promo codes', 'fix VIP+promo', 'group sales', 'fix rounding', 'student price'];
+    const ifs = [3, 4, 6, 9, 11, 14, 15, 19];
+    const files = [1, 1, 2, 3, 3, 4, 4, 5];
+    const frames = [{ rows: [{ label: 'commit', cells: commits.map(() => ({ v: '' })) }, { label: 'branches', cells: commits.map(() => ({ v: '' })) }, { label: 'files w/ price', cells: commits.map(() => ({ v: '' })) }], caption: 'Eight small, reviewed, merged commits to one pricing function' }];
+    commits.forEach((c, k) => {
+      frames.push({
+        rows: [
+          { label: 'commit', cells: commits.map((x, j) => ({ v: j <= k ? '✓' : '', sub: j <= k ? x : '', cls: j === k ? 'ok' : '' })) },
+          { label: 'branches', cells: ifs.map((v, j) => ({ v: j <= k ? v : '', cls: j <= k ? (v > 10 ? 'bad' : v > 6 ? 'hl' : '') : '' })) },
+          { label: 'files w/ price', cells: files.map((v, j) => ({ v: j <= k ? v : '', cls: j <= k && v > 2 ? 'bad' : '' })) },
+        ],
+        caption: `"${c}": a ${k % 2 ? 'one-line' : 'small'} diff that looks fine on its own. Branches in the function: ${ifs[k]}; files that compute a price: ${files[k]}.`,
+      });
+    });
+    frames[frames.length - 1].caption = 'No single commit was bad. Together: 19 branches and price logic in 5 files. Illustrative history.';
+    Viz.cells('#cells-decay', { frames, interval: 1300, cellWidth: 110 });
+  })();
+
+  // ---------------------------------------------------------------- rename frames
+  (() => {
+    const base = [
+      'def calc(d, f):',
+      '    t = 0',
+      '    for x in d:',
+      '        if x[2] and not f:',
+      '            t += x[1] * 1.08',
+      '        else:',
+      '            t += x[1]',
+      '    return t',
+    ];
+    const steps = [
+      { caption: 'Start: a reader has to reverse-engineer every name', sub: [] },
+      { caption: 'Rename <code>calc</code> → <code>order_total</code>: says what it computes', sub: [['calc', 'order_total']] },
+      { caption: '<code>d</code> → <code>line_items</code>, <code>x</code> → <code>item</code>', sub: [['calc', 'order_total'], ['(d, ', '(line_items, '], ['in d:', 'in line_items:'], ['for x', 'for item'], ['x[', 'item['], ['x[', 'item[']] },
+      { caption: '<code>f</code> → <code>tax_exempt</code>, <code>t</code> → <code>total</code>', sub: [['calc', 'order_total'], ['(d, ', '(line_items, '], ['in d:', 'in line_items:'], ['for x', 'for item'], ['x[', 'item['], ['x[', 'item['], [', f)', ', tax_exempt)'], ['not f', 'not tax_exempt'], ['t = 0', 'total = 0'], ['t +=', 'total +='], ['t +=', 'total +='], ['return t', 'return total']] },
+      { caption: 'Tuple indexes → named fields; magic 1.08 → a named constant. Now you can check it against "taxable items pay 8% unless exempt."', sub: 'final' },
+    ];
+    const final = ['SALES_TAX_RATE = 0.08', '', 'def order_total(line_items, tax_exempt):', '    total = 0', '    for item in line_items:', '        if item.taxable and not tax_exempt:', '            total += item.price * (1 + SALES_TAX_RATE)', '        else:', '            total += item.price', '    return total'];
+    const esc = Viz.util.esc;
+    const frames = steps.map((st, k) => {
+      let lines = base.slice(), changed = new Set();
+      if (st.sub === 'final') { lines = final; changed = new Set([0, 2, 5, 6, 8]); }
+      else for (const [a, b] of st.sub) for (let j = 0; j < lines.length; j++) { if (lines[j].includes(a)) { lines[j] = lines[j].replace(a, b); if (k === steps.indexOf(st)) changed.add(j); } }
+      const prevSubs = k > 0 && steps[k - 1].sub !== 'final' ? steps[k - 1].sub.length : 0;
+      return { html: `<div class="lines-hl">${lines.map((l, j) => `<span class="${changed.has(j) && k > 0 ? 'new' : ''}">${esc(l) || ' '}</span>`).join('\n')}</div>`, caption: st.caption };
+    });
+    Viz.frames('#frames-rename', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- utils cohesion
+  (() => {
+    const fns = ['parse_date', 'format_date', 'to_utc', 'retry', 'backoff_delay', 'is_retryable', 'render_email', 'send_email', 'slugify', 'truncate', 'cents_to_str', 'round_cents'];
+    const nodes = fns.map((f) => ({ id: f, label: f + '()', w: 150 }));
+    const scatter = {};
+    const order = [0, 4, 8, 11, 3, 6, 1, 10, 9, 2, 7, 5];
+    order.forEach((fi, k) => { scatter[fns[fi]] = [130 + (k % 4) * 233, 75 + Math.floor(k / 4) * 50]; });
+    const groups = [
+      { id: 'u', x: 20, y: 30, w: 920, h: 180, label: 'utils.py  (changes for every reason)', cls: 'mud' },
+      { id: 'd', x: 10, y: 235, w: 180, h: 190, label: 'dates.py', cls: 'mod' },
+      { id: 'r', x: 200, y: 235, w: 180, h: 190, label: 'retry.py', cls: 'mod' },
+      { id: 'e', x: 390, y: 235, w: 180, h: 190, label: 'email.py', cls: 'mod' },
+      { id: 't', x: 580, y: 235, w: 180, h: 190, label: 'text.py', cls: 'mod' },
+      { id: 'm', x: 770, y: 235, w: 180, h: 190, label: 'money.py', cls: 'mod' },
+    ];
+    const at = (gx, k) => [gx + 90, 285 + k * 46];
+    const target = {
+      parse_date: at(10, 0), format_date: at(10, 1), to_utc: at(10, 2),
+      retry: at(200, 0), backoff_delay: at(200, 1), is_retryable: at(200, 2),
+      render_email: at(390, 0), send_email: at(390, 1),
+      slugify: at(580, 0), truncate: at(580, 1),
+      cents_to_str: at(770, 0), round_cents: at(770, 1),
+    };
+    const pick = (...ids) => Object.fromEntries(ids.map((id) => [id, target[id]]));
+    const ok = (...ids) => Object.fromEntries(ids.map((id) => [id, 'ok']));
+    movingGraph('#mv-utils', {
+      nodes, groups, height: 440, interval: 1500, edges: [], nodeW: 150,
+      frames: [
+        { pos: scatter, groups: { u: true, d: false, r: false, e: false, t: false, m: false }, caption: 'A grab bag: dates, retries, email, text, money. Low cohesion: it changes whenever anything changes.' },
+        { cls: { parse_date: 'hl', format_date: 'hl', to_utc: 'hl' }, caption: 'Ask of each function: <b>what decision would make me edit it?</b> These three change when date handling changes.' },
+        { pos: pick('parse_date', 'format_date', 'to_utc'), groups: { d: true }, cls: ok('parse_date', 'format_date', 'to_utc'), caption: '→ <code>dates.py</code>' },
+        { pos: pick('retry', 'backoff_delay', 'is_retryable'), groups: { r: true }, cls: ok('retry', 'backoff_delay', 'is_retryable'), caption: '→ <code>retry.py</code>: changes when retry policy changes' },
+        { pos: pick('render_email', 'send_email', 'slugify', 'truncate'), groups: { e: true, t: true }, cls: ok('render_email', 'send_email', 'slugify', 'truncate'), caption: '→ <code>email.py</code> and <code>text.py</code>' },
+        { pos: pick('cents_to_str', 'round_cents'), groups: { m: true, u: false }, cls: ok('cents_to_str', 'round_cents'), caption: '→ <code>money.py</code>. Each module has <b>one reason to change</b>, and its name tells you where to look.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- coupling kinds
+  (() => {
+    const kinds = [
+      ['Content coupling', 'bad', 'notifications.py reads <code>booking._state["seats"]</code>', 'Reaching into private data. Any internal change breaks the caller.'],
+      ['Global / shared state', 'bad', '<code>global data, errs</code> in ticket_report.py', 'Modules communicate through mutable globals. Order of calls matters invisibly.'],
+      ['Control coupling', 'hl', '<code>go(path, flag=True, flag2=False)</code>', 'The caller passes flags that steer the callee\'s internals.'],
+      ['Data coupling', 'ok', '<code>totals = summarize(sales: list[Sale])</code>', 'Only the data needed, through a defined interface. The goal.'],
+    ];
+    const row = (k) => kinds.map((x, j) => `<div class="card" style="flex:1;opacity:${j === k ? 1 : 0.35};border:3px solid ${j === k ? (x[1] === 'ok' ? 'var(--ok)' : x[1] === 'bad' ? 'var(--bad)' : 'var(--amber)') : 'transparent'}"><h4>${j + 1} · ${x[0]}</h4>${j === k ? x[2] : ''}</div>`).join('');
+    Viz.frames('#frames-coupling', {
+      interval: 2200,
+      frames: kinds.map((x, k) => ({ html: `<div style="display:flex;gap:12px">${row(k)}</div><p class="smaller" style="margin-top:18px">${x[3]}</p>`, caption: k === 3 ? 'Move every dependency as far right as you can' : `Worst to best: ${k + 1} of 4` })),
+    });
+  })();
+
+  // ---------------------------------------------------------------- temporal coupling
+  Viz.trace('#trace-temporal', {
+    code: `
+class Report:
+    def init(self, path):
+        self.path = path
+    def load(self):
+        self.rows = open(self.path).readlines()
+    def run(self):
+        return len(self.rows)
+
+r = Report()
+r.init("sales.csv")
+print(r.run())      # forgot load()`,
+    frames: [
+      { line: 9, vars: { r: 'Report()' }, caption: 'Constructed, but not usable yet' },
+      { line: 10, vars: { 'r.path': "'sales.csv'" }, caption: 'Step 1 of a protocol the type system knows nothing about' },
+      { line: 11, vars: { 'r.path': "'sales.csv'" }, caption: 'The caller skipped load(). Nothing stopped them.' },
+      { line: 7, vars: { 'r.path': "'sales.csv'" }, error: "AttributeError: 'Report' object has no attribute 'rows'", caption: 'Fails at a distance, far from the actual mistake' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- big ball of mud
+  (() => {
+    const N = [['argv', 'sys.argv flags'], ['read', 'read + split rows'], ['valid', 'validate row'], ['parse', 'parse price/qty'], ['fee', 'fee rule ×2'],
+      ['data', 'global data'], ['errs', 'global errs'], ['buyers', 'buyer list'], ['fmt', 'format line'], ['flags', 'hide/buyers flags']];
+    const nodes = N.map(([id, label]) => ({ id, label, w: 170 }));
+    const mud = {};
+    ['fmt', 'read', 'data', 'flags', 'fee', 'errs', 'valid', 'buyers', 'argv', 'parse'].forEach((id, k) => { mud[id] = [130 + (k % 4) * 233, 75 + Math.floor(k / 4) * 52]; });
+    const tangled = [['argv', 'flags'], ['flags', 'fmt'], ['read', 'valid'], ['valid', 'errs', 'bad'], ['parse', 'errs', 'bad'], ['parse', 'fee'], ['fee', 'data', 'bad'], ['parse', 'data', 'bad'], ['buyers', 'data', 'bad'], ['fmt', 'data', 'bad'], ['fmt', 'errs', 'bad'], ['read', 'parse'], ['flags', 'buyers'], ['argv', 'read']];
+    const groups = [
+      { id: 'mud', x: 20, y: 30, w: 920, h: 185, label: 'ticket_report.go(): 54 lines, complexity 16', cls: 'mud' },
+      { id: 'cli', x: 10, y: 235, w: 220, h: 200, label: 'cli.py', cls: 'mod' },
+      { id: 'parse', x: 245, y: 235, w: 220, h: 200, label: 'parse.py', cls: 'mod' },
+      { id: 'pricing', x: 480, y: 235, w: 220, h: 200, label: 'pricing.py', cls: 'mod' },
+      { id: 'report', x: 715, y: 235, w: 235, h: 200, label: 'report.py', cls: 'mod' },
+    ];
+    const at = (gx, k) => [gx + 110, 282 + k * 45];
+    const clean = [['argv', 'flags'], ['argv', 'read', 'ok'], ['read', 'valid'], ['valid', 'parse'], ['parse', 'errs'], ['parse', 'data', 'ok'], ['fee', 'data', 'ok'], ['data', 'buyers'], ['data', 'fmt'], ['flags', 'fmt', 'ok']];
+    movingGraph('#mv-mud', {
+      nodes, groups, height: 445, interval: 1800, edges: tangled, nodeW: 170,
+      frames: [
+        { pos: mud, groups: { mud: true, cli: false, parse: false, pricing: false, report: false }, stat: 'dependencies: 14 · through globals: 7', caption: 'Everything is inside one function. Red edges go through module-level globals.' },
+        { cls: { read: 'hl', valid: 'hl', parse: 'hl', errs: 'hl' }, caption: 'Step 1: everything about <i>understanding the CSV</i> belongs together' },
+        { pos: { read: at(245, 0), valid: at(245, 1), parse: at(245, 2), errs: at(245, 3) }, groups: { parse: true }, cls: { read: 'ok', valid: 'ok', parse: 'ok', errs: 'ok' }, caption: '→ <code>parse.py</code> returns <code>(sales, bad_row_count)</code>. The <code>errs</code> global becomes a return value.' },
+        { pos: { fee: at(480, 0) }, groups: { pricing: true }, cls: { fee: 'ok' }, caption: '→ <code>pricing.py</code>: the fee rule, written once with named constants' },
+        { pos: { data: at(715, 0), buyers: at(715, 1), fmt: at(715, 2) }, groups: { report: true }, cls: { data: 'ok', buyers: 'ok', fmt: 'ok' }, caption: '→ <code>report.py</code>: totals per event (a local, not a global) and formatting' },
+        { pos: { argv: at(10, 0), flags: at(10, 1) }, groups: { cli: true, mud: false }, cls: { argv: 'ok', flags: 'ok' }, caption: '→ <code>cli.py</code>: reads <code>sys.argv</code>, turns flags into named options' },
+        { edges: clean, stat: 'dependencies: 10 · through globals: 0', caption: 'Tangled edges become narrow interfaces. Which module changes if the fee changes? The CSV format? Adding JSON output? <b>One each.</b>' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- information hiding
+  Viz.graph('#graph-hide', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'book', x: 120, y: 70, shape: 'rect', w: 160, h: 46, label: 'booking.py' },
+      { id: 'ref', x: 120, y: 160, shape: 'rect', w: 160, h: 46, label: 'refunds.py' },
+      { id: 'adm', x: 120, y: 250, shape: 'rect', w: 160, h: 46, label: 'admin.py' },
+      { id: 'hook', x: 120, y: 340, shape: 'rect', w: 160, h: 46, label: 'webhooks.py' },
+      { id: 'gw', x: 480, y: 205, shape: 'rect', w: 210, h: 64, label: 'PaymentGateway', sub: 'charge · refund', cls: 'blue' },
+      { id: 'stripe', x: 830, y: 120, shape: 'rect', w: 170, h: 52, label: 'Stripe SDK' },
+      { id: 'other', x: 830, y: 290, shape: 'rect', w: 170, h: 52, label: 'New provider SDK' },
+    ],
+    edges: [
+      { from: 'book', to: 'stripe', id: 'b-s' }, { from: 'ref', to: 'stripe', id: 'r-s' }, { from: 'adm', to: 'stripe', id: 'a-s' }, { from: 'hook', to: 'stripe', id: 'h-s' },
+      { from: 'book', to: 'gw' }, { from: 'ref', to: 'gw' }, { from: 'adm', to: 'gw' }, { from: 'hook', to: 'gw' },
+      { from: 'gw', to: 'stripe', id: 'g-s' }, { from: 'gw', to: 'other', id: 'g-o' },
+    ],
+    frames: [
+      { nodes: { gw: { hidden: true }, other: { hidden: true } }, edges: { 'b-s': 'bad', 'r-s': 'bad', 'a-s': 'bad', 'h-s': 'bad' }, caption: 'Before: four modules import the Stripe SDK directly. The provider decision is spread everywhere.' },
+      { nodes: { other: { hidden: false, cls: 'amber' }, book: 'bad', ref: 'bad', adm: 'bad', hook: 'bad' }, caption: 'Switching providers means editing and re-testing all four, and finding every subtle Stripe-ism in each' },
+      { reset: true, nodes: { other: { hidden: true } }, edges: { 'b-s': { hidden: true }, 'r-s': { hidden: true }, 'a-s': { hidden: true }, 'h-s': { hidden: true }, 'g-o': { hidden: true } }, caption: 'After: callers depend on one interface. Only the adapter knows Stripe exists.' },
+      { nodes: { other: { hidden: false, cls: 'ok' }, gw: 'ok' }, edges: { 'g-s': 'faint', 'g-o': { hidden: false, cls: 'ok' } }, packets: [{ from: 'gw', to: 'other', label: 'charge' }], caption: 'Switching providers is now one new adapter. The four callers don\'t change at all.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DRY drift
+  (() => {
+    const places = ['checkout.py', 'refunds.py', 'admin.py', 'mobile_api.py'];
+    const mk = (vals, cls, note) => ({ rows: places.map((p, k) => ({ label: p, cells: [{ v: vals[k], cls: cls[k] || '' }], note: note ? note[k] : '' })) });
+    const r = 'paid − $2.50';
+    Viz.cells('#cells-dry', {
+      interval: 1700, cellWidth: 320,
+      frames: [
+        Object.assign(mk([r, r, r, r], []), { caption: 'Four copies of "refund = amount paid minus a $2.50 non-refundable fee"' }),
+        Object.assign(mk([r, r, r, r], ['hl', 'hl', 'hl', 'hl']), { caption: 'Policy change: the fee is waived if the event is cancelled by the organizer' }),
+        Object.assign(mk(['paid − fee unless org-cancelled', 'paid − fee unless org-cancelled', 'paid − fee unless cancelled', r], ['ok', 'ok', 'hl', 'bad'], ['', '', 'slightly different wording → different rule', 'missed: nobody knew it was here']), { caption: 'Three get updated, one subtly differently, and one is missed entirely. The copies have <b>drifted</b>.' }),
+        { rows: [{ label: 'refunds.policy', cells: [{ v: 'refund_amount(booking)', cls: 'blue' }], note: 'one authoritative rule' }, ...places.map((p) => ({ label: p, cells: [{ v: '→ refund_amount()', cls: 'ok' }] }))], caption: 'DRY: one representation of the <b>knowledge</b>, used everywhere' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- smell hunt
+  Viz.trace('#trace-smells', {
+    code: `
+data = {}
+errs = 0
+
+def go(path, flag=False, flag2=False):
+    global errs
+    f = open(path)
+    for l in f.readlines()[1:]:
+        p = l.strip().split(",")
+        try:
+            pr = float(p[2]); q = int(p[3])
+        except:
+            errs = errs + 1; continue
+        if p[4] == "paid":
+            data[p[0]]["rev"] += pr * q
+            if pr * q > 100:
+                data[p[0]]["fees"] += pr * q * 0.05
+            else:
+                data[p[0]]["fees"] += 2.5
+        elif p[4] == "refunded":
+            if pr * q > 100:   # same fee rule, again`,
+    varsLabel: 'Smell',
+    interval: 2000,
+    frames: [
+      { line: [1, 2, 5], vars: { smell: 'Global mutable state', fix: 'return values / parameters' }, caption: 'data and errs live at module level, so calling go() twice double-counts' },
+      { line: 4, vars: { smell: 'Flag arguments + bad names', fix: 'build_report(path, hide_empty=…, show_buyers=…)' }, caption: 'What are flag and flag2? The caller can\'t tell without reading the body' },
+      { line: 6, vars: { smell: 'Resource leak', fix: 'with open(path) as f:' }, caption: 'The file is never closed' },
+      { line: [8, 10, 13], vars: { smell: 'Primitive obsession', fix: 'Sale dataclass, Status enum' }, caption: 'p[2], p[3], p[4]: rows as bare lists, statuses as magic strings, money as float' },
+      { line: [11, 12], vars: { smell: 'Bare except', fix: 'except ValueError:' }, caption: 'Swallows every exception, including typos and KeyboardInterrupt' },
+      { line: [15, 16, 17, 18], vars: { smell: 'Magic numbers', fix: 'FEE_RATE, FLAT_FEE, FEE_THRESHOLD' }, caption: '0.05, 2.5, 100: what are they, and who decides them?' },
+      { line: [15, 16, 17, 18, 20], vars: { smell: 'Duplicated logic', fix: 'extract fee_for(amount)' }, caption: 'The fee rule appears twice, once per branch. Change one, forget the other.' },
+      { line: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], vars: { smell: 'Long function, mixed levels', fix: 'split phase: parse → compute → format' }, caption: 'File I/O, parsing, validation, pricing, aggregation, formatting: one function' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- real quirks terminal
+  Viz.terminal('#term-quirks', {
+    title: 'zsh · /tmp/slides-13', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 ticket_report.py sales.csv', outHtml: 'E1 | Robotics Expo | tickets=4 | gross=50.0 | refunds=12.5 | <span class="y">fees=5.0</span> | net=32.5\nE2 | Jazz Night | tickets=6 | gross=270.0 | refunds=0 | fees=11.75 | net=258.25\nE3 | Poetry Slam | tickets=10 | gross=0 | refunds=0 | fees=0 | net=0\n<span class="y">E4 | Film Club | tickets=0 | gross=0 | refunds=0 | fees=0 | net=0</span>\nWARNING: 3 bad rows', caption: 'Quirk 1: E1 pays $5.00 in fees: $2.50 on the sale and $2.50 more on the refund. Quirk 2: E4 exists only because of a "pending" row, which is <i>also</i> counted as bad.' },
+      { cmd: 'python3 ticket_report.py sales.csv --hide-empty --buyers', out: 'E1 | Robotics Expo | tickets=4 | gross=50.0 | refunds=12.5 | fees=5.0 | net=32.5 | unique_buyers=1\nE2 | Jazz Night | tickets=6 | gross=270.0 | refunds=0 | fees=11.75 | net=258.25 | unique_buyers=2\nE3 | Poetry Slam | tickets=10 | gross=0 | refunds=0 | fees=0 | net=0 | unique_buyers=0\nWARNING: 3 bad rows', caption: 'The two flags: hide events with no tickets, and add a buyer count' },
+      { cmd: "python3 -c \"import ticket_report as t; t.go('sales.csv'); print(t.go('sales.csv')[0])\"", outHtml: 'E1 | Robotics Expo | <span class="r">tickets=8</span> | <span class="r">gross=100.0</span> | refunds=25.0 | fees=10.0 | net=65.0', caption: 'Quirk 3: call it twice in one process and every number doubles. The global <code>data</code> dict is never reset.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pytest terminal
+  Viz.terminal('#term-pytest', {
+    title: 'zsh · /tmp/slides-13', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'original file', cmd: 'python3 -m pytest -q test_characterization.py', outHtml: '....                                                         [100%]\n<span class="g">4 passed in 0.01s</span>' },
+      { comment: 'after the one-shot "clean" refactor', cmd: 'python3 -m pytest -q test_characterization.py', outHtml: `<span class="d">E   AssertionError: assert 'fees=5.0' in 'E1 | Robotics Expo | tickets=4 |
+      gross=50.00 | refunds=12.50 | fees=2.50 | net=35.00'</span>
+...
+=========================== short test summary info ============================
+<span class="r">FAILED</span> test_characterization.py::test_report_lines - AssertionError: assert [...
+<span class="r">FAILED</span> test_characterization.py::test_refunds_still_pay_fees - AssertionError...
+<span class="r">FAILED</span> test_characterization.py::test_pending_row_creates_phantom_event - Ass...
+<span class="r">FAILED</span> test_characterization.py::test_second_call_double_counts - AssertionEr...
+<span class="r">4 failed in 0.02s</span>`, caption: 'Real output. The rewrite changed four observable behaviors, and the tests caught every one before review.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- refactor steps
+  (() => {
+    const steps = ['tests pinned', 'with open()', 'fee_for()', 'constants', 'Sale dataclass', 'parse phase', 'locals not globals'];
+    const frames = [];
+    for (let k = 0; k <= steps.length; k++) {
+      frames.push({
+        rows: [
+          { label: 'step', cells: steps.map((s2, j) => ({ v: j + 1, sub: s2, cls: j < k ? 'ok' : j === k ? 'hl' : '' })) },
+          { label: 'pytest', cells: steps.map((_, j) => ({ v: j < k ? '4 ✓' : '' , cls: j < k ? 'ok' : '' })) },
+          { label: 'commit', cells: steps.map((_, j) => ({ v: j < k ? '●' : '', cls: j < k ? 'blue' : '' })) },
+        ],
+        caption: k === 0 ? 'Plan first. Each step is one prompt, one green test run, one commit.' : k === 6 ? 'Step 7 changes behavior on purpose (no more double counting), so it\'s the only one where a test changes, in its own labeled commit.' : k === steps.length ? 'Seven small reviewable diffs. If anything goes wrong, <code>git revert</code> one step, not the whole refactor.' : `Step ${k}: "${steps[k - 1]}" → tests still green → commit`,
+      });
+    }
+    frames[7].rows[1].cells[6] = { v: '4 ✓*', cls: 'hl', sub: 'test updated' };
+    Viz.cells('#cells-steps', { frames, interval: 1300, cellWidth: 118 });
+  })();
+
+  // ---------------------------------------------------------------- extract function frames
+  (() => {
+    const esc = Viz.util.esc;
+    const block = (lines) => `<div class="lines-hl">${lines.map(([t, c]) => `<span class="${c || ''}">${esc(t) || ' '}</span>`).join('\n')}</div>`;
+    const before = [
+      ['if p[4] == "paid":'], ['    rev += pr * q'], ['    if pr * q > 100:', 'on'], ['        fees += pr * q * 0.05', 'on'], ['    else:', 'on'], ['        fees += 2.5', 'on'], ['elif p[4] == "refunded":'], ['    ref += pr * q'], ['    if pr * q > 100:', 'on'], ['        fees += pr * q * 0.05', 'on'], ['    else:', 'on'], ['        fees += 2.5', 'on'],
+    ];
+    const mid = [
+      ['def fee_for(amount):', 'new'], ['    if amount > 100:', 'new'], ['        return amount * 0.05', 'new'], ['    return 2.5', 'new'], [''],
+      ['if p[4] == "paid":'], ['    rev += pr * q'], ['    fees += fee_for(pr * q)', 'new'], ['elif p[4] == "refunded":'], ['    ref += pr * q'], ['    fees += fee_for(pr * q)   # quirk kept', 'new'],
+    ];
+    const fin = [
+      ['FEE_THRESHOLD = 100', 'new'], ['PERCENT_FEE = 0.05', 'new'], ['FLAT_FEE = 2.5', 'new'], [''],
+      ['def fee_for(amount):'], ['    """Service fee: 5% over $100, else a flat $2.50."""', 'new'], ['    if amount > FEE_THRESHOLD:', 'new'], ['        return amount * PERCENT_FEE', 'new'], ['    return FLAT_FEE', 'new'],
+    ];
+    Viz.frames('#frames-extract', {
+      interval: 2500,
+      frames: [
+        { html: block(before), caption: 'Before: the fee rule appears twice (highlighted). Changing it means finding both.' },
+        { html: block(mid), caption: 'Extract <code>fee_for(amount)</code> and call it from both branches. Tests: 4 passed. Commit.' },
+        { html: block(fin), caption: 'Name the magic numbers and write the one-line why. Tests: 4 passed. Commit. The refund-fee quirk is untouched: fixing it is a separate decision.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- split phase graph
+  Viz.graph('#graph-phase', {
+    height: 300, interval: 1300, directed: true,
+    nodes: [
+      { id: 'csv', x: 90, y: 150, shape: 'db', w: 120, h: 70, label: 'sales.csv' },
+      { id: 'parse', x: 320, y: 150, shape: 'rect', w: 170, h: 70, label: 'parse()', sub: 'rows → list[Sale]' },
+      { id: 'compute', x: 580, y: 150, shape: 'rect', w: 180, h: 70, label: 'summarize()', sub: 'pure: Sales → Totals', cls: 'blue' },
+      { id: 'fmt', x: 840, y: 150, shape: 'rect', w: 170, h: 70, label: 'format()', sub: 'Totals → lines' },
+    ],
+    edges: [{ from: 'csv', to: 'parse' }, { from: 'parse', to: 'compute', label: 'list[Sale]' }, { from: 'compute', to: 'fmt', label: 'dict[id, Totals]' }],
+    frames: [
+      { caption: 'Three phases, connected by plain data' },
+      { nodes: { parse: 'current' }, packets: [{ from: 'csv', to: 'parse', label: 'text' }], caption: 'Only parse() knows the CSV layout. New input format? Only this changes.' },
+      { nodes: { parse: '', compute: 'current' }, packets: [{ from: 'parse', to: 'compute', label: 'Sale(…)' }], caption: 'summarize() is pure: no files, no globals. Test it with a three-line list, no CSV needed.' },
+      { nodes: { compute: '', fmt: 'current' }, packets: [{ from: 'compute', to: 'fmt', label: 'Totals' }], caption: 'Only format() knows the output layout. JSON output? Add format_json(); the rest is untouched.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lint terminal (illustrative)
+  Viz.terminal('#term-lint', {
+    title: 'illustrative · ruff + mypy', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: 'ruff check ticket_report.py', outHtml: 'ticket_report.py:20:9: <span class="r">E741</span> Ambiguous variable name: `l`\nticket_report.py:28:9: <span class="r">E722</span> Do not use bare `except`\nFound 2 errors.' },
+      { cmd: 'mypy booking.py', outHtml: 'booking.py:14: <span class="r">error</span>: Item "None" of "Event | None" has\n  no attribute "remaining"  [union-attr]\nFound 1 error in 1 file (checked 1 source file)', caption: 'A type checker finds the missing "event not found" branch before any test runs. Illustrative output.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

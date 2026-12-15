@@ -1,0 +1,1144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>07 · Core Data Structures</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-worked .graph-stage.with-side, #graph-n1x .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-worked .graph-side { font-size: 18px; }
+  #cells-scen .cells-wrap, #cells-choose .cells-wrap { flex: 1 1 auto; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  #cells-hash .cell { min-width: 54px; min-height: 150px; align-items: flex-start; }
+  #cells-hash .cell-v { line-height: 1.5; }
+  #cells-flood .cell { min-width: 64px; min-height: 40px; }
+  #cells-hash .cells-label, #cells-flood .cells-label { width: 90px; }
+  #cells-adj .cell { min-width: 40px; min-height: 36px; }
+  #cells-choose .cell, #cells-scen .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-choose .cell-v, #cells-scen .cell-v { font-size: 16px; text-align: left; }
+  #cells-choose .cell { min-height: 30px; padding: 3px 10px; }
+  #cells-choose .cell-v { font-size: 14.5px; }
+  #cells-choose .cells-row { margin: 0; }
+  .small-term .term-body { height: auto; min-height: 60px; }
+  /* workaround: theme's generic .bad text rule turns a whole .callout.bad red */
+  .reveal .callout.bad { color: inherit; font-weight: inherit; }
+  #term-bst .term-body { font-size: 12.5px; }
+  #term-birthday .term-body, #term-member .term-body { font-size: 12.5px; }
+</style>
+</head>
+<body data-footer="Module 07 · Core Data Structures">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 1 · Foundations · Module 07</div>
+  <h1>Core Data Structures</h1>
+  <p class="subtitle">AI implements a structure once you name it. Choosing it is your job.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 1, Week 8</p>
+  <aside class="notes">All timings and outputs in this deck were produced by running small Python 3.12 scripts in a scratch directory. The toy hash-table animations use real Python integer hashes (hash(k) == k for small ints) with a tiny table of 8 slots; real dicts use open addressing, which we name but don't animate.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>05</b><small>Testing</small></div>
+    <div><b>06</b><small>Cost models</small></div>
+    <div class="on"><b>07</b><small>Data structures</small></div>
+    <div><b>08</b><small>Algorithms</small></div>
+    <div><b>09</b><small>How computers execute</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>ADTs vs. implementations</li>
+        <li>Arrays and linked lists</li>
+        <li>Stacks, queues, deques</li>
+        <li>Hash tables: how, why O(1), how they degrade</li>
+        <li>Binary search trees and balance</li>
+        <li>Heaps and priority queues</li>
+        <li>Tries and graphs</li>
+        <li>Choosing, and aliasing bugs</li>
+      </ol>
+    </div>
+    <div class="callout q smaller">
+      <b>The design-review questions</b><br>
+      Why a hash map here?<br>
+      What happens when it gets big?<br>
+      What's the worst case?<br><br>
+      You need crisp answers. This module gives them to you.
+    </div>
+  </div>
+  <aside class="notes">Plain terms: a data structure is an organized way of storing data in memory so that certain operations are fast; ADT stands for abstract data type, a contract listing what operations exist without saying how they work; a hash map is a table that finds values by key; O(1), O(log n) are the cost notations from Module 06.</aside>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>Right structure</h4>Short, fast, obviously correct code.</div>
+    <div class="card fragment"><h4>Wrong structure</h4>Hidden quadratic loops, unbounded memory, subtle ordering bugs. No clever code fixes it.</div>
+    <div class="card fragment"><h4>The facts live in your head</h4>How big? Which operations are hot? Does order matter? Duplicates? Must it survive a restart? None of that is in the prompt unless you put it there.</div>
+  </div>
+  <div class="callout warn fragment smaller" style="margin-top:20px">Measured in this deck: 100,000 lookups in a list of 100,000 items took <b>28 seconds</b>. In a dict: <b>0.004 seconds</b>.</div>
+  <aside class="notes">Define on first use: a list is an ordered sequence of items; a dict (dictionary) stores values under keys, like words and definitions; a lookup asks "is this item here?" or "what is stored under this key?"; unbounded means with no limit on size; a restart wipes memory, so data that must survive belongs in a database (Module 15).</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>State</b> operations and costs: arrays, linked lists, stacks, queues, deques, hash maps/sets, balanced BSTs, heaps, tries, graphs</li>
+    <li><b>Explain</b> how a hash table works, why it's O(1) on average, and how it degrades</li>
+    <li><b>Explain</b> why balanced trees guarantee O(log n) and the ordered operations they add</li>
+    <li><b>Choose</b> a structure from operation frequencies and sizes, and justify it</li>
+    <li><b>Represent</b> graphs as adjacency lists or matrices and pick between them</li>
+    <li><b>Detect</b> wrong choices and mutation/aliasing bugs in AI-generated code</li>
+    <li><b>Map</b> each abstract structure to Python (and JavaScript)</li>
+  </ul>
+  <aside class="notes">Plain terms: a BST is a binary search tree (a tree where smaller keys sit left and larger right); a heap always keeps the smallest item at the top; a trie is a tree of letters for word lookup; a graph is things and the connections between them; mutation means changing data in place; aliasing means two names pointing at the same data.</aside>
+</section>
+
+<!-- ============================================================ ADT -->
+<section class="section-slide">
+  <h2>1 · ADTs vs. implementations</h2>
+  <p>A contract, and a concrete way to keep it</p>
+</section>
+
+<section>
+  <h2>Contract vs. data structure</h2>
+  <table class="smaller">
+    <tr><th>ADT (contract)</th><th>Operations</th><th>Typical implementation</th><th>Python</th></tr>
+    <tr><td>List / sequence</td><td>get(i), set(i), append, insert, remove</td><td>dynamic array, linked list</td><td><code>list</code></td></tr>
+    <tr><td>Stack</td><td>push, pop, peek (LIFO)</td><td>dynamic array</td><td><code>list</code></td></tr>
+    <tr><td>Queue</td><td>enqueue, dequeue (FIFO)</td><td>circular buffer, deque</td><td><code>collections.deque</code></td></tr>
+    <tr><td>Map</td><td>put, get, delete by key</td><td>hash table, balanced BST</td><td><code>dict</code></td></tr>
+    <tr><td>Set</td><td>add, contains, remove</td><td>hash table, balanced BST</td><td><code>set</code></td></tr>
+    <tr><td>Priority queue</td><td>insert, peek-min, pop-min</td><td>binary heap</td><td><code>heapq</code></td></tr>
+    <tr><td>Graph</td><td>vertices, edges, neighbors</td><td>adjacency list / matrix</td><td><code>dict[node, list]</code></td></tr>
+  </table>
+  <p class="smaller muted">Write specs in terms of the ADT: "a map from user ID to session". The implementation is a decision with trade-offs.</p>
+  <aside class="notes">Plain terms: LIFO means last in, first out (a pile of plates); FIFO means first in, first out (a line of people). Push adds to a stack, pop removes; enqueue adds to a queue's back, dequeue removes from its front; peek looks without removing. A priority queue always hands back the most urgent item. A key is the lookup name, a value is what is stored under it. Vertices are the things in a graph, edges the links between them.</aside>
+</section>
+
+<!-- ============================================================ ARRAYS / LISTS -->
+<section class="section-slide">
+  <h2>2 · Arrays and linked lists</h2>
+  <p>Contiguous slots vs. nodes and pointers</p>
+</section>
+
+<section>
+  <h2>Arrays: address arithmetic</h2>
+  <div id="cells-array"></div>
+  <table class="tiny" style="margin-top:12px">
+    <tr><th>get/set by index</th><th>append</th><th>insert/delete front or middle</th><th>search unsorted</th><th>search sorted</th></tr>
+    <tr><td>O(1)</td><td>O(1) amortized</td><td class="bad">O(n)</td><td>O(n)</td><td>O(log n) (binary search)</td></tr>
+  </table>
+  <aside class="notes">An array is a numbered row of items stored side by side in memory, so item i is found by simple arithmetic: start address + i x item size. Index means position number; contiguous means side by side; amortized means averaged over many operations (Module 06); binary search repeatedly halves a sorted list.</aside>
+</section>
+
+<section>
+  <h2>Insert at the front: array</h2>
+  <div id="cells-insert"></div>
+</section>
+
+<section>
+  <h2>Insert at the front: linked list</h2>
+  <div id="graph-ll"></div>
+  <aside class="notes">Linked lists win on paper for insertion at a known node, but lose in practice to arrays because of caching: following pointers scattered around memory is slow (Module 09). They matter as building blocks: LRU caches, deques, kernels. A linked list is a chain of nodes; each node holds a value and a pointer, which is a reference to where the next node lives in memory. Caching means a computer keeps recently used data in very fast storage, which favors data stored side by side. LRU cache is covered in the decision guide; a kernel is the core of an operating system (Module 10).</aside>
+</section>
+
+<section>
+  <h2>Arrays vs. linked lists</h2>
+  <table class="smaller">
+    <tr><th>Operation</th><th>Dynamic array</th><th>Linked list</th></tr>
+    <tr><td>get by index</td><td class="good"><b>O(1)</b></td><td>O(n): walk from the head</td></tr>
+    <tr><td>insert/delete at a known node</td><td>O(n): shift</td><td class="good"><b>O(1)</b>: rewire pointers</td></tr>
+    <tr><td>append</td><td>O(1) amortized</td><td>O(1) with a tail pointer</td></tr>
+    <tr><td>search</td><td>O(n)</td><td>O(n)</td></tr>
+    <tr><td>memory</td><td>compact, cache-friendly</td><td>a node + pointer per element, scattered</td></tr>
+  </table>
+  <div class="callout smaller">Linked lists are rarely the right choice in application code. Know how to reason about them; don't reach for them by default.</div>
+</section>
+
+<!-- ============================================================ STACK QUEUE -->
+<section class="section-slide">
+  <h2>3 · Stacks, queues, deques</h2>
+  <p>Last in first out, first in first out, both ends</p>
+</section>
+
+<section>
+  <h2>Stack: matching brackets</h2>
+  <div id="cells-stack"></div>
+  <aside class="notes">Stacks show up as undo history, the call stack, bracket matching, and depth-first search. In Python, a list with append and pop is a perfectly good stack: both are O(1) at the end. Plain terms: the call stack is the record of which functions are currently running (Module 09); depth-first search explores as deep as possible before backing up (Module 08).</aside>
+</section>
+
+<section>
+  <h2>Queue: jobs in arrival order</h2>
+  <div id="cells-queue"></div>
+  <div class="cols c3 smaller" style="margin-top:16px">
+    <div class="card"><h4>Uses</h4>Job processing, breadth-first search (Module 08), buffering requests</div>
+    <div class="card"><h4>Python</h4><code>deque.append</code> + <code>deque.popleft</code>, both O(1)</div>
+    <div class="card"><h4>Never</h4><code>list.pop(0)</code>: O(n) per dequeue (measured in Module 06: 9.8 s for 400k jobs)</div>
+  </div>
+  <aside class="notes">Plain terms: breadth-first search explores a graph level by level (Module 08); buffering means holding items temporarily until they can be handled; a circular buffer is a fixed array that wraps around.</aside>
+</section>
+
+<section>
+  <h2>Bounded deques: history that can't grow forever</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+from collections import deque
+recent = deque(maxlen=3)
+for e in ["login", "view", "cart", "pay", "logout"]:
+    recent.append(e)
+    print(f"append {e!r:9} -> {list(recent)}")
+      </code></pre>
+      <div id="term-deque" class="small-term"></div>
+    </div>
+    <div class="smaller">
+      <ul>
+        <li><b>Stack:</b> <code>list.append</code> / <code>list.pop</code></li>
+        <li><b>Queue:</b> <code>deque.append</code> / <code>deque.popleft</code>. Never <code>list.pop(0)</code>.</li>
+        <li><b>Deque:</b> both ends O(1): sliding windows, work stealing</li>
+      </ul>
+      <div class="callout warn">An unbounded queue in production is a memory leak waiting for a traffic spike (Module 19). Use <code>deque(maxlen=k)</code> or <code>queue.Queue(maxsize=k)</code>.</div>
+    </div>
+  </div>
+  <aside class="notes">A deque ("deck") is a double-ended queue: add and remove at both ends. Work stealing is a scheduling trick where idle workers take tasks from busy ones. A memory leak is memory that keeps growing and is never released. "In production" means running live for real users. A thread is a part of a program that runs at the same time as others (Module 11).</aside>
+</section>
+
+<!-- ============================================================ HASH TABLES -->
+<section class="section-slide">
+  <h2>4 · Hash tables</h2>
+  <p>The workhorse: <code>dict</code>, <code>set</code>, JavaScript <code>Map</code>, Java <code>HashMap</code></p>
+</section>
+
+<section>
+  <h2>From key to slot</h2>
+  <div id="graph-hashfn"></div>
+  <aside class="notes">Plain terms: a hash function turns a key into a big number deterministically (same key, same number); slot = hash mod m, the remainder after dividing by the table size m, which lands between 0 and m-1. A hash table is the whole structure of slots, also called buckets.</aside>
+</section>
+
+<section>
+  <h2>Inserting, colliding, chaining</h2>
+  <div id="cells-hash"></div>
+  <aside class="notes">Toy table, 8 slots, chaining. Python ints hash to themselves, so slot = k mod 8 is exactly what a real chained table of size 8 would do. Python's dict actually uses open addressing (probe other slots), but the load-factor argument is identical. A collision is two different keys landing in the same slot. Chaining keeps a small list in each slot; open addressing instead probes (tries) the next slots.</aside>
+</section>
+
+<section>
+  <h2>Load factor and resizing</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p>Load factor $\alpha = n / m$: items per slot.</p>
+      <p>If the hash spreads keys uniformly, the expected chain length is $\alpha$, so a lookup costs $O(1 + \alpha)$. Keep $\alpha$ bounded and that's $O(1)$.</p>
+      <p>When the table fills, allocate double and <b>rehash</b> everything: O(n), but rare. Like <code>list.append</code>: O(1) amortized.</p>
+    </div>
+    <div>
+      <div id="term-dictgrow" class="small-term"></div>
+      <p class="smaller">Real CPython: a dict resizes when it passes ⅔ full: at 6 items (8 slots × ⅔ ≈ 5.3), 11, 22, 43, … Each size roughly doubles.</p>
+    </div>
+  </div>
+  <aside class="notes">Uniformly means evenly. Rehash means recompute every key's slot in the new, bigger table. CPython is the standard Python implementation.</aside>
+</section>
+
+<section>
+  <h2>Collisions are normal: the birthday problem</h2>
+  <div class="cols">
+    <div id="plot-birthday"></div>
+    <div class="smaller">
+      <p>With m slots, a collision becomes likely after about $\sqrt{m}$ keys. 23 people: a shared birthday is more likely than not.</p>
+      <div id="term-birthday" class="small-term"></div>
+      <p class="muted">Hash tables are designed around collisions, not against them.</p>
+    </div>
+  </div>
+  <aside class="notes">The birthday problem: in a room of 23 people, two probably share a birthday, because the number of pairs grows much faster than the number of people.</aside>
+</section>
+
+<section>
+  <h2>Measured: list vs. dict membership</h2>
+  <div class="cols">
+    <div class="w60"><div id="plot-member"></div></div>
+    <div class="w40">
+      <div id="term-member" class="small-term"></div>
+      <p class="smaller">n lookups, half hits and half misses. At n = 100,000 the list takes 28 s. That's what <code>if x in seen_list</code> inside a loop costs.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>The worst case: every key collides</h2>
+  <div id="cells-flood"></div>
+  <aside class="notes">Plain terms: if every key lands in one slot, that slot holds a long chain and a lookup becomes a linear scan, so the table degrades to O(n) per lookup.</aside>
+</section>
+
+<section>
+  <h2>Demo: a constant hash function (measured)</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+class BadKey(GoodKey):
+    def __hash__(self):
+        return 42          # every key collides
+      </code></pre>
+      <div id="term-flood" class="small-term"></div>
+    </div>
+    <div class="smaller">
+      <p>Doubling n quadruples the time: building the dict is O(n²), each lookup O(n). At n = 8,000: <b>2,500× slower</b>.</p>
+      <div class="callout bad"><b>Hash flooding</b>: an attacker who can predict your hash function sends keys that all collide, and a web server's request parser grinds to a halt (Crosby &amp; Wallach, 2003). Defense: randomized hashing.</div>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: a constant hash function returns the same number for every key, forcing total collision. Denial of service (DoS) means deliberately overloading a service so real users cannot use it. A request parser is the code that reads an incoming web request.</aside>
+</section>
+
+<section>
+  <h2>Python randomizes string hashes</h2>
+  <div class="cols">
+    <div id="term-seed" class="small-term"></div>
+    <ul class="smaller">
+      <li>Each process picks a random seed for <code>str</code> and <code>bytes</code> hashes, so an attacker can't precompute colliding keys</li>
+      <li><code>PYTHONHASHSEED=0</code> makes it reproducible (for debugging only)</li>
+      <li>Consequence: <b>never persist <code>hash()</code> values</b> or rely on them across processes. Use <code>hashlib</code> for stable digests.</li>
+      <li>Small ints hash to themselves: that's not randomized</li>
+    </ul>
+  </div>
+  <aside class="notes">Plain terms: a process is one running copy of a program (Module 10); a seed is a starting number that determines a "random" sequence; an environment variable like PYTHONHASHSEED is a named setting handed to a program (Module 04); a digest is a fixed fingerprint of data; hashlib is Python's module for stable ones; persist means save to disk.</aside>
+</section>
+
+<section>
+  <h2>Rules hash tables impose</h2>
+  <div class="cols">
+    <div id="term-hashable" class="small-term"></div>
+    <ul class="smaller">
+      <li>Keys must be <b>hashable</b>, and their hash <b>must not change</b> while stored. Use <code>tuple</code> / <code>frozenset</code>, not <code>list</code>.</li>
+      <li>Equal keys must have equal hashes. Override <code>__eq__</code> and Python sets <code>__hash__ = None</code>; <code>@dataclass(frozen=True)</code> gives you both.</li>
+      <li><b>No ordering by key.</b> dicts keep <i>insertion</i> order (3.7+), but "all keys between 100 and 200" isn't efficient.</li>
+    </ul>
+  </div>
+  <aside class="notes">Plain terms: hashable means having a stable hash; mutable means changeable in place (lists and dicts), immutable the opposite (tuples, frozensets, strings); __eq__ defines what "equal" means for a class and __hash__ what number represents the object; @dataclass(frozen=True) is a decorator (a line starting with @ that modifies what follows) that makes a read-only record type.</aside>
+</section>
+
+<!-- ============================================================ TREES -->
+<section class="section-slide">
+  <h2>5 · Binary search trees</h2>
+  <p>Ordering, range queries, and a guarantee that depends on balance</p>
+</section>
+
+<section>
+  <h2>BST insert and search</h2>
+  <div id="graph-bst"></div>
+  <aside class="notes">Invariant: everything in the left subtree is smaller, everything in the right is larger. Search walks one root-to-leaf path, so it costs O(height). A tree is nodes connected parent to child, with a root at the top; binary means at most two children each; a subtree is everything hanging below a node; height is the number of levels, so O(height) means cost grows with how deep the tree is.</aside>
+</section>
+
+<section>
+  <h2>Sorted inserts: the tree becomes a list</h2>
+  <div id="graph-skew"></div>
+  <aside class="notes">Degenerate means collapsing into the worst shape: if keys arrive in sorted order, each new key goes to the right of the last, so the tree is a single chain.</aside>
+</section>
+
+<section>
+  <h2>Measured: random vs. sorted inserts</h2>
+  <div class="cols">
+    <div id="term-bst" class="small-term"></div>
+    <div class="smaller">
+      <p>Same 10,000 keys, naive BST. Random order: height 30 (log₂ 10,000 ≈ 13; random trees are about 2–3× that). Sorted order: height <b>10,000</b>, and 100× slower to build.</p>
+      <p>Sorted input is <i>common</i>: timestamps, auto-increment IDs, already-sorted files.</p>
+      <div class="callout ok"><b>Self-balancing</b> trees (red-black, AVL, B-trees) rebalance on every insert/delete to guarantee height O(log n). Know the guarantee, not the rotations.</div>
+    </div>
+  </div>
+  <aside class="notes">Naive means with no balancing. Rotations are the small local rearrangements balanced trees use to stay shallow. Auto-increment IDs are numbers a database hands out in increasing order.</aside>
+</section>
+
+<section>
+  <h2>What ordered structures give you</h2>
+  <div class="cols">
+    <div class="smaller">
+      <ul>
+        <li>In-order iteration (sorted keys)</li>
+        <li><b>Range queries</b>: keys between a and b in O(log n + k)</li>
+        <li>Floor / ceiling: the largest key ≤ x</li>
+        <li>Min / max in O(log n)</li>
+      </ul>
+      <p><b>B-trees</b>: many keys per node, one node per disk page. Nearly every database index is a B-tree (Module 15). "Add an index" = "build a B-tree on that column".</p>
+    </div>
+    <div>
+      <p class="smaller">Python has no built-in balanced BST. For read-heavy data, a sorted list + <code>bisect</code> works:</p>
+      <pre><code class="language-python" data-trim>
+import bisect
+times = [900, 1030, 1400, 1415, 1600, 1645, 1730, 1900]
+lo = bisect.bisect_left(times, 1400)
+hi = bisect.bisect_right(times, 1700)
+print("events between 14:00 and 17:00:", times[lo:hi])
+      </code></pre>
+      <div id="term-bisect" class="small-term"></div>
+      <p class="tiny muted">O(log n) search, O(n) insert. Or <code>sortedcontainers</code>; Java <code>TreeMap</code>; C++ <code>std::map</code>.</p>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: in-order iteration visits keys smallest to largest; a range query asks for all keys between two values; floor/ceiling means the nearest key at or below / above a value; a disk page is the chunk of data a disk reads at once; a database index is a lookup structure that speeds up queries, like a book's index; a column is one field of a database table; bisect is Python's module for binary search in a sorted list; sortedcontainers is a package (library installed with uv or pip, Module 04).</aside>
+</section>
+
+<!-- ============================================================ HEAPS -->
+<section class="section-slide">
+  <h2>6 · Heaps and priority queues</h2>
+  <p>"Repeatedly take the most urgent"</p>
+</section>
+
+<section>
+  <h2>A binary heap: tree and array are the same thing</h2>
+  <div id="graph-heap"></div>
+  <aside class="notes">Every state shown is exactly what heapq produced for pushes 5, 3, 8, 1, 9, 2 followed by pops (verified against the real heap.py output on the next slide). Children of index i are 2i+1 and 2i+2; parent is (i−1)//2. No pointers needed. Plain terms: a heap keeps every parent no larger than its children, so the smallest item sits at the top (index 0 of the array); "complete" means every level is full except possibly the last, which is why no pointers are needed; push adds, pop-min removes the smallest; heapify turns a whole list into a heap.</aside>
+</section>
+
+<section>
+  <h2>The same sequence in <code>heapq</code> (real)</h2>
+  <div class="cols">
+    <div id="term-heap"></div>
+    <div class="smaller">
+      <table class="tiny">
+        <tr><th>Operation</th><th>Cost</th></tr>
+        <tr><td>peek-min (<code>h[0]</code>)</td><td>O(1)</td></tr>
+        <tr><td>push</td><td>O(log n)</td></tr>
+        <tr><td>pop-min</td><td>O(log n)</td></tr>
+        <tr><td>heapify n items</td><td>O(n)</td></tr>
+        <tr><td>search for an arbitrary item</td><td class="bad">O(n)</td></tr>
+      </table>
+      <p>Uses: schedulers, Dijkstra, merging k sorted streams, top-k. For a max-heap, push <code>(-priority, …)</code>.</p>
+    </div>
+  </div>
+  <aside class="notes">heapq is Python's min-heap module. Uses: a scheduler runs the next job by priority; Dijkstra's algorithm finds the cheapest route through a graph (Module 08); merging k sorted streams; top-k means the k largest items.</aside>
+</section>
+
+<section>
+  <h2>Top-k without sorting everything (measured)</h2>
+  <div class="cols">
+    <div>
+      <div id="term-topk" class="small-term"></div>
+      <p class="smaller">A heap of size k: O(n log k). Sorting: O(n log n), plus a full copy. Same answer (asserted), 30× faster.</p>
+    </div>
+    <div>
+      <h4>Tie-breaking trap (Lab 7.2)</h4>
+      <div id="term-ties" class="small-term"></div>
+    </div>
+  </div>
+  <aside class="notes">Tie-breaking means deciding the order among items with equal priority. A heap can raise TypeError if it must compare payloads Python cannot order, which is why an insertion counter is added to each entry.</aside>
+</section>
+
+<!-- ============================================================ TRIES & GRAPHS -->
+<section class="section-slide">
+  <h2>7 · Tries and graphs</h2>
+  <p>Prefixes, and relationships between things</p>
+</section>
+
+<section>
+  <h2>Tries: lookup cost depends on the word, not the dictionary</h2>
+  <div id="graph-trie"></div>
+  <aside class="notes">Lookup of a word of length L is O(L), independent of how many words are stored. Uses: autocomplete, spell-check, IP routing. In practice a sorted list with bisect, or a database LIKE 'abc%' on an index, often suffices. A trie (prefix tree) has one edge per character, so each path from the root spells a prefix, the beginning of a word. Autocomplete suggests completions as you type; IP routing tables tell network routers where to forward traffic (Module 12); LIKE 'abc%' is SQL for "starts with abc".</aside>
+</section>
+
+<section>
+  <h2>Adjacency list vs. adjacency matrix</h2>
+  <div class="cols">
+    <div class="w40"><div id="graph-g"></div></div>
+    <div class="w60"><div id="cells-adj"></div></div>
+  </div>
+  <aside class="notes">An adjacency list stores, for each node, the list of its neighbors; an adjacency matrix is a V x V grid with a mark at (u, v) if an edge exists. V is the number of vertices, E the number of edges, deg u the number of neighbors of u.</aside>
+</section>
+
+<section>
+  <h2>Sparse graphs: measured memory</h2>
+  <div class="cols">
+    <div>
+      <div id="term-graphmem" class="small-term"></div>
+      <table class="tiny" style="margin-top:12px">
+        <tr><th></th><th>Space</th><th>Edge (u, v)?</th><th>Neighbors of u</th></tr>
+        <tr><td>Adjacency list</td><td>O(V + E)</td><td>O(deg u)</td><td>O(deg u)</td></tr>
+        <tr><td>Adjacency matrix</td><td>O(V²)</td><td>O(1)</td><td>O(V)</td></tr>
+      </table>
+    </div>
+    <div class="smaller">
+      <p>5,000 nodes with 8 edges each: the matrix is <b>280× bigger</b>, almost entirely <code>False</code>.</p>
+      <p>A social network with 10⁸ users × 200 friends: E ≈ 10¹⁰. A matrix would need 10¹⁶ cells. Impossible.</p>
+      <div class="callout ok">Most real graphs are sparse. Default to adjacency lists; use a matrix only for small, dense graphs (50 cities, all pairwise prices).</div>
+    </div>
+  </div>
+  <aside class="notes">Sparse means few edges compared with the maximum possible; dense means many. Cells are individual entries of the grid.</aside>
+</section>
+
+<!-- ============================================================ CHOOSING -->
+<section class="section-slide">
+  <h2>8 · Choosing</h2>
+  <p>Operations × frequencies × sizes</p>
+</section>
+
+<section>
+  <h2>A decision guide</h2>
+  <div id="cells-choose"></div>
+  <aside class="notes">Plain terms: dedupe means remove duplicates; a stream is data arriving continuously; LRU cache keeps recent results and evicts (throws out) the least recently used; a ring buffer is a fixed array that wraps around; collections.Counter is a dict specialized for counting; functools.lru_cache and OrderedDict are standard-library tools for this.</aside>
+</section>
+
+<section>
+  <h2>Worked example</h2>
+  <div id="graph-worked"></div>
+  <aside class="notes">"Track the last 1,000 events per user, and let support staff look up any user's events instantly." Every operation is O(1), memory bounded at 1,000 × users. Then the question an AI never asks unprompted: does it need to survive restarts? Plain terms: evict means remove the oldest entry when full; maxlen is the cap on a deque's size; process memory is the memory belonging to one running program, lost when it stops, whereas a database or cache server (a separate program that keeps frequently needed data in fast memory) persists or shares it.</aside>
+</section>
+
+<section>
+  <h2>Practice: pick a structure (Lab 7.1)</h2>
+  <div id="cells-scen"></div>
+  <aside class="notes">Plain terms: a rate limiter blocks users who make too many requests; a prerequisite order is a valid sequence to take courses, found with topological sort (Module 08).</aside>
+</section>
+
+<!-- ============================================================ ALIASING -->
+<section class="section-slide">
+  <h2>9 · Mutability and aliasing</h2>
+  <p>Many data-structure bugs aren't about cost. They're about sharing.</p>
+</section>
+
+<section>
+  <h2><code>[[0] * 3] * 3</code></h2>
+  <div class="cols">
+    <div class="w40">
+      <pre><code class="language-python" data-trim>
+grid = [[0] * 3] * 3
+grid[0][0] = 1
+print(grid)
+      </code></pre>
+      <p class="smaller">Predict the output before stepping.</p>
+    </div>
+    <div class="w60"><div id="graph-alias"></div></div>
+  </div>
+  <aside class="notes">A reference is a name pointing at data in memory; multiplying a list repeats the reference, not the data, so the three rows are one list.</aside>
+</section>
+
+<section>
+  <h2>Demo: three aliasing bugs (real output)</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+grid = [[0] * 3] * 3
+grid[0][0] = 1
+print(grid)
+
+def add_item(item, bucket=[]):   # evaluated ONCE
+    bucket.append(item)
+    return bucket
+print(add_item("a"))
+print(add_item("b"))
+
+a = [1, 2, 3]
+b = a          # same list
+c = a[:]       # shallow copy
+b.append(4)
+c.append(5)
+print(a, b, c)
+    </code></pre>
+    <div>
+      <div id="term-alias"></div>
+      <ul class="tiny">
+        <li>Assignment copies a <b>reference</b>. <code>copy.copy</code> is shallow; <code>copy.deepcopy</code> copies nested structures.</li>
+        <li>Fixes: <code>[[0] * 3 for _ in range(3)]</code>; <code>bucket=None</code> then <code>bucket = [] if bucket is None else bucket</code>. ruff rule <code>B006</code> flags mutable defaults.</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: a shallow copy duplicates only the outer container; deepcopy duplicates everything nested; a default argument is evaluated once when the function is defined, so a [] default is shared across calls; ruff is a linter, a tool that scans code for likely mistakes without running it (Module 04).</aside>
+</section>
+
+<section>
+  <h2>Mutation while iterating, and leaked state</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+d = {"a": 1, "b": 2}
+for k in d:
+    if d[k] == 1:
+        d["c"] = 3
+      </code></pre>
+      <div id="term-iter" class="small-term"></div>
+    </div>
+    <div>
+      <pre><code class="language-python" data-trim>
+class Team:
+    def __init__(self):
+        self._members = []
+    def members(self):
+        return self._members      # leaks internal list
+
+t = Team()
+t.members().clear()               # caller wipes your state
+      </code></pre>
+      <p class="smaller">Return a copy or a tuple, or expose an iterator (Module 14).</p>
+    </div>
+  </div>
+  <aside class="notes">Iterating means looping over a collection; leaked state means exposing an object's internal data so outsiders can change it. A class is a programmer-defined type that bundles data and operations (Module 14).</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>What it looks like</th><th>Detect / prevent</th></tr>
+    <tr><td>List where a set/dict belongs</td><td><code>if x not in seen_list</code> in a loop</td><td>Search for <code>in</code> on lists; ask what's hot</td></tr>
+    <tr><td><code>list.pop(0)</code> as a queue</td><td>BFS or job loops with <code>pop(0)</code></td><td>Require <code>deque</code> for FIFO</td></tr>
+    <tr><td>Sorting for max / top-k</td><td><code>sorted(items)[-1]</code>; sorting 10⁷ to get 10</td><td><code>max</code>, <code>heapq.nlargest</code></td></tr>
+    <tr><td>Unbounded in-memory structures</td><td>Global dict cache that grows forever</td><td>"What bounds this?" LRU / TTL / external cache</td></tr>
+    <tr><td>Mutable defaults / aliasing</td><td><code>def f(x, acc=[])</code>, <code>[[0]*n]*m</code></td><td>ruff <code>B006</code>; test calls in sequence</td></tr>
+    <tr><td>Unhashable / mutable keys</td><td>Lists as keys; mutating after insert</td><td>Tuples, frozen dataclasses</td></tr>
+    <tr><td><code>__eq__</code> without <code>__hash__</code></td><td>"Equal" objects in different slots, or unhashable</td><td><code>@dataclass(frozen=True)</code></td></tr>
+    <tr><td>Dict order ≠ sorted</td><td>Insertion order relied on as key order</td><td>Make ordering explicit in spec and tests</td></tr>
+    <tr><td>Matrix for a sparse graph</td><td>O(V²) memory</td><td>Ask for V and E</td></tr>
+    <tr><td>Over-engineering</td><td>Hand-rolled trie or BST</td><td>Prefer the standard library; demand justification</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="smaller">
+    <li><b>Red-black / AVL rotations, skip lists, splay trees by hand:</b> you need the guarantees; libraries provide tested implementations</li>
+    <li><b>Pointer manipulation drills</b> (reversing linked lists in place): interview and C territory. Interview-bound students should practice a handful.</li>
+    <li><b>Exotic structures</b> (Fibonacci heaps, van Emde Boas, segment trees). Bloom filters and HyperLogLog appear in Module 23.</li>
+    <li><b>Potential-function proofs of amortized bounds:</b> the doubling argument is enough</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>What are the dominant operations? Is this structure efficient for <i>those</i>?</li>
+      <li>Any linear search where a hash lookup would do?</li>
+      <li>FIFO with <code>deque</code>, not <code>pop(0)</code>?</li>
+      <li>Ordering required? Explicit, not accidental?</li>
+      <li>Every in-memory collection bounded? 10×? 100×?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Keys immutable and hash-consistent with equality?</li>
+      <li>Mutable defaults, shared inner lists, leaked internal state?</li>
+      <li>Hand-written structure justified over the standard library?</li>
+      <li>Should this live in a database or cache instead of process memory?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>7.1 Choose the structure, then check the AI</b><br>Seven scenarios. Your choice first; then the model with and without sizes.</div>
+    <div class="callout lab smaller"><b>7.2 Catch the wrong choice</b><br>An AI-written TaskScheduler. Review costs, add tests (ties, empty, 100k tasks), benchmark, switch to <code>heapq</code> + counter.</div>
+    <div class="callout lab smaller"><b>7.3 Aliasing hunt</b><br>AI-generated aliasing bugs; predict, run, and write the test that catches each.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>1,024 slots, 700 keys. Load factor? Roughly when did the first collision become likely?</li>
+      <li class="fragment" data-fragment-index="1">Insert 1, 2, 3, 4, 5 into a naive BST. Cost to find 5?</li>
+      <li class="fragment" data-fragment-index="2">The 100 largest values from a stream of 10⁹ numbers that doesn't fit in memory?</li>
+      <li class="fragment" data-fragment-index="3">Why can't a hash map alone give you an LRU cache?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Answers:</b> (1) α = 700/1024 ≈ 0.68: about 0.7 keys per slot. Collisions likely after ≈ √1024 = 32 keys (simulated median: 39). (2) It's a chain of height 5: 5 comparisons, O(n). A balanced tree keeps height ≈ log₂ n. (3) A min-heap of size 100: push each value, pop when size exceeds 100. O(n log 100) time, O(100) space. (4) A map finds entries in O(1) but has no notion of "least recently used"; pair it with a doubly linked list ordered by use (<code>OrderedDict</code>, <code>functools.lru_cache</code>).</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Choose from <b>operations × frequencies × sizes</b>. Put that information in your spec.</li>
+    <li>Hash maps/sets: O(1) average, <b>O(n) worst case</b>, no key order, immutable keys</li>
+    <li>Balanced trees: O(log n) <b>plus ordering and ranges</b>. Database indexes are B-trees.</li>
+    <li>Heaps for "repeatedly take the best" and top-k. <b>Deques for queues.</b></li>
+    <li>Graphs are everywhere. Default to <b>adjacency lists</b>.</li>
+    <li>Many "data-structure bugs" are <b>aliasing and mutation</b> bugs</li>
+    <li>Prefer the standard library; make the AI justify anything custom</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- array layout
+  (() => {
+    const vals = [17, 42, 25, 8, 33, 12];
+    const row = (hi) => ({ label: 'value', cells: vals.map((v, k) => ({ v, top: `[${k}]`, sub: `${1000 + 8 * k}`, cls: k === hi ? 'cur' : '' })) });
+    Viz.cells('#cells-array', {
+      interval: 1400,
+      frames: [
+        { rows: [row(-1)], caption: 'Contiguous: index on top, memory address underneath (8 bytes per slot, base 1000)' },
+        { rows: [row(3)], caption: '<code>a[3]</code>: address = base + 3 × 8 = 1024. One multiplication, no search: <b>O(1)</b>.' },
+        { rows: [row(5)], caption: '<code>a[5]</code>: 1000 + 5 × 8 = 1040. Same cost for any index, any n.' },
+      ],
+    });
+  })();
+
+  (() => {
+    const base = [17, 42, 25, 8, 33];
+    const frames = [{ rows: [{ label: 'array', cells: base.map((v) => ({ v })).concat([{ v: '', cls: 'empty' }]) }], caption: '<code>a.insert(0, 99)</code>: slot 0 is occupied' }];
+    let moves = 0;
+    const cur = base.concat([null]);
+    for (let k = base.length - 1; k >= 0; k--) {
+      cur[k + 1] = cur[k]; cur[k] = null; moves++;
+      frames.push({ rows: [{ label: 'array', cells: cur.map((v, j) => (v == null ? { v: '', cls: 'empty' } : { v, cls: j === k + 1 ? 'cur' : j > k + 1 ? 'ok' : '' })) }], caption: `shift element right · moves: ${moves}` });
+    }
+    cur[0] = 99;
+    frames.push({ rows: [{ label: 'array', cells: cur.map((v, j) => ({ v, cls: j === 0 ? 'hl' : 'ok' })) }], caption: `${moves} moves to insert one element at the front: O(n). For a million elements, a million moves.` });
+    Viz.cells('#cells-insert', { frames, interval: 900 });
+  })();
+
+  Viz.graph('#graph-ll', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'head', x: 70, y: 80, shape: 'pill', w: 90, h: 40, label: 'head' },
+      { id: 'n99', x: 200, y: 220, shape: 'rect', w: 90, h: 54, label: '99', sub: 'new', hidden: true },
+      { id: 'n17', x: 260, y: 80, shape: 'rect', w: 90, h: 54, label: '17', sub: '@5120' },
+      { id: 'n42', x: 440, y: 80, shape: 'rect', w: 90, h: 54, label: '42', sub: '@2048' },
+      { id: 'n25', x: 620, y: 80, shape: 'rect', w: 90, h: 54, label: '25', sub: '@9216' },
+      { id: 'n8', x: 800, y: 80, shape: 'rect', w: 90, h: 54, label: '8', sub: '@4096' },
+    ],
+    edges: [
+      { from: 'head', to: 'n17', id: 'h17' }, { from: 'n17', to: 'n42' }, { from: 'n42', to: 'n25' }, { from: 'n25', to: 'n8' },
+      { from: 'n99', to: 'n17', id: 'e99' }, { from: 'head', to: 'n99', id: 'h99', hidden: true },
+    ],
+    frames: [
+      { caption: 'Each node: a value and a pointer to the next. Nodes live anywhere in memory (addresses underneath).' },
+      { nodes: { n99: { hidden: false, cls: 'hl' } }, caption: 'Allocate a new node 99, anywhere' },
+      { edges: { e99: 'ok' }, caption: 'Point it at the current first node' },
+      { edges: { h17: { hidden: true }, h99: { hidden: false, cls: 'ok' } }, nodes: { head: 'ok' }, caption: 'Move head to the new node. Two pointer writes, whatever n is: <b>O(1)</b>. Nothing else moved.' },
+      { nodes: { n8: 'cur', n17: 'dim', n42: 'dim', n25: 'dim' }, caption: 'The price: getting element 4 means walking 99 → 17 → 42 → 25 → 8. Index access is <b>O(n)</b>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stack (bracket matching)
+  (() => {
+    const s = '{[()]}(]';
+    const pairs = { ')': '(', ']': '[', '}': '{' };
+    const stack = [];
+    const frames = [{ rows: [{ label: 'input', cells: s.split('').map((c) => ({ v: c })) }, { label: 'stack', cells: [{ v: '', cls: 'empty' }] }], caption: 'Scan left to right. Opening bracket: push. Closing: pop and check it matches.' }];
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      let cap, bad = false;
+      if (pairs[c]) {
+        const top = stack.pop();
+        if (top === pairs[c]) cap = `'${c}': pop '${top}', matches ✓`;
+        else { cap = `'${c}': pop '${top}', expected '${pairs[c]}' ✕ <b>mismatch at index ${i}</b>`; bad = true; }
+      } else { stack.push(c); cap = `'${c}': push`; }
+      frames.push({
+        rows: [{ label: 'input', cells: s.split('').map((ch, k) => ({ v: ch, cls: k === i ? (bad ? 'bad' : 'cur') : k < i ? 'dim' : '' })) }, { label: 'stack', cells: stack.length ? stack.map((v, k) => ({ v, cls: k === stack.length - 1 ? 'hl' : '' })) : [{ v: '', cls: 'empty' }] }],
+        pointers: stack.length ? [{ row: 1, col: stack.length - 1, label: 'top', cls: 'amber' }] : [],
+        caption: cap,
+      });
+      if (bad) break;
+    }
+    Viz.cells('#cells-stack', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- queue
+  (() => {
+    const ops = [['in', 'job1'], ['in', 'job2'], ['in', 'job3'], ['out'], ['in', 'job4'], ['out'], ['out']];
+    const cap = 6, buf = Array(cap).fill(null);
+    let head = 0, tail = 0, size = 0;
+    const frames = [{ rows: [{ label: 'buffer', cells: buf.map(() => ({ v: '', cls: 'empty' })) }], pointers: [{ row: 0, col: 0, label: 'head = tail', cls: 'amber' }], caption: 'A circular buffer: head = next to serve, tail = next free slot' }];
+    ops.forEach(([op, v]) => {
+      let c;
+      if (op === 'in') { buf[tail] = v; tail = (tail + 1) % cap; size++; c = `enqueue ${v} at the tail: O(1)`; }
+      else { const x = buf[head]; buf[head] = null; head = (head + 1) % cap; size--; c = `dequeue ${x} from the head: O(1). Nothing shifts.`; }
+      const ptrs = head === tail ? [{ row: 0, col: head, label: 'head = tail', cls: 'amber' }] : [{ row: 0, col: head, label: 'head', cls: 'amber' }, { row: 0, col: tail, label: 'tail', cls: 'blue' }];
+      frames.push({ rows: [{ label: 'buffer', cells: buf.map((x) => (x == null ? { v: '', cls: 'empty' } : { v: x })) }], pointers: ptrs, caption: c });
+    });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: 'First in, first out. <code>collections.deque</code> does this with linked blocks: O(1) at both ends.' }));
+    Viz.cells('#cells-queue', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-deque', {
+    title: 'python3', interval: 1400,
+    steps: [{ cmd: 'python3 recent.py', out: "append 'login'   -> ['login']\nappend 'view'    -> ['login', 'view']\nappend 'cart'    -> ['login', 'view', 'cart']\nappend 'pay'     -> ['view', 'cart', 'pay']\nappend 'logout'  -> ['cart', 'pay', 'logout']", caption: 'The oldest entry falls off automatically. Memory is bounded at 3.' }],
+  });
+
+  // ---------------------------------------------------------------- hash function diagram
+  Viz.graph('#graph-hashfn', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'k', x: 100, y: 150, shape: 'rect', w: 150, h: 60, label: 'key', sub: 'user_id 25' },
+      { id: 'h', x: 340, y: 150, shape: 'rect', w: 170, h: 60, label: 'hash(key)', sub: '25' },
+      { id: 'm', x: 590, y: 150, shape: 'rect', w: 170, h: 60, label: 'h mod m', sub: '25 mod 8 = 1' },
+      { id: 's', x: 840, y: 150, shape: 'rect', w: 150, h: 60, label: 'slot 1', sub: 'in an array of 8' },
+    ],
+    edges: [{ from: 'k', to: 'h' }, { from: 'h', to: 'm' }, { from: 'm', to: 's' }],
+    frames: [
+      { caption: 'Two steps from a key to a slot in an array' },
+      { nodes: { h: 'current' }, packets: [{ from: 'k', to: 'h', label: '25' }], caption: '<code>hash()</code>: a deterministic function from key to a big integer. For small Python ints, <code>hash(25) == 25</code>.' },
+      { nodes: { m: 'current' }, packets: [{ from: 'h', to: 'm', label: '25' }], caption: 'Reduce it to a slot index: mod the table size' },
+      { nodes: { s: 'ok' }, packets: [{ from: 'm', to: 's', label: '1', cls: 'ok' }], caption: 'Read or write slot 1 directly: array indexing, O(1). No scanning.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hash insert + resize
+  (() => {
+    const keys = [17, 42, 25, 8, 33, 12];
+    const frames = [];
+    // slots as columns, chains stacked inside each slot (fits 16 slots on one slide)
+    const table = (m, items, hiKey) => ({
+      rows: [{ label: `m = ${m}`, cells: Array.from({ length: m }, (_, b) => {
+        const chain = items.filter((k) => k % m === b);
+        return { top: `${b}`, v: chain.map((k) => (k === hiKey ? `<u>${k}</u>` : `${k}`)).join('<br>'), cls: chain.includes(hiKey) ? 'cur' : chain.length > 1 ? 'hl' : chain.length ? '' : 'empty', sub: chain.length > 1 ? `chain ${chain.length}` : '' };
+      }) }],
+    });
+    frames.push(Object.assign(table(8, [], null), { caption: '8 slots, chaining: each slot holds a small list' }));
+    const ins = [];
+    keys.forEach((k) => {
+      ins.push(k);
+      const col = ins.filter((x) => x % 8 === k % 8).length > 1;
+      frames.push(Object.assign(table(8, ins, k), { caption: `insert ${k}: ${k} mod 8 = ${k % 8}${col ? ' → <b>collision</b>, append to the chain' : ''} · load factor α = ${ins.length}/8 = ${(ins.length / 8).toFixed(2)}` }));
+    });
+    frames.push(Object.assign(table(8, ins, null), { caption: 'α = 0.75 > ⅔: chains are getting long. Time to resize.' }));
+    const re = [];
+    keys.forEach((k, i) => {
+      re.push(k);
+      if (i === keys.length - 1 || i === 2) frames.push(Object.assign(table(16, re, k), { caption: i === 2 ? 'Rehash into 16 slots: every key gets a new slot (k mod 16)…' : `Done: α = 6/16 = 0.375. The chain at slot 1 split: 17 and 33 still share slot 1, but 25 moved to 9.` }));
+    });
+    Viz.cells('#cells-hash', { frames, interval: 1300 });
+  })();
+
+  Viz.terminal('#term-dictgrow', {
+    title: 'sys.getsizeof(dict)', interval: 1400,
+    steps: [{ cmd: 'python3 dictgrow.py', out: 'dict grows at len: [1, 6, 11, 22, 43, 86, 171, 342, 683, 1366]\nsizes (bytes):    [224, 352, 632, 1168, 2264, 4688, 9304,\n                   18512, 36952, 73808]' }],
+  });
+
+  (() => {
+    const p = (n, m) => { let q = 1; for (let k = 0; k < n; k++) q *= (m - k) / m; return 1 - q; };
+    Viz.plot('#plot-birthday', {
+      x: [0, 80], y: [0, 1], interval: 1500, width: 600, height: 360, xlabel: 'keys inserted', ylabel: 'P(at least one collision)', samples: 80,
+      series: [
+        { label: 'm = 365', f: (n) => p(Math.floor(n), 365), color: 3, caption: 'm = 365: probability passes ½ at 23 keys' },
+        { label: 'm = 1024', f: (n) => p(Math.floor(n), 1024), color: 0, caption: 'm = 1024: passes ½ at about 38 keys. Even a mostly empty table has collisions.' },
+      ],
+    });
+  })();
+  Viz.terminal('#term-birthday', {
+    title: 'simulated, 2,000 trials each', interval: 1400,
+    steps: [{ cmd: 'python3 birthday.py', out: 'm=    365: median keys until first collision = 23   sqrt(m) = 19\nm=   1024: median keys until first collision = 39   sqrt(m) = 32\nm=1000000: median keys until first collision = 1178   sqrt(m) = 1000' }],
+  });
+
+  Viz.plot('#plot-member', {
+    x: [500, 200000], y: [0.01, 100000], logX: true, logY: true, interval: 1500, width: 640, height: 380, xlabel: 'n', ylabel: 'ms for n lookups',
+    series: [
+      { label: 'list (measured)', points: [[1000, 3.2], [10000, 272.6], [100000, 28337.4]], color: 3, caption: 'list: ×100 per 10× n. Quadratic.' },
+      { label: 'dict (measured)', points: [[1000, 0.03], [10000, 0.34], [100000, 3.77]], color: 2, caption: 'dict: ×10 per 10× n. Linear in total, O(1) per lookup. 7,507× faster at 100k.' },
+    ],
+  });
+  Viz.terminal('#term-member', {
+    title: 'member.py', interval: 1400,
+    steps: [{ cmd: 'python3 member.py', out: 'n=   1000  list=   0.0032s  dict=0.00003s  ratio=102x\nn=  10000  list=   0.2726s  dict=0.00034s  ratio=798x\nn= 100000  list=  28.3374s  dict=0.00377s  ratio=7,507x' }],
+  });
+
+  // ---------------------------------------------------------------- flood
+  (() => {
+    const frames = [];
+    const keys = [17, 42, 25, 8, 33, 12];
+    const mk = (n, cmp) => ({
+      rows: Array.from({ length: 8 }, (_, b) => ({ label: `slot ${b}`, cells: b === 2 && n ? keys.slice(0, n).map((k, j) => ({ v: k, cls: cmp != null && j <= cmp ? (j === cmp ? 'cur' : 'hl') : 'bad' })) : [{ v: '', cls: 'empty' }] })),
+    });
+    frames.push(Object.assign(mk(0), { caption: 'Now a hash function that returns 42 for every key: 42 mod 8 = 2' }));
+    for (let n = 1; n <= keys.length; n++) frames.push(Object.assign(mk(n), { caption: `insert ${keys[n - 1]}: slot 2 again. To check it isn't already there: ${n - 1} comparison${n === 2 ? '' : 's'}.` }));
+    for (let j = 0; j < keys.length; j++) frames.push(Object.assign(mk(keys.length, j), { caption: `lookup 12: compare with ${keys[j]}${j === keys.length - 1 ? ' → found after 6 comparisons. A linear scan: O(n).' : '…'}` }));
+    Viz.cells('#cells-flood', { frames, interval: 700 });
+  })();
+  Viz.terminal('#term-flood', {
+    title: 'badhash.py', interval: 1400,
+    steps: [{ cmd: 'python3 badhash.py', out: 'n= 1000  good hash=0.0001s  constant hash=0.0175s\nn= 2000  good hash=0.0001s  constant hash=0.0646s\nn= 4000  good hash=0.0002s  constant hash=0.2611s\nn= 8000  good hash=0.0004s  constant hash=1.0305s' }],
+  });
+  Viz.terminal('#term-seed', {
+    title: 'hash randomization', interval: 1500,
+    steps: [
+      { cmd: "python3 -c 'print(hash(\"hello\"))'", out: '7491728929077550962' },
+      { cmd: "python3 -c 'print(hash(\"hello\"))'", out: '-3843536977940765294', caption: 'Same string, different process, different hash' },
+      { cmd: "PYTHONHASHSEED=0 python3 -c 'print(hash(\"hello\"))'", out: '-2096571579003691106' },
+      { cmd: "PYTHONHASHSEED=0 python3 -c 'print(hash(\"hello\"))'", out: '-2096571579003691106', cls: 'ok', caption: 'Fixed seed: reproducible' },
+      { cmd: "python3 -c 'print(hash(42), hash((1, 2)))'", out: '42 -3550055125485641917', caption: 'Small ints hash to themselves' },
+    ],
+  });
+  Viz.terminal('#term-hashable', {
+    title: 'python3', interval: 1600,
+    steps: [
+      { cmd: "python3 -c 'cache = {}; cache[[1, 2]] = \"x\"'", outHtml: '<span class="r">TypeError: unhashable type: \'list\'</span>', caption: 'A list could change after insertion, so it can\'t be a key' },
+      { comment: 'Point defines __eq__ but not __hash__', cmd: 'python3 point.py', outHtml: 'True\n<span class="r">TypeError: unhashable type: \'Point\'</span>', caption: 'Equal objects, but Python refuses to put them in a set' },
+      { comment: 'same class as @dataclass(frozen=True)', cmd: 'python3 point_frozen.py', out: 'True', cls: 'ok', caption: 'Frozen dataclass: consistent __eq__ and __hash__, and immutable' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- BST
+  (() => {
+    const pos = { 50: [480, 50], 30: [260, 140], 70: [700, 140], 20: [150, 230], 40: [370, 230], 60: [590, 230], 80: [810, 230], 65: [650, 320] };
+    const keys = [50, 30, 70, 20, 40, 60, 80, 65];
+    const parent = { 30: 50, 70: 50, 20: 30, 40: 30, 60: 70, 80: 70, 65: 60 };
+    const nodes = keys.map((k) => ({ id: 'b' + k, x: pos[k][0], y: pos[k][1], r: 26, label: `${k}`, hidden: true }));
+    const edges = keys.filter((k) => parent[k]).map((k) => ({ from: 'b' + parent[k], to: 'b' + k }));
+    const pathTo = (k) => { const p = []; let c = k; while (c) { p.unshift(c); c = parent[c]; } return p; };
+    const frames = [{ caption: 'Insert 50, 30, 70, 20, 40, 60, 80, 65. Smaller goes left, larger goes right.' }];
+    const all = {};
+    keys.forEach((k) => {
+      const path = pathTo(k).slice(0, -1);
+      const nd = {};
+      keys.forEach((x) => (nd['b' + x] = { cls: '' }));
+      path.forEach((x) => (nd['b' + x] = { cls: 'blue' }));
+      nd['b' + k] = { hidden: false, cls: 'hl' };
+      frames.push({ nodes: nd, caption: path.length ? `insert ${k}: ${path.map((x) => `${k} ${k < x ? '<' : '>'} ${x} → ${k < x ? 'left' : 'right'}`).join(', ')}` : `insert ${k}: empty tree, it becomes the root` });
+    });
+    const nd = {}; keys.forEach((x) => (nd['b' + x] = { cls: 'dim' }));
+    frames.push({ nodes: nd, caption: 'Search 65: walk one path from the root' });
+    [50, 70, 60, 65].forEach((x, i, arr) => {
+      frames.push({ nodes: { ['b' + x]: { cls: i === arr.length - 1 ? 'ok' : 'cur' } }, caption: i === arr.length - 1 ? 'Found in 4 comparisons = height of the tree. Balanced: height ≈ log₂ n.' : `65 ${65 < x ? '<' : '>'} ${x} → go ${65 < x ? 'left' : 'right'}` });
+    });
+    Viz.graph('#graph-bst', { width: 960, height: 370, directed: true, nodes, edges, frames, interval: 1000 });
+  })();
+
+  (() => {
+    const keys = [1, 2, 3, 4, 5];
+    const nodes = keys.map((k, i) => ({ id: 's' + k, x: 120 + i * 150, y: 45 + i * 70, r: 26, label: `${k}`, hidden: true }));
+    const edges = keys.slice(1).map((k) => ({ from: 's' + (k - 1), to: 's' + k }));
+    const frames = [{ caption: 'Insert 1, 2, 3, 4, 5: already sorted' }];
+    keys.forEach((k) => frames.push({ nodes: { ['s' + k]: { hidden: false, cls: 'hl' }, ['s' + (k - 1)]: { cls: '' } }, caption: k === 1 ? '1 becomes the root' : `${k} is larger than everything so far: right, right, … (${k - 1} comparisons)` }));
+    frames.push({ nodes: Object.fromEntries(keys.map((k) => ['s' + k, { cls: 'bad' }])), caption: 'Every node has only a right child: a linked list. Height n, search O(n). Exercise 4.' });
+    Viz.graph('#graph-skew', { width: 960, height: 380, directed: true, nodes, edges, frames, interval: 1000 });
+  })();
+  Viz.terminal('#term-bst', {
+    title: 'bst.py', interval: 1500,
+    steps: [{ cmd: 'python3 bst.py', outHtml: 'random inserts, n=10000: height=   30  steps to find 9999:     6  build time=0.005s\n<span class="r">sorted inserts, n=10000: height=10000  steps to find 9999: 10000  build time=0.505s</span>' }],
+  });
+  Viz.terminal('#term-bisect', {
+    title: 'python3', interval: 1400,
+    steps: [{ cmd: 'python3 range.py', out: 'events between 14:00 and 17:00: [1400, 1415, 1600, 1645]', cls: 'ok' }],
+  });
+
+  // ---------------------------------------------------------------- heap: tree + array, synced
+  (() => {
+    const TP = [[480, 50], [300, 140], [660, 140], [210, 230], [390, 230], [570, 230]];
+    const nodes = TP.map(([x, y], i) => ({ id: 't' + i, x, y, r: 25, label: '', hidden: true }))
+      .concat(TP.map((_, i) => ({ id: 'a' + i, x: 255 + i * 90, y: 330, shape: 'rect', w: 80, h: 50, label: '', sub: `[${i}]`, hidden: true })));
+    const edges = [[0, 1], [0, 2], [1, 3], [1, 4], [2, 5]].map(([a, b]) => ({ from: 't' + a, to: 't' + b }));
+    const frames = [];
+    const snap = (h, hi, cap, cls = 'cur') => {
+      const nd = {};
+      for (let i = 0; i < 6; i++) {
+        const on = i < h.length;
+        const c = hi.includes(i) ? cls : '';
+        nd['t' + i] = { hidden: !on, label: on ? `${h[i]}` : '', cls: c };
+        nd['a' + i] = { hidden: !on, label: on ? `${h[i]}` : '', cls: c };
+      }
+      frames.push({ nodes: nd, caption: cap });
+    };
+    const h = [];
+    frames.push({ caption: 'Min-heap: every parent ≤ its children. Stored as an array: children of i at 2i+1 and 2i+2.' });
+    [5, 3, 8, 1, 9, 2].forEach((x) => {
+      h.push(x); let i = h.length - 1;
+      snap(h, [i], `push ${x}: append at the end (index ${i})`, 'hl');
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (h[p] <= h[i]) { snap(h, [i], `${h[i]} ≥ parent ${h[p]}: stop. [${h.join(', ')}]`, 'ok'); break; }
+        [h[p], h[i]] = [h[i], h[p]];
+        snap(h, [p, i], `${h[p]} < parent ${h[i]}: swap up (sift up)`);
+        i = p;
+        if (i === 0) snap(h, [0], `reached the root. [${h.join(', ')}]`, 'ok');
+      }
+    });
+    for (let r = 0; r < 2; r++) {
+      const top = h[0];
+      snap(h, [0], `pop: the minimum ${top} is always at index 0`, 'bad');
+      const last = h.pop(); h[0] = last; let i = 0;
+      snap(h, [0], `move the last element (${last}) to the root`, 'hl');
+      for (;;) {
+        const l = 2 * i + 1, rr = l + 1; let m = i;
+        if (l < h.length && h[l] < h[m]) m = l;
+        if (rr < h.length && h[rr] < h[m]) m = rr;
+        if (m === i) { snap(h, [i], `no smaller child: stop. Popped ${top}. [${h.join(', ')}]`, 'ok'); break; }
+        [h[m], h[i]] = [h[i], h[m]];
+        snap(h, [i, m], `swap with the smaller child ${h[i]} (sift down)`);
+        i = m;
+      }
+    }
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: 'Each push or pop moves along one root-to-leaf path: O(log n). The tree is always complete, so the array has no gaps.' }));
+    Viz.graph('#graph-heap', { width: 960, height: 370, directed: false, nodes, edges, frames, interval: 1000 });
+  })();
+  Viz.terminal('#term-heap', {
+    title: 'heap.py', interval: 1500,
+    steps: [{ cmd: 'python3 heap.py', out: 'push 5 -> [5]\npush 3 -> [3, 5]\npush 8 -> [3, 5, 8]\npush 1 -> [1, 3, 8, 5]\npush 9 -> [1, 3, 8, 5, 9]\npush 2 -> [1, 3, 2, 5, 9, 8]\npop  1 -> [2, 3, 8, 5, 9]\npop  2 -> [3, 5, 8, 9]\npop  3 -> [5, 9, 8]\npop  5 -> [8, 9]\npop  8 -> [9]\npop  9 -> []' }],
+  });
+  Viz.terminal('#term-topk', {
+    title: 'top-k', interval: 1500,
+    steps: [{ cmd: 'python3 topk.py', out: 'top 10 of 5,000,000: sorted()[:10] = 0.725s   heapq.nlargest = 0.024s   (max alone = 0.029s)' }],
+  });
+  Viz.terminal('#term-ties', {
+    title: 'python3', interval: 1700,
+    steps: [
+      { comment: 'two tasks with the same priority, dict payloads', cmd: 'python3 ties_bad.py', outHtml: "<span class=\"r\">TypeError: '<' not supported between instances of 'dict' and 'dict'</span>", caption: 'Equal priorities → heapq compares the payloads' },
+      { comment: 'push (priority, next(counter), payload)', cmd: 'python3 ties_good.py', out: "['deploy', 'backup', 'email', 'report']", cls: 'ok', caption: 'An insertion counter breaks ties: stable, and payloads are never compared' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- trie
+  (() => {
+    const N = [
+      ['r', 480, 40, '•'],
+      ['c', 250, 120, 'c'], ['d', 710, 120, 'd'],
+      ['ca', 150, 200, 'a'], ['co', 350, 200, 'o'], ['do', 710, 200, 'o'],
+      ['car', 90, 280, 'r'], ['cat', 210, 280, 't'], ['cod', 300, 280, 'd'], ['cow', 400, 280, 'w'], ['dog', 710, 280, 'g'],
+      ['cart', 90, 360, 't'],
+    ];
+    const words = new Set(['car', 'cat', 'cod', 'cow', 'dog', 'cart']);
+    const nodes = N.map(([id, x, y, l]) => ({ id: 'n_' + id, x, y, r: 22, label: l, cls: words.has(id) ? 'ok' : '' }));
+    const edges = N.slice(1).map(([id]) => ({ from: 'n_' + (id.length === 1 ? 'r' : id.slice(0, -1)), to: 'n_' + id }));
+    const path = (w) => ['r'].concat(w.split('').map((_, k) => w.slice(0, k + 1)));
+    const frames = [{ caption: 'Words: car, cart, cat, cod, cow, dog. Green = a word ends here.' }];
+    const p = path('cart');
+    p.forEach((id, k) => frames.push({ nodes: { ['n_' + id]: { cls: k === p.length - 1 ? 'ok' : 'cur' } }, caption: k === 0 ? 'Look up "cart": start at the root' : `follow '${id.slice(-1)}'${k === p.length - 1 ? ': a word ends here → found. 4 steps for a 4-letter word, however many words are stored.' : ''}` }));
+    const reset = Object.fromEntries(N.map(([id]) => ['n_' + id, { cls: words.has(id) ? 'ok' : '' }]));
+    frames.push({ nodes: Object.assign({}, reset, { n_r: 'cur', n_c: 'cur', n_co: 'blue', n_cod: 'blue', n_cow: 'blue' }), caption: 'Autocomplete "co": walk 2 steps, then every word below that node: cod, cow' });
+    Viz.graph('#graph-trie', { width: 960, height: 400, directed: true, nodes, edges, frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- graph repr
+  const GN = ['A', 'B', 'C', 'D', 'E'];
+  const GE = [['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'D'], ['D', 'E']];
+  Viz.graph('#graph-g', {
+    width: 400, height: 380, directed: true, interval: 1500,
+    nodes: [{ id: 'A', x: 70, y: 80 }, { id: 'B', x: 230, y: 50 }, { id: 'C', x: 110, y: 260 }, { id: 'D', x: 280, y: 230 }, { id: 'E', x: 340, y: 340 }].map((n) => Object.assign(n, { r: 26, label: n.id })),
+    edges: GE.map(([a, b]) => ({ from: a, to: b, id: a + b })),
+    frames: [
+      { caption: '5 vertices, 5 directed edges' },
+      { nodes: { B: 'cur', D: 'cur' }, edges: { BD: 'ok' }, caption: 'Is there an edge B → D?' },
+      { nodes: { B: 'cur', D: '' }, edges: { BD: 'ok' }, caption: 'Neighbors of B: just D' },
+    ],
+  });
+  (() => {
+    const has = (a, b) => GE.some(([x, y]) => x === a && y === b);
+    const head = { label: '', cells: GN.map((n) => ({ v: n, cls: 'ghost' })) };
+    const matrix = (hi) => [head].concat(GN.map((a) => ({ label: a, cells: GN.map((b) => ({ v: has(a, b) ? 1 : 0, cls: hi && hi(a, b) ? 'cur' : has(a, b) ? 'blue' : 'dim' })) })));
+    const lists = (hi) => GN.map((a) => {
+      const ns = GE.filter(([x]) => x === a).map(([, y]) => y);
+      return { label: a + ' →', cells: ns.length ? ns.map((y) => ({ v: y, cls: hi === a ? 'cur' : 'blue' })) : [{ v: '', cls: 'empty' }] };
+    });
+    Viz.cells('#cells-adj', {
+      interval: 1700,
+      frames: [
+        { rows: matrix(), caption: '<b>Matrix</b>: V × V cells, 1 if there\'s an edge. 25 cells for 5 edges.' },
+        { rows: matrix((a, b) => a === 'B' && b === 'D'), caption: 'Edge B → D? Read one cell: <b>O(1)</b>' },
+        { rows: matrix((a) => a === 'B'), caption: 'Neighbors of B? Scan the whole row: <b>O(V)</b>, even though B has one neighbor' },
+        { rows: lists(), caption: '<b>Adjacency list</b>: <code>{"A": ["B", "C"], "B": ["D"], …}</code>. V + E entries.' },
+        { rows: lists('B'), caption: 'Neighbors of B: <b>O(deg B)</b>. Edge check: scan B\'s list, also O(deg B).' },
+      ],
+    });
+  })();
+  Viz.terminal('#term-graphmem', {
+    title: 'graphmem.py', interval: 1500,
+    steps: [{ cmd: 'python3 graphmem.py', out: 'V=5000, E=40000: adjacency list ~0.7 MB, adjacency matrix ~200.3 MB' }],
+  });
+
+  // ---------------------------------------------------------------- decision guide
+  (() => {
+    const rows = [
+      ['Lookup by key, no ordering', 'hash map (dict)'],
+      ['Membership test / dedupe', 'hash set (set)'],
+      ['Lookup + range queries / sorted iteration', 'balanced BST, sorted list + bisect, DB index'],
+      ['Process in arrival order', 'queue (deque)'],
+      ['Most recent first, undo', 'stack (list)'],
+      ['Repeatedly take smallest / most urgent', 'heap (heapq)'],
+      ['Top-k of a large stream', 'heap of size k'],
+      ['Prefix search', 'trie, or sorted list + bisect'],
+      ['Relationships between entities', 'graph (adjacency list)'],
+      ['Count occurrences', 'Counter'],
+      ['Recent history, fixed size', 'deque(maxlen=k)'],
+      ['Recently used with eviction (LRU)', 'hash map + doubly linked list (OrderedDict, lru_cache)'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k += 3) frames.push({
+      rows: rows.map(([need, use], j) => ({ label: '', cells: [{ v: need, w: 5, cls: j < k && j >= k - 3 ? 'cur' : '' }, { v: j < k ? esc(use) : '?', w: 5, cls: j < k ? 'ok' : 'empty' }] })),
+      caption: k === 0 ? 'Start from the operations and how often each happens. Predict each answer.' : k === rows.length ? 'Default to the standard library. Make anything custom justify itself.' : '',
+    });
+    Viz.cells('#cells-choose', { frames, interval: 1800 });
+  })();
+
+  Viz.graph('#graph-worked', {
+    width: 960, height: 360, directed: true, side: true, interval: 1800,
+    nodes: [
+      { id: 'ev', x: 100, y: 90, shape: 'rect', w: 160, h: 56, label: 'new event', sub: 'frequent' },
+      { id: 'sup', x: 100, y: 270, shape: 'rect', w: 160, h: 56, label: 'support lookup', sub: 'by user, frequent' },
+      { id: 'd', x: 390, y: 180, shape: 'rect', w: 170, h: 64, label: 'dict', sub: 'user_id → …' },
+      { id: 'q1', x: 640, y: 90, shape: 'rect', w: 190, h: 50, label: 'deque(maxlen=1000)', sub: 'user 17' },
+      { id: 'q2', x: 640, y: 270, shape: 'rect', w: 190, h: 50, label: 'deque(maxlen=1000)', sub: 'user 42' },
+    ],
+    edges: [{ from: 'ev', to: 'd' }, { from: 'sup', to: 'd' }, { from: 'd', to: 'q1' }, { from: 'd', to: 'q2' }],
+    frames: [
+      { side: '"Track the last 1,000 events per user, and let support look up any user\'s events instantly."', caption: 'List the operations and their frequencies first' },
+      { nodes: { ev: 'current' }, packets: [{ from: 'ev', to: 'd', label: 'user 17' }, { from: 'd', to: 'q1', label: 'append', delay: 0.5 }], side: 'Append: dict lookup O(1) + deque append O(1). The 1,001st event evicts the oldest automatically.', caption: 'Append an event' },
+      { nodes: { sup: 'current' }, packets: [{ from: 'sup', to: 'd', label: 'user 42' }, { from: 'd', to: 'q2', label: 'read', delay: 0.5 }], side: 'Lookup by user: O(1). Memory bounded at 1,000 × number of users.', caption: 'Look up a user' },
+      { nodes: { d: 'amber' }, side: '<b><code>dict[user_id, deque(maxlen=1000)]</code></b><br><br>Then the question an AI won\'t ask unprompted: <b>does it need to survive a restart</b>, or be shared by 8 worker processes? Then it belongs in a database or cache server, not process memory.', caption: 'The structure, and the question beyond it' },
+    ],
+  });
+
+  (() => {
+    const sc = [
+      ['(a) Spell-check each word against a 200,000-word dictionary', 'set', 'Membership only: O(1) per word'],
+      ['(b) ER triage: always serve the most urgent patient', 'heap', 'Repeatedly take the most urgent: O(log n) push/pop'],
+      ['(c) Top 10 of 5 million players, updated continuously', 'heap of size 10 (+ dict for scores)', 'Models without sizes often say "sort the list"'],
+      ['(d) Browser back / forward buttons', 'two stacks', 'Back pops one, pushes onto the other'],
+      ['(e) Events between 2 pm and 5 pm on Tuesday', 'sorted structure / DB index', 'Range query: a hash map can\'t do this'],
+      ['(f) Requests per user in the last 60 seconds', 'dict of deques of timestamps', 'Pop from the left while older than 60 s'],
+      ['(g) Course prerequisites → a valid order', 'graph (adjacency list)', 'Topological sort, Module 08'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= sc.length; k++) frames.push({
+      rows: sc.map(([q, a], j) => ({ label: '', cells: [{ v: q, w: 7, cls: j === k ? 'cur' : '' }, { v: j < k ? a : '?', w: 4, cls: j < k ? 'ok' : 'empty' }] })),
+      caption: k === 0 ? 'Write your answer first. Then ask the model with and without sizes.' : sc[k - 1][2],
+    });
+    Viz.cells('#cells-scen', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- aliasing graph
+  Viz.graph('#graph-alias', {
+    width: 600, height: 360, directed: true, interval: 1600,
+    nodes: [
+      { id: 'g', x: 70, y: 180, shape: 'pill', w: 90, h: 42, label: 'grid' },
+      { id: 'outer', x: 230, y: 180, shape: 'rect', w: 120, h: 150, label: 'outer list', sub: '[•, •, •]' },
+      { id: 'inner', x: 480, y: 180, shape: 'rect', w: 160, h: 60, label: '[0, 0, 0]', sub: 'ONE inner list' },
+      { id: 'i2', x: 480, y: 60, shape: 'rect', w: 160, h: 50, label: '[0, 0, 0]', hidden: true },
+      { id: 'i3', x: 480, y: 300, shape: 'rect', w: 160, h: 50, label: '[0, 0, 0]', hidden: true },
+    ],
+    edges: [
+      { from: 'g', to: 'outer' },
+      { from: 'outer', to: 'inner', id: 'r0', label: '[0]' }, { from: 'outer', to: 'inner', id: 'r1', label: '[1]', hidden: true }, { from: 'outer', to: 'inner', id: 'r2', label: '[2]', hidden: true },
+      { from: 'outer', to: 'i2', id: 'f2', hidden: true }, { from: 'outer', to: 'i3', id: 'f3', hidden: true },
+    ],
+    frames: [
+      { caption: '<code>[0] * 3</code> builds one inner list' },
+      { edges: { r0: { label: '[0], [1], [2]' } }, nodes: { inner: 'hl' }, caption: '<code>* 3</code> on the outer list copies the <b>reference</b> three times: three arrows to the same object' },
+      { nodes: { inner: { cls: 'bad', label: '[1, 0, 0]' } }, caption: '<code>grid[0][0] = 1</code> changes the one inner list, so every row "changes": <code>[[1, 0, 0], [1, 0, 0], [1, 0, 0]]</code>' },
+      { nodes: { inner: { cls: 'ok', label: '[1, 0, 0]', sub: 'row 0' }, i2: { hidden: false, cls: 'ok', label: '[0, 0, 0]' }, i3: { hidden: false, cls: 'ok' } }, edges: { r0: { label: '[0]' }, f2: { hidden: false }, f3: { hidden: false } }, caption: 'Fix: <code>[[0] * 3 for _ in range(3)]</code> builds three separate lists' },
+    ],
+  });
+  Viz.terminal('#term-alias', {
+    title: 'alias.py', interval: 1600,
+    steps: [{ cmd: 'python3 alias.py', outHtml: '<span class="r">[[1, 0, 0], [1, 0, 0], [1, 0, 0]]</span>\n[\'a\']\n<span class="r">[\'a\', \'b\']</span>\n<span class="r">[1, 2, 3, 4] [1, 2, 3, 4]</span> [1, 2, 3, 5]', caption: 'Real output. Did your predictions match?' }],
+  });
+  Viz.terminal('#term-iter', {
+    title: 'python3', interval: 1500,
+    steps: [{ cmd: 'python3 mutate.py', outHtml: '<span class="r">RuntimeError: dictionary changed size during iteration</span>', caption: 'Iterate over a copy (<code>list(d)</code>) or collect changes and apply them after the loop' }],
+  });
+});
+</script>
+</body>
+</html>

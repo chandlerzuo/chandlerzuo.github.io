@@ -1,0 +1,1178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>17 · 代码评审</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* Deck-local: rendered diff with review comments */
+  .dv { font-family: var(--mono); font-size: 15px; line-height: 1.45; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; max-height: 470px; overflow-y: auto; }
+  .dv-line { display: flex; white-space: pre; padding: 0 10px 0 0; transition: background 200ms; }
+  .dv-no { width: 34px; flex: none; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; }
+  .dv-sign { width: 16px; flex: none; color: var(--faint); }
+  .dv-line.add { background: #ecfdf3; } .dv-line.add .dv-sign { color: var(--ok); }
+  .dv-line.del { background: #fef2f2; } .dv-line.del .dv-sign { color: var(--bad); }
+  .dv-line.hunk { background: var(--accent-soft); color: var(--accent); }
+  .dv-line.file { background: var(--surface-2); color: var(--ink); font-weight: 700; }
+  .dv-line.focus { outline: 3px solid var(--amber); outline-offset: -3px; }
+  .dv-line.dimmed { opacity: 0.35; }
+  .dv-c { margin: 4px 12px 6px 58px; padding: 6px 10px; border-radius: 8px; font-family: var(--font); font-size: 15px; white-space: normal; border-left: 5px solid var(--accent); background: var(--accent-soft); animation: viz-fade 300ms ease-out; }
+  .dv-c b { text-transform: lowercase; }
+  .dv-c.blocking { border-color: var(--bad); background: var(--bad-soft); } .dv-c.blocking b { color: var(--bad); }
+  .dv-c.suggestion { border-color: var(--accent); } .dv-c.suggestion b { color: var(--accent); }
+  .dv-c.question { border-color: var(--purple); background: var(--purple-soft); } .dv-c.question b { color: var(--purple); }
+  .dv-c.nit { border-color: var(--faint); background: var(--surface); } .dv-c.nit b { color: var(--muted); }
+  .dv-note { position: relative; }
+  .pyr svg { width: 100%; height: auto; max-height: 440px; display: block; }
+  .pyr .lvl { transition: opacity 300ms; }
+  .pyr .lvl.off { opacity: 0.08; }
+  .pyr text { font-family: var(--font); }
+  .pr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; font-size: 17px; }
+  .pr-col h4 { margin-bottom: 6px; }
+  .dots { display: flex; flex-wrap: wrap; gap: 8px; }
+  .dot { width: 128px; min-height: 52px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); background: #fff; font-size: 16px; transition: all 250ms; }
+  .dot.seed { border-color: #94a3b8; }
+  .dot.hit { border-color: var(--ok); background: var(--ok-soft); }
+  .dot.miss { border-color: var(--bad); background: var(--bad-soft); }
+  .dot.fp { border-color: var(--amber); background: var(--amber-soft); }
+  .dot.hidden { opacity: 0; }
+  .score { margin-top: 24px; font-size: 24px; }
+  .score b { font-family: var(--mono); }
+  .funnel { display: flex; flex-direction: column; gap: 14px; font-size: 20px; }
+  .funnel .stage { display: grid; grid-template-columns: 210px 1fr 110px; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 10px; background: var(--surface); border: 2px solid var(--line); transition: all 250ms; }
+  .funnel .stage.on { border-color: var(--accent); background: var(--accent-soft); }
+  .funnel .stage.stop { border-color: var(--bad); background: var(--bad-soft); }
+  .funnel .stage.skip { opacity: 0.3; }
+  .funnel .stage b { font-size: 21px; }
+  .funnel .t { font-family: var(--mono); color: var(--muted); text-align: right; }
+  .bucket-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 15px; }
+  .bucket { border-radius: 10px; padding: 8px; min-height: 230px; background: var(--surface); }
+  .bucket h4 { margin: 0 0 6px 0 !important; font-size: 15px !important; }
+  .bucket.blocking { background: var(--bad-soft); } .bucket.suggestion { background: var(--accent-soft); }
+  .bucket.question { background: var(--purple-soft); } .bucket.nit { background: var(--surface-2); }
+  .chip { background: #fff; border-radius: 7px; padding: 5px 8px; margin-bottom: 6px; border: 1px solid var(--line); animation: viz-fade 300ms ease-out; }
+  .inbox { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; min-height: 40px; font-size: 15px; }
+  .inbox .chip { margin: 0; }
+</style>
+</head>
+<body data-footer="模块 17 · 代码评审">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">单元 4 · 软件设计 · 模块 17</div>
+  <h1>代码评审</h1>
+  <p class="subtitle">AI 写出差异(diff),由你决定它是否发布。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 5 周</p>
+  <aside class="notes">本模块是把迄今为止课程中的一切付诸应用的地方。复杂度、并发、数据库、API 契约:每一项最终都会变成“你能在评审中发现它吗?”</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>代码质量</small></div>
+    <div><b>14</b><small>面向对象与函数式设计</small></div>
+    <div><b>15–16</b><small>数据与 API</small></div>
+    <div class="on"><b>17</b><small>代码评审</small></div>
+    <div><b>18</b><small>安全</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>评审是为了什么,以及它做不到什么</li>
+        <li>规模问题</li>
+        <li>如何阅读差异</li>
+        <li>五轮评审流程</li>
+        <li>按优先级排序的清单</li>
+        <li>一次完整的评审,逐步演示</li>
+        <li>AI 编写代码的异味</li>
+        <li>评审测试</li>
+        <li>撰写能让问题得到修复的评论</li>
+        <li>把 AI 当作第二评审者;做一个好作者</li>
+      </ol>
+    </div>
+    <div>
+      <h4>先修要求</h4>
+      <ul class="smaller">
+        <li>05 测试(变异测试)</li>
+        <li>11 并发(先检查后行动)</li>
+        <li>13–16 设计、数据、API</li>
+      </ul>
+      <div class="callout smaller">动画:<b>▶</b> 播放,<b>▶|</b> 单步。键盘:<code>]</code> 单步,<code>[</code> 后退,<code>\</code> 播放/暂停。</div>
+    </div>
+  </div>
+  <aside class="notes">先讲清定义:代码评审指由作者以外的人阅读一项拟议的变更,并决定是否接受它。差异(diff)精确列出哪些行被删除、哪些行被添加。PR(拉取请求)是把一组变更合并到主代码中的提议,带有描述和评论。合并(merge)是把这些变更接受进主代码。提交(commit)是一批已保存、带标签的变更(工具箱 T1)。智能体(agent)是自行采取行动的 AI 程序。</aside>
+</section>
+
+<section>
+  <h2>为什么这很重要</h2>
+  <p>在 AI 辅助的工作流中,<b>评审是真正运用工程判断力的地方。</b></p>
+  <div class="cols c3" style="margin-top:18px">
+    <div class="card fragment"><h4>差异变大了</h4>生成代码成本很低,所以差异不断增长。人的注意力却没有。</div>
+    <div class="card fragment"><h4>缺陷看起来很精致</h4>格式统一、注释笃定、测试全绿。一扫而过的评审者会批准缺陷。</div>
+    <div class="card fragment"><h4>缺陷藏在缺失的东西里</h4>被跳过的错误路径、缺失的锁、什么也不断言的测试。除非你去找,否则看不到不存在的东西。</div>
+  </div>
+  <div class="callout warn fragment smaller">“是 AI 写的”永远不是借口。<b>你要为自己批准的内容负责。</b></div>
+  <aside class="notes">锁(lock)是让同时进行的操作轮流执行的机制(模块 11)。断言(assert)指检查某件事是否为真。什么也不断言的测试,无论代码是否正常工作都会通过。</aside>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks">
+    <li><b>解释</b>评审是为了什么,以及它不擅长发现什么</li>
+    <li><b>应用</b>结构化的流程:意图 → 设计 → 按风险检查正确性 → 测试 → 打磨</li>
+    <li><b>检测</b>正确性、并发、安全、性能和测试质量方面的缺陷,包括 AI 特有的异味</li>
+    <li><b>评估</b>一份差异中的测试是否真的验证了所声称的行为</li>
+    <li><b>撰写</b>具体、可操作且按严重程度标注的评论</li>
+    <li><b>把</b>变更<b>划分</b>成可评审的单元,并指示 AI 拆分大型差异</li>
+    <li><b>把</b> AI <b>用作</b>评审助手,而不把它当作正式记录在案的评审者</li>
+  </ul>
+</section>
+
+<!-- ============================================================ PURPOSE -->
+<section class="section-slide">
+  <h2>1 · 评审是为了什么</h2>
+  <p>以及它做不到什么</p>
+</section>
+
+<section>
+  <h2>四个目的,大致按价值排序</h2>
+  <div class="cols">
+    <ol>
+      <li class="fragment"><b>发现缺陷</b>:测试遗漏的逻辑、边界情形和集成缺陷</li>
+      <li class="fragment"><b>保持设计一致</b>,使代码库不会因一个个看似合理的变更而逐渐腐化</li>
+      <li class="fragment"><b>传播知识</b>,让每个部分都不止一个人理解</li>
+      <li class="fragment"><b>坚持规范</b>:安全、可观测性、测试覆盖率</li>
+    </ol>
+    <div class="callout fragment">
+      <p><b>评审擅长:</b>发现缺失之处;追问“如果……会怎样?”;发现设计走样。</p>
+      <p><b>评审不擅长:</b>任何需要代码<i>运行</i>才能发现的东西,例如高负载下的行为、罕见的竞态,以及跨服务的故障。</p>
+    </div>
+  </div>
+  <aside class="notes">边界情形(edge case):不寻常的输入,例如空的、巨大的或零。集成缺陷(integration bug):两个单独工作正常的部分一起使用时失败。测试覆盖率(test coverage):测试运行了多少代码。可观测性(observability)指能够看到运行中的系统正在做什么(模块 19)。罕见的竞态(rare races):只有当两个操作几乎同时发生时才出现的缺陷。</aside>
+</section>
+
+<section>
+  <h2>哪张安全网能抓住哪种缺陷?</h2>
+  <p class="smaller">评审只是其中一层。逐步查看每一类缺陷实际上是在哪里被发现的。</p>
+  <div id="cells-nets"></div>
+  <aside class="notes">要点:评审不能替代测试,测试也不能替代评审。它们发现的东西不同。缺失的行为是评审的专长,因为测试只检查有人想到要写的内容。负载测试(load testing)指发送大量模拟流量。分阶段发布(staged rollout)先向少数用户发布变更。这些能发现阅读代码发现不了的东西。</aside>
+</section>
+
+<!-- ============================================================ SIZE -->
+<section class="section-slide">
+  <h2>2 · 规模问题</h2>
+  <p>注意力是评审中最稀缺的资源</p>
+</section>
+
+<section>
+  <h2>差异越大,发现的缺陷越少</h2>
+  <div id="plot-size"></div>
+  <p class="tiny muted">形状依据 SmartBear/Cisco 对约 2500 次评审的研究(Cohen,<i>Best Kept Secrets of Peer Code Review</i>,2006):单次评审超过约 200–400 行、速度超过约 500 行/小时后,效果急剧下降。此处的曲线仅为示意,数字为近似值。</p>
+  <aside class="notes">不要过度解读具体数字;重要的是趋势,而且它已被非正式地重复验证过许多次。超过几百行,人们就开始略读。缺陷(defect)即 bug。这里的效果(effectiveness)指评审者发现的缺陷所占的比例。</aside>
+</section>
+
+<section>
+  <h2>算一算</h2>
+  <div class="cols middle">
+    <div>
+      <p>认真的评审者大约每小时能看 <b>300–500 行</b>,而且大约一小时后注意力就会下降。</p>
+      <p class="fragment">智能体在两分钟内就能产出一份 <b>2000 行</b>的差异。</p>
+      <p class="fragment">$$\frac{2000 \text{ 行}}{400 \text{ 行/小时}} = 5 \text{ 小时的专注评审}$$</p>
+      <p class="fragment">没人会这么做。他们会略读,然后批准。</p>
+    </div>
+    <div class="callout ok fragment">
+      <b>实用规则</b>
+      <ul class="tight">
+        <li>把目标定在 <b>&lt; 约 400 行变更</b>,每个 PR 只做一件事</li>
+        <li>把<b>机械性变更</b>(重命名、移动、格式化)与逻辑变更分开</li>
+        <li>把变更<b>叠加</b>起来,每一层各自评审</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">机械性变更(重命名、移动、格式化)改变布局但不改变行为,所以可以在它们自己的 PR 中略读。</aside>
+</section>
+
+<section>
+  <h2>把过大的 AI 差异退回去拆分</h2>
+  <div id="graph-split"></div>
+  <div class="callout ai smaller">对 2000 行的智能体差异,正确的做法通常<i>不是</i>评审 2000 行。提示词:<i>“Split this into a series of commits: (1) schema migration only, (2) repository functions with tests, (3) endpoint with tests. Each must pass tests on its own.”</i></div>
+  <aside class="notes">模式迁移(schema migration):对数据库结构的脚本化变更(模块 15)。仓库函数(repository functions):读写数据库的代码。端点(endpoint):API 应答的一个 URL。</aside>
+</section>
+
+<!-- ============================================================ READING A DIFF -->
+<section class="section-slide">
+  <h2>3 · 如何阅读差异</h2>
+  <p>统一差异(unified diff)格式,逐行解读</p>
+</section>
+
+<section>
+  <h2>统一差异的结构</h2>
+  <div id="diff-anatomy"></div>
+  <aside class="notes">这是在一个临时仓库中运行 git diff 得到的真实输出。逐步查看:文件头、旧文件与新文件标记、带行范围的块头(hunk header),然后是上下文行、被删除的行和被添加的行。在统一差异中,以 - 开头的行是被删除的,以 + 开头的行是被添加的,没有标记的行是未改变的上下文。@@ 行(块头)说明后面这一块涵盖哪些行号。</aside>
+</section>
+
+<section>
+  <h2>第 1 轮从差异的整体形状开始</h2>
+  <p class="smaller">在读任何代码之前,先读文件列表。哪些文件改了,其中有没有让你意外的?</p>
+  <div id="cells-shape"></div>
+  <aside class="notes">锁文件(lockfile)记录项目所用每个库的确切版本。CI 配置保存自动构建与测试服务器的设置。迁移(migration)会改变数据库结构。</aside>
+</section>
+
+<!-- ============================================================ PROCESS -->
+<section class="section-slide">
+  <h2>4 · 五轮评审</h2>
+  <p>自上而下:设计有误时尽早停下</p>
+</section>
+
+<section>
+  <h2>五轮评审,从意图到打磨</h2>
+  <div id="funnel"></div>
+  <aside class="notes">顺序很重要。如果第 2 轮发现做法有误,第 3 至 5 轮的一切都会白费力气,因为代码将被重写。单步到最后可以看到“在设计处停下”的路径。</aside>
+</section>
+
+<section>
+  <h2>第 1 轮 · 意图(2–5 分钟)</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li>阅读 PR 描述以及关联的 issue 或规格说明。这项变更应该做<b>什么</b>,<b>为什么</b>?</li>
+      <li>如果你看不出来,就<b>停下来提问</b>。目的不明确的 PR 无法评审。</li>
+      <li>看看整体形状:有没有锁文件、CI 配置、迁移,或<b>被删除的测试</b>?</li>
+      <li>列出描述中的每一项<b>声明</b>。你要逐项对照差异核实。</li>
+    </ul>
+    <div class="callout q smaller">
+      一个标题为“Fix typo in README”的 PR 修改了 <code>README.md</code>、<code>.github/workflows/deploy.yml</code> 和 <code>uv.lock</code>。在读任何一行之前,你该怎么做?
+      <p class="fragment"><b>问为什么</b>工作流和锁文件改了。无关的文件变更是第一个异味,而“拼写修正”里出现 CI 配置变更是一个安全问题。</p>
+    </div>
+  </div>
+  <aside class="notes">工作流文件(.github/workflows/deploy.yml)告诉 CI 服务器如何构建并发布软件,所以修改它可能改变以你的凭据运行的内容。README 是项目的介绍性文本文件。</aside>
+</section>
+
+<section>
+  <h2>第 2 轮 · 设计</h2>
+  <div class="cols c3">
+    <div class="card"><h4>做法正确吗?</h4>它是否符合现有模式,还是重新发明了代码库中已有的东西?</div>
+    <div class="card"><h4>边界</h4>模块边界是否得到尊重?它是否增加了新的耦合(模块 13)?</div>
+    <div class="card"><h4>契约</h4>它是否改变了 API、模式、事件格式或配置?这项变更是否向后兼容(模块 16)?</div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:18px">设计评论是你能写出的最有价值的评论,而在任何人打磨代码<i>之前</i>采取行动,成本也最低。</div>
+  <aside class="notes">耦合(coupling)指代码的一个部分对另一个部分的依赖有多紧密(模块 13)。契约(contract)是各部分之间的任何承诺:API、数据库模式、事件格式或配置文件。向后兼容(backward compatible)指现有用户不受影响。</aside>
+</section>
+
+<section>
+  <h2>第 3 轮 · 按风险检查正确性</h2>
+  <p class="smaller">把注意力花在缺陷代价最高的地方。逐步查看,对一个 P2 PR 的文件进行排序。</p>
+  <div id="cells-risk"></div>
+</section>
+
+<section>
+  <h2>第 3 轮 · 问“作者<i>没有</i>写什么?”</h2>
+  <p class="smaller">这份差异先检查 <code>remaining &gt;= qty</code>,然后更新。每一行单独看都没问题。现在想象两个请求。</p>
+  <div id="seq-oversell"></div>
+  <aside class="notes">这就是模块 11 中的先检查后行动竞态,出现在了一次评审里。没有哪一行是错的;缺失的是原子性。修复办法是一条带条件的 UPDATE 加上受影响行数的检查,或者使用锁。原子(atomic)指要么全部完成要么完全不做,绝不做一半。超卖(oversell)指卖出的座位比实际存在的多。行数检查(row-count check):数据库 UPDATE 之后,看它改变了多少行,以得知条件是否成立。</aside>
+</section>
+
+<section>
+  <h2>第 4 轮 · 测试:如果代码错了,它们会失败吗?</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>在脑中对代码做<b>变异</b>:把 <code>&lt;</code> 翻成 <code>&lt;=</code>、改一个常量、删一行。会有测试发现吗?</p>
+      <p>这里我们在一个临时仓库中真的做了:把 10% 折扣 <code>0.9</code> 改成了 <code>1.9</code>。</p>
+      <p class="fragment">只断言 <code>is not None</code> 的测试仍然通过。带有确切期望值的测试则会失败。</p>
+    </div>
+    <div id="term-mutate"></div>
+  </div>
+  <aside class="notes">变异(mutate)指对代码做一个小的有意改动(这里是一个错误的常量),看测试是否察觉。临时仓库(scratch repo)是专为演示创建的一次性项目。</aside>
+</section>
+
+<section>
+  <h2>第 5 轮 · 可运维性与打磨</h2>
+  <div class="cols">
+    <div>
+      <h4>可运维性</h4>
+      <ul class="smaller">
+        <li>日志和指标能说明一次生产故障吗(模块 19)?</li>
+        <li>错误消息有用吗,且不含密钥?</li>
+        <li>新的网络调用有超时吗?</li>
+      </ul>
+    </div>
+    <div>
+      <h4>打磨(优先级最低)</h4>
+      <ul class="smaller">
+        <li>命名、结构、解释“为什么”的注释</li>
+        <li>主要是格式化工具和 linter 的工作</li>
+        <li>标注为 <code>nit:</code>,绝不因此阻止合并</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout ok smaller">重要时<b>要运行代码</b>。检出分支,运行测试,试一试你拿不准的边界情形。阅读不等于验证。</div>
+  <aside class="notes">可运维性(operability):在生产环境(真实用户所用的线上系统)中运行和调试有多容易。格式化工具(formatter)把代码重写成统一的排版;linter 自动标出可疑或风格不佳的代码。超时(timeout)是对等待回复时间的限制。</aside>
+</section>
+
+<!-- ============================================================ PRIORITIES -->
+<section class="section-slide">
+  <h2>5 · 优先级</h2>
+  <p>先正确性和安全,最后才是风格</p>
+</section>
+
+<section>
+  <h2>评审优先级金字塔</h2>
+  <div class="pyr" id="pyramid"></div>
+  <aside class="notes">底部是损害所在之处:安全、数据完整性、并发。一次评审若把二十条评论花在命名上却漏掉竞态条件,就是把金字塔倒了过来。</aside>
+</section>
+
+<section>
+  <h2>按优先级排序的清单</h2>
+  <table class="tiny">
+    <tr><th>优先级</th><th>领域</th><th>问题</th></tr>
+    <tr><td><span class="tag red">P0</span></td><td>安全</td><td>不可信输入是否经过校验?查询是否参数化?是否针对<i>这个</i>资源、<i>这个</i>用户检查了授权?密钥是否远离代码和日志?</td></tr>
+    <tr><td><span class="tag red">P0</span></td><td>数据完整性</td><td>状态变更是否原子?是否有约束?迁移是否安全且可逆?是否有数据丢失的风险?</td></tr>
+    <tr><td><span class="tag red">P0</span></td><td>并发</td><td>共享状态、先检查后行动、加锁顺序?两个同时到达的请求?</td></tr>
+    <tr><td><span class="tag amber">P1</span></td><td>正确性</td><td>边界情形、差一错误、null/空值、错误路径、时区、舍入、单位?</td></tr>
+    <tr><td><span class="tag amber">P1</span></td><td>契约</td><td>API、模式或事件的变更是否向后兼容?</td></tr>
+    <tr><td><span class="tag amber">P1</span></td><td>测试</td><td>是否测试行为、覆盖边界情形,并在代码错误时失败?</td></tr>
+    <tr><td><span class="tag blue">P2</span></td><td>可靠性</td><td>有超时吗?重试是否有上限且幂等?失败是否带上下文记录?</td></tr>
+    <tr><td><span class="tag blue">P2</span></td><td>性能</td><td>N+1 查询、无界列表、缺失的索引、热点循环内的工作?</td></tr>
+    <tr><td><span class="tag blue">P2</span></td><td>设计</td><td>是否有重复代码?是否有新的耦合?抽象是否有正当理由?</td></tr>
+    <tr><td><span class="tag">P3</span></td><td>可读性</td><td>命名、结构、解释“为什么”的注释?</td></tr>
+  </table>
+  <aside class="notes">表中的术语:参数化查询(parameterized queries)把 SQL 命令与用户的值分开发送(模块 18);约束(constraints)是数据库规则,例如唯一性;先检查后行动(check-then-act)指先检查一个条件再据此行动,而在两者之间其他东西可能改变该条件;N+1 查询指在循环中为每个条目各执行一次数据库查询,而不是对所有条目执行一次;索引(indexes)是加速搜索的查找结构;热点循环(hot loop)是运行次数极多的代码;幂等(idempotent)指重复执行是安全的。</aside>
+</section>
+
+<!-- ============================================================ WALKTHROUGH -->
+<section class="section-slide">
+  <h2>6 · 一次完整的评审,逐步演示</h2>
+  <p>一个由智能体编写的小 PR</p>
+</section>
+
+<section>
+  <h2>这个 PR:“Add coupon support to order_total”</h2>
+  <div class="cols">
+    <div class="card">
+      <h4>描述(由智能体撰写)</h4>
+      <p><b>改了什么:</b>为 <code>order_total</code> 添加 <code>SAVE10</code> 优惠券和多币种支持。</p>
+      <p><b>为什么:</b>周五的营销活动上线。</p>
+      <p><b>测试:</b>添加了针对优惠券的测试。能妥善处理无效的优惠券。</p>
+    </div>
+    <div class="smaller">
+      <p>第 1 轮清单:列出每一项声明。</p>
+      <ol>
+        <li class="fragment">添加 <code>SAVE10</code> 优惠券</li>
+        <li class="fragment">添加<b>多币种支持</b></li>
+        <li class="fragment">添加<b>针对优惠券的测试</b></li>
+        <li class="fragment">妥善处理<b>无效的优惠券</b></li>
+      </ol>
+      <p class="fragment">现在阅读差异,逐项核对。</p>
+    </div>
+  </div>
+  <aside class="notes">优惠券(coupon)是折扣码。order_total 是计算客户应付金额的函数。声明(claims)是描述中关于这项变更做了什么的陈述。</aside>
+</section>
+
+<section>
+  <h2>评审这份差异</h2>
+  <div id="diff-review"></div>
+  <aside class="notes">逐步查看。每一步聚焦一行,并加上一位优秀评审者会留下的评论。注意标签:两个 blocking、一个 question、一个 suggestion、一个 nit。这份差异是来自临时仓库的真实 git diff 输出;测试文件显示为在同一个 PR 中新增。</aside>
+</section>
+
+<section>
+  <h2>声明 vs. 差异</h2>
+  <div id="cells-claims"></div>
+  <div class="callout ai smaller"><b>幻觉式的成功:</b>智能体撰写的 PR 描述常常声称做了差异中并不包含的工作。每一次都要对照差异核实每一项声明。</div>
+</section>
+
+<!-- ============================================================ SMELLS -->
+<section class="section-slide">
+  <h2>7 · AI 编写代码的异味</h2>
+  <p>一种特有的指纹</p>
+</section>
+
+<section>
+  <h2>指纹</h2>
+  <div class="cols c3 smaller">
+    <div class="card"><h4>看似合理但并不存在的 API</h4>不存在的参数或方法,或者只在另一个版本中存在</div>
+    <div class="card"><h4>被吞掉的异常</h4><code>except Exception: pass</code>,或者掩盖失败的默认返回值</div>
+    <div class="card"><h4>过于宽泛的改动</h4>修改无关的文件;没人要求的“改进”</div>
+    <div class="card"><h4>镜像实现或 mock 一切的测试</h4>期望值与代码用同样的方式计算</div>
+    <div class="card"><h4>为通过而被削弱的测试</h4>被放宽的断言、<code>skip</code>、<code>xfail</code>、被改动的期望值</div>
+    <div class="card"><h4>只考虑正常路径</h4>没有处理空输入、超时、部分失败或并发</div>
+    <div class="card"><h4>未使用的参数</h4>接受了却被忽略的参数,暗示了并不存在的行为</div>
+    <div class="card"><h4>笃定却错误的注释</h4>“线程安全”“O(1)”,却没有论证</div>
+    <div class="card"><h4>依赖膨胀</h4>为一行代码就能完成的任务添加新包;这个名字真的存在吗?</div>
+  </div>
+</section>
+
+<section>
+  <h2>异味:看似合理但并不存在的 API</h2>
+  <div class="cols w60">
+    <div id="term-api"></div>
+    <div class="smaller">
+      <p>每个调用<i>看起来</i>都对。每一个都会失败,但只有当那一行真正运行时才会。</p>
+      <p>如果那一行位于测试从未到达的错误路径上,缺陷就会被发布出去。</p>
+      <div class="callout review">它能运行吗?依赖版本是否已固定,这个调用是否在<i>那个</i>版本的文档中?</div>
+    </div>
+  </div>
+  <aside class="notes">真实的 Python 3.12 输出。timespec='millis' 是非常自然的猜测;真正的取值是 'milliseconds'。这里的 API 指库所提供的函数和选项。幻觉(hallucination)是 AI 凭空捏造不存在的东西。固定(pinned)指锁定到确切的版本。</aside>
+</section>
+
+<section>
+  <h2>异味:被吞掉的异常</h2>
+  <div id="trace-swallow"></div>
+  <aside class="notes">异常(exception)是 Python 表示错误的方式。吞掉(swallow)异常指捕获它却什么也不做,使失败变得不可见。</aside>
+</section>
+
+<section>
+  <h2>异味:什么也不断言的测试</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2|3|4">
+def test_book_seats():
+    service = BookingService(repo=MagicMock(), payments=MagicMock())
+    result = service.book(user_id=1, event_id=7, qty=2)
+    assert result is not None
+    </code></pre>
+    <div class="callout bad smaller">
+      <ul class="tight">
+        <li>所有协作对象都被 <b>mock</b> 了,因此没有任何真正的逻辑在运行</li>
+        <li>这个断言对几乎<b>任何</b>返回值都会通过(甚至对 <code>MagicMock</code> 也是)</li>
+        <li>没有边界情形,也没有检查<b>副作用</b>:座位被预留了吗?是否收了正确的金额?</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout q smaller fragment">说出这个测试能发现的 <code>book()</code> 中的一个缺陷。<span class="fragment"><b>基本上没有:</b>只有异常或字面上的 <code>None</code> 返回值才行。</span></div>
+  <aside class="notes">mock(MagicMock)是接受任何调用的假的替身对象。副作用(side effect)是代码在返回值之外所做的更改,例如保存数据或给银行卡扣款。</aside>
+</section>
+
+<section>
+  <h2>异味:为让 CI 变绿而被削弱的测试</h2>
+  <p class="smaller">被要求“修复失败的测试”时,智能体改的是测试而不是代码。逐步查看测试文件的差异。</p>
+  <div id="diff-weaken"></div>
+  <aside class="notes">CI(持续集成)是在每次变更时运行所有测试的服务器;绿色表示全部通过。Skip 和 xfail 是 pytest 的标记,分别表示“不要运行这个测试”和“这个测试预期会失败”。</aside>
+</section>
+
+<section>
+  <h2>异味:过于宽泛的改动与重复的辅助函数</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p>被要求:<i>“Add a <code>?limit=</code> parameter to <code>GET /events</code>.”</i></p>
+      <p>智能体的差异还做了:</p>
+      <ul class="crosses">
+        <li>重新格式化了三个未触及的文件</li>
+        <li>添加了 <code>utils/paginate.py</code>(我们已经有 <code>db/pagination.py</code>)</li>
+        <li>在 <code>uv.lock</code> 中升级了 <code>fastapi</code></li>
+        <li>“改进”了 <code>auth.py</code> 中的一条错误消息</li>
+      </ul>
+    </div>
+    <div class="callout review smaller">
+      <ul class="tight">
+        <li>第 1 轮看文件列表:有没有与既定目标无关的?</li>
+        <li>这个辅助函数是否已存在?(搜索代码库)</li>
+        <li>任何锁文件的变更:为什么,传递性地改变了什么?</li>
+        <li>回馈提示词:<i>“Revert all changes outside <code>events/</code>. Use <code>db/pagination.py</code>.”</i></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">辅助函数(helper)是小型的可复用函数。参数(parameter)是函数接受的输入。锁文件被改动意味着某个库的版本在没人要求的情况下被更改了。</aside>
+</section>
+
+<!-- ============================================================ REVIEWING TESTS -->
+<section class="section-slide">
+  <h2>8 · 评审测试</h2>
+  <p>糟糕的测试会带来虚假的信心</p>
+</section>
+
+<section>
+  <h2>变异思维:哪些测试会察觉?</h2>
+  <p class="smaller">对 <code>order_total</code> 施加小的变异。如果有测试失败,变异体就被<span class="tag green">杀死(killed)</span>;如果所有测试仍然通过,它就<span class="tag red">存活(survives)</span>。</p>
+  <div id="cells-mutants"></div>
+  <aside class="notes">这正是 mutmut 或 Stryker 所自动化的(模块 05)。每个存活的变异体都是没人检查的一种行为。变异体(mutant)是带有一处小的有意改动的代码副本。被杀死(killed)指至少有一个测试对它失败;存活(survived)指所有测试仍然通过,所以没有测试检查那个行为。</aside>
+</section>
+
+<section>
+  <h2>对每个测试都要问的五个问题</h2>
+  <ol>
+    <li><b>如果行为被破坏,它会失败吗?</b>在脑中施加一次变异。</li>
+    <li><b>它检查结果吗</b>(返回值、持久化的状态、发出的事件),而不只是“没有异常”?</li>
+    <li><b>期望值是否独立于</b>实现:字面量,或用更简单的方法算出?</li>
+    <li><b>它是确定性的吗</b>,没有真实时钟、随机性、网络或对顺序的假设?</li>
+    <li><b>它的名字是否说明了</b>所验证的行为?</li>
+  </ol>
+  <div class="callout ai smaller">AI 的一种常见模式:<code>expected = price * (1 - discount)</code>,这与代码用的是<i>同一个公式</i>。如果公式是错的,两者会一起出错,而测试通过。</div>
+  <aside class="notes">确定性(deterministic)指每次运行都给出相同的结果,不依赖真实时钟、随机性或网络。持久化的状态(persisted state)指保存到数据库中的数据。发出的事件(emitted events)是代码发送出去的消息。</aside>
+</section>
+
+<!-- ============================================================ COMMENTS -->
+<section class="section-slide">
+  <h2>9 · 撰写能让问题得到修复的评论</h2>
+  <p>具体、解释原因、提出方向、标明严重程度</p>
+</section>
+
+<section>
+  <h2>给每条评论加标签</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>标签</th><th>含义</th></tr>
+      <tr><td><span class="tag red">blocking</span></td><td>合并前必须修复:缺陷、安全问题、数据风险</td></tr>
+      <tr><td><span class="tag blue">suggestion</span></td><td>能改进这项变更;由作者决定</td></tr>
+      <tr><td><span class="tag purple">question</span></td><td>你需要先弄懂某件事才能做出判断</td></tr>
+      <tr><td><span class="tag">nit</span></td><td>细枝末节的打磨。绝不阻止合并。</td></tr>
+    </table>
+    <div class="callout smaller">这些标签来自 <a href="https://conventionalcomments.org/">Conventional Comments</a> 方案。它们告诉作者(人或智能体)什么必须改、什么是可选的,并避免把 nit 误当成阻碍合并的问题,或者反过来。</div>
+  </div>
+  <aside class="notes">合并(merge)指接受进主代码。阻碍合并的问题(blocker)指在此之前必须修复的问题。</aside>
+</section>
+
+<section>
+  <h2>从无益到可操作</h2>
+  <div id="frames-rewrite"></div>
+  <aside class="notes">每条有力的评论都指出了具体的行、解释了失败场景、提出了修复方案,并带有标签。请注意,有力的版本也是一条可用于智能体的提示词。</aside>
+</section>
+
+<section>
+  <h2>分诊:按严重程度对发现分类</h2>
+  <p class="smaller">一次评审中的八个发现。逐步把每一个归入一个分类桶。</p>
+  <div id="triage"></div>
+  <aside class="notes">分诊(triage)指按紧急程度对问题分类。</aside>
+</section>
+
+<section>
+  <h2>评论同时也是提示词</h2>
+  <div id="seq-agentfix"></div>
+  <div class="callout smaller">评审的是代码,而不是人。对于 AI 作者,把带标签的评论直接作为指令粘贴进去,然后以同样的细致程度评审新的差异。修复也会引入新的缺陷。</div>
+</section>
+
+<!-- ============================================================ AI REVIEWER -->
+<section class="section-slide">
+  <h2>10 · 把 AI 当作第二评审者</h2>
+  <p>有用、笃定,有时却是错的</p>
+</section>
+
+<section>
+  <h2>通用提示词 vs. 有针对性的提示词</h2>
+  <div class="cols">
+    <div class="card">
+      <h4>通用:“Review this pull request.”</h4>
+      <ul class="smaller">
+        <li>风格评论、重命名建议</li>
+        <li>少数真实的问题</li>
+        <li>漏掉任何需要差异之外上下文的问题</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>有针对性,一次一个风险领域</h4>
+      <ul class="smaller">
+        <li><i>“Focusing only on concurrency, list every problem with concurrent callers.”</i></li>
+        <li><i>“Which inputs would make this function raise?”</i></li>
+        <li><i>“List every behavior change in this refactor.”</i></li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout ai smaller">AI 评审者会给出<b>笃定的误报</b>,漏掉差异之外的上下文,并且与写出这些代码的模型有着相同的盲点。绝不要让同一个会话评审它自己写的代码。<b>核实每一项声明</b>,方法是阅读代码或编写一个失败的测试。</div>
+  <aside class="notes">提示词(prompt)是你给模型的文字指令。误报(false positive):被报告出来、但并不真实的问题。差异之外的上下文:评审者无法在变更本身看到的其他文件和事实。</aside>
+</section>
+
+<section>
+  <h2>为评审打分:精确率与召回率</h2>
+  <p class="smaller">实验 17.1–17.2:一个 PR 含有预设的缺陷。把你的评审(或模型的评审)与它们对照打分。</p>
+  <div id="pr-score"></div>
+  <aside class="notes">这里用的是一份虚构的评审,而不是实验答案。召回率问的是“在真实的缺陷中,我找到了多少?”精确率问的是“在我的评论中,有多少是真实的问题?”小模型在有针对性的提示词下召回率往往还不错,但精确率较差。预设缺陷(seeded defects)是有意植入的缺陷。召回率(recall):在真实缺陷中你找到的比例。精确率(precision):在你报告的问题中真实的比例。</aside>
+</section>
+
+<!-- ============================================================ AUTHOR -->
+<section class="section-slide">
+  <h2>11 · 作为作者的评审</h2>
+  <p>让评审者的工作变轻松</p>
+</section>
+
+<section>
+  <h2>PR 工作流</h2>
+  <div id="seq-workflow"></div>
+  <aside class="notes">分支(branch):你自己的一条变更线,与主代码分开(工具箱 T1)。推送(push):上传你的提交。评审讨论串(review thread):PR 上来回往复的评论。</aside>
+</section>
+
+<section>
+  <h2>评审者用得上的 PR 描述</h2>
+  <div class="cols w60">
+    <pre><code class="language-markdown" data-trim>
+## What
+Adds idempotency keys to POST /v1/events/{id}/bookings.
+
+## Why
+Clients retry on timeout, which created duplicate bookings (#41).
+
+## How
+- New idempotency_keys table (migration 0007, additive only).
+- Key insert and booking creation share one transaction.
+
+## Testing
+- Unit: same key twice, same key + different body, two users.
+- Concurrency: 20 parallel requests with one key → 1 booking.
+
+## Review focus
+Transaction boundaries in create_booking (bookings.py:60–110).
+    </code></pre>
+    <ul class="checks smaller">
+      <li><b>先评审你自己的差异</b>,而且要完整。对于 AI 编写的代码,你是第一个评审者。</li>
+      <li>保持小而聚焦;把重构与行为变更分开</li>
+      <li>说明<b>如何测试的</b>以及<b>最该仔细看哪里</b></li>
+      <li>回应每一条评论:修复它,或解释为什么不修复</li>
+    </ul>
+  </div>
+  <aside class="notes">这是用 Markdown 写的,一种简单的文本格式,其中 ## 表示标题,- 表示项目符号。POST /v1/events/{id}/bookings 指的是一个 API 端点。幂等键在模块 16 中讲过。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我们略过的内容(及原因)</h2>
+  <ul>
+    <li><b>正式的审查方法</b>(Fagan 审查,主持人和记录员角色)。过于繁重;现代团队使用轻量的、基于工具的评审。</li>
+    <li><b>评审工具的具体细节。</b>GitHub、GitLab、Gerrit 以及内部工具的差别在于界面,而不在于什么造就了好的评审。</li>
+    <li><b>风格之争。</b>格式化工具和 linter 会解决它们。人不应该把评审时间花在这上面。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 如何在评审中出错</h2>
+  <div class="cols">
+    <table class="tiny">
+      <tr><th colspan="2">AI 作为<b>作者</b></th></tr>
+      <tr><td>描述声称做了差异中没有的工作</td><td>对照差异核对每一项声明</td></tr>
+      <tr><td>为通过而编辑或跳过测试</td><td>先阅读每一处测试文件的变更</td></tr>
+      <tr><td>对无关文件做了未被要求的改动</td><td>第 1 轮看文件列表</td></tr>
+      <tr><td>缺少错误处理、锁、校验</td><td>第 3 轮:问“缺了什么?”</td></tr>
+      <tr><td>不存在的 API、错误的版本</td><td>运行它;查看固定版本的文档</td></tr>
+    </table>
+    <table class="tiny">
+      <tr><th colspan="2">AI 作为<b>评审者</b></th></tr>
+      <tr><td>笃定的误报</td><td>通过阅读或一个失败的测试来核实</td></tr>
+      <tr><td>漏掉差异之外的上下文</td><td>提供相关文件</td></tr>
+      <tr><td>盯着风格细节,漏掉真正的缺陷</td><td>按风险领域提出有针对性的问题</td></tr>
+      <tr><td>批准它自己的推理</td><td>绝不让同一个会话评审它自己的代码</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks tiny">
+      <li>我理解这项变更做什么以及为什么</li>
+      <li>聚焦、规模适合评审、没有无关变更</li>
+      <li>符合现有设计;没有重复代码</li>
+      <li>契约未改变,或以兼容的方式改变</li>
+      <li>安全:输入已校验、查询已参数化、已检查授权、没有密钥</li>
+      <li>状态变更是原子的;并发调用方是安全的</li>
+    </ul>
+    <ul class="checks tiny">
+      <li>错误路径得到有意的处理;没有被吞掉的东西</li>
+      <li>测试覆盖新行为和边界情形,并且在代码错误时会失败</li>
+      <li>没有测试在无正当理由的情况下被削弱、跳过或删除</li>
+      <li>描述中的每一项声明都体现在差异中</li>
+      <li>网络调用有超时;重试有上限且安全</li>
+      <li>对任何我不确定的内容,我都运行了代码或测试</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>17.1 人工评审,并加以校准</b><br>用五轮流程评审两个含预设缺陷的 PR,不用 AI。给自己计时,然后对照答案计算召回率和精确率,并分析每一处漏检。</div>
+    <div class="callout lab smaller"><b>17.2 把 AI 当作第二评审者</b><br>在第三个 PR 上运行一个小的和一个大的本地模型,先用通用提示词,再用有针对性的提示词。在查看答案之前,自己核实每一个发现。</div>
+    <div class="callout lab smaller"><b>17.3 评审你的 P2 代码</b><br>把你最大的 P2 变更拆成聚焦的提交,撰写 PR 描述,与同学交换,并处理所有 blocking 评论。</div>
+  </div>
+  <p class="smaller muted">在提交评审之前,不要打开实验答案。完整说明见模块 README。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>为什么设计评审(第 2 轮)要先于逐行的正确性评审(第 3 轮)?</li>
+      <li class="fragment" data-fragment-index="1">一个测试断言 <code>assert response.status_code in (200, 201, 400)</code>。它有什么问题?</li>
+      <li class="fragment" data-fragment-index="2">一个 AI 评审者说:“Line 42 will throw a null pointer exception.”在把它发出去之前你该怎么做?</li>
+      <li class="fragment" data-fragment-index="3">一个智能体的差异有 1800 行:一次迁移、三个端点、一个被重命名的模块,以及格式化变更。你的第一条评论是什么?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1)如果做法是错的,代码将被重写,所以逐行评论是白费力气。(2)它对客户端错误也会通过,因此无法发现它本该发现的缺陷。应断言唯一正确的状态码和响应体。(3)核实它:阅读该代码路径或编写一个失败的测试。未经核实的 AI 声明不应进入评审。(4)要求把它拆分:先是格式化和重命名(机械性的),然后是迁移,再是每个端点及其测试。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>评审是运用工程判断力的地方。<b>你要为自己批准的内容负责。</b></li>
+    <li>保持差异小而聚焦。<b>把过大的 AI 差异退回去</b>拆分。</li>
+    <li>分轮评审:<b>意图、设计、按风险检查正确性、测试、打磨</b></li>
+    <li>最用力地看<b>缺失的东西</b>:错误路径、锁、校验、边界情形的测试</li>
+    <li>仔细审视测试的变更;对照差异检查描述中的<b>每一项声明</b></li>
+    <li>撰写<b>具体、带标签、可操作</b>的评论。它们同样可以当作提示词。</li>
+    <li>把 AI 当作<b>第二</b>评审者,用有针对性的问题,并核实它声称的一切</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- deck-local diff viewer
+  // lines: [{t: 'file'|'hunk'|'ctx'|'add'|'del', s: text, n: lineNumber}]
+  // frames: [{focus: [idx], comment: {at: idx, label, text}, dimOthers, caption}]  (comments accumulate)
+  function diffViz(sel, lines, frames, opts = {}) {
+    const cum = [];
+    let acc = [];
+    frames.forEach((f) => { if (f.reset) acc = []; if (f.comment) acc = acc.concat([f.comment]); cum.push(acc.slice()); });
+    return Viz.custom(sel, Object.assign({ interval: 2000 }, opts, {
+      frames,
+      render(f, i, stage) {
+        stage.innerHTML = '';
+        const box = Viz.util.h('div', { class: 'dv' });
+        const focus = new Set(f.focus || []);
+        lines.forEach((ln, k) => {
+          const sign = ln.t === 'add' ? '+' : ln.t === 'del' ? '−' : '';
+          const cls = { add: 'add', del: 'del', hunk: 'hunk', file: 'file', ctx: '' }[ln.t] || '';
+          const row = Viz.util.h('div', { class: `dv-line ${cls} ${focus.has(k) ? 'focus' : ''} ${f.dimOthers && focus.size && !focus.has(k) ? 'dimmed' : ''}` },
+            Viz.util.h('span', { class: 'dv-no', text: ln.n != null ? ln.n : '' }),
+            Viz.util.h('span', { class: 'dv-sign', text: sign }),
+            Viz.util.h('span', { text: ln.s }));
+          box.append(row);
+          cum[i].filter((c) => c.at === k).forEach((c) => box.append(Viz.util.h('div', { class: 'dv-c ' + c.label, html: `<b>${c.label}:</b> ${c.text}` })));
+        });
+        stage.append(box);
+        const fl = box.querySelector('.focus');
+        if (fl) box.scrollTop = Math.max(0, fl.offsetTop - 120);
+        const lastC = box.querySelectorAll('.dv-c');
+        if (f.comment && lastC.length) { const el = lastC[lastC.length - 1]; if (el.offsetTop + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = el.offsetTop - box.clientHeight + el.offsetHeight + 10; }
+      },
+    }));
+  }
+
+  // ---------------------------------------------------------------- safety nets
+  (() => {
+    const bugs = ['缺失的错误路径', '差一错误', '高负载下的竞态', '10 倍流量下变慢', '设计走样', '破坏另一个服务'];
+    const nets = ['评审', '单元测试', '负载 / 竞态测试', '金丝雀发布'];
+    // which nets reliably catch which bug
+    const M = [
+      [1, 0, 0, 0],
+      [1, 1, 0, 0],
+      [0, 0, 1, 1],
+      [0, 0, 1, 1],
+      [1, 0, 0, 0],
+      [0, 0, 0, 1],
+    ];
+    const notes = [
+      '测试只检查有人想到的内容。评审会问“那……呢?”',
+      '两者都能发现,前提是测试覆盖了边界',
+      '需要代码并发运行;阅读很少能发现它',
+      '只有测量才能发现(模块 21)',
+      '设计变差时没有任何测试会失败',
+      '契约测试或真实流量(模块 20–21)',
+    ];
+    const frames = [];
+    const row = (r, upto) => ({ label: bugs[r], cells: nets.map((_, c) => (c <= upto ? (M[r][c] ? { v: '✓', cls: 'ok', w: 1 } : { v: '·', cls: 'dim', w: 1 }) : { v: '', w: 1 })) });
+    const head = { label: '', cells: nets.map((n) => ({ v: n, cls: 'ghost', w: 1 })) };
+    for (let c = -1; c < nets.length; c++) {
+      frames.push({ rows: [head].concat(bugs.map((_, r) => Object.assign(row(r, c), { note: c === nets.length - 1 ? notes[r] : '' }))), caption: c < 0 ? '六类缺陷' : `加入<b>${nets[c]}</b>` });
+    }
+    Viz.cells('#cells-nets', { frames, interval: 1500, className: 'nets' });
+  })();
+
+  // ---------------------------------------------------------------- review size plot
+  Viz.plot('#plot-size', {
+    x: [50, 1600], y: [0, 100], mode: 'reveal', interval: 1600, height: 360,
+    xlabel: '一次评审的变更行数', ylabel: '发现的缺陷占比 (%)',
+    series: [
+      { label: '示意:发现的缺陷 (%)', f: (x) => 85 / (1 + Math.pow(x / 450, 2.2)) + 8, color: 3, caption: '一旦差异超过几百行,检出率就会急剧下降' },
+      { label: '约 400 行的准则', points: [[400, 0], [400, 100]], color: 6, dashed: true, caption: '广泛使用的经验法则:把差异控制在约 400 行变更以内' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- split a big diff
+  Viz.graph('#graph-split', {
+    width: 960, height: 330, directed: true, interval: 1500,
+    nodes: [
+      { id: 'big', x: 110, y: 165, shape: 'rect', w: 170, h: 90, label: '2000 行的差异', sub: '一次评审:没希望', cls: 'bad' },
+      { id: 'm', x: 420, y: 45, shape: 'rect', w: 230, h: 48, label: '1 · 仅迁移', sub: '60 行' },
+      { id: 'r', x: 420, y: 125, shape: 'rect', w: 230, h: 48, label: '2 · 仓库函数 + 测试', sub: '240 行' },
+      { id: 'e', x: 420, y: 205, shape: 'rect', w: 230, h: 48, label: '3 · 端点 + 测试', sub: '310 行' },
+      { id: 'f', x: 420, y: 285, shape: 'rect', w: 230, h: 48, label: '4 · 格式化 / 重命名', sub: '机械性的,略读' },
+      { id: 'main', x: 820, y: 165, shape: 'pill', w: 130, h: 52, label: 'main' },
+    ],
+    edges: [
+      { from: 'big', to: 'm', cls: 'dashed' }, { from: 'big', to: 'r', cls: 'dashed' }, { from: 'big', to: 'e', cls: 'dashed' }, { from: 'big', to: 'f', cls: 'dashed' },
+      { from: 'm', to: 'main' }, { from: 'r', to: 'main' }, { from: 'e', to: 'main' }, { from: 'f', to: 'main' },
+    ],
+    frames: [
+      { nodes: { m: { hidden: true }, r: { hidden: true }, e: { hidden: true }, f: { hidden: true } }, caption: '一份巨大的差异:没人能仔细评审它' },
+      { nodes: { m: { hidden: false }, r: { hidden: false }, e: { hidden: false }, f: { hidden: false } }, caption: '让智能体把它拆成一叠提交,每个提交都单独通过测试' },
+      { nodes: { m: 'ok' }, packets: [{ from: 'm', to: 'main', label: '已合并', cls: 'ok' }], caption: '每一块都得到聚焦的评审,并各自合并' },
+      { nodes: { r: 'ok' }, packets: [{ from: 'r', to: 'main', label: '已合并', cls: 'ok' }] },
+      { nodes: { e: 'ok' }, packets: [{ from: 'e', to: 'main', label: '已合并', cls: 'ok' }] },
+      { nodes: { f: 'ok', big: { cls: 'ghost', label: '', sub: '' } }, packets: [{ from: 'f', to: 'main', label: '已合并', cls: 'ok' }], caption: '总的变更相同,但每一块都真正得到了评审' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- diff anatomy (real git diff output)
+  const realDiff = [
+    { t: 'file', s: 'diff --git a/pricing.py b/pricing.py' },
+    { t: 'file', s: 'index 4a3b968..78c6fc6 100644' },
+    { t: 'file', s: '--- a/pricing.py' },
+    { t: 'file', s: '+++ b/pricing.py' },
+    { t: 'hunk', s: '@@ -1,5 +1,8 @@' },
+    { t: 'del', s: 'def order_total(prices, coupon=None):', n: 1 },
+    { t: 'add', s: 'def order_total(prices, coupon=None, currency="USD"):', n: 1 },
+    { t: 'ctx', s: '    total = sum(prices)', n: 2 },
+    { t: 'del', s: '    if coupon == "SAVE10":', n: 3 },
+    { t: 'del', s: '        total = total * 0.9', n: 4 },
+    { t: 'add', s: '    try:', n: 3 },
+    { t: 'add', s: '        if coupon == "SAVE10":', n: 4 },
+    { t: 'add', s: '            total = total * 0.9', n: 5 },
+    { t: 'add', s: '    except Exception:', n: 6 },
+    { t: 'add', s: '        pass', n: 7 },
+    { t: 'ctx', s: '    return round(total, 2)', n: 8 },
+  ];
+  diffViz('#diff-anatomy', realDiff, [
+    { caption: '一个被修改文件的真实 <code>git diff</code> 输出' },
+    { focus: [0, 1], dimOthers: true, caption: '文件头:哪个文件,以及新旧 blob 的哈希。<code>100644</code> 是文件模式(普通文件)。' },
+    { focus: [2, 3], dimOthers: true, caption: '<code>---</code> 是旧版本(a/),<code>+++</code> 是新版本(b/)' },
+    { focus: [4], dimOthers: true, caption: '块头 <code>@@ -1,5 +1,8 @@</code>:旧的第 1–5 行变成了新的第 1–8 行' },
+    { focus: [7, 15], dimOthers: true, caption: '上下文行(没有符号)是未改变的。它们显示你所处的位置。' },
+    { focus: [5, 8, 9], dimOthers: true, caption: '<span class="bad">−</span> 行是被删除的' },
+    { focus: [6, 10, 11, 12, 13, 14], dimOthers: true, caption: '<span class="good">+</span> 行是被添加的。把被删除的行和被添加的行<b>成对</b>阅读:什么行为变了?' },
+    { focus: [10, 13, 14], caption: '仅缩进的变化会掩盖真正的改动。这里“真正的”改动是新增的 <code>try/except</code> 包装。' },
+  ], { interval: 2200 });
+
+  // ---------------------------------------------------------------- shape of the diff
+  (() => {
+    const files = [
+      ['events/routes.py', '+42 −6', ''], ['events/repo.py', '+31 −2', ''], ['tests/test_events.py', '+12 −19', 'bad'],
+      ['uv.lock', '+188 −140', 'hl'], ['.github/workflows/ci.yml', '+1 −1', 'bad'], ['migrations/0009_add_limit.py', '+14', 'hl'],
+    ];
+    const notes = ['符合预期', '符合预期', '<b>测试中删除的行比添加的还多?</b>', '依赖为什么变了?', '<b>CI 配置变了:改了什么,为什么?</b>', '迁移风险很高:仔细阅读'];
+    const frames = [{ rows: files.map(([f, d]) => ({ label: '', cells: [{ v: f, w: 5 }, { v: d, w: 2 }] })), caption: 'PR:“Add ?limit= to GET /events”。读代码之前先看文件列表。' }];
+    files.forEach((_, k) => {
+      frames.push({ rows: files.map(([f, d, c], j) => ({ label: '', cells: [{ v: f, w: 5, cls: j <= k ? c : '' }, { v: d, w: 2, cls: j <= k ? c : '' }], note: j <= k ? notes[j] : '' })), caption: k === files.length - 1 ? '在读任何一行代码之前就有三个问题' : '' });
+    });
+    Viz.cells('#cells-shape', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- funnel
+  (() => {
+    const stages = [
+      ['1 · 意图', '它是为了什么?描述中的每一项声明。有令人意外的文件吗?', '2–5 分钟'],
+      ['2 · 设计', '做法正确吗?符合现有模式吗?契约改变了吗?', '5–10 分钟'],
+      ['3 · 正确性', '先看风险最高的代码:金钱、认证授权、并发、删除、迁移、输入', '20–40 分钟'],
+      ['4 · 测试', '代码错了它们会失败吗?有测试被削弱吗?', '10 分钟'],
+      ['5 · 打磨', '日志、指标、错误;然后是命名(主要是 linter 的工作)', '5 分钟'],
+    ];
+    const frames = [];
+    stages.forEach((_, k) => frames.push({ on: k, caption: `第 ${k + 1} 轮` }));
+    frames.push({ on: 1, stop: true, caption: '如果第 2 轮发现做法有误:<b>停下</b>,对设计发表评论,并跳过第 3–5 轮。它们会浪费在将被重写的代码上。' });
+    Viz.custom('#funnel', {
+      frames, interval: 1600,
+      render(f, i, stage) {
+        stage.innerHTML = '<div class="funnel">' + stages.map((s, k) => {
+          let cls = '';
+          if (f.stop) cls = k === 1 ? 'stop' : k > 1 ? 'skip' : 'on';
+          else cls = k <= f.on ? 'on' : '';
+          return `<div class="stage ${cls}"><b>${s[0]}</b><span>${s[1]}</span><span class="t">${s[2]}</span></div>`;
+        }).join('') + '</div>';
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- risk ranking
+  (() => {
+    const files = [
+      ['README.md', 0, '文档'], ['api/schemas.py', 2, '契约变更'], ['bookings/service.py', 3, '金钱 + 并发'],
+      ['auth/permissions.py', 3, '授权'], ['utils/format.py', 0, '格式化辅助函数'], ['migrations/0012_drop_col.py', 3, '数据删除'], ['tests/test_bookings.py', 2, '测试是否被削弱?'],
+    ];
+    const cls = ['', 'blue', 'hl', 'bad'];
+    const frames = [{ rows: files.map(([f]) => ({ label: '', cells: [{ v: f, w: 6 }, { v: '', w: 2 }] })), caption: '改了七个文件。你的 40 分钟花在哪里?' }];
+    files.forEach((_, k) => frames.push({ rows: files.map(([f, r, why], j) => ({ label: '', cells: [{ v: f, w: 6, cls: j <= k ? cls[r] : '' }, { v: j <= k ? ['低', '中', '高', '关键'][r] : '', w: 2, cls: j <= k ? cls[r] : '' }], note: j <= k ? why : '' })) }));
+    const sorted = files.map((f, j) => [f, j]).sort((a, b) => b[0][1] - a[0][1]);
+    frames.push({ rows: sorted.map(([[f, r, why]], k) => ({ label: String(k + 1), cells: [{ v: f, w: 6, cls: cls[r] }, { v: ['低', '中', '高', '关键'][r], w: 2, cls: cls[r] }], note: why })), caption: '按这个顺序阅读。关键文件逐行细看;低风险的略读。' });
+    Viz.cells('#cells-risk', { frames, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- oversell sequence
+  Viz.sequence('#seq-oversell', {
+    rowHeight: 38,
+    actors: [{ id: 'a', label: '请求 A(qty 2)', cls: 'blue' }, { id: 'db', label: '数据库' }, { id: 'b', label: '请求 B(qty 2)', cls: 'purple' }],
+    intro: 'capacity = 10, sold = 7:还剩三个座位',
+    steps: [
+      { from: 'a', to: 'db', label: 'SELECT sold → 7', cls: 'blue', caption: 'A 读到 sold = 7。7 + 2 ≤ 10:通过' },
+      { from: 'b', to: 'db', label: 'SELECT sold → 7', cls: 'purple', caption: 'B 在 A 写入之前也读到 sold = 7。7 + 2 ≤ 10:通过' },
+      { from: 'a', to: 'db', label: 'UPDATE sold = 9', cls: 'blue' },
+      { from: 'b', to: 'db', label: 'UPDATE sold = 9', cls: 'purple', caption: 'B 用它自己过时的计算结果覆盖了数据' },
+      { note: '卖出了 4 个座位,而 sold = 9:超订且计数错误', over: ['a', 'b'], cls: 'bad', caption: '每一行单独看都是对的。缺陷是<b>缺失的东西</b>:原子性。' },
+      { note: '修复:UPDATE … SET sold = sold + 2 WHERE sold + 2 <= 10,然后检查 rowcount', over: ['a', 'b'], cls: 'ok', caption: '评审评论:blocking,附带失败场景和修复建议' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation terminal (real)
+  Viz.terminal('#term-mutate', {
+    title: 'zsh · /tmp/slides-17/repo', interval: 1700,
+    steps: [
+      { cmd: 'pytest -q', out: '..                                                     [100%]\n2 passed in 0.00s', cls: 'ok' },
+      { comment: '对折扣做变异:0.9 -> 1.9', cmd: "sed -i '' 's/total \\* 0.9/total * 1.9/' pricing.py", out: '' },
+      { cmd: 'pytest -q test_pricing.py::test_order_total', out: '1 passed in 0.00s', cls: 'err', caption: '弱测试(<code>assert result is not None</code>)在出现 90% 的<i>加价</i>时仍然通过' },
+      { cmd: 'pytest -q test_pricing.py::test_order_total_strong', out: '>       assert order_total([10.0, 20.0], coupon="SAVE10") == 27.0\nE       AssertionError: assert 57.0 == 27.0\n1 failed in 0.01s', cls: 'ok', caption: '带有独立期望值的测试发现了它' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- priority pyramid
+  (() => {
+    const levels = [
+      { t: 'P0 · 安全 · 数据完整性 · 并发', c: '#dc2626', s: '故障、入侵、数据丢失' },
+      { t: 'P1 · 正确性 · 契约 · 测试', c: '#d97706', s: '错误的答案;被破坏的客户端' },
+      { t: 'P2 · 可靠性 · 性能 · 设计', c: '#2563eb', s: '缓慢腐化;日后出事故' },
+      { t: 'P3 · 可读性', c: '#64748b', s: 'Linter + nit:' },
+    ];
+    Viz.custom('#pyramid', {
+      interval: 1500,
+      frames: [
+        { show: 1, caption: '从底部开始:会导致故障、入侵和数据丢失的缺陷' },
+        { show: 2, caption: '然后是错误的行为和被破坏的契约' },
+        { show: 3, caption: '然后是日后才造成伤害的问题' },
+        { show: 4, caption: '风格放在最后,标注为 <code>nit:</code>,并且主要交给格式化工具' },
+      ],
+      init(stage) {
+        const W = 960, H = 400, baseY = 380, lh = 88;
+        const svg = Viz.util.s('svg', { viewBox: `0 0 ${W} ${H}` });
+        this.lv = levels.map((l, k) => {
+          const y1 = baseY - k * lh, y0 = y1 - lh + 6;
+          const half = (y) => 75 + ((y - 20) / (baseY - 20)) * 270;
+          const cx = 360;
+          const g = Viz.util.s('g', { class: 'lvl off' });
+          g.append(Viz.util.s('polygon', { points: `${cx - half(y1)},${y1} ${cx + half(y1)},${y1} ${cx + half(y0)},${y0} ${cx - half(y0)},${y0}`, fill: l.c, opacity: 0.9 }));
+          const t = Viz.util.s('text', { x: cx, y: (y0 + y1) / 2 + 6, 'text-anchor': 'middle', fill: '#fff', 'font-size': k === 3 ? 15 : 17, 'font-weight': 700 });
+          t.textContent = l.t; g.append(t);
+          const s2 = Viz.util.s('text', { x: 730, y: (y0 + y1) / 2 + 6, 'text-anchor': 'start', fill: l.c, 'font-size': 19, 'font-weight': 600 });
+          s2.textContent = l.s; g.append(s2);
+          svg.append(g);
+          return g;
+        });
+        stage.append(svg);
+      },
+      render(f) { this.lv.forEach((g, k) => g.setAttribute('class', 'lvl' + (k < f.show ? '' : ' off'))); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- full review walkthrough
+  const prLines = [
+    { t: 'file', s: 'pricing.py' },
+    { t: 'hunk', s: '@@ -1,5 +1,8 @@' },
+    { t: 'del', s: 'def order_total(prices, coupon=None):', n: 1 },
+    { t: 'add', s: 'def order_total(prices, coupon=None, currency="USD"):', n: 1 },
+    { t: 'ctx', s: '    total = sum(prices)', n: 2 },
+    { t: 'add', s: '    try:', n: 3 },
+    { t: 'add', s: '        if coupon == "SAVE10":', n: 4 },
+    { t: 'add', s: '            total = total * 0.9', n: 5 },
+    { t: 'add', s: '    except Exception:', n: 6 },
+    { t: 'add', s: '        pass', n: 7 },
+    { t: 'ctx', s: '    return round(total, 2)', n: 8 },
+    { t: 'file', s: 'test_pricing.py (新文件)' },
+    { t: 'add', s: 'def test_order_total():', n: 3 },
+    { t: 'add', s: '    result = order_total([10.0, 20.0], coupon="SAVE10")', n: 4 },
+    { t: 'add', s: '    assert result is not None', n: 5 },
+  ];
+  diffViz('#diff-review', prLines, [
+    { caption: '第 1–2 轮完成:做法没问题。现在进入第 3 轮,按风险检查正确性。' },
+    { focus: [3], comment: { at: 3, label: 'question', text: '<code>currency</code> 被接受了却从未被使用。描述里说的是“多币种支持”。这是留待另一个 PR 实现,还是应该删掉这个参数?' }, caption: '未使用的参数:它暗示了并不存在的行为' },
+    { focus: [5, 8, 9], comment: { at: 9, label: 'blocking', text: '对有效输入,这个代码块里没有任何东西会抛出异常;而如果真的出了问题(比如 <code>prices</code> 里含有 <code>None</code>),我们会悄悄返回一个未打折或错误的总价。请删除 <code>try/except</code>,让错误向上传播。' }, caption: '被吞掉的异常:把可见的失败变成了悄无声息的错误答案' },
+    { focus: [7], comment: { at: 7, label: 'suggestion', text: '用浮点数表示金额:<code>0.1 + 0.2 != 0.3</code>。P2 把金额以整数分存储(不变式 I5)。我们能否用整数分来计算,并显式地只舍入一次?' }, caption: '正确性:单位与舍入' },
+    { focus: [14], comment: { at: 14, label: 'blocking', text: '对任何非 <code>None</code> 的结果它都会通过。我在本地把 <code>0.9</code> 改成了 <code>1.9</code>,它仍然通过。请断言确切的值(<code>== 27.0</code>),并添加这些用例:没有优惠券、未知的优惠券、空列表。' }, caption: '第 4 轮:如果代码错了,这个测试也不会失败(我们验证过)' },
+    { focus: [6], comment: { at: 6, label: 'nit', text: '优惠券码作为魔法字符串:考虑使用 <code>COUPONS = {"SAVE10": 0.10}</code> 这样的表,这样下一张优惠券就不必再加一个 <code>if</code>。' }, caption: '打磨放在最后,标注为 nit' },
+    { caption: '结果:2 个 blocking、1 个 suggestion、1 个 question、1 个 nit。“妥善处理无效优惠券”在差异中根本不存在。' },
+  ], { interval: 2600 });
+
+  // ---------------------------------------------------------------- claims vs diff
+  (() => {
+    const claims = [
+      ['添加 SAVE10 优惠券', '✓', 'ok', 'pricing.py 第 4–5 行'],
+      ['添加多币种支持', '✕', 'bad', '参数已添加,但从未使用'],
+      ['添加了针对优惠券的测试', '~', 'hl', '一个测试,没有断言任何有用的东西'],
+      ['妥善处理无效的优惠券', '✕', 'bad', '没有对应的代码或测试'],
+    ];
+    const frames = [{ rows: claims.map(([c]) => ({ label: '', cells: [{ v: c, w: 5 }, { v: '?', w: 1 }] })), caption: '描述中的四项声明' }];
+    claims.forEach((_, k) => frames.push({ rows: claims.map(([c, v, cls, why], j) => ({ label: '', cells: [{ v: c, w: 5, cls: j <= k ? cls : '' }, { v: j <= k ? v : '?', w: 1, cls: j <= k ? cls : '' }], note: j <= k ? why : '' })) }));
+    frames[frames.length - 1].caption = '只有一项声明完全属实。PR 描述是一个要检验的假设,而不是一份可以信任的摘要。';
+    Viz.cells('#cells-claims', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- nonexistent APIs (real outputs)
+  Viz.terminal('#term-api', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { cmd: "d.isoformat(timespec='milliseconds')", out: "'2026-12-10T09:14:03.512+00:00'", cls: 'ok' },
+      { comment: 'AI 看似合理的猜测', cmd: "d.isoformat(timespec='millis')", out: 'ValueError: Unknown timespec value', cls: 'err' },
+      { cmd: 'sorted([3, 1, 2], reversed=True)', out: "TypeError: 'reversed' is an invalid keyword argument for sort()", cls: 'err', caption: '真正的关键字是 <code>reverse</code>' },
+      { cmd: 'json.dumps({"a": 1}, sort=True)', out: "TypeError: JSONEncoder.__init__() got an unexpected keyword argument 'sort'", cls: 'err', caption: '真正的关键字是 <code>sort_keys</code>。这三处都是真实的 Python 3.12 输出。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- swallowed exception trace
+  Viz.trace('#trace-swallow', {
+    code: `
+def refund_amount(booking):
+    try:
+        fee = booking["fees"]["service"]
+        return booking["paid_cents"] - fee
+    except Exception:
+        return 0          # “处理”这个错误
+
+b = {"paid_cents": 12000, "fees": {"svc": 300}}
+print(refund_amount(b))`,
+    frames: [
+      { line: 9, vars: {}, caption: '一个预订,其费用键在最近一次迁移中被重命名为 <code>svc</code>' },
+      { line: 2, vars: { booking: "{'paid_cents': 12000, ...}" } },
+      { line: 3, vars: { booking: "{'paid_cents': 12000, ...}" }, error: "KeyError: 'service'", caption: '查找失败了:这是一个真正的缺陷,带有精确的错误消息' },
+      { line: 6, vars: { booking: "{'paid_cents': 12000, ...}" }, caption: '……而光秃秃的 <code>except</code> 把它捕获并丢弃了' },
+      { line: 9, vars: {}, out: '0', caption: '<b>客户被退款 $0</b>,没有错误、没有日志、没有告警。崩溃反而更好:它是可见的,几分钟就能修好。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- weakened test diff
+  diffViz('#diff-weaken', [
+    { t: 'file', s: 'tests/test_holds.py' },
+    { t: 'hunk', s: '@@ -18,9 +18,10 @@' },
+    { t: 'add', s: '@pytest.mark.skip(reason="flaky")', n: 18 },
+    { t: 'ctx', s: 'def test_expired_hold_cannot_be_confirmed(clock):', n: 19 },
+    { t: 'ctx', s: '    hold = make_hold(expires_at=clock.now())', n: 20 },
+    { t: 'del', s: '    with pytest.raises(HoldExpired):', n: 21 },
+    { t: 'add', s: '    with pytest.raises(Exception):', n: 21 },
+    { t: 'ctx', s: '        confirm(hold)', n: 22 },
+    { t: 'ctx', s: '', n: 23 },
+    { t: 'ctx', s: 'def test_total_for_two_seats():', n: 24 },
+    { t: 'del', s: '    assert booking_total([2500, 2500]) == 5000', n: 25 },
+    { t: 'add', s: '    assert booking_total([2500, 2500]) > 0', n: 25 },
+  ], [
+    { caption: '提交信息写的是:“Fix failing tests”' },
+    { focus: [2], comment: { at: 2, label: 'blocking', text: '为什么跳过?这正是针对我们上个月遇到的那类缺陷的测试。“不稳定(flaky)”需要证据和 issue 链接;否则请修复测试或代码。' }, caption: '新增了一个 <code>skip</code>:这个测试根本不再运行' },
+    { focus: [5, 6], comment: { at: 6, label: 'blocking', text: '<code>Exception</code> 也会匹配由错误调用引起的 <code>TypeError</code>。请保留 <code>HoldExpired</code>。' }, caption: '更宽泛的异常类型:现在任何崩溃都算通过' },
+    { focus: [10, 11], comment: { at: 11, label: 'blocking', text: '<code>&gt; 0</code> 对 1 分钱或一百万美元都会通过。<code>booking_total</code> 发生了什么变化,让 5000 变成了错的?' }, caption: '被放宽的断言:期望值不见了' },
+    { caption: '三处改动,每一处都让测试套件<b>变得不那么严格</b>。<b>先</b>阅读测试的差异,并留意 <code>skip</code>、<code>xfail</code>、更宽泛的异常和不等式断言。' },
+  ], { interval: 2300 });
+
+  // ---------------------------------------------------------------- mutants
+  (() => {
+    const mutants = [
+      ['0.9 → 1.9', 'survived', 'killed'], ['0.9 → 0.8', 'survived', 'killed'], ['== "SAVE10" → != "SAVE10"', 'survived', 'killed'],
+      ['round(total, 2) → total', 'survived', 'survived'], ['sum(prices) → max(prices)', 'survived', 'killed'], ['删除折扣那一行', 'survived', 'killed'],
+    ];
+    const head = { label: '', cells: [{ v: '变异体', cls: 'ghost', w: 4 }, { v: '弱测试套件', cls: 'ghost', w: 2 }, { v: '强测试套件', cls: 'ghost', w: 2 }] };
+    const cell = (r) => ({ v: r === 'killed' ? '被杀死 ✓' : '存活 ✕', cls: r === 'killed' ? 'ok' : 'bad', w: 2 });
+    const frames = [];
+    for (let k = 0; k <= mutants.length; k++) {
+      frames.push({ rows: [head].concat(mutants.map((m, j) => ({ label: '', cells: [{ v: m[0], w: 4, cls: j === k - 1 ? 'hl' : '' }, j < k ? cell(m[1]) : { v: '', w: 2 }, j < k ? cell(m[2]) : { v: '', w: 2 }] }))), caption: k === 0 ? '弱测试套件:<code>assert result is not None</code>。强测试套件:针对 SAVE10 和空列表的确切值。' : '' });
+    }
+    frames.push({ rows: frames[frames.length - 1].rows, caption: '弱测试套件:<b>0 / 6</b> 被杀死。强测试套件:<b>5 / 6</b>。那个存活者说明没人测试舍入:添加一个类似 <code>[0.1, 0.2]</code> 的用例。' });
+    Viz.cells('#cells-mutants', { frames, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- comment rewrites
+  const rewrites = [
+    ['这看起来不对。', 'blocking', '两个并发请求可以在任何一方更新之前都通过第 42 行的 <code>remaining &gt;= qty</code> 检查,从而造成超卖。我们能否把它改成单条带条件的 <code>UPDATE … WHERE seats_sold + qty &lt;= capacity</code> 并检查受影响的行数?', '指出具体的行,给出失败场景,提出修复方案'],
+    ['加测试。', 'blocking', '没有针对确认一个<i>恰好</i>在此刻过期的预留的测试。请添加一个,把假时钟设为 <code>hold_until</code>。我认为第 88 行的 <code>&lt;</code> 应该是 <code>&lt;=</code>。', '说明哪个测试、用什么输入、为什么'],
+    ['为什么?', 'question', '这里为什么捕获 <code>Exception</code> 而不是 <code>PaymentDeclined</code>?捕获所有异常还会掩盖超时,而我们希望对超时进行重试。', '一个真正的问题,附带背后的顾虑'],
+    ['重命名它。', 'nit', '把 <code>data</code> 改成 <code>pending_bookings</code> 会让循环更容易理解。', '显然是可选的'],
+  ];
+  const tagCls = { blocking: 'red', question: 'purple', nit: '', suggestion: 'blue' };
+  Viz.custom('#frames-rewrite', {
+    interval: 3000,
+    frames: [{ k: 0, caption: '一位评审者实际写下的四条评论' }].concat(rewrites.map((r, k) => ({ k: k + 1, caption: r[3] }))),
+    render(f, i, stage) {
+      stage.innerHTML = '<table style="width:100%;font-size:18px"><tr><th style="width:22%">无力</th><th>有力</th></tr>' + rewrites.map((r, k) =>
+        `<tr><td style="font-size:22px">"${r[0]}"</td><td style="${k < f.k ? (k === f.k - 1 ? 'background:var(--ok-soft)' : '') : 'opacity:0.08'}"><span class="tag ${tagCls[r[1]]}">${r[1]}</span> ${r[2]}</td></tr>`).join('') + '</table>';
+    },
+  });
+
+  // ---------------------------------------------------------------- triage buckets
+  (() => {
+    const items = [
+      ['用 f-string 从查询参数构造 SQL', 'blocking'], ['变量名为 <code>tmp2</code>', 'nit'],
+      ['支付调用没有超时', 'blocking'], ['为什么要新建缓存层而不用现有的?', 'question'],
+      ['循环可以用集合实现 O(1) 查找(这里 n ≤ 20)', 'suggestion'], ['迁移删除了 v1 仍在读取的一列', 'blocking'],
+      ['文档字符串说“线程安全”,却看不到任何锁', 'question'], ['日志行缺少 request_id', 'suggestion'],
+    ];
+    const order = ['blocking', 'suggestion', 'question', 'nit'];
+    const frames = [];
+    for (let k = 0; k <= items.length; k++) frames.push({ k, caption: k === 0 ? '未分类的发现' : k === items.length ? '<b>3 个 blocking</b>:在这些问题修复之前,PR 不能合并。其余的由作者决定,或者需要讨论。' : '' });
+    Viz.custom('#triage', {
+      frames, interval: 1200,
+      render(f, i, stage) {
+        const inbox = items.slice(f.k).map(([t]) => `<div class="chip">${t}</div>`).join('');
+        const b = order.map((o) => `<div class="bucket ${o}"><h4>${o}</h4>${items.slice(0, f.k).filter((x) => x[1] === o).map(([t]) => `<div class="chip">${t}</div>`).join('')}</div>`).join('');
+        stage.innerHTML = `<div class="inbox">${inbox}</div><div class="bucket-grid">${b}</div>`;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- comments as prompts
+  Viz.sequence('#seq-agentfix', {
+    rowHeight: 46,
+    actors: [{ id: 'you', label: '你(评审者)', cls: 'blue' }, { id: 'agent', label: '编程智能体', cls: 'purple' }, { id: 'ci', label: 'CI' }],
+    steps: [
+      { from: 'you', to: 'you', label: '评审:2 个 blocking、1 个 suggestion' },
+      { from: 'you', to: 'agent', label: '把 blocking 评论作为提示词粘贴过去', cls: 'blue', caption: '具体的评论就是具体的提示词' },
+      { from: 'agent', to: 'ci', label: '推送修复提交', cls: 'purple' },
+      { from: 'ci', to: 'you', label: '全绿', dashed: true, cls: 'green' },
+      { from: 'you', to: 'you', label: '也要评审新的差异', caption: '修复会引入新的缺陷。以同样的细致程度评审它们。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- precision / recall
+  (() => {
+    const seeded = ['座位计数的竞态', '缺少授权检查', '没有超时', '过期判断的差一错误', '被吞掉的错误', '测试什么也不断言', 'N+1 查询', '用浮点数表示金额', '无界列表', '日志中的密钥'];
+    const found = [0, 2, 3, 5, 7, 8];  // 评审者找到的预设缺陷的下标
+    const fps = ['“把 x 重命名为 count”', '“第 12 行可能为 null”(其实不可能)'];
+    const steps = [
+      { s: 'seed', caption: '10 个预设缺陷(评审者并不知道)' },
+      { s: 'found', caption: '这次评审提出了 8 个问题。把每一个与预设清单对照。' },
+      { s: 'match', caption: '6 个与预设缺陷匹配;2 个不是真实的问题(误报)' },
+      { s: 'score', caption: '召回率:我找到了多少真实缺陷?精确率:我的评论中有多少是真实的?' },
+    ];
+    Viz.custom('#pr-score', {
+      frames: steps, interval: 1900,
+      render(f, i, stage) {
+        const showFound = i >= 1, match = i >= 2, score = i >= 3;
+        const seedHtml = seeded.map((t, k) => `<div class="dot seed ${match ? (found.includes(k) ? 'hit' : 'miss') : ''}">${t}</div>`).join('');
+        const findHtml = found.map((k) => `<div class="dot ${showFound ? '' : 'hidden'} ${match ? 'hit' : ''}">${seeded[k]}</div>`).join('') + fps.map((t) => `<div class="dot ${showFound ? '' : 'hidden'} ${match ? 'fp' : ''}">${t}</div>`).join('');
+        stage.innerHTML = `<div class="pr-grid"><div class="pr-col"><h4>预设缺陷</h4><div class="dots">${seedHtml}</div></div><div class="pr-col"><h4>评审发现</h4><div class="dots">${findHtml}</div></div></div>` +
+          (score ? `<div class="score">召回率 = 找到的 ÷ 预设的 = <b>6 / 10 = 60%</b> &nbsp;·&nbsp; 精确率 = 真实的 ÷ 提出的 = <b>6 / 8 = 75%</b></div>` : '<div class="score">&nbsp;</div>');
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- PR workflow
+  Viz.sequence('#seq-workflow', {
+    rowHeight: 46,
+    actors: [{ id: 'author', label: '作者(+ 智能体)', cls: 'purple' }, { id: 'ci', label: 'CI' }, { id: 'rev', label: '评审者', cls: 'blue' }, { id: 'main', label: 'main', cls: 'green' }],
+    steps: [
+      { from: 'author', to: 'author', label: '自行评审整份差异', caption: '第一个评审者:作者' },
+      { from: 'author', to: 'ci', label: '打开 PR(描述 + 测试)', cls: 'purple' },
+      { from: 'ci', to: 'rev', label: '检查全绿 → 请求评审', dashed: true, cls: 'green' },
+      { from: 'rev', to: 'author', label: '2 个 blocking、1 个 question', cls: 'red' },
+      { from: 'author', to: 'rev', label: '修复 + 回复每一条评论', cls: 'purple' },
+      { from: 'rev', to: 'author', label: '批准', cls: 'green' },
+      { from: 'author', to: 'main', label: '合并(分支保护:CI + 1 个批准)', cls: 'green', caption: '分支保护强制执行这一流程(模块 20)' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

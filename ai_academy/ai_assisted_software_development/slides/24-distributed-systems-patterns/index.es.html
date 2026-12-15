@@ -1,0 +1,1223 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>24 · Patrones de sistemas distribuidos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .viz-frame svg, .bucket-stage svg { width: 100%; height: auto; max-height: 410px; display: block; }
+  .short-term .term-body { height: 105px; }
+  .mid-term .term-body { height: 450px; font-size: 15px; line-height: 1.35; }
+  .window .cell { min-width: 44px; min-height: 44px; font-size: 15px; }
+  .window .cells-wrap { gap: 3px; }
+  .window .cells-label { width: 150px; font-size: 15px; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+</style>
+</head>
+<body data-footer="Módulo 24 · Patrones de sistemas distribuidos">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 6 · Sistemas a escala · Módulo 24</div>
+  <h1>Patrones de sistemas distribuidos</h1>
+  <p class="subtitle">Colas, idempotencia, outbox, sagas, contrapresión, límites de tasa, arrendamientos y cómo demostrar que funcionan.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 12</p>
+  <aside class="notes">Estos son justo los lugares donde el código generado por IA parece terminado y no lo está. El camino feliz funciona en la demo; los caminos de fallo aparecen en producción. Los modelos locales pequeños cometen todos los errores de este módulo, así que son buenos contrincantes de práctica. <b>Términos:</b> sistema distribuido = varias computadoras que cooperan a través de una red; cola = una fila de espera de trabajos; idempotente = seguro de hacer dos veces, con el mismo efecto que hacerlo una.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>11</b><small>Concurrencia</small></div>
+    <div><b>16</b><small>Contratos de API</small></div>
+    <div><b>23</b><small>Diseño de sistemas</small></div>
+    <div class="on"><b>24</b><small>Patrones distribuidos</small></div>
+    <div><b>25</b><small>Docs de diseño</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>La red miente: un timeout significa «desconocido»</li>
+        <li>Síncrono vs. asíncrono; colas y pub/sub</li>
+        <li>Semántica de entrega y duplicados</li>
+        <li>Idempotencia</li>
+        <li>Dobles escrituras y el outbox</li>
+        <li>Sagas</li>
+        <li>Contrapresión y limitación de tasa</li>
+        <li>Arrendamientos, líderes, tokens de cercado</li>
+        <li>Inyección de fallos</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Prerrequisitos</h4>
+      <ul class="smaller">
+        <li>11 Concurrencia, 15 Bases de datos (transacciones)</li>
+        <li>16 Diseño de APIs, 19 Fiabilidad</li>
+        <li>23 Caché, replicación, consistencia</li>
+      </ul>
+      <div class="callout smaller">Las terminales muestran <b>salida real</b> de pequeñas simulaciones con SQLite y la biblioteca estándar escritas para esta presentación. Los nombres de archivo están en las notas del orador.</div>
+    </div>
+  </div>
+  <aside class="notes">Los laboratorios usan Postgres, Redis Streams y Docker. Las demos de las diapositivas usan SQLite en memoria para que se ejecuten en cualquier parte en un segundo. <b>Términos:</b> Postgres y SQLite son bases de datos; Redis es un almacén de datos rápido en memoria que puede actuar como cola; Docker ejecuta programas en contenedores aislados y empaquetados; Docker Compose inicia varios de ellos desde un solo archivo.</aside>
+</section>
+
+<section>
+  <h2>Por qué importa: el doble cobro</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>el worker toma el trabajo</small></div>
+    <div><b>2</b><small>cobra $80 a la tarjeta</small></div>
+    <div class="on"><b>3</b><small>se cae antes del ack</small></div>
+    <div><b>4</b><small>la cola lo vuelve a entregar</small></div>
+    <div><b>5</b><small>cobra otra vez</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout bad smaller">Cada línea del worker pasa la revisión de código por separado. El error está en el <b>patrón</b>: asumió entrega exactamente una vez, algo que ninguna cola ofrece.</div>
+    <div class="callout smaller">A través de una red pierdes tres garantías: una llamada puede <b>fallar</b>, puede <b>tener éxito sin que te enteres</b>, o puede <b>ocurrir dos veces</b>.</div>
+  </div>
+  <aside class="notes">Una reserva que cobra una tarjeta, envía un correo y actualiza un mapa de asientos son en realidad tres sistemas que pueden fallar de forma independiente y en cualquier orden. <b>Términos:</b> un worker es un programa que toma trabajos de una cola de forma continua; un reintento es volver a intentarlo tras un fallo.</aside>
+</section>
+
+<!-- ============================================================ FALLACIES -->
+<section class="section-slide">
+  <h2>1 · La red miente</h2>
+  <p>Un timeout no dice nada sobre si la operación ocurrió.</p>
+</section>
+
+<section>
+  <h2>Las ocho falacias de la computación distribuida</h2>
+  <div class="cols c3">
+    <div class="card smaller">La red es <b>fiable</b></div>
+    <div class="card smaller">La latencia es <b>cero</b></div>
+    <div class="card smaller">El ancho de banda es <b>infinito</b></div>
+    <div class="card smaller">La red es <b>segura</b></div>
+    <div class="card smaller">La topología <b>no cambia</b></div>
+    <div class="card smaller">Hay <b>un solo administrador</b></div>
+    <div class="card smaller">El costo de transporte es <b>cero</b></div>
+    <div class="card smaller">La red es <b>homogénea</b></div>
+    <div class="callout bad smaller">Las ocho son falsas, y cada una ha causado caídas reales.</div>
+  </div>
+  <aside class="notes">Peter Deutsch y colegas en Sun. Las dos primeras importan más para este módulo: las redes poco fiables producen respuestas perdidas y reintentos; la latencia produce timeouts y reentregas por tiempo de visibilidad. <b>Términos:</b> latencia = cuánto tarda una solicitud; ancho de banda = cuántos datos por segundo transporta la red; topología = cómo están conectadas las máquinas.</aside>
+</section>
+
+<section>
+  <h2>Timeout = «desconocido»</h2>
+  <div id="viz-timeout"></div>
+  <aside class="notes">El servidor procesó y confirmó el cobro; solo se perdió la respuesta. El cliente no puede distinguir esto de «la solicitud nunca llegó». Así que haga lo que haga después, reintentar o rendirse, tiene que ser seguro en ambos casos. Eso es idempotencia. <b>Términos:</b> un timeout es rendirse tras esperar demasiado una respuesta; commit = hacer permanente un cambio en la base de datos.</aside>
+</section>
+
+<!-- ============================================================ SYNC VS ASYNC -->
+<section class="section-slide">
+  <h2>2 · Síncrono vs. asíncrono</h2>
+  <p>Mantén corto el camino de cara al usuario. Manda todo lo demás a una cola.</p>
+</section>
+
+<section>
+  <h2>¿Síncrono o asíncrono?</h2>
+  <table class="compact">
+    <tr><th></th><th>Síncrono (HTTP / RPC)</th><th>Asíncrono (cola / tema)</th></tr>
+    <tr><td>¿El llamador espera?</td><td>Sí</td><td>No: encola y sigue adelante</td></tr>
+    <tr><td>Acoplamiento</td><td>El llamador falla si el llamado está caído</td><td>El productor sigue funcionando; la cola amortigua</td></tr>
+    <tr><td>Latencia</td><td>Menor para una sola llamada</td><td>Mayor de extremo a extremo, pero suaviza los picos</td></tr>
+    <tr><td>Buena para</td><td>Lecturas; solicitudes que necesitan una respuesta inmediata</td><td>Correo, procesamiento de pagos, redimensionar imágenes, difusión (fan-out), todo lo lento o reintentable</td></tr>
+  </table>
+  <div id="viz-syncasync"></div>
+  <aside class="notes">Reserva: reservar el asiento debe ser síncrono (el usuario necesita saberlo). Enviar el correo de confirmación no; si el proveedor de correo está caído un minuto, las reservas no deberían fallar. <b>Términos:</b> síncrono = el llamador espera la respuesta; asíncrono = el llamador entrega el trabajo y sigue adelante; proveedor de correo = el servicio externo que envía el correo.</aside>
+</section>
+
+<!-- ============================================================ QUEUES -->
+<section class="section-slide">
+  <h2>3 · Colas y pub/sub</h2>
+  <p>Repartir trabajo, o difundir eventos.</p>
+</section>
+
+<section>
+  <h2>Una cola de trabajo y cómo escalar consumidores</h2>
+  <div id="viz-queue"></div>
+  <aside class="notes">Punto a punto: cada mensaje va exactamente a un consumidor del grupo. La profundidad de la cola es la señal: si crece, los consumidores son más lentos que los productores. Añade consumidores y se vacía. Así escalas el trabajo en segundo plano sin tocar al productor. <b>Términos:</b> profundidad de la cola = cuántos mensajes esperan; el productor mete mensajes, el consumidor los saca.</aside>
+</section>
+
+<section>
+  <h2>Pub/sub: un evento, muchos suscriptores</h2>
+  <div id="viz-pubsub"></div>
+  <aside class="notes">Cada grupo de suscriptores recibe todos los mensajes. El servicio de reservas no sabe ni le importa quién escucha: añadir analítica más adelante no exige ningún cambio en el publicador. Los brokers basados en log como Kafka y Redis Streams mantienen el log reproducible y ordenado dentro de una partición, así que usa la misma clave para todos los eventos de una reserva. <b>Términos:</b> pub/sub = publicación/suscripción, donde los emisores difunden eventos y cualquier parte interesada escucha; broker = el servidor que ejecuta las colas; Kafka y Redis Streams guardan los mensajes en un log ordenado que se puede volver a leer.</aside>
+</section>
+
+<section>
+  <h2>Semántica de entrega</h2>
+  <table class="compact">
+    <tr><th>Semántica</th><th>Cómo</th><th>Riesgo</th></tr>
+    <tr><td>A lo sumo una vez</td><td>Ack <b>antes</b> de procesar</td><td class="bad">Se pierden mensajes si hay una caída</td></tr>
+    <tr><td><b>Al menos una vez</b></td><td>Procesar, <b>y luego</b> ack</td><td class="bad"><b>Duplicados</b> ante una caída o una reentrega. El valor por defecto realista.</td></tr>
+    <tr><td><em>Efectos</em> exactamente una vez</td><td>Al menos una vez + procesamiento idempotente</td><td>Requiere un diseño deliberado</td></tr>
+  </table>
+  <div id="viz-ackorder"></div>
+  <aside class="notes">La mayoría de los brokers usan por defecto al menos una vez. Los consumidores generados por IA suelen hacer ack al principio «para evitar la reentrega», lo que se convierte en silencio en a lo sumo una vez: una caída pierde el mensaje. <b>Términos:</b> ack = el consumidor diciéndole a la cola «listo, borra este mensaje»; semántica = las garantías que se ofrecen; efecto secundario = todo lo que el código cambia fuera de sí mismo, como cobrar una tarjeta.</aside>
+</section>
+
+<section>
+  <h2>Al menos una vez significa duplicados</h2>
+  <div id="viz-dup"></div>
+  <aside class="notes">El worker produce el efecto secundario y luego se cae (o se pierde su ack) antes de que el broker registre el ack. El broker hace exactamente lo que prometió: volver a entregar. El worker ingenuo cobra dos veces.</aside>
+</section>
+
+<section>
+  <h2>Los duplicados pueden ser concurrentes</h2>
+  <div id="viz-visibility"></div>
+  <aside class="notes">El tiempo de visibilidad (SQS) o el plazo de ack (Pub/Sub) oculta un mensaje tomado durante T segundos. Un consumidor que simplemente va lento, no muerto, pierde su reclamación y un segundo consumidor empieza el mismo mensaje mientras el primero sigue trabajando. Las comprobaciones «if id in processed» compiten entre sí (race); una restricción de unicidad no. <b>Términos:</b> SQS y Pub/Sub son los servicios de colas administrados de Amazon y Google; una reclamación es el derecho temporal a procesar un mensaje.</aside>
+</section>
+
+<section>
+  <h2>Mensajes venenosos y colas de mensajes fallidos</h2>
+  <div id="viz-dlq"></div>
+  <aside class="notes">Un mensaje mal formado, o uno que dispara un error, falla siempre. Sin un límite se reintenta eternamente y puede bloquear una partición. Limita los reintentos, muévelo a una DLQ, genera alertas según la profundidad de la DLQ y da a quienes operan el sistema una herramienta de reproducción una vez corregido el error. <b>Términos:</b> DLQ = cola de mensajes fallidos (dead-letter queue), una zona de retención para mensajes que siguen fallando; mal formado = datos mal construidos; partición = un carril ordenado de un log.</aside>
+</section>
+
+<section>
+  <h2>Reintentos: retroceso exponencial con jitter</h2>
+  <div id="viz-jitter"></div>
+  <div id="viz-term-jitter" class="short-term"></div>
+  <aside class="notes">Salida real de jitter.py, y el mismo modelo graficado: 1,000 clientes fallan en t = 0 y reintentan 5 veces con base de 100 ms. Sin jitter reintentan en oleadas sincronizadas: los 1,000 en la misma ventana de 10 ms, cinco veces. Con jitter completo, sleep(random(0, base·2^attempt)), se reparten en 265 ventanas con un pico de 149. Reintenta solo los errores transitorios: timeouts, 503, limitación de tasa. Nunca los 400. <b>Términos:</b> jitter = una cantidad aleatoria añadida a las esperas; retroceso exponencial = duplicar la espera tras cada fallo; 10 ms = diez milésimas de segundo.</aside>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · Idempotencia</h2>
+  <p>Hacerlo dos veces tiene el mismo efecto que hacerlo una.</p>
+</section>
+
+<section>
+  <h2>¿Idempotente o no?</h2>
+  <div class="cols">
+    <table class="compact">
+      <tr><th>Operación</th><th></th></tr>
+      <tr><td><code>SET seat_status = 'booked'</code></td><td class="good">✓ idempotente</td></tr>
+      <tr><td><code>balance = balance - 50</code></td><td class="bad">✗ dos veces = −100</td></tr>
+      <tr><td><code>INSERT INTO charges …</code></td><td class="bad">✗ dos filas</td></tr>
+      <tr><td><code>INSERT … ON CONFLICT (charge_id) DO NOTHING</code></td><td class="good">✓ con una clave única</td></tr>
+      <tr><td><code>GET /events/42</code></td><td class="good">✓ sin efecto</td></tr>
+      <tr><td>«enviar recibo por correo»</td><td class="bad">✗ dos correos</td></tr>
+    </table>
+    <div>
+      <ul class="checks smaller">
+        <li>Las escrituras absolutas («establecer en X») son idempotentes; las relativas («sumar X») no</li>
+        <li>Dale a cada efecto un <b>ID único</b> y deja que una restricción rechace el segundo</li>
+        <li>Efectos externos (correo, APIs de terceros): usa su clave de idempotencia, o acepta y concilia</li>
+      </ul>
+      <p class="tiny muted">El ejercicio 2 tiene cinco más para clasificar.</p>
+    </div>
+  </div>
+  <aside class="notes">El truco casi siempre es el mismo: convertir «haz X» en «haz X con ID k, a menos que k ya se haya hecho».</aside>
+</section>
+
+<section>
+  <h2>El consumidor idempotente</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2|3-6|7-8|9-10|11">
+def handle(msg):
+    with db.transaction():
+        inserted = db.execute(
+            "INSERT INTO processed_messages (id) VALUES (%s) "
+            "ON CONFLICT DO NOTHING", msg.id,
+        ).rowcount
+        if inserted == 0:
+            return                       # duplicate: just ack
+        db.execute("INSERT INTO charges (job_id, amount) "
+                   "VALUES (%s, %s)", msg.job_id, msg.amount)
+    queue.ack(msg)                       # ack AFTER the commit
+    </code></pre>
+    <div>
+      <ul class="smaller">
+        <li><b>La misma transacción</b>: el registro de deduplicación y el efecto se confirman juntos o no se confirman</li>
+        <li>Una clave única hace seguros los duplicados concurrentes: el segundo <code>INSERT</code> espera y luego no hace nada</li>
+        <li>Ack al final. Una caída antes del ack → reentrega → la deduplicación la absorbe</li>
+      </ul>
+      <div class="callout ai smaller">Error típico de la IA: <code>if msg.id in processed_ids:</code> con un <code>set</code> de Python. Se pierde al reiniciar, no se comparte entre workers y compite (race).</div>
+    </div>
+  </div>
+  <aside class="notes">Avanza paso a paso. Pregunta: ¿qué pasa si nos caemos entre la línea 10 y la línea 11? (La transacción se confirmó; la reentrega encuentra la fila de deduplicación; hacemos ack. Correcto.) ¿Y entre la línea 6 y la 9? (La transacción revierte ambas cosas; la reentrega lo procesa. Correcto.) <b>Términos:</b> una transacción agrupa cambios de la base de datos para que ocurran todos o ninguno; rollback los deshace; dedup = eliminar duplicados.</aside>
+</section>
+
+<section>
+  <h2>El consumidor idempotente, paso a paso</h2>
+  <div id="viz-idem"></div>
+  <aside class="notes">La misma caída, la misma reentrega que antes. La diferencia es la fila de processed_messages que se confirmó en la misma transacción que el cobro.</aside>
+</section>
+
+<section>
+  <h2>Medido: 1,000 trabajos, 5% se caen antes del ack</h2>
+  <div id="viz-term-dup"></div>
+  <aside class="notes">Salida real de dup.py: SQLite en memoria, un worker que se cae antes de hacer ack con probabilidad de 5%, y los trabajos sin ack se vuelven a entregar. Las mismas entregas en ambas ejecuciones: 1,057. El worker ingenuo cobró 54 trabajos dos veces (57 cobros de más, porque algunos se reentregaron más de una vez). El idempotente cobró cada trabajo exactamente una vez.</aside>
+</section>
+
+<section>
+  <h2>Claves de idempotencia para APIs</h2>
+  <div id="viz-idemkey"></div>
+  <aside class="notes">Las APIs de pagos funcionan así. La clave la genera el cliente y tiene alcance por cliente, se guarda de forma durable junto con el resultado, y las solicitudes concurrentes con la misma clave se manejan con una restricción de unicidad y un estado «procesando»: la segunda espera o recibe 409. <b>Términos:</b> UUID = un identificador único aleatorio; una restricción de unicidad es una regla de la base de datos que rechaza valores duplicados; Stripe es una empresa de pagos con una API pública.</aside>
+</section>
+
+<section>
+  <h2>El mito de exactamente una vez</h2>
+  <div id="viz-exactly"></div>
+  <aside class="notes">La entrega exactamente una vez es imposible en general: el receptor no puede distinguir un ack perdido de un mensaje perdido, así que el emisor debe arriesgarse a perder o a duplicar. Lo que sí puedes construir son efectos exactamente una vez. Las funciones de los brokers que se anuncian como «exactly-once» (por ejemplo, las transacciones de Kafka) lo ofrecen dentro de ese único sistema; en cuanto tu consumidor escribe en una base de datos o llama a una API, necesitas idempotencia otra vez.</aside>
+</section>
+
+<!-- ============================================================ OUTBOX -->
+<section class="section-slide">
+  <h2>5 · Dobles escrituras y el outbox</h2>
+  <p>No se puede escribir de forma atómica en dos sistemas distintos.</p>
+</section>
+
+<section>
+  <h2>El error de la doble escritura</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2-3|4">
+def book(seat_id, user_id):
+    db.execute("UPDATE seats ...")
+    db.commit()                        # 1. DB
+    queue.publish("BookingConfirmed")  # 2. broker
+    </code></pre>
+    <p class="smaller middle">Las herramientas de IA generan esto todo el tiempo. Invertir el orden produce el error opuesto.</p>
+  </div>
+  <div id="viz-dual"></div>
+  <aside class="notes">Caída entre 1 y 2: el asiento queda reservado pero no hay correo de confirmación, ni analítica, ni invalidación de caché. Publicar primero: sale un evento de una reserva que quizá nunca se confirme.</aside>
+</section>
+
+<section>
+  <h2>El outbox transaccional</h2>
+  <div id="viz-outbox"></div>
+  <aside class="notes">El evento es una fila en la misma base de datos, escrita en la misma transacción que la reserva. Un relay publica las filas sin enviar y las marca como enviadas. El relay puede caerse entre publicar y marcar como enviada, así que puede publicar dos veces: de nuevo al menos una vez, por lo que los consumidores deben ser idempotentes. Usa el ID de la fila del outbox como ID del mensaje. <b>Términos:</b> un relay es un proceso pequeño que copia filas de la tabla outbox a la cola.</aside>
+</section>
+
+<section>
+  <h2>Medido: caída en el 10% de las reservas</h2>
+  <div>
+    <pre><code class="language-python" data-trim>
+with db.transaction():
+    db.execute("UPDATE seats SET status='booked' "
+               "WHERE id=%s", seat)
+    db.execute("INSERT INTO outbox (type, seat) "
+               "VALUES ('BookingConfirmed', %s)", seat)
+
+# relay (separate process), forever:
+for row in db.query("SELECT * FROM outbox WHERE sent=0"):
+    broker.publish(row.type, row, id=row.id)
+    db.execute("UPDATE outbox SET sent=1 WHERE id=%s", row.id)
+    </code></pre>
+    <div id="viz-term-outbox" class="short-term"></div>
+  </div>
+  <aside class="notes">Salida real de outbox.py: 100 reservas, y el manejador de la solicitud se cae justo después del commit en la BD en el 10% de ellas. Doble escritura: 10 eventos perdidos para siempre. Outbox: las filas están en la base de datos, así que el relay publica las 100. Las herramientas de captura de cambios de datos como Debezium implementan el relay leyendo el log de la base de datos.</aside>
+</section>
+
+<!-- ============================================================ SAGAS -->
+<section class="section-slide">
+  <h2>6 · Sagas</h2>
+  <p>Transacciones entre servicios, sin una transacción distribuida.</p>
+</section>
+
+<section>
+  <h2>Pasos y compensaciones</h2>
+  <table class="compact">
+    <tr><th>Paso</th><th>Acción (transacción local)</th><th>Compensación (deshacer semántico)</th></tr>
+    <tr><td>1</td><td>Reservar asiento: <code>held</code>, expira en 10 min</td><td>Liberar asiento</td></tr>
+    <tr><td>2</td><td>Cobrar la tarjeta</td><td>Reembolsar</td></tr>
+    <tr><td>3</td><td>Emitir el boleto</td><td>Anular el boleto</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><b>Idempotente</b>: cada paso y cada compensación se reintentará. Un reembolso emitido dos veces es una pérdida real.</div>
+    <div class="card smaller"><b>Semántica</b>, no una reversión: el cliente puede ver el cobro <em>y</em> el reembolso.</div>
+    <div class="card smaller">Estados intermedios <b>visibles</b>: diseña <code>held</code> de forma explícita, con una expiración.</div>
+  </div>
+  <aside class="notes">El commit en dos fases existe, pero es lento y frágil y exige que todos los participantes lo soporten, así que rara vez se usa entre servicios. <b>Términos:</b> commit en dos fases = un protocolo donde cada participante vota «listo» antes de que todos confirmen a la vez; compensación = una acción que deshace en sentido semántico un paso anterior (un reembolso por un cobro).</aside>
+</section>
+
+<section>
+  <h2>Una saga orquestada que falla en el paso 3</h2>
+  <div id="viz-saga"></div>
+  <aside class="notes">El orquestador es una máquina de estados persistida en la base de datos. Conduce los pasos; cuando uno falla, ejecuta las compensaciones en orden inverso. Como el estado está persistido, un orquestador caído se reanuda donde se quedó. <b>Términos:</b> máquina de estados = un registro de en qué paso va el flujo; persistido = guardado en disco.</aside>
+</section>
+
+<section>
+  <h2>Medido: repetir una saga es seguro</h2>
+  <div id="viz-term-saga" class="mid-term"></div>
+  <aside class="notes">Salida real de saga.py. El orquestador ejecuta la saga, el paso 3 falla y compensa. Luego simulamos una caída y repetimos desde el log: cada paso y cada compensación tiene una clave de idempotencia, así que nada se ejecuta dos veces. Estado final: un cobro, un reembolso, asiento libre.</aside>
+</section>
+
+<section>
+  <h2>Orquestación vs. coreografía</h2>
+  <div id="viz-choreo"></div>
+  <aside class="notes">La orquestación es la opción recomendada por defecto: un solo lugar para leer el flujo, probarlo y ver dónde está atascada cada reserva. La coreografía no tiene coordinador central, lo que suena muy bien hasta que tienes cinco servicios reaccionando a los eventos de los demás y nadie puede decir qué pasa cuando falla el paso 3.</aside>
+</section>
+
+<!-- ============================================================ BACKPRESSURE -->
+<section class="section-slide">
+  <h2>7 · Contrapresión y descarte de carga</h2>
+  <p>Cuando los productores superan a los consumidores, algo tiene que ceder. Elige qué.</p>
+</section>
+
+<section>
+  <h2>Las colas sin límite convierten la sobrecarga en un atraso</h2>
+  <div id="viz-backpressure"></div>
+  <div id="viz-term-bp" class="short-term"></div>
+  <aside class="notes">Salida real de backpressure.py y el mismo modelo graficado durante 60 s: llegan 120 solicitudes/s, la capacidad es de 100/s. La cola sin límite crece 20 por segundo para siempre; después de un minuto una solicitud nueva espera 12 segundos, mucho después de que todos los clientes hayan agotado el timeout y reintentado. La cola acotada limita la espera a medio segundo y rechaza rápido el exceso con 429. <b>Términos:</b> contrapresión = presionar hacia atrás a los productores cuando los consumidores no dan abasto; atraso (backlog) = trabajo acumulado en espera.</aside>
+</section>
+
+<section>
+  <h2>La ley de Little: por qué las dependencias lentas agotan los pools</h2>
+  <div class="cols w40">
+    <div>
+      $$L = \lambda \cdot W$$
+      <p class="smaller">en curso = tasa de llegada × tiempo en el sistema</p>
+      <p class="smaller">500 RPS × 0.2 s = <b>100</b> plazas<br>500 RPS × 2 s = <b>1,000</b> plazas</p>
+      <div class="callout warn smaller">La dependencia se volvió 10× más lenta; tu servicio necesita 10× los hilos, las conexiones y la memoria, o dejará de aceptar trabajo.</div>
+    </div>
+    <div id="viz-little"></div>
+  </div>
+  <aside class="notes">Por eso los timeouts importan tanto: acotan W. Cada timeout descendente debería ser más corto que el ascendente para que los llamadores no esperen un trabajo que ya nadie quiere. El ejercicio 5 usa otros números. <b>Términos:</b> ley de Little: solicitudes en curso = tasa de llegada × tiempo que tarda cada una; un pool es un conjunto fijo de workers o conexiones reutilizables.</aside>
+</section>
+
+<section>
+  <h2>Cortacircuitos: falla rápido</h2>
+  <div id="viz-breaker"></div>
+  <aside class="notes">Tras fallos repetidos, deja de llamar a la dependencia durante un periodo de enfriamiento y falla de inmediato (o sirve una alternativa). Luego deja pasar una solicitud de prueba. Así mantienes libres tus hilos y le das a la dependencia margen para recuperarse en lugar de seguir martilleándola. <b>Términos:</b> cortacircuitos (circuit breaker) = un interruptor que deja de llamar a una dependencia que falla durante un tiempo, como un interruptor eléctrico; alternativa (fallback) = una respuesta de respaldo más simple.</aside>
+</section>
+
+<section>
+  <h2>Caja de herramientas contra la sobrecarga</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Colas acotadas</b>: cuando se llenan, bloquean o rechazan (429/503). Rechazar rápido es mejor que fallar lento</li>
+      <li><b>Descarte de carga</b>: descarta primero el trabajo de baja prioridad (la analítica antes que el pago)</li>
+      <li><b>Límites de concurrencia</b>: limita las solicitudes en curso por instancia</li>
+      <li><b>Timeouts en todas partes</b>, cada vez más cortos hacia abajo</li>
+      <li><b>Cortacircuitos</b> alrededor de las dependencias inestables</li>
+    </ul>
+    <div class="callout smaller"><b>Sala de espera virtual</b> para las ventas: admite compradores al ritmo que el camino de reserva pueda manejar; a todos los demás se les da un lugar en la fila. Es contrapresión con una interfaz amable, y es la respuesta al problema del evento popular del Módulo 23.</div>
+  </div>
+  <aside class="notes">Pregunta: en P3, ¿qué trabajo descartarías primero? Normalmente los eventos de analítica y las llamadas de recomendaciones, nunca la retención del asiento. <b>Términos:</b> descarte de carga (load shedding) = soltar a propósito trabajo de baja prioridad durante una sobrecarga; P3 = el tercer proyecto del curso.</aside>
+</section>
+
+<!-- ============================================================ RATE LIMITING -->
+<section class="section-slide">
+  <h2>8 · Limitación de tasa</h2>
+  <p>Proteger el servicio; garantizar equidad.</p>
+</section>
+
+<section>
+  <h2>El token bucket</h2>
+  <div id="viz-bucket"></div>
+  <aside class="notes">La capacidad B permite ráfagas; la tasa de recarga r impone el promedio a largo plazo. Esta demo: capacidad 5, recarga de 1 token por segundo, una ráfaga de 8 en t = 0 y luego una solicitud cada 0.5 s. El mismo algoritmo en Python produjo la terminal de la siguiente diapositiva. <b>Términos:</b> token bucket = un contador que se rellena de forma constante y se gasta uno por solicitud; ráfaga (burst) = un aumento repentino y breve.</aside>
+</section>
+
+<section>
+  <h2>Token bucket: código y salida real</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def allow(bucket, now):
+    elapsed = now - bucket.last
+    bucket.tokens = min(bucket.capacity,
+                        bucket.tokens + elapsed * bucket.rate)
+    bucket.last = now
+    if bucket.tokens >= 1:
+        bucket.tokens -= 1
+        return True
+    return False          # → 429 + Retry-After
+    </code></pre>
+    <div id="viz-term-bucket"></div>
+  </div>
+  <aside class="notes">Salida real de bucket_demo.py. El ejercicio 6 usa capacidad 10 y recarga de 2/s; resuélvelo a mano y luego compruébalo con el mismo script.</aside>
+</section>
+
+<section>
+  <h2>Las ventanas fijas permiten ráfagas de 2× en el borde</h2>
+  <div id="viz-window" class="window"></div>
+  <aside class="notes">Ventana fija: cuenta las solicitudes por segundo de calendario, con límite 5. Cinco solicitudes a los 0.9 s y cinco a los 1.1 s están cada una dentro del límite de su propia ventana, pero son 10 solicitudes en 0.2 s. Las ventanas deslizantes y los token buckets no tienen este borde. El laboratorio 24.3 te pide encontrarlo con una prueba de propiedades.</aside>
+</section>
+
+<section>
+  <h2>Limitación de tasa distribuida</h2>
+  <div id="viz-distlimit"></div>
+  <aside class="notes">Los contadores por proceso detrás de un balanceador de carga le dan a un cliente N veces el límite. Usa un almacén compartido con una operación atómica (Redis INCR + EXPIRE, o un script Lua para un token bucket), o acepta límites aproximados por instancia de limit/N. Decide entre fallar abierto o cerrado: la mayoría de las APIs fallan abierto; los limitadores de intentos de inicio de sesión fallan cerrado. <b>Términos:</b> balanceador de carga = un servidor que reparte solicitudes entre varias copias de la aplicación; Redis INCR suma 1 a un contador y EXPIRE lo borra tras un tiempo; Lua = un pequeño lenguaje de scripts que Redis puede ejecutar de forma atómica (como un paso indivisible).</aside>
+</section>
+
+<!-- ============================================================ COORDINATION -->
+<section class="section-slide">
+  <h2>9 · Arrendamientos, líderes, cercado</h2>
+  <p>Cuando exactamente un nodo debe hacer algo.</p>
+</section>
+
+<section>
+  <h2>Arrendamientos y el problema de la pausa</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>Elección de líder</h4>Usa un sistema de consenso: etcd, ZooKeeper, Consul o una base de datos con consistencia fuerte. <b>No construyas el tuyo.</b></div>
+    <div class="card smaller"><h4>Arrendamientos</h4>El liderazgo se concede por un tiempo limitado (digamos 10 s) y hay que renovarlo. Si quien lo tiene muere, expira y otro toma el relevo.</div>
+    <div class="card smaller"><h4>La pausa</h4>Una pausa del GC, una migración de VM o la tapa de una laptop cerrada dura más que el arrendamiento. El antiguo líder despierta y sigue actuando. Split brain.</div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:14px">El antiguo líder no puede saber que estuvo en pausa: desde su punto de vista no pasó el tiempo. Comprobar «¿mi arrendamiento sigue vigente?» justo antes de escribir no ayuda, porque la pausa puede ocurrir entre la comprobación y la escritura.</div>
+  <aside class="notes">Este es el argumento de Kleppmann en «How to do distributed locking». La solución tiene que estar en el recurso que se protege, no en el cliente. <b>Términos:</b> arrendamiento (lease) = un candado que expira por sí solo; pausa del GC = el entorno de ejecución del lenguaje congela brevemente el programa para recuperar memoria; líder zombi = un antiguo líder que no sabe que fue reemplazado.</aside>
+</section>
+
+<section>
+  <h2>Los tokens de cercado detienen al líder zombi</h2>
+  <div id="viz-fencing"></div>
+  <aside class="notes">Cada concesión viene con un número que solo crece. El almacenamiento recuerda el token más alto que ha visto y rechaza los menores. Dos líderes se convierten en una escritura rechazada en lugar de datos corruptos.</aside>
+</section>
+
+<section>
+  <h2>Medido: con y sin cercado</h2>
+  <div id="viz-term-fencing"></div>
+  <aside class="notes">Salida real de fencing.py. Sin cercado, la escritura obsoleta del zombi llega al final y sobrescribe el saldo más nuevo de B. Con cercado, el almacenamiento rechaza el token 33 después de haber visto el 34.</aside>
+</section>
+
+<section>
+  <h2>A menudo el mejor candado es no tener candado</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-sql" data-trim>
+-- claim a seat atomically: no lock service needed
+UPDATE seats
+   SET status = 'held', holder = :user, held_until = now() + interval '10 min'
+ WHERE id = :seat AND status = 'available';
+-- rowcount = 1 → you got it; 0 → someone else did
+      </code></pre>
+      <pre><code class="language-sql" data-trim>
+-- or let a constraint decide
+CREATE UNIQUE INDEX one_booking_per_seat ON bookings (event_id, seat_id);
+      </code></pre>
+    </div>
+    <div>
+      <ul class="smaller">
+        <li>Redis <code>SET key val NX PX 10000</code> sirve para la <b>eficiencia</b>: evitar trabajo duplicado que es inofensivo si ocurre</li>
+        <li>Para la <b>corrección</b> no basta, a menos que el recurso compruebe tokens de cercado</li>
+        <li>Las actualizaciones condicionales y las restricciones de unicidad son correctas por construcción</li>
+      </ul>
+      <div class="callout ai smaller">La IA recurre a un candado de Redis sin expiración, o con expiración y sin cercado. Pregunta: «¿y si quien lo tiene se pausa 30 s?»</div>
+    </div>
+  </div>
+  <aside class="notes">El ejercicio 7 pide una línea de tiempo concreta de doble asignación con un candado de Redis de 30 s. Esta diapositiva muestra la alternativa sin candado.</aside>
+</section>
+
+<!-- ============================================================ FAILURE INJECTION -->
+<section class="section-slide">
+  <h2>10 · Inyección de fallos</h2>
+  <p>Nada de esto está verificado hasta que provocas el fallo y compruebas la invariante.</p>
+</section>
+
+<section>
+  <h2>Inyecta los fallos y luego comprueba la invariante</h2>
+  <div id="viz-chaos"></div>
+  <aside class="notes">Mata workers a mitad del procesamiento (docker kill, kill -9), entrega cada mensaje dos veces, añade latencia o corta conexiones (Toxiproxy, tc netem), detén el broker o la base de datos durante 30 s. Luego verifica las invariantes: ningún asiento reservado dos veces, cada reserva confirmada tiene exactamente un cobro, cada fila del outbox se envía tarde o temprano, DLQ vacía o explicada. P3 lo exige. <b>Términos:</b> docker kill detiene de golpe un contenedor; kill -9 detiene a la fuerza un proceso por su ID; Toxiproxy y tc netem simulan una mala red; invariante = una afirmación que siempre debe cumplirse.</aside>
+</section>
+
+<section>
+  <h2>Medido: un pequeño arnés de caos</h2>
+  <div class="cols w40">
+    <div>
+      <pre><code class="language-sql" data-trim>
+-- the invariant: every job charged exactly once
+SELECT job_id, COUNT(*)
+  FROM charges
+ GROUP BY job_id
+HAVING COUNT(*) <> 1;
+-- must return no rows
+      </code></pre>
+      <p class="smaller">Ejecútala después de <b>cada</b> ejecución de caos, en CI.</p>
+    </div>
+    <div id="viz-term-chaos"></div>
+  </div>
+  <aside class="notes">Salida real de chaos.py: 20 ejecuciones por manejador, 300 trabajos cada una, 5% de las entregas se caen antes del ack y 2% las duplica el broker. El manejador ingenuo rompe la invariante en cada ejecución; el idempotente nunca. Una ejecución exitosa prueba poco; veinte con distintas semillas son evidencia. <b>Términos:</b> arnés de caos = un script de pruebas que inyecta fallos aleatorios; manejador (handler) = la función que procesa un mensaje.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA en esto (1/2)</h2>
+  <table class="compact">
+    <tr><th>Modo de fallo</th><th>Cómo se ve</th><th>Detección</th></tr>
+    <tr><td>Asume exactamente una vez</td><td>Sin deduplicación; incrementa contadores o cobra tarjetas directamente</td><td>«¿Entregado dos veces? ¿De forma concurrente?» Ejecuta una prueba de entrega duplicada</td></tr>
+    <tr><td>Ack antes de procesar</td><td><code>msg.ack()</code> al principio «para evitar la reentrega»</td><td>¿Dónde está el ack respecto de los efectos secundarios?</td></tr>
+    <tr><td>Dobles escrituras</td><td>Commit y luego <code>publish()</code>, o al revés</td><td>Busca con grep publicaciones/llamadas HTTP junto a los commits; exige un outbox</td></tr>
+    <tr><td>Deduplicación fuera de la transacción</td><td><code>if id in processed</code>, y luego procesa</td><td>El registro de deduplicación y el efecto deben confirmarse de forma atómica</td></tr>
+    <tr><td>Reintentos malos</td><td><code>while True: try … except: continue</code></td><td>Retroceso, jitter, límite, solo errores reintentables</td></tr>
+  </table>
+  <aside class="notes">Los modelos locales pequeños cometen estos errores casi siempre. Haz que escriban un worker y luego que encuentren sus propios errores con estas preguntas.</aside>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en esto (2/2)</h2>
+  <table class="compact">
+    <tr><th>Modo de fallo</th><th>Cómo se ve</th><th>Detección</th></tr>
+    <tr><td>Colas sin límite, sin DLQ</td><td><code>queue.Queue()</code> sin maxsize; reentrega infinita</td><td>«¿Qué pasa con una carga 10× mayor? ¿Y con un mensaje mal formado?»</td></tr>
+    <tr><td>Candados distribuidos ingenuos</td><td>Candado de Redis sin expiración, o sin cercado</td><td>«¿Y si quien lo tiene se pausa 30 s?»</td></tr>
+    <tr><td>Límites de tasa en proceso</td><td>Un diccionario de contadores en la memoria de la aplicación</td><td>Ejecuta 3 instancias y prueba el límite</td></tr>
+    <tr><td>Compensaciones no idempotentes</td><td>Reembolso emitido dos veces en un reintento</td><td>Ejecuta las compensaciones dos veces en las pruebas</td></tr>
+    <tr><td>«Exactamente una vez» por configuración</td><td>Activa una opción del broker y elimina la deduplicación</td><td>¿La garantía cubre la escritura en la BD y la llamada a la API?</td></tr>
+  </table>
+  <aside class="notes">La última fila: las funciones de exactamente una vez a nivel de broker cubren el broker, no tu base de datos ni Stripe.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Cada consumidor: ¿entrega duplicada? ¿Duplicado concurrente?</li>
+      <li>Ack después del efecto; deduplicación atómica con el efecto</li>
+      <li>Ninguna escritura en dos sistemas sin un outbox o una clave de idempotencia</li>
+      <li>Reintentos: retroceso exponencial acotado, jitter, solo errores reintentables</li>
+      <li>Colas acotadas; DLQ con alertas y reproducción</li>
+      <li>Toda llamada de red tiene un timeout; el descendente es más corto que el ascendente</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Flujos: estados intermedios y compensaciones idempotentes</li>
+      <li>Los candados para la corrección tienen arrendamientos y cercado, o se reemplazan por actualizaciones condicionales</li>
+      <li>¿Limitación de tasa global o por instancia? Almacén caído → ¿abierto o cerrado?</li>
+      <li>Los supuestos de orden coinciden con las claves de partición</li>
+      <li>Una prueba de inyección de fallos demuestra cada uno de los puntos anteriores</li>
+    </ul>
+  </div>
+  <aside class="notes">El último punto es el que hace verdaderos a los demás.</aside>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>24.1 Rompe el worker</b><br>La IA escribe un worker <code>charge</code> con Redis Streams. Escribe la consulta de la invariante, encola 1,000 trabajos, haz <code>docker kill</code> al worker repetidamente, cuenta los duplicados. Especifica tú la corrección; repite hasta que la invariante se cumpla. ★ Duplicados concurrentes.</div>
+    <div class="callout lab smaller"><b>24.2 Outbox</b><br>Obtén el endpoint con doble escritura de la IA, inyecta una caída entre el commit y la publicación, muestra el evento perdido. Construye un outbox + relay; haz caer el relay; demuestra que el consumidor idempotente absorbe los duplicados.</div>
+    <div class="callout lab smaller"><b>24.3 Limitador de tasa y contrapresión</b><br>Token bucket vs. ventana fija con pruebas de propiedades; encuentra la ráfaga en el borde. Mueve el bucket a Redis y verifica que es global entre 3 instancias. Sobrecarga P3 con y sin límites.</div>
+  </div>
+  <aside class="notes">El laboratorio 24.1 es el que el estudiantado recuerda. Ver 50 dobles cobros en su propia base de datos vuelve concreta la idempotencia.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>¿Por qué un cliente que recibe un timeout de una API de pagos no puede saber si se le cobró? ¿Qué debería ofrecer la API?</li>
+      <li class="fragment" data-fragment-index="1">Encuentra los errores: <code>msg = queue.receive(); queue.ack(msg); if msg.id in processed_ids: continue; charge_card(…); processed_ids.add(msg.id)</code> (un <code>set</code> de Python)</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>Respuestas:</b> (1) Puede que la solicitud se haya procesado y confirmado y solo se perdió la respuesta, lo que se ve idéntico a que la solicitud nunca llegó. La API debería aceptar una clave de idempotencia, guardar el resultado por clave y devolverlo en el reintento. (2) Ack antes de procesar: una caída después del ack pierde el cobro. El conjunto de deduplicación vive en memoria: se pierde al reiniciar y no se comparte entre workers, así que los duplicados pasan. Comprobar y luego actuar compite con las entregas concurrentes. El cobro y el registro de deduplicación no son atómicos. Corrección: una fila de deduplicación en la misma transacción de BD que el efecto, con una clave única, y ack después del commit.</p>
+  </div>
+  <aside class="notes">La pregunta 2 es el ejercicio 3. El estudiantado suele encontrar dos de los cuatro errores.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="3">
+      <li>800 RPS con 50 ms de latencia promedio: ¿cuántas solicitudes hay en curso? ¿Y con 1.5 s?</li>
+      <li class="fragment" data-fragment-index="1">El líder A tiene un arrendamiento con el token 33, se pausa 20 s y luego escribe. B obtuvo mientras tanto el token 34. ¿Qué debe hacer el almacenamiento?</li>
+      <li class="fragment" data-fragment-index="2">El relay se cae después de publicar una fila del outbox pero antes de marcarla como enviada. ¿Qué ocurre y por qué está bien?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (3) L = λW: 800 × 0.05 = 40; 800 × 1.5 = 1,200. Con 4 instancias × 100 workers = 400 plazas, el servicio se satura y empieza a encolar o a rechazar. (4) Recordar el token más alto visto (34) y rechazar las escrituras con tokens menores, de modo que se rechaza la escritura de A. (5) Al reiniciar, el relay publica la fila otra vez: un duplicado. Está bien porque los consumidores deduplican por el ID de la fila del outbox.</p>
+  </div>
+  <aside class="notes">La pregunta 3 es el ejercicio 5.</aside>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>A través de una red, un timeout significa <b>«desconocido»</b>. Todo lo que reintentes debe ser idempotente</li>
+    <li>Asume <b>al menos una vez</b>. Los <em>efectos</em> exactamente una vez vienen de deduplicar en la misma transacción que el efecto</li>
+    <li>Nunca escribas en dos sistemas y esperes lo mejor: usa el <b>outbox transaccional</b></li>
+    <li><b>Sagas</b>: pasos locales más compensaciones idempotentes</li>
+    <li>Las <b>colas acotadas</b>, los timeouts, los límites de concurrencia y el descarte de carga hacen que la sobrecarga sea controlable</li>
+    <li>Los candados para la corrección necesitan <b>arrendamientos y cercado</b>; prefiere las actualizaciones condicionales</li>
+    <li>Nada está verificado hasta que <b>inyectas el fallo</b> y compruebas la invariante</li>
+  </ul>
+  <aside class="notes">Siguiente: documentos de diseño y estimación. Pondremos estos patrones por escrito como decisiones con compromisos y números.</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- timeout = unknown
+  Viz.sequence('#viz-timeout', {
+    actors: [{ id: 'c', label: 'cliente', cls: 'blue' }, { id: 's', label: 'API de pagos', cls: 'amber' }, { id: 'd', label: 'BD del libro mayor' }],
+    intro: 'POST /charge  $80',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /charge $80' },
+      { from: 's', to: 'd', label: 'INSERT charge' },
+      { from: 'd', to: 's', label: 'COMMIT ok', dashed: true, caption: 'El cobro está confirmado. El dinero se movió.' },
+      { from: 's', to: 'c', label: '200 OK', lost: true, dashed: true, caption: 'La respuesta se pierde: una conexión caída, un reinicio del proxy.' },
+      { note: '… timeout de 5 s …', over: ['c', 's'] },
+      { from: 'c', to: 'c', label: 'timeout: ¿funcionó?', cls: 'red', caption: 'Desde el cliente, esto se ve exactamente igual que «la solicitud nunca llegó».' },
+      { from: 'c', to: 's', label: 'reintento POST /charge $80', cls: 'amber', caption: 'Reintentar arriesga un doble cobro; rendirse arriesga perder uno.' },
+      { from: 's', to: 'd', label: 'INSERT charge (¡otra vez!)', cls: 'red' },
+      { note: 'solo es seguro si la operación es idempotente: misma clave → mismo resultado', over: ['c', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- sync vs async booking path
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 110, shape: 'pill', w: 110, h: 46, label: 'usuario', cls: 'blue' },
+      { id: 'api', x: 260, y: 110, shape: 'rect', w: 150, h: 54, label: 'API de reservas' },
+      { id: 'db', x: 470, y: 40, shape: 'db', w: 120, h: 56, label: 'DB' },
+      { id: 'mail', x: 860, y: 80, shape: 'rect', w: 160, h: 50, label: 'proveedor de correo' },
+      { id: 'q', x: 520, y: 200, shape: 'rect', w: 110, h: 46, label: 'cola', cls: 'amber' },
+      { id: 'w', x: 720, y: 200, shape: 'rect', w: 120, h: 46, label: 'worker' },
+    ];
+    const edges = [{ from: 'u', to: 'api' }, { from: 'api', to: 'db', label: '15 ms' }, { from: 'api', to: 'mail', label: '400 ms', id: 'am' }, { from: 'api', to: 'q', label: '2 ms', id: 'aq' }, { from: 'q', to: 'w' }, { from: 'w', to: 'mail', id: 'wm' }];
+    const frames = [
+      { nodes: { q: { hidden: true }, w: { hidden: true } }, packets: [{ from: 'u', to: 'api', label: 'reservar' }, { from: 'api', to: 'db', delay: 1 }, { from: 'api', to: 'mail', delay: 1.5, label: 'enviar' }], caption: 'Síncrono: el usuario espera a la BD <b>y</b> al proveedor de correo: ~420 ms.' },
+      { nodes: { mail: { cls: 'down', badge: 'proveedor caído' }, api: { cls: 'bad', badge: '500' } }, edges: { am: 'bad' }, caption: 'Si el proveedor de correo está caído, <b>las reservas fallan</b>. Una dependencia no esencial tumbó el camino principal.' },
+      { reset: true, nodes: { mail: { cls: '' } }, edges: { am: { hidden: true } }, packets: [{ from: 'u', to: 'api', label: 'reservar' }, { from: 'api', to: 'db', delay: 1 }, { from: 'api', to: 'q', delay: 1.5, label: 'encolar' }], caption: 'Asíncrono: confirma la reserva, encola «enviar correo», responde: ~20 ms.' },
+      { nodes: { mail: { cls: 'down', badge: 'caído 1 min' }, q: { badge: '312 en espera' } }, edges: { wm: 'bad' }, caption: 'El proveedor se cae: las reservas siguen funcionando. Los correos esperan en la cola.' },
+      { nodes: { mail: { cls: 'ok', badge: '' }, q: { badge: 'vaciándose' } }, edges: { wm: 'ok' }, packets: [{ from: 'q', to: 'mail', via: ['w'], label: 'enviar', cls: 'ok' }], caption: 'Se recupera y el worker vacía el atraso. El usuario nunca lo notó.' },
+    ];
+    Viz.graph('#viz-syncasync', { nodes, edges, frames, width: 960, height: 230, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- work queue + scaling consumers
+  (() => {
+    const nodes = [
+      { id: 'p1', x: 80, y: 120, shape: 'pill', w: 120, h: 46, label: 'API n.º 1', cls: 'blue' },
+      { id: 'p2', x: 80, y: 280, shape: 'pill', w: 120, h: 46, label: 'API n.º 2', cls: 'blue' },
+      { id: 'q', x: 380, y: 200, shape: 'rect', w: 180, h: 70, label: 'cola', sub: 'profundidad 0', cls: 'amber' },
+      { id: 'c1', x: 700, y: 80, shape: 'rect', w: 140, h: 50, label: 'consumidor 1' },
+      { id: 'c2', x: 700, y: 200, shape: 'rect', w: 140, h: 50, label: 'consumidor 2' },
+      { id: 'c3', x: 700, y: 320, shape: 'rect', w: 140, h: 50, label: 'consumidor 3' },
+    ];
+    const edges = [{ from: 'p1', to: 'q' }, { from: 'p2', to: 'q' }, { from: 'q', to: 'c1' }, { from: 'q', to: 'c2' }, { from: 'q', to: 'c3' }];
+    const depth = (d) => ({ sub: `profundidad ${d}`, cls: d > 100 ? 'bad' : 'amber' });
+    const side = (inRate, outRate, d) => Viz.util.sideTable(['', 'por s'], [['producidos', String(inRate)], ['consumidos', String(outRate)], ['prof. de la cola', String(d)]]);
+    const frames = [
+      { nodes: { c2: { hidden: true }, c3: { hidden: true }, q: depth(0) }, packets: [{ from: 'p1', to: 'q', label: 'redim. img' }, { from: 'q', to: 'c1', delay: 1 }], side: side(40, 50, 0), caption: 'Los productores encolan trabajos; un consumidor toma cada trabajo. Entran 40 trabajos/s, capacidad de 50/s: la cola se mantiene vacía.' },
+      { nodes: { q: depth(340) }, packets: [{ from: 'p1', to: 'q' }, { from: 'p2', to: 'q', delay: 0.3 }, { from: 'p1', to: 'q', delay: 0.6 }, { from: 'p2', to: 'q', delay: 0.9 }, { from: 'q', to: 'c1', delay: 1 }], side: side(120, 50, 340), caption: 'Una venta: 120 trabajos/s. La cola absorbe el pico (para eso sirve), pero la profundidad sube 70 cada segundo.' },
+      { nodes: { c2: { hidden: false, cls: 'current' }, c3: { hidden: false, cls: 'current' }, q: depth(340) }, packets: [{ from: 'q', to: 'c1' }, { from: 'q', to: 'c2', delay: 0.3 }, { from: 'q', to: 'c3', delay: 0.6 }], side: side(120, 150, 340), caption: 'Autoescalado según la profundidad de la cola: añade dos consumidores. Sin cambios en los productores.' },
+      { nodes: { c2: '', c3: '', q: depth(40) }, packets: [{ from: 'q', to: 'c1' }, { from: 'q', to: 'c2', delay: 0.2 }, { from: 'q', to: 'c3', delay: 0.4 }, { from: 'q', to: 'c1', delay: 0.6 }, { from: 'q', to: 'c2', delay: 0.8 }], side: side(120, 150, 40), caption: 'Salen 150/s frente a 120/s que entran: el atraso se vacía. Cada trabajo sigue yendo exactamente a un consumidor.' },
+    ];
+    Viz.graph('#viz-queue', { nodes, edges, frames, width: 960, height: 390, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- pub/sub fan-out
+  (() => {
+    const nodes = [
+      { id: 'b', x: 90, y: 200, shape: 'rect', w: 150, h: 56, label: 'serv. de reservas', cls: 'blue' },
+      { id: 't', x: 360, y: 200, shape: 'rect', w: 190, h: 70, label: 'tema', sub: 'BookingConfirmed', cls: 'amber' },
+      { id: 'e', x: 720, y: 45, shape: 'rect', w: 170, h: 50, label: 'correo' },
+      { id: 'a', x: 720, y: 140, shape: 'rect', w: 170, h: 50, label: 'analítica' },
+      { id: 'c', x: 720, y: 235, shape: 'rect', w: 170, h: 50, label: 'invalidar caché' },
+      { id: 'r', x: 720, y: 360, shape: 'rect', w: 170, h: 50, label: 'recomendaciones', cls: 'green' },
+    ];
+    const edges = [{ from: 'b', to: 't', label: 'publicar' }, { from: 't', to: 'e' }, { from: 't', to: 'a' }, { from: 't', to: 'c' }, { from: 't', to: 'r', id: 'tr' }];
+    const frames = [
+      { nodes: { r: { hidden: true } }, packets: [{ from: 'b', to: 't', label: 'reserva 42' }], caption: 'El servicio de reservas publica un evento: «reserva 42 confirmada».' },
+      { packets: [{ from: 't', to: 'e', label: '42' }, { from: 't', to: 'a', label: '42' }, { from: 't', to: 'c', label: '42' }], nodes: { e: 'ok', a: 'ok', c: 'ok' }, caption: 'Cada <b>grupo</b> de suscriptores recibe su propia copia. Dentro de un grupo, los consumidores se reparten el trabajo como en una cola.' },
+      { nodes: { r: { hidden: false, cls: 'current' }, e: '', a: '', c: '' }, packets: [{ from: 'b', to: 't', label: 'reserva 43' }, { from: 't', to: 'r', label: '43', delay: 1 }, { from: 't', to: 'e', label: '43', delay: 1 }], caption: 'Un equipo nuevo se suscribe más tarde. El publicador no cambió en absoluto. Eso es el desacoplamiento.' },
+      { nodes: { r: { cls: 'green', badge: 'reproducir desde offset 0' } }, packets: [{ from: 't', to: 'r', label: '1…43', cls: 'purple' }], caption: 'Los brokers basados en log (Kafka, Redis Streams) conservan el log: un suscriptor nuevo puede reproducir el historial. El orden solo se garantiza <b>dentro de una partición</b>, así que usa el ID de la reserva como clave de los eventos.' },
+    ];
+    Viz.graph('#viz-pubsub', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- ack order
+  Viz.sequence('#viz-ackorder', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'w', label: 'worker', cls: 'blue' }, { id: 'd', label: 'base de datos' }],
+    rowHeight: 34,
+    steps: [
+      { from: 'q', to: 'w', label: 'trabajo 7', caption: 'A lo sumo una vez: primero el ack…' },
+      { from: 'w', to: 'q', label: 'ack', cls: 'amber' },
+      { from: 'w', to: 'w', label: '💥 caída', cls: 'red', caption: '…caída antes del trabajo: el trabajo 7 está <b>perdido</b>. Nadie lo reintenta.' },
+      { from: 'q', to: 'w', label: 'trabajo 8', time: 'siguiente' },
+      { from: 'w', to: 'd', label: 'efecto', cls: 'green' },
+      { from: 'w', to: 'q', label: 'ack', cls: 'amber', caption: 'Al menos una vez: primero el efecto, luego el ack. Una caída entre ambos significa reentrega, que es la siguiente diapositiva.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- duplicate delivery (naive)
+  Viz.sequence('#viz-dup', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'w1', label: 'worker (1.ª vida)', cls: 'blue' }, { id: 'w2', label: 'worker (reiniciado)', cls: 'purple' }, { id: 'p', label: 'pagos' }],
+    intro: 'worker ingenuo: cobra, luego ack',
+    steps: [
+      { from: 'q', to: 'w1', label: 'trabajo 7: cobrar $80' },
+      { from: 'w1', to: 'p', label: 'cobrar $80', cls: 'green' },
+      { from: 'p', to: 'w1', label: 'ok', dashed: true },
+      { from: 'w1', to: 'w1', label: '💥 caída antes del ack', cls: 'red', caption: 'El efecto ocurrió; el ack no.' },
+      { note: 'el tiempo de visibilidad expira: el trabajo 7 nunca recibió ack', over: ['q', 'w2'] },
+      { from: 'q', to: 'w2', label: 'trabajo 7 (reentregado)', cls: 'amber', caption: 'El broker hace exactamente lo que prometió.' },
+      { from: 'w2', to: 'p', label: 'cobrar $80 (otra vez)', cls: 'red' },
+      { from: 'w2', to: 'q', label: 'ack' },
+      { note: 'cliente cobrado $160', over: ['w2', 'p'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrent duplicate via visibility timeout
+  Viz.sequence('#viz-visibility', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'a', label: 'consumidor A (lento)', cls: 'blue' }, { id: 'b', label: 'consumidor B', cls: 'purple' }, { id: 'd', label: 'base de datos' }],
+    intro: 'tiempo de visibilidad = 30 s; hoy el trabajo tarda 45 s',
+    steps: [
+      { from: 'q', to: 'a', label: 'trabajo 9 (oculto 30 s)', time: 't=0' },
+      { from: 'a', to: 'a', label: 'trabajando… (dependencia lenta)' },
+      { note: 't=30 s: aún sin ack → el trabajo 9 vuelve a ser visible', over: ['q', 'b'] },
+      { from: 'q', to: 'b', label: 'trabajo 9', cls: 'amber', time: 't=30' },
+      { from: 'a', to: 'd', label: 'if 9 not in processed → INSERT', time: 't=44', caption: 'Ambos consumidores comprueban «¿procesado?» casi al mismo tiempo…' },
+      { from: 'b', to: 'd', label: 'if 9 not in processed → INSERT', time: 't=44', cls: 'red', caption: '…ambos ven «no» y ambos insertan. Comprobar y luego actuar compite (race).' },
+      { note: 'solución: una clave UNIQUE; el segundo INSERT … ON CONFLICT DO NOTHING afecta 0 filas', over: ['a', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DLQ
+  (() => {
+    const nodes = [
+      { id: 'q', x: 120, y: 160, shape: 'rect', w: 160, h: 64, label: 'cola de pedidos', cls: 'amber' },
+      { id: 'w', x: 470, y: 160, shape: 'rect', w: 170, h: 64, label: 'worker' },
+      { id: 'dlq', x: 820, y: 160, shape: 'rect', w: 170, h: 64, label: 'cola de mensajes fallidos', cls: 'purple' },
+      { id: 'alert', x: 820, y: 320, shape: 'pill', w: 170, h: 50, label: 'alerta: DLQ > 0' },
+      { id: 'next', x: 470, y: 320, shape: 'rect', w: 170, h: 50, label: 'otros mensajes' },
+    ];
+    const edges = [{ from: 'q', to: 'w', id: 'qw' }, { from: 'w', to: 'q', id: 'wq', label: 'nack / reintento' }, { from: 'w', to: 'dlq', label: 'tras 3 intentos' }, { from: 'dlq', to: 'alert' }, { from: 'q', to: 'next', id: 'qn' }];
+    const frames = [
+      { nodes: { dlq: { hidden: true }, alert: { hidden: true } }, packets: [{ from: 'q', to: 'w', label: '{"qty": "two"}', cls: 'bad' }], caption: 'Un mensaje mal formado: <code>qty</code> es una cadena de texto. El manejador lanza una excepción cada vez.' },
+      { nodes: { w: { cls: 'bad', badge: 'ValueError ×1' } }, packets: [{ from: 'w', to: 'q', label: 'reintento', cls: 'bad' }, { from: 'q', to: 'w', label: 'de nuevo', cls: 'bad', delay: 1 }], caption: 'Sin un límite se reintenta eternamente. En una partición ordenada bloquea todo lo que hay detrás.' },
+      { nodes: { w: { badge: 'ValueError ×3' }, next: { cls: 'bad', badge: 'atascados detrás' } }, caption: 'Reintento n.º 3, sigue fallando. Todos los demás mensajes esperan: un mensaje venenoso.' },
+      { nodes: { dlq: { hidden: false }, w: { cls: '', badge: '' }, next: { cls: 'ok', badge: 'fluyendo' } }, packets: [{ from: 'w', to: 'dlq', label: 'veneno', cls: 'bad' }, { from: 'q', to: 'next', label: 'siguiente', cls: 'ok', delay: 1 }], caption: 'Tras el límite, muévelo a una <b>cola de mensajes fallidos</b>. El tráfico normal se reanuda.' },
+      { nodes: { alert: { hidden: false, cls: 'amber' } }, packets: [{ from: 'dlq', to: 'alert' }], caption: 'Genera una alerta según la profundidad de la DLQ, inspecciona, corrige el error y luego <b>reproduce</b> la DLQ. Una DLQ silenciosa es solo una forma más lenta de perder datos.' },
+    ];
+    Viz.graph('#viz-dlq', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- jitter (same model as jitter.py, plotted)
+  (() => {
+    const run = (jitter) => {
+      const rnd = Viz.util.rng(3);
+      const b = new Array(320).fill(0);
+      for (let c = 0; c < 1000; c++) {
+        let t = 0;
+        for (let a = 0; a < 5; a++) { const d = 0.1 * Math.pow(2, a); t += jitter ? rnd() * d : d; const k = Math.floor(t * 100); if (k < b.length) b[k]++; }
+      }
+      return b.map((v, k) => [k * 10, v]);
+    };
+    Viz.plot('#viz-jitter', {
+      x: [0, 3200], y: [0, 1000], xlabel: 'tiempo tras la caída (ms)', ylabel: 'reintentos por cada 10 ms', mode: 'reveal', height: 215,
+      series: [
+        { label: 'retroceso exponencial, sin jitter', points: run(false), color: 3, caption: 'Sin jitter: los 1,000 clientes reintentan a los 100, 300, 700, 1500 y 3100 ms. Cinco oleadas sincronizadas, cada una una mini caída.' },
+        { label: 'jitter completo', points: run(true), color: 1, caption: 'Jitter completo: cada espera es aleatoria en [0, base·2ⁿ]. Los mismos reintentos, repartidos. (Esta repetición en JS y jitter.py usan semillas aleatorias distintas; jitter.py midió un pico de 149 por cada 10 ms frente a 1,000.)' },
+      ],
+    });
+  })();
+  Viz.terminal('#viz-term-jitter', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [{ cmd: 'python3 jitter.py', outHtml: 'no jitter    peak retries in one 10 ms window: <span class="r">1000</span>   windows with retries: 5\nfull jitter  peak retries in one 10 ms window:  <span class="g">149</span>   windows with retries: 265', caption: 'Salida real.' }],
+  });
+
+  // ---------------------------------------------------------------- idempotent consumer sequence
+  Viz.sequence('#viz-idem', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'w', label: 'worker', cls: 'blue' }, { id: 'd', label: 'base de datos', cls: 'green' }],
+    intro: 'la misma caída, worker idempotente; cada BEGIN…COMMIT es una transacción',
+    steps: [
+      { from: 'q', to: 'w', label: 'trabajo 7 (id de mensaje m-7)' },
+      { from: 'w', to: 'd', label: 'BEGIN; INSERT processed m-7 → 1 fila' },
+      { from: 'w', to: 'd', label: 'INSERT charge; COMMIT', cls: 'green', caption: 'El registro de deduplicación y el cobro se confirman <b>juntos</b>.' },
+      { from: 'w', to: 'w', label: '💥 caída antes del ack', cls: 'red' },
+      { from: 'q', to: 'w', label: 'trabajo 7 (reentregado)', cls: 'amber', time: 'después' },
+      { from: 'w', to: 'd', label: 'BEGIN; INSERT processed m-7 → 0 filas', cls: 'purple', caption: 'La clave única dice «ya hecho».' },
+      { from: 'w', to: 'd', label: 'omitir el cobro; COMMIT' },
+      { from: 'w', to: 'q', label: 'ack', cls: 'green' },
+      { note: 'cobrado exactamente una vez: entrega al menos una vez + efecto idempotente', over: ['q', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dup.py terminal (REAL)
+  Viz.terminal('#viz-term-dup', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '1,000 trabajos de cobro; el worker se cae antes del ack el 5% de las veces; los trabajos sin ack se reentregan', cmd: 'python3 dup.py', outHtml: 'naive      deliveries=1057  jobs charged twice=<span class="r">54</span>  extra charges=<span class="r">57</span>\nidempotent deliveries=1057  jobs charged twice=<span class="g">0</span>  extra charges=<span class="g">0</span>', caption: 'Salida real. Las mismas entregas, las mismas caídas. Solo cambió el manejador.' },
+      { comment: 'la consulta de la invariante con la que se comprobaron ambas ejecuciones', cmd: "sqlite3 … \"SELECT job_id FROM charges GROUP BY job_id HAVING COUNT(*) > 1\"", out: '(dentro de dup.py; ingenuo: 54 filas, idempotente: 0 filas)', cls: 'dim' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency keys
+  Viz.sequence('#viz-idemkey', {
+    actors: [{ id: 'c', label: 'cliente', cls: 'blue' }, { id: 's', label: 'API de pagos', cls: 'amber' }, { id: 'k', label: 'almacén de idempotencia', cls: 'purple' }],
+    intro: 'Idempotency-Key: 5f1c… (un UUID que el cliente generó una sola vez)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /charge  key=5f1c' },
+      { from: 's', to: 'k', label: 'INSERT key 5f1c (processing)' },
+      { from: 's', to: 's', label: 'cobrar $80 → ch_91', cls: 'green' },
+      { from: 's', to: 'k', label: 'key 5f1c → ch_91 (done)' },
+      { from: 's', to: 'c', label: '200 ch_91', lost: true, dashed: true, caption: 'La respuesta se pierde, como antes.' },
+      { from: 'c', to: 's', label: 'reintento POST /charge  key=5f1c', cls: 'amber', time: 'reintento', caption: 'El cliente reintenta con la <b>misma clave</b>.' },
+      { from: 's', to: 'k', label: 'buscar 5f1c' },
+      { from: 'k', to: 's', label: 'done: ch_91', dashed: true, cls: 'purple' },
+      { from: 's', to: 'c', label: '200 ch_91 (resultado guardado)', dashed: true, cls: 'green', caption: 'La misma respuesta, sin un segundo cobro. Ahora los reintentos son seguros.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- exactly-once myth
+  (() => {
+    const W = 960, H = 330;
+    const panel = (x, title, color, lines, verdict, vcolor) => rect(x, 20, 290, 230, { fill: '#fff', stroke: color }) + text(x + 145, 54, title, { size: 19, weight: 800, fill: color }) +
+      lines.map((l, k) => text(x + 145, 100 + k * 34, l, { size: 16, weight: 500 })).join('') + text(x + 145, 228, verdict, { size: 17, weight: 800, fill: vcolor });
+    const p1 = panel(20, 'A lo sumo una vez', '#d97706', ['ack, luego procesar', 'caída → mensaje perdido', 'nunca duplicado'], 'pierde datos', '#dc2626');
+    const p2 = panel(335, 'Al menos una vez', '#2563eb', ['procesar, luego ack', 'caída → reentrega', 'nunca se pierde'], 'duplicados', '#d97706');
+    const p3 = panel(650, 'Exactamente una vez', '#94a3b8', ['el receptor no distingue un', 'ack perdido de un mensaje', 'perdido; el emisor adivina'], 'imposible en general', '#dc2626');
+    const strike = '<line x1="680" y1="48" x2="910" y2="48" stroke="#dc2626" stroke-width="4"/>';
+    const eq = rect(160, 268, 640, 48, { fill: '#ecfdf5', stroke: '#059669' }) + text(480, 299, 'EFECTO exactamente una vez = entrega al menos una vez + procesamiento idempotente', { size: 18, weight: 800, fill: '#059669' });
+    const frames = [
+      { html: svg(W, H, p1), caption: 'Ack antes de procesar: una caída pierde el mensaje.' },
+      { html: svg(W, H, p1 + p2), caption: 'Ack después de procesar: una caída provoca una reentrega.' },
+      { html: svg(W, H, p1 + p2 + p3), caption: 'Lo que todos quieren. Pero el emisor no puede distinguir «mensaje perdido» de «ack perdido», así que debe reenviar (duplicados) o no (pérdida).' },
+      { html: svg(W, H, p1 + p2 + p3 + strike), caption: 'La <b>entrega</b> exactamente una vez es imposible en general.' },
+      { html: svg(W, H, p1 + p2 + p3 + strike + eq), caption: 'Lo que sí puedes construir: <b>efectos</b> exactamente una vez. Acepta los duplicados y luego hazlos inofensivos.' },
+    ];
+    Viz.frames('#viz-exactly', { frames, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- dual write sequence
+  Viz.sequence('#viz-dual', {
+    actors: [{ id: 'a', label: 'API de reservas', cls: 'blue' }, { id: 'd', label: 'base de datos' }, { id: 'b', label: 'broker', cls: 'amber' }],
+    rowHeight: 34, top: 50,
+    steps: [
+      { from: 'a', to: 'd', label: 'UPDATE seats; COMMIT', cls: 'green' },
+      { from: 'a', to: 'a', label: '💥 caída / despliegue', cls: 'red' },
+      { from: 'a', to: 'b', label: 'publish BookingConfirmed', lost: true, caption: 'Asiento reservado; evento nunca enviado. Sin correo, sin analítica, cachés obsoletas.' },
+      { note: '¿invertir el orden?', over: ['a', 'b'] },
+      { from: 'a', to: 'b', label: 'publish BookingConfirmed', cls: 'amber', time: 'invertido' },
+      { from: 'a', to: 'd', label: 'UPDATE seats; COMMIT', lost: true, cls: 'red', caption: 'El commit falla (restricción, caída): sale un correo de una reserva que no existe.' },
+      { note: 'dos sistemas, sin transacción compartida', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- outbox graph
+  (() => {
+    const nodes = [
+      { id: 'api', x: 90, y: 120, shape: 'rect', w: 150, h: 56, label: 'API de reservas', cls: 'blue' },
+      { id: 'db', x: 480, y: 110, shape: 'db', w: 210, h: 96, label: 'Postgres', sub: 'seats + outbox' },
+      { id: 'relay', x: 480, y: 320, shape: 'rect', w: 150, h: 56, label: 'relay', sub: 'o CDC' },
+      { id: 'b', x: 700, y: 320, shape: 'rect', w: 140, h: 56, label: 'broker', cls: 'amber' },
+      { id: 'c', x: 870, y: 320, shape: 'rect', w: 160, h: 56, label: 'consumidor de correo', sub: 'dedup por id' },
+    ];
+    const edges = [{ from: 'api', to: 'db', label: 'una transacción' }, { from: 'relay', to: 'db', label: 'leer sin enviar' }, { from: 'relay', to: 'b', label: 'publicar' }, { from: 'b', to: 'c' }];
+    const sideRows = (rows) => Viz.util.sideTable(['id del outbox', 'enviado'], rows);
+    const frames = [
+      { packets: [{ from: 'api', to: 'db', label: 'UPDATE seats + INSERT outbox' }], nodes: { db: { badge: 'atómico' } }, caption: 'La reserva y su evento se escriben en <b>una</b> transacción local. Ambos o ninguno.' },
+      { nodes: { api: { cls: 'down', badge: '💥 caída' } }, caption: 'La API se cae justo después del commit. Con una doble escritura, el evento se perdería. Aquí es una fila en la base de datos.' },
+      { nodes: { relay: 'current' }, packets: [{ from: 'relay', to: 'db', label: 'SELECT unsent' }], caption: 'Un relay aparte lee las filas del outbox sin enviar (o lee el log de la BD, que es lo que hacen herramientas CDC como Debezium).' },
+      { packets: [{ from: 'relay', to: 'b', label: 'evt 101' }, { from: 'b', to: 'c', label: 'evt 101', delay: 1 }], nodes: { c: { cls: 'ok', badge: 'correo enviado' } }, caption: 'Publica el evento 101; el consumidor envía el correo.' },
+      { nodes: { relay: { cls: 'down', badge: '💥 antes de marcar enviado' } }, caption: 'El relay se cae después de publicar pero <b>antes</b> de marcar la fila 101 como enviada.' },
+      { nodes: { relay: { cls: 'current', badge: 'reiniciado' } }, packets: [{ from: 'relay', to: 'b', label: 'evt 101 otra vez', cls: 'amber' }, { from: 'b', to: 'c', label: 'evt 101', cls: 'amber', delay: 1 }], caption: 'Al reiniciar publica el 101 de nuevo: al menos una vez, otra vez.' },
+      { nodes: { c: { cls: 'ok', badge: 'visto 101 → omitir' }, relay: { cls: '', badge: '' } }, caption: 'El consumidor deduplica por el ID de la fila del outbox, así que el duplicado es inofensivo. Outbox + consumidor idempotente = ni efectos perdidos ni duplicados.' },
+    ];
+    Viz.graph('#viz-outbox', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  Viz.terminal('#viz-term-outbox', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ cmd: 'python3 outbox.py   # 100 bookings; crash after the DB commit on 10%', outHtml: 'dual write seats booked=100  events published=<span class="r">90</span>  lost events=<span class="r">10</span>\noutbox     seats booked=100  events published=<span class="g">100</span>  lost events=<span class="g">0</span>', caption: 'Salida real (SQLite).' }],
+  });
+
+  // ---------------------------------------------------------------- saga sequence
+  Viz.sequence('#viz-saga', {
+    actors: [{ id: 'o', label: 'orquestador', cls: 'purple' }, { id: 's', label: 'asientos' }, { id: 'p', label: 'pagos', cls: 'amber' }, { id: 't', label: 'boletos', cls: 'blue' }],
+    intro: 'saga b42: reservar → cobrar → emitir',
+    steps: [
+      { from: 'o', to: 's', label: '1 reservar 14C (held, 10 min)' },
+      { from: 's', to: 'o', label: 'ok', dashed: true, cls: 'green' },
+      { from: 'o', to: 'p', label: '2 cobrar $80 (clave b42-charge)' },
+      { from: 'p', to: 'o', label: 'ok', dashed: true, cls: 'green' },
+      { from: 'o', to: 't', label: '3 emitir boleto' },
+      { from: 't', to: 'o', label: 'FALLÓ (servicio caído)', dashed: true, cls: 'red', caption: 'El paso 3 falla tras los reintentos. No hay reversión entre servicios…' },
+      { from: 'o', to: 'p', label: 'c2 reembolsar $80 (clave b42-refund)', cls: 'amber', caption: '…así que se compensa, en orden inverso. Primero el reembolso.' },
+      { from: 'o', to: 's', label: 'c1 liberar 14C', cls: 'amber' },
+      { note: 'saga b42: compensada. El cliente ve un cobro y un reembolso.', over: ['o', 't'], cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-saga', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: 'ejecuta la saga, luego simula una caída del orquestador y la repite', cmd: 'python3 saga.py', outHtml: `attempt 1:
+  1 reserve seat 14C       -> held (expires in 10 min)
+  2 charge card $80         -> ok
+  <span class="r">3 issue ticket            -> FAILED (ticket service down)</span>
+  compensating in reverse order:
+  <span class="y">c2 refund $80             -> ok
+  c1 release seat 14C       -> free</span>
+  result: compensated
+orchestrator crashes and replays the saga from its log:
+attempt 2:
+    <span class="d">(skip reserve:b42: already done)
+    (skip charge:b42: already done)</span>
+  <span class="r">3 issue ticket            -> FAILED (ticket service down)</span>
+  compensating in reverse order:
+    <span class="d">(skip refund:b42: already done)
+    (skip release:b42: already done)</span>
+  result: compensated
+<span class="g">final: seat=free charges=[80] refunds=1</span>`, caption: 'Salida real. Repetirla no cobra ni reembolsa dos veces, porque cada paso y cada compensación tiene una clave.' }],
+  });
+
+  // ---------------------------------------------------------------- orchestration vs choreography
+  (() => {
+    const nodes = [
+      { id: 'o', x: 480, y: 60, shape: 'rect', w: 200, h: 56, label: 'orquestador', sub: 'máquina de estados en BD', cls: 'purple' },
+      { id: 's', x: 180, y: 270, shape: 'rect', w: 150, h: 56, label: 'asientos' },
+      { id: 'p', x: 480, y: 270, shape: 'rect', w: 150, h: 56, label: 'pagos' },
+      { id: 't', x: 780, y: 270, shape: 'rect', w: 150, h: 56, label: 'boletos' },
+    ];
+    const edges = [
+      { from: 'o', to: 's', id: 'os' }, { from: 'o', to: 'p', id: 'op' }, { from: 'o', to: 't', id: 'ot' },
+      { from: 's', to: 'p', id: 'sp', label: 'SeatHeld' }, { from: 'p', to: 't', id: 'pt', label: 'Paid' }, { from: 't', to: 'p', id: 'tp', label: 'IssueFailed' }, { from: 'p', to: 's', id: 'ps', label: 'Refunded' },
+    ];
+    const choreoEdges = ['sp', 'pt', 'tp', 'ps'];
+    const hide = (ids, h) => Object.fromEntries(ids.map((e) => [e, { hidden: h }]));
+    const frames = [
+      { edges: hide(choreoEdges, true), packets: [{ from: 'o', to: 's', label: 'reservar' }, { from: 'o', to: 'p', label: 'cobrar', delay: 1 }, { from: 'o', to: 't', label: 'emitir', delay: 2 }], caption: '<b>Orquestación</b>: un coordinador llama a cada servicio y registra el avance. Un solo lugar para leer el flujo, probarlo y ver dónde está atascada la reserva 42.' },
+      { nodes: { t: { cls: 'bad', badge: 'falló' } }, packets: [{ from: 'o', to: 'p', label: 'reembolsar', cls: 'amber' }, { from: 'o', to: 's', label: 'liberar', cls: 'amber', delay: 1 }], caption: 'El manejo de fallos vive en el coordinador: sabe exactamente qué compensaciones ejecutar.' },
+      { reset: true, nodes: { o: { hidden: true } }, edges: { ...hide(choreoEdges, false), ...hide(['tp', 'ps'], true) }, packets: [{ from: 's', to: 'p', label: 'SeatHeld' }, { from: 'p', to: 't', label: 'Paid', delay: 1 }], caption: '<b>Coreografía</b>: sin coordinador. Cada servicio reacciona al evento del anterior.' },
+      { nodes: { t: { cls: 'bad', badge: 'falló' } }, edges: { ...hide(['tp', 'ps'], false), ...hide(['sp', 'pt'], true) }, packets: [{ from: 't', to: 'p', label: 'IssueFailed', cls: 'red' }, { from: 'p', to: 's', label: 'Refunded', cls: 'amber', delay: 1 }], caption: 'Los fallos son más eventos. Con tres servicios está bien; con seis, nadie puede decir qué pasa cuando falla el paso 4. Usa orquestación por defecto.' },
+    ];
+    Viz.graph('#viz-choreo', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- backpressure plot (simulated) + real output
+  Viz.plot('#viz-backpressure', {
+    x: [0, 60], y: [0, 14], xlabel: 'segundos de sobrecarga (llegan 120 sol/s, capacidad 100 sol/s)', ylabel: 'espera (s)', mode: 'reveal', height: 195,
+    series: [
+      { label: 'cola sin límite', f: (t) => (20 * t) / 100, color: 3, caption: 'Simulado (el mismo modelo de backpressure.py): la cola sin límite crece 20 solicitudes cada segundo, para siempre. Después de un minuto, una solicitud nueva espera 12 s.' },
+      { label: 'cola acotada (50) + 429', f: (t) => Math.min(20 * t, 50) / 100, color: 1, caption: 'Acotada en 50: la espera se limita a 0.5 s. Las 20 sol/s de exceso reciben un 429 inmediato y pueden retroceder o ir a otra parte.' },
+      { label: 'timeout típico del cliente (5 s)', f: () => 5, color: 6, dashed: true, caption: 'Pasado el timeout del cliente, cada solicitud en cola es trabajo desperdiciado: el cliente ya se rindió y probablemente reintentó, añadiendo más carga.' },
+    ],
+  });
+  Viz.terminal('#viz-term-bp', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [{ cmd: 'python3 backpressure.py | grep "t=10s"', outHtml: '  t=10s  queue= <span class="r">199</span>  new request waits  <span class="r">2.0s</span>  rejected (429) so far=0\n  t=10s  queue=  <span class="g">49</span>  new request waits  <span class="g">0.5s</span>  rejected (429) so far=150', caption: 'Salida real a los 10 s (sin límite, y luego acotada).' }],
+  });
+
+  // ---------------------------------------------------------------- Little's law
+  Viz.plot('#viz-little', {
+    x: [0, 2.5], y: [0, 1400], xlabel: 'W: tiempo por solicitud (s)', ylabel: 'L: solicitudes en curso', mode: 'sweep', sweepSteps: 50, height: 320,
+    series: [
+      { label: 'λ = 500 sol/s', f: (w) => 500 * w, color: 0 },
+      { label: 'pool: 4 instancias × 100 workers', f: () => 400, color: 3, dashed: true },
+    ],
+    caption: (f) => (f && f.sweep != null ? `W = ${f.sweep.toFixed(2)} s → L = <b>${Math.round(500 * f.sweep)}</b> en curso${500 * f.sweep > 400 ? ' <b class="bad">> 400 plazas: las solicitudes se encolan o se rechazan</b>' : ''}` : ''),
+  });
+
+  // ---------------------------------------------------------------- circuit breaker
+  (() => {
+    const nodes = [
+      { id: 'closed', x: 150, y: 200, shape: 'circle', r: 62, label: 'CERRADO', sub: 'las llamadas fluyen' },
+      { id: 'open', x: 560, y: 90, shape: 'circle', r: 62, label: 'ABIERTO', sub: 'falla rápido' },
+      { id: 'half', x: 560, y: 320, shape: 'circle', r: 62, label: 'SEMIABIERTO', sub: 'una prueba' },
+      { id: 'dep', x: 150, y: 378, shape: 'rect', w: 160, h: 42, label: 'API de pagos' },
+    ];
+    const edges = [
+      { from: 'closed', to: 'open', label: '5 fallos en 10 s', id: 'co' },
+      { from: 'open', to: 'half', label: 'tras 30 s', id: 'oh' },
+      { from: 'half', to: 'closed', label: 'prueba ok', id: 'hc' },
+      { from: 'closed', to: 'dep', id: 'cd', cls: 'dashed' },
+    ];
+    const frames = [
+      { nodes: { closed: 'current' }, packets: [{ from: 'closed', to: 'dep', label: 'llamada' }], caption: '<b>Cerrado</b>: las llamadas pasan; el cortacircuitos cuenta los fallos.' },
+      { nodes: { dep: { cls: 'down', badge: 'timeouts' }, closed: { cls: 'current', badge: '5 fallos' } }, packets: [{ from: 'closed', to: 'dep', label: 'llamada', lost: true }], caption: 'La dependencia empieza a agotar el tiempo. Cada llamada ocupa un hilo durante todo el timeout (¡la ley de Little!).' },
+      { nodes: { closed: { cls: '', badge: '' }, open: 'current' }, edges: { co: 'active' }, caption: '<b>Abierto</b>: deja de llamar. Falla de inmediato, o sirve una alternativa («pago pendiente, te avisaremos por correo»).' },
+      { nodes: { open: 'visited', half: 'current' }, edges: { co: '', oh: 'active' }, packets: [{ from: 'half', to: 'dep', label: 'prueba', via: ['closed'] }], caption: 'Tras un enfriamiento, <b>semiabierto</b>: deja pasar una solicitud de prueba.' },
+      { nodes: { half: 'visited', closed: 'ok', dep: { cls: 'ok', badge: 'recuperada' }, open: '' }, edges: { oh: '', hc: 'ok' }, caption: 'La prueba tiene éxito → cierra el cortacircuitos. (Si falla → se abre de nuevo para otro enfriamiento.)' },
+    ];
+    Viz.graph('#viz-breaker', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- token bucket animation (custom)
+  (() => {
+    const cap = 5, rate = 1;
+    const times = new Array(8).fill(0).concat([0.5, 1, 1.5, 2, 2.5, 3]);
+    let tokens = cap, last = 0;
+    const hist = [];
+    const frames = [{ t: 0, tokens: cap, hist: [], caption: 'Cubo con capacidad 5, se rellena 1 token por segundo. Cada solicitud toma un token o es rechazada (429).' }];
+    times.forEach((t, i) => {
+      tokens = Math.min(cap, tokens + (t - last) * rate); last = t;
+      const before = tokens;
+      const ok = tokens >= 1;
+      if (ok) tokens -= 1;
+      hist.push({ t, ok });
+      frames.push({ t, tokens, before, ok, n: i + 1, hist: hist.slice(), caption: `Solicitud ${i + 1} en t = ${t.toFixed(1)} s: ${before.toFixed(1)} ${before === 1 ? 'token disponible' : 'tokens disponibles'} → <b class="${ok ? 'good' : 'bad'}">${ok ? 'PERMITIDA' : 'DENEGADA 429'}</b>${i === 4 ? '. La ráfaga de 5 se absorbe.' : i === 5 ? '. Cubo vacío: el resto de la ráfaga se rechaza.' : i >= 8 && ok ? '. A largo plazo: 1 solicitud/s, la tasa de recarga.' : ''}` });
+    });
+    const draw = (f) => {
+      let g = '';
+      // bucket
+      g += `<path d="M120,80 L120,330 Q120,350 140,350 L300,350 Q320,350 320,330 L320,80" fill="#f8fafc" stroke="#475569" stroke-width="4"/>`;
+      g += text(220, 60, `recarga +1 token / s`, { size: 17, fill: '#059669' });
+      const whole = Math.floor(f.tokens + 1e-9), frac = f.tokens - whole;
+      for (let k = 0; k < cap; k++) {
+        const y = 320 - k * 48;
+        if (k < whole) g += `<circle cx="220" cy="${y}" r="20" fill="#f59e0b" stroke="#b45309" stroke-width="3"/>`;
+        else if (k === whole && frac > 0.01) g += `<circle cx="220" cy="${y}" r="20" fill="#fde68a" stroke="#b45309" stroke-width="2" stroke-dasharray="4 3"/>` + text(220, y + 6, frac.toFixed(1), { size: 14 });
+        else g += `<circle cx="220" cy="${y}" r="20" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="4 4"/>`;
+      }
+      g += text(220, 385, `${f.tokens.toFixed(1)} / ${cap} tokens`, { size: 18, weight: 800 });
+      // incoming request
+      if (f.n) {
+        g += `<line x1="335" y1="200" x2="475" y2="200" stroke="${f.ok ? '#059669' : '#dc2626'}" stroke-width="4"/>` + text(405, 186, f.ok ? 'PERMITIDA' : '429', { size: 20, weight: 800, fill: f.ok ? '#059669' : '#dc2626' });
+      }
+      // timeline
+      const X = (t) => 590 + t * 115;
+      g += `<line x1="560" y1="300" x2="${X(3.2)}" y2="300" stroke="#94a3b8" stroke-width="2"/>`;
+      for (let s = 0; s <= 3; s++) g += `<line x1="${X(s)}" y1="294" x2="${X(s)}" y2="306" stroke="#94a3b8" stroke-width="2"/>` + text(X(s), 328, `${s} s`, { size: 15, fill: '#5b6475', weight: 500 });
+      const stack = {};
+      f.hist.forEach((h) => {
+        const k = (stack[h.t] = (stack[h.t] || 0) + 1);
+        g += `<rect x="${X(h.t) - 13}" y="${300 - k * 26}" width="26" height="22" rx="4" fill="${h.ok ? '#d1fae5' : '#fee2e2'}" stroke="${h.ok ? '#059669' : '#dc2626'}" stroke-width="2"/>` + text(X(h.t), 300 - k * 26 + 16, h.ok ? '✓' : '✕', { size: 14, fill: h.ok ? '#059669' : '#dc2626' });
+      });
+      g += text(X(1.6), 360, 'solicitudes en el tiempo (apiladas = mismo instante)', { size: 15, fill: '#5b6475', weight: 500 });
+      return svg(960, 400, g);
+    };
+    Viz.custom('#viz-bucket', {
+      frames, interval: 1300,
+      init(stage) { stage.classList.add('bucket-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  Viz.terminal('#viz-term-bucket', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: 'capacidad 5, recarga 1/s; 8 solicitudes en t=0, luego una cada 0.5 s', cmd: 'python3 bucket_demo.py', outHtml: `req  1 t=0.0s  tokens left=4.0  <span class="g">ALLOW</span>
+req  2 t=0.0s  tokens left=3.0  <span class="g">ALLOW</span>
+req  3 t=0.0s  tokens left=2.0  <span class="g">ALLOW</span>
+req  4 t=0.0s  tokens left=1.0  <span class="g">ALLOW</span>
+req  5 t=0.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req  6 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  7 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  8 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  9 t=0.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 10 t=1.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req 11 t=1.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 12 t=2.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req 13 t=2.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 14 t=3.0s  tokens left=0.0  <span class="g">ALLOW</span>`, caption: 'Salida real. Ráfaga de 5, luego 1 por segundo.' }],
+  });
+
+  // ---------------------------------------------------------------- fixed window edge burst
+  (() => {
+    const slots = Array.from({ length: 20 }, (_, k) => k / 10);  // 0.0 .. 1.9 s, 100 ms each
+    const reqs = { 9: 5, 11: 5 };
+    const mk = (mode, caption) => {
+      const rows = [];
+      rows.push({ label: 'tiempo (100 ms)', cells: slots.map((t, k) => ({ v: k % 10 === 0 ? `${t.toFixed(0)}s` : '', cls: 'ghost' })) });
+      rows.push({ label: 'solicitudes', cells: slots.map((_, k) => ({ v: reqs[k] ? String(reqs[k]) : '', cls: reqs[k] ? (mode === 'tb' && k === 11 ? 'bad' : 'hl') : '' })) });
+      if (mode === 'fw') {
+        rows.push({ label: 'ventana [0,1) s', cells: slots.map((_, k) => ({ v: k === 9 ? '5/5 ✓' : '', cls: k < 10 ? 'blue' : 'ghost' })) });
+        rows.push({ label: 'ventana [1,2) s', cells: slots.map((_, k) => ({ v: k === 11 ? '5/5 ✓' : '', cls: k >= 10 ? 'purple' : 'ghost' })) });
+      }
+      if (mode === 'burst') {
+        rows.push({ label: 'ventana [0,1) s', cells: slots.map((_, k) => ({ v: k === 9 ? '5/5 ✓' : '', cls: k < 10 ? 'blue' : 'ghost' })) });
+        rows.push({ label: 'ventana [1,2) s', cells: slots.map((_, k) => ({ v: k === 11 ? '5/5 ✓' : '', cls: k >= 10 ? 'purple' : 'ghost' })) });
+        rows.push({ label: '0.9 s → 1.1 s', cells: slots.map((_, k) => ({ v: k === 10 ? '10!' : '', cls: k >= 9 && k <= 11 ? 'bad' : 'ghost' })) });
+      }
+      if (mode === 'tb') rows.push({ label: 'cubo 5, 5/s', cells: slots.map((_, k) => ({ v: k === 9 ? '5 ✓' : k === 11 ? '1 ✓ 4 ✕' : '', cls: k === 9 ? 'ok' : k === 11 ? 'bad' : 'ghost' })) });
+      return { rows, caption };
+    };
+    const frames = [
+      mk('', 'Límite: 5 solicitudes por segundo. Un cliente envía 5 solicitudes a los 0.9 s y 5 más a los 1.1 s.'),
+      mk('fw', 'La <b>ventana fija</b> cuenta por segundo de calendario. Ventana [0,1): 5, permitidas. Ventana [1,2): 5, permitidas.'),
+      mk('burst', 'Pero llegaron 10 solicitudes en 0.2 s: <b>2× el límite</b> en el borde de la ventana.'),
+      mk('tb', 'Un token bucket (capacidad 5, recarga 5/s) no tiene bordes: tras la primera ráfaga solo se ha rellenado ~1 token a los 1.1 s, así que se rechazan 4 de las 5 siguientes.'),
+    ];
+    Viz.cells('#viz-window', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- distributed rate limiting
+  (() => {
+    const nodes = [
+      { id: 'c', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: 'cliente', sub: 'límite 100/min', cls: 'blue' },
+      { id: 'lb', x: 270, y: 200, shape: 'rect', w: 110, h: 56, label: 'LB' },
+      { id: 'a1', x: 520, y: 80, shape: 'rect', w: 170, h: 56, label: 'app-1', sub: 'contador: 0' },
+      { id: 'a2', x: 520, y: 200, shape: 'rect', w: 170, h: 56, label: 'app-2', sub: 'contador: 0' },
+      { id: 'a3', x: 520, y: 320, shape: 'rect', w: 170, h: 56, label: 'app-3', sub: 'contador: 0' },
+      { id: 'r', x: 830, y: 200, shape: 'db', w: 160, h: 84, label: 'Redis', sub: 'INCR + EXPIRE' },
+    ];
+    const edges = [{ from: 'c', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'r', id: 'a1r' }, { from: 'a2', to: 'r', id: 'a2r' }, { from: 'a3', to: 'r', id: 'a3r' }];
+    const hideR = { a1r: { hidden: true }, a2r: { hidden: true }, a3r: { hidden: true } };
+    const frames = [
+      { nodes: { r: { hidden: true } }, edges: hideR, packets: [{ from: 'c', to: 'a1', via: ['lb'] }, { from: 'c', to: 'a2', via: ['lb'], delay: 0.4 }, { from: 'c', to: 'a3', via: ['lb'], delay: 0.8 }], caption: 'Limitador generado por IA: un diccionario de contadores en la memoria de cada proceso. El round robin reparte las solicitudes del cliente.' },
+      { nodes: { a1: { sub: 'contador: 100 ✓' }, a2: { sub: 'contador: 100 ✓' }, a3: { sub: 'contador: 100 ✓' }, c: { badge: '300 permitidas / min', cls: 'bad' } }, caption: 'Cada instancia permite 100. El cliente obtiene <b>300 por minuto</b>: N× el límite.' },
+      { reset: true, nodes: { a1: { sub: 'sin conteo local' }, a2: { sub: 'sin conteo local' }, a3: { sub: 'sin conteo local' }, r: { cls: 'ok', sub: 'client:7 → 100' }, c: { badge: '100 permitidas / min', cls: 'ok' } }, packets: [{ from: 'a1', to: 'r', label: 'INCR' }, { from: 'a2', to: 'r', label: 'INCR', delay: 0.4 }, { from: 'a3', to: 'r', label: 'INCR', delay: 0.8 }], caption: 'Almacén compartido con un incremento atómico (o un token bucket en Lua): el límite es global.' },
+      { nodes: { r: { cls: 'down', badge: 'Redis caído' }, c: { cls: 'amber', badge: '¿permitir o denegar?' } }, edges: { a1r: 'bad', a2r: 'bad', a3r: 'bad' }, caption: 'Decídelo de antemano: <b>fallar abierto</b> (permitir; riesgo de sobrecarga) para la mayoría de las APIs, <b>fallar cerrado</b> (denegar; riesgo de caída) para los intentos de inicio de sesión.' },
+    ];
+    Viz.graph('#viz-distlimit', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- fencing tokens with a zombie leader
+  Viz.sequence('#viz-fencing', {
+    actors: [{ id: 'a', label: 'líder A', cls: 'blue' }, { id: 'l', label: 'candado (etcd)', cls: 'purple' }, { id: 'b', label: 'líder B', cls: 'green' }, { id: 's', label: 'almacenamiento', cls: 'amber' }],
+    intro: 'arrendamiento = 10 s; el almacenamiento recuerda el token más alto visto',
+    steps: [
+      { from: 'l', to: 'a', label: 'arrendamiento, token 33', time: 't=0' },
+      { from: 'a', to: 's', label: 'escribir balance=100 (33)', time: 't=1' },
+      { from: 'a', to: 'a', label: '⏸ pausa de GC de 15 s', cls: 'red', time: 't=2', caption: 'A se congela. Desde su punto de vista, no pasa el tiempo.' },
+      { note: 't=10: el arrendamiento de A expira', over: ['a', 'l'] },
+      { from: 'l', to: 'b', label: 'arrendamiento, token 34', time: 't=12' },
+      { from: 'b', to: 's', label: 'escribir balance=70 (34)', cls: 'green', time: 't=13' },
+      { from: 'a', to: 's', label: 'escribir balance=100 (33)', cls: 'red', time: 't=17', caption: 'A despierta, sigue creyendo que es el líder y escribe su valor obsoleto: un zombi.' },
+      { from: 's', to: 'a', label: 'RECHAZADA: 33 < 34', dashed: true, cls: 'red', caption: 'El almacenamiento rechaza el token menor. Dos líderes se convierten en una escritura rechazada.' },
+      { note: 'sin cercado: balance=100 sobrescribe el 70 de B, en silencio', over: ['b', 's'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-fencing', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ cmd: 'python3 fencing.py', outHtml: `--- fencing=off
+t= 0s  lock     A gets lease (10 s), token 33
+t= 1s  storage  accept A write 'balance=100' (token 33)
+t= 2s  A        GC pause begins (15 s)...
+t=12s  lock     A's lease expired; B gets lease, token 34
+t=13s  storage  accept B write 'balance=70' (token 34)
+t=17s  A        wakes up, still thinks it is leader
+<span class="r">t=17s  storage  accept A write 'balance=100 (stale)' (token 33)</span>
+       final writes: ['balance=100', 'balance=70', <span class="r">'balance=100 (stale)'</span>]
+--- fencing=on
+<span class="d">… same first six lines …</span>
+<span class="g">t=17s  storage  REJECT A write 'balance=100 (stale)' (token 33 < 34)</span>
+       final writes: ['balance=100', 'balance=70']`, caption: 'Salida real (se omiten las seis primeras líneas repetidas de la segunda ejecución).' }],
+  });
+
+  // ---------------------------------------------------------------- failure injection
+  (() => {
+    const nodes = [
+      { id: 'p', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: 'productor', cls: 'blue' },
+      { id: 'b', x: 330, y: 200, shape: 'rect', w: 140, h: 56, label: 'broker', cls: 'amber' },
+      { id: 'w', x: 570, y: 200, shape: 'rect', w: 140, h: 56, label: 'worker' },
+      { id: 'd', x: 820, y: 200, shape: 'db', w: 150, h: 84, label: 'base de datos' },
+      { id: 'inv', x: 820, y: 360, shape: 'rect', w: 230, h: 56, label: 'verificación de invariante', sub: 'cada trabajo cobrado una vez', cls: 'purple' },
+    ];
+    const edges = [{ from: 'p', to: 'b' }, { from: 'b', to: 'w' }, { from: 'w', to: 'd' }, { from: 'inv', to: 'd', cls: 'dashed', id: 'invd' }];
+    const frames = [
+      { nodes: { inv: { hidden: true } }, packets: [{ from: 'p', to: 'd', via: ['b', 'w'], label: 'trabajo' }], caption: 'El camino feliz funciona. Eso no demuestra casi nada.' },
+      { nodes: { w: { cls: 'down', badge: 'kill -9 a mitad del trabajo' } }, packets: [{ from: 'b', to: 'w', label: 'trabajo 5' }], caption: '<b>Mata</b> workers a mitad del procesamiento: <code>docker kill</code>, <code>kill -9</code>.' },
+      { nodes: { w: { cls: '', badge: '' }, b: { badge: 'entregar dos veces' } }, packets: [{ from: 'b', to: 'w', label: 'trabajo 6' }, { from: 'b', to: 'w', label: 'trabajo 6', cls: 'amber', delay: 0.4 }], caption: '<b>Duplica</b> cada mensaje en un arnés de pruebas.' },
+      { nodes: { b: { badge: '' } }, edges: { 'w-d': { cls: 'hl', label: '+800 ms, 5% de pérdidas' } }, packets: [{ from: 'w', to: 'd', label: 'lento', cls: 'amber' }], caption: '<b>Retrasa y corta</b> conexiones (Toxiproxy, <code>tc netem</code>): esto provoca reentregas por tiempo de visibilidad.' },
+      { nodes: { b: { cls: 'down', badge: 'detenido 30 s' } }, edges: { 'w-d': { cls: '', label: '' } }, caption: '<b>Detén</b> el broker o la base de datos durante 30 s y luego vuelve a levantarlos.' },
+      { nodes: { b: { cls: 'amber', badge: '' }, inv: { hidden: false, cls: 'ok', badge: '0 filas ✓' } }, edges: { invd: 'ok' }, caption: 'Luego <b>verifica las invariantes</b>: ningún asiento reservado dos veces, un cobro por reserva, cada fila del outbox enviada, DLQ vacía o explicada.' },
+    ];
+    Viz.graph('#viz-chaos', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1900 });
+  })();
+
+  Viz.terminal('#viz-term-chaos', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: '20 semillas × 300 trabajos; 5% se caen antes del ack, 2% duplicados del broker', cmd: 'python3 chaos.py', outHtml: 'naive      20 chaos runs: invariant violated in <span class="r">20/20</span> runs  (worst run: 26 bad jobs)\nidempotent 20 chaos runs: invariant violated in  <span class="g">0/20</span> runs  (worst run: 0 bad jobs)', caption: 'Salida real (SQLite). Conviértelo en un trabajo de CI.' }],
+  });
+});
+</script>
+</body>
+</html>

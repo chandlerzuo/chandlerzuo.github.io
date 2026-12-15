@@ -1,0 +1,1290 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>11 · Concurrencia</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  #cells-par .cell, #cells-loop .cell, #cells-gil .cell, #cells-grain .cell { min-width: 46px; min-height: 44px; font-size: 16px; }
+  #cells-enum .cell { min-width: 64px; min-height: 46px; font-size: 16px; }
+  #cells-enum .cell { white-space: nowrap; }
+  #cells-min2 .cell { min-width: 56px; min-height: 46px; font-size: 16px; }
+  #cells-hist .cell { min-width: 90px; }
+  .term-body { height: 320px !important; }
+  .tall-term .term-body { height: 390px !important; }
+</style>
+</head>
+<body data-footer="Módulo 11 · Concurrencia">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 3 · Sistemas de cómputo · Módulo 11</div>
+  <h1>Concurrencia</h1>
+  <p class="subtitle">Intercalaciones, carreras, candados, interbloqueo y la base de datos como árbitro</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 1, semana 12</p>
+  <aside class="notes">Este módulo es la base directa del Proyecto 2, un servicio de venta de entradas que nunca debe reservar dos veces el mismo asiento. Los errores de concurrencia son la clase más peligrosa de defectos del código generado por IA, porque pasan las pruebas y parecen correctos línea por línea.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>09</b><small>Ejecución</small></div>
+    <div><b>10</b><small>Sistemas operativos</small></div>
+    <div class="on"><b>11</b><small>Concurrencia</small></div>
+    <div><b>12</b><small>Redes</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <ol class="smaller">
+      <li>Concurrencia frente a paralelismo</li>
+      <li>Intercalaciones: el modelo mental</li>
+      <li>Patrones de condiciones de carrera</li>
+      <li>Atomicidad y candados</li>
+      <li>Interbloqueo, livelock, inanición</li>
+      <li>Patrones más seguros: no compartir estado mutable</li>
+      <li>Python: el GIL, hilos, procesos, asyncio</li>
+      <li>Carreras entre procesos y entre máquinas</li>
+      <li>Probar la existencia de carreras</li>
+    </ol>
+    <div class="callout smaller">Las demostraciones de terminal muestran <b>salida real</b> de Python 3.12 en una Mac de 14 núcleos, con los scripts de laboratorio de este módulo y pequeños scripts complementarios. Los diagramas de intercalaciones se <b>generan simulando</b> los pasos; no están dibujados a mano.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Por qué importa: la última entrada</h2>
+  <div id="seq-ticket"></div>
+  <aside class="notes">Ambas solicitudes comprueban la disponibilidad antes de que ninguna escriba. Ambas tienen éxito. Cada línea del manejador era correcta; el error está en cómo se intercalan las dos ejecuciones. Términos para quien empieza: solicitud = un mensaje que le pide a un programa que haga algo; manejador (handler) = la función que atiende una solicitud; concurrencia = varias cosas en curso durante periodos que se solapan; carrera = el resultado depende del momento exacto en que ocurren las cosas.</aside>
+</section>
+
+<section>
+  <h2>Por qué los errores de concurrencia son los defectos más peligrosos de la IA</h2>
+  <div class="cols c3">
+    <div class="card fragment"><h4>1. Pasan las pruebas</h4>Una carrera puede ocurrir una vez cada 10,000 ejecuciones. Las pruebas unitarias recorren cada camino una sola vez, en solitario.</div>
+    <div class="card fragment"><h4>2. Cada línea parece correcta</h4>El error no está en ninguna línea. Está en cómo se intercalan las líneas de ejecuciones <i>distintas</i>.</div>
+    <div class="card fragment"><h4>3. La IA escribe código secuencial</h4>«Reservar un asiento» → <i>comprobar si está disponible → marcar como reservado</i>. Una carrera de manual en cuanto dos solicitudes se ejecutan a la vez, como ocurre en cualquier servidor web.</div>
+  </div>
+  <aside class="notes">Términos para quien empieza: servidor web = un programa que responde a solicitudes de navegadores y de otros programas a través de la red; prueba unitaria = una pequeña comprobación automática de un fragmento de código (Módulo 05); intercalar = mezclar en algún orden los pasos de varias ejecuciones.</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Distinguir</b> la concurrencia del paralelismo; hilos, procesos, tareas asíncronas</li>
+    <li><b>Identificar</b> carreras (actualización perdida, comprobar-y-luego-actuar, leer-modificar-escribir) razonando sobre las intercalaciones</li>
+    <li><b>Explicar</b> la atomicidad y usar bien los candados</li>
+    <li><b>Explicar</b> las cuatro condiciones del interbloqueo; prevenirlo con orden de candados y tiempos de espera</li>
+    <li><b>Aplicar</b> inmutabilidad, confinamiento y colas acotadas</li>
+    <li><b>Elegir</b> entre hilos, procesos o <code>asyncio</code>, sabiendo qué hace y qué no hace el GIL</li>
+    <li><b>Corregir</b> carreras entre procesos con atomicidad en la base de datos</li>
+    <li><b>Diseñar</b> pruebas que expongan las carreras de forma fiable</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 -->
+<section class="section-slide">
+  <h2>1 · Concurrencia frente a paralelismo</h2>
+  <p>Lidiar con muchas cosas a la vez frente a hacer muchas cosas a la vez</p>
+</section>
+
+<section>
+  <h2>Las mismas tres tareas, un núcleo frente a dos</h2>
+  <div id="cells-par"></div>
+  <aside class="notes">La concurrencia tiene que ver con la estructura: varias tareas en curso durante el mismo periodo. El paralelismo tiene que ver con la velocidad: tareas que se ejecutan en el mismo instante. Un servidor web con 1,000 conexiones abiertas en un solo núcleo es concurrente pero no paralelo. Ambos pueden producir carreras, porque el problema es la intercalación, no la simultaneidad. Términos para quien empieza: núcleo = una unidad de procesamiento independiente de la CPU; tarea = una unidad de trabajo; concurrencia = estructura (muchas en curso), paralelismo = velocidad (muchas ejecutándose en el mismo instante).</aside>
+</section>
+
+<section>
+  <h2>Procesos, hilos y tareas asíncronas</h2>
+  <div class="cols w60">
+    <div id="graph-units"></div>
+    <table class="tiny">
+      <tr><th>Unidad</th><th>Memoria</th><th>Costo de cambio</th><th>Uso típico</th></tr>
+      <tr><td><b>Proceso</b></td><td>Separada (aislada)</td><td>El más alto</td><td>Aislamiento; paralelismo real en Python; trabajadores web</td></tr>
+      <tr><td><b>Hilo</b></td><td>Compartida dentro de un proceso</td><td>Medio</td><td>E/S concurrente; trabajo de CPU en paralelo en la mayoría de los lenguajes</td></tr>
+      <tr><td><b>Tarea asíncrona</b></td><td>Compartida; cooperativa, un solo hilo</td><td>El más bajo</td><td>Miles de operaciones de red concurrentes</td></tr>
+    </table>
+  </div>
+  <p class="smaller"><b>La memoria compartida es lo que hace que los hilos sean a la vez útiles y peligrosos.</b></p>
+  <aside class="notes">Términos para quien empieza: proceso = un programa en ejecución con memoria privada (Módulo 10); hilo = una línea de ejecución que comparte la memoria de su proceso; tarea asíncrona = una función que puede pausarse y dejar que otras se ejecuten en un solo hilo; costo de cambio = la sobrecarga de pasar de una a otra; «trabajadores web» = varias copias del proceso de un servidor web.</aside>
+</section>
+
+<!-- ============================================================ 2 -->
+<section class="section-slide">
+  <h2>2 · Intercalaciones</h2>
+  <p>«¿Y si otro hilo se ejecuta <i>justo aquí</i>?»</p>
+</section>
+
+<section>
+  <h2><code>count += 1</code> no es un solo paso</h2>
+  <div class="cols w60">
+    <div id="term-dis"></div>
+    <div class="smaller">
+      <p>Python lo compila en <b>bytecodes separados</b>: cargar, sumar, almacenar. La CPU hace lo mismo con registros.</p>
+      <ol class="tight">
+        <li><b>leer</b> count → un temporal</li>
+        <li><b>sumar</b> 1 al temporal</li>
+        <li><b>escribir</b> el temporal → count</li>
+      </ol>
+      <p>El planificador puede cambiar de hilo <b>entre cualquier par de pasos</b>.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: bytecode = las instrucciones compactas que ejecuta Python (Módulo 09); registro = una diminuta casilla de trabajo dentro de la CPU; planificador = la parte del SO que decide qué hilo se ejecuta y que puede pausar uno en cualquier momento.</aside>
+</section>
+
+<section>
+  <h2>La actualización perdida</h2>
+  <div id="seq-lost"></div>
+  <aside class="notes">Ambos hilos leen 0 antes de que ninguno escriba. Cada uno calcula 1 y escribe 1. Dos incrementos, valor final 1. Nada se cayó; los datos simplemente son incorrectos. Términos para quien empieza: «actualización perdida» = dos escritores se pisan mutuamente y un cambio desaparece; los hilos A y B son dos hilos; «read count (0)» significa que el hilo copió el valor actual.</aside>
+</section>
+
+<section>
+  <h2>Las 20 intercalaciones de dos incrementos</h2>
+  <div id="cells-enum"></div>
+  <aside class="notes">Generado: el código enumera todas las formas de mezclar los tres pasos de A con los tres pasos de B (C(6,3) = 20), simula cada una y contabiliza el valor final. Solo los dos órdenes seriales dan la respuesta correcta. Señala que «add» es local, así que lo que importa es si la escritura de un hilo llega antes que la lectura del otro. Términos para quien empieza: intercalación = un orden concreto en el que se mezclan los pasos de dos hilos; C(6,3) = 20 es el número de maneras de elegir cuáles 3 de 6 posiciones corresponden al hilo A; «serial» = un hilo completo antes que el otro.</aside>
+</section>
+
+<section>
+  <h2>Ejercicio 1★: ¿qué tan bajo puede llegar?</h2>
+  <p class="smaller">Dos hilos ejecutan cada uno <code>x = x + 1</code> <i>n</i> veces sobre un <code>x = 0</code> compartido. El máximo es 2<i>n</i>. El mínimo es <b>2</b>, para cualquier <i>n</i>. Esta es la secuencia, simulada con <i>n</i> = 3:</p>
+  <div id="cells-min2"></div>
+  <aside class="notes">El truco: A lee 0 y se detiene. B hace n−1 incrementos completos. A escribe 1, borrando todo el trabajo de B. B lee ese 1 y se detiene. A termina sus n−1 incrementos restantes. B escribe 1+1 = 2, borrando todo el trabajo posterior de A. El histograma del último fotograma sale de enumerar las 924 intercalaciones de 12 pasos (lecturas y escrituras; la suma está incluida en la escritura).</aside>
+</section>
+
+<section>
+  <h2>No puedes probar todas las intercalaciones</h2>
+  <div class="cols w60">
+    <div id="plot-interleave"></div>
+    <div class="smaller">
+      <p>Dos hilos con <i>k</i> pasos cada uno se intercalan de $\binom{2k}{k}$ maneras:</p>
+      <table class="tiny">
+        <tr><th><i>k</i></th><td>1</td><td>2</td><td>3</td><td>5</td><td>10</td></tr>
+        <tr><th>órdenes</th><td>2</td><td>6</td><td>20</td><td>252</td><td>184,756</td></tr>
+      </table>
+      <p>Tres hilos: $\frac{(3k)!}{(k!)^3}$. Los manejadores reales tienen miles de pasos.</p>
+      <p>Ejecutar el código unas cuantas veces muestrea un puñado de intercalaciones, normalmente las mismas «buenas». Por eso <b>razonamos</b> y usamos herramientas que hacen <b>probables</b> las intercalaciones malas.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: k = pasos por hilo; la fórmula cuenta los órdenes posibles de los pasos; «manejador» = la función que atiende una solicitud.</aside>
+</section>
+
+<section>
+  <h2>Demostración: la carrera que se esconde</h2>
+  <div id="term-counter" class="tall-term"></div>
+  <aside class="notes">Ejecuciones reales en CPython 3.12 con sys.setswitchinterval(1e-6). count += 1 dentro de un bucle dio la respuesta correcta todas las veces: en 3.12, los hilos solo cambian en ciertos puntos, como las llamadas y los saltos de vuelta de un bucle. Si añades una llamada a una función entre la lectura y la escritura, la mitad de los incrementos desaparece. El error estaba ahí desde el principio. Python 3.13+ sin GIL (free-threaded) hace que también falle la primera versión. Términos para quien empieza: CPython = el Python estándar; sys.setswitchinterval controla cada cuánto pueden cambiarse los hilos; salto de vuelta (back-edge) = el salto de regreso al inicio de un bucle; free-threaded = una compilación de Python sin GIL (diapositiva 36).</aside>
+</section>
+
+<!-- ============================================================ 3 -->
+<section class="section-slide">
+  <h2>3 · Patrones de condiciones de carrera</h2>
+  <p>Una corrección que depende del momento exacto</p>
+</section>
+
+<section>
+  <h2>Tres patrones cubren la mayoría de los errores reales</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Leer-modificar-escribir</h4>
+      <code class="tiny">counter += 1</code><br><code class="tiny">balance = balance - amt</code><br><code class="tiny">cache[k] = cache.get(k, 0) + 1</code><br><br><span class="smaller">La actualización perdida.</span></div>
+    <div class="card"><h4>Comprobar-y-luego-actuar</h4>
+      <code class="tiny">if seat.available: book()</code><br><code class="tiny">if not exists(p): create(p)</code><br><code class="tiny">if user not taken: insert</code><br><br><span class="smaller">La comprobación ya está desactualizada cuando actúas.</span></div>
+    <div class="card"><h4>Publicar antes de inicializar</h4>
+      <span class="smaller">Otro hilo ve un objeto antes de que esté completamente preparado: una configuración a medio construir, una entrada de caché marcada como lista antes de guardar su valor.</span></div>
+  </div>
+  <aside class="notes">Términos para quien empieza: leer-modificar-escribir = leer un valor, calcular uno nuevo y volver a escribirlo; comprobar-y-luego-actuar = verificar una condición y luego actuar como si siguiera siendo cierta; caché = un resultado guardado para reutilizarlo rápido; inicialización = preparar un objeto antes de usarlo.</aside>
+</section>
+
+<section>
+  <h2>Comprobar-y-luego-actuar: dos retiros</h2>
+  <div id="seq-withdraw"></div>
+</section>
+
+<section>
+  <h2>Demo: <code>lab/bank_race.py</code></h2>
+  <div class="cols w60">
+    <div id="term-bank" class="tall-term"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+def withdraw(account, amount):
+    if account.balance >= amount:   # check
+        time.sleep(RACE_WINDOW)     # others run here
+        account.balance -= amount   # act
+        return True
+    return False
+</code></pre>
+      <p>50 hilos (iniciados a la vez por una <code>Barrier</code>), $10 cada uno, de una cuenta de $100. Lo correcto: exactamente 10 tienen éxito, saldo 0.</p>
+    </div>
+  </div>
+  <aside class="notes">Ejecuciones reales. Con una ventana de 1 ms, los 50 hilos pasan la comprobación antes de que nadie reste: saldo −400 siempre. Con RACE_WINDOW = 0 el error se vuelve intermitente (una de cinco ejecuciones salió bien), lo cual es peor: pasa la CI y falla en producción. Términos para quien empieza: Barrier = una herramienta que hace que los hilos esperen hasta que todos hayan llegado, para que arranquen juntos; time.sleep = pausar el hilo; RACE_WINDOW = el retraso artificial que ensancha el error; CI = integración continua, un sistema de pruebas automático (Módulo 20); producción = el sistema en vivo.</aside>
+</section>
+
+<section>
+  <h2>TOCTOU: del momento de la comprobación al momento del uso</h2>
+  <div class="cols">
+    <div id="seq-toctou"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+# Race: two processes can both see "doesn't exist"
+if not os.path.exists("report.lock"):
+    open("report.lock", "w").write(my_pid)
+
+# Atomic: the OS checks and creates in one step
+open("report.lock", "x")   # O_CREAT | O_EXCL
+</code></pre>
+      <div id="term-excl"></div>
+      <p class="tiny muted">La misma forma en seguridad: compruebas los permisos de una ruta y, antes de abrirla, un atacante coloca un enlace simbólico en su lugar.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: TOCTOU = time of check to time of use (del momento de la comprobación al momento del uso); PID = ID de proceso; symlink (enlace simbólico) = un archivo que apunta a otro archivo; permisos = quién puede leer o escribir un archivo (Módulo 10); open(..., 'x') crea el archivo solo si no existe, en un único paso atómico.</aside>
+</section>
+
+<!-- ============================================================ 4 -->
+<section class="section-slide">
+  <h2>4 · Atomicidad y candados</h2>
+  <p>Hacer que una secuencia de pasos sea imposible de observar a medio hacer</p>
+</section>
+
+<section>
+  <h2>Un mutex serializa la sección crítica</h2>
+  <div id="seq-mutex"></div>
+  <aside class="notes">Solo un hilo puede tener el candado. El acquire de B se bloquea hasta que A lo libera. Por eso B lee 1, no 0. El costo: B esperó. Los candados sacrifican rendimiento a cambio de corrección. Términos para quien empieza: mutex = abreviatura de exclusión mutua (mutual exclusion), otro nombre para un candado; acquire = tomar el candado (esperando si alguien lo tiene); release = devolverlo; sección crítica = el código protegido; serializar = obligar a que los pasos ocurran uno tras otro.</aside>
+</section>
+
+<section>
+  <h2>Cuatro reglas para los candados</h2>
+  <div class="cols">
+    <div>
+<pre><code class="language-python" data-trim>
+lock = threading.Lock()
+
+def withdraw(account, amount):
+    with lock:                    # check AND act inside
+        if account.balance >= amount:
+            account.balance -= amount
+            return True
+        return False              # released even on exception
+</code></pre>
+      <div id="term-bankfix"></div>
+    </div>
+    <ol class="smaller">
+      <li><b>Todo acceso</b>, incluidas las lecturas, toma el <b>mismo</b> candado. Un solo camino sin proteger lo echa todo a perder.</li>
+      <li><b>Comprobación y acción en la misma sección crítica.</b> Protegerlas por separado no sirve de nada.</li>
+      <li><b>Mantén cortas las secciones críticas.</b> Sin llamadas de red ni esperas mientras sostienes un candado, si puedes evitarlo.</li>
+      <li><b>Usa <code>with lock:</code></b> para que se libere aunque haya excepciones.</li>
+    </ol>
+  </div>
+  <aside class="notes">Términos para quien empieza: with lock: = toma el candado para el bloque con sangría y lo libera después, incluso si ocurre un error; threading.Lock es el candado de Python; excepción = un error lanzado durante la ejecución.</aside>
+</section>
+
+<section>
+  <h2>Encuentra el error</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+lock = threading.Lock()
+
+def withdraw(acct, amt):
+    with lock:
+        ok = acct.balance >= amt
+    if ok:
+        with lock:
+            acct.balance -= amt
+    return ok
+</code></pre>
+    <div class="smaller">
+      <p class="fragment">Todo acceso toma el candado… pero <b>la comprobación y la acción están en secciones críticas distintas</b>.</p>
+      <p class="fragment">Entre ambas, otro hilo puede tomar el candado, pasar la misma comprobación y retirar. Sigue siendo comprobar-y-luego-actuar, ahora con una sobrecarga adicional.</p>
+      <p class="fragment callout ai">Esta es una «corrección» habitual de la IA: el modelo agrega candados alrededor de cada línea que toca estado compartido, y la carrera sobrevive.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: «sección crítica» = el bloque protegido; el error es que el candado se libera entre la comprobación y la acción.</aside>
+</section>
+
+<section>
+  <h2>Granularidad de los candados: uno grande frente a muchos pequeños</h2>
+  <div id="cells-grain"></div>
+  <aside class="notes">Línea de tiempo generada. Tres transferencias: T1 (a→b), T2 (c→d), T3 (b→c), cada una con 2 unidades de tiempo de trabajo. Con un candado global, todo se serializa: 6 unidades. Con candados por cuenta, T1 y T2 se ejecutan en paralelo; T3 necesita b y c, así que espera. El precio de los candados de grano fino: ahora sostienes dos candados a la vez, lo que invita al interbloqueo (siguiente sección). Términos para quien empieza: granularidad = cuánto abarca cada candado; candado global = uno para todo; candado por cuenta = uno por cada cuenta; línea de tiempo = el gráfico de quién trabaja y cuándo; paralelo = en el mismo instante.</aside>
+</section>
+
+<!-- ============================================================ 5 -->
+<section class="section-slide">
+  <h2>5 · Interbloqueo, livelock, inanición</h2>
+  <p>Cuando cada hilo espera a otro</p>
+</section>
+
+<section>
+  <h2>Transferencias opuestas: el ciclo de espera</h2>
+  <div class="cols w40">
+<pre><code class="language-python" data-trim>
+def transfer(src, dst, amount):
+    with src.lock:
+        with dst.lock:
+            src.balance -= amount
+            dst.balance += amount
+
+# Thread 1: transfer(x, y, 1)
+# Thread 2: transfer(y, x, 1)
+</code></pre>
+    <div id="graph-deadlock"></div>
+  </div>
+  <aside class="notes">Términos para quien empieza: ciclo de espera = A espera a B mientras B espera a A; src/dst = cuentas de origen y destino; interbloqueo (deadlock) = nadie puede avanzar jamás.</aside>
+</section>
+
+<section>
+  <h2>Demostración: <code>lab/deadlock.py</code> y luego el orden de candados</h2>
+  <div id="term-deadlock" class="tall-term"></div>
+  <aside class="notes">Ejecuciones reales. La versión con error se cuelga; el vigilante (watchdog) del script hace join a cada hilo con un tiempo límite de 5 s, así que informa tras unos 10 s. En un servicio real nada lo informa: las solicitudes simplemente se quedan colgadas y los hilos se acumulan. La versión corregida ordena las dos cuentas por id y siempre toma primero el candado del id menor; 20 de 20 ejecuciones terminan conservando el saldo total. Términos para quien empieza: watchdog = un temporizador que detecta que el programa está atascado; join(timeout) = esperar hasta ese tiempo a que termine un hilo; ordenar por id da a todos los hilos el mismo orden de candados.</aside>
+</section>
+
+<section>
+  <h2>Las cuatro condiciones de Coffman: rompe cualquiera</h2>
+  <table class="smaller">
+    <tr><th>Condición</th><th>Significado</th><th>Cómo romperla</th></tr>
+    <tr><td>Exclusión mutua</td><td>Los recursos se retienen de forma exclusiva</td><td>Datos sin candados (lock-free) o inmutables (rara vez práctico)</td></tr>
+    <tr><td>Retener y esperar</td><td>Retener un recurso mientras se espera otro</td><td>Adquirirlos todos a la vez; <code>acquire(timeout=1)</code>, soltar, esperar un poco (backoff) y reintentar</td></tr>
+    <tr><td>Sin apropiación</td><td>Los recursos no se pueden quitar a la fuerza</td><td>Tiempos de espera; las bases de datos abortan una transacción víctima</td></tr>
+    <tr><td>Espera circular</td><td>Un ciclo de hilos, cada uno esperando al siguiente</td><td><b>Orden de candados</b>: adquirir siempre en un orden global (p. ej., por id)</td></tr>
+  </table>
+  <p class="smaller fragment">Las bases de datos detectan los interbloqueos por ti: Postgres aborta una transacción con <code>deadlock detected</code>. Tu código debe estar preparado para <b>reintentarla</b>.</p>
+  <aside class="notes">Términos para quien empieza: condiciones de Coffman = las cuatro cosas que deben cumplirse a la vez para que haya interbloqueo; apropiación (preemption) = quitar un recurso por la fuerza; transacción = un grupo de sentencias de base de datos que tienen éxito o fallan juntas; Postgres = una base de datos muy popular; lock-free = diseños que evitan los candados.</aside>
+</section>
+
+<section>
+  <h2>El orden de candados rompe el ciclo</h2>
+  <div id="seq-order"></div>
+<pre><code class="language-python" data-trim>
+first, second = sorted([src, dst], key=lambda acct: acct.id)
+</code></pre>
+  <aside class="notes">Términos para quien empieza: sorted(..., key=lambda ...) ordena las dos cuentas por id; lambda = una función diminuta sin nombre.</aside>
+</section>
+
+<section>
+  <h2>Livelock e inanición</h2>
+  <div class="cols">
+    <div class="card"><h4>Livelock</h4>Los hilos siguen reaccionando unos a otros y no avanzan, como dos personas en un pasillo que se apartan hacia el mismo lado una y otra vez. Es común con el ingenuo «soltar y reintentar de inmediato».<br><br><b>Solución:</b> backoff aleatorio (jitter).</div>
+    <div class="card"><h4>Inanición (starvation)</h4>Un hilo nunca consigue el recurso porque otros siguen ganándole: una tarea de baja prioridad detrás de un flujo de tareas de alta prioridad, o un candado que favorece a los lectores con lectores constantes.<br><br><b>Solución:</b> candados o colas justos, prioridad acotada.</div>
+  </div>
+  <aside class="notes">Términos para quien empieza: backoff = esperar antes de reintentar; jitter = una espera aleatoria adicional para que quienes reintentan no vuelvan a chocar; candado justo (fair lock) = atiende a los que esperan por orden de llegada.</aside>
+</section>
+
+<!-- ============================================================ 6 -->
+<section class="section-slide">
+  <h2>6 · Patrones más seguros</h2>
+  <p>El mejor candado es el que no necesitas</p>
+</section>
+
+<section>
+  <h2>No compartas estado mutable</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Inmutabilidad</h4>Los datos que nunca cambian se pueden compartir libremente. <code>@dataclass(frozen=True)</code>, tuplas. «Actualizar» = construir un objeto nuevo.</div>
+    <div class="card"><h4>Confinamiento</h4>Cada pieza de estado pertenece exactamente a un hilo o tarea. Los demás le piden al dueño.</div>
+    <div class="card"><h4>Paso de mensajes</h4>Los hilos envían trabajo a través de una <b>cola</b> segura para hilos en lugar de compartir objetos. «Comparte memoria comunicándote».</div>
+  </div>
+  <aside class="notes">Términos para quien empieza: mutable = se puede cambiar tras crearlo; inmutable = no se puede; @dataclass(frozen=True) = una clase de Python cuyos campos no pueden cambiar; tupla = lista de tamaño fijo; confinamiento = estado que pertenece a un solo hilo; cola = fila de espera de tipo primero en entrar, primero en salir, segura para compartir entre hilos.</aside>
+</section>
+
+<section>
+  <h2>Productor / consumidor con una cola acotada</h2>
+  <div id="graph-pc"></div>
+  <aside class="notes">La cola acotada proporciona contrapresión: un productor rápido se bloquea cuando la cola está llena en lugar de agotar la memoria. Con varios consumidores, envía un centinela (None) por consumidor. Términos para quien empieza: productor = crea elementos de trabajo; consumidor = los procesa; acotada = tiene un tamaño máximo; contrapresión (backpressure) = una cola llena obliga al lado rápido a ir más despacio; centinela = un valor marcador (None) que significa «no hay más trabajo».</aside>
+</section>
+
+<section>
+  <h2>Demostración: contrapresión</h2>
+  <div class="cols w60">
+    <div id="term-pc" class="tall-term"></div>
+<pre><code class="language-python" data-trim>
+jobs = queue.Queue(maxsize=3)
+
+def producer():
+    for i in range(1, 7):
+        jobs.put(i)        # blocks when full
+    jobs.put(None)         # sentinel
+
+def consumer():
+    while (item := jobs.get()) is not None:
+        time.sleep(0.5)    # slow work
+</code></pre>
+  </div>
+  <aside class="notes">Términos para quien empieza: jobs.put agrega un elemento y se bloquea si la cola está llena; jobs.get quita uno; el operador := asigna y comprueba en una sola expresión.</aside>
+</section>
+
+<!-- ============================================================ 7 -->
+<section class="section-slide">
+  <h2>7 · Python: GIL, hilos, procesos, asyncio</h2>
+  <p>Elegir la herramienta adecuada para la carga de trabajo</p>
+</section>
+
+<section>
+  <h2>El Global Interpreter Lock</h2>
+  <div id="cells-gil"></div>
+  <aside class="notes">Línea de tiempo generada. CPython permite que solo un hilo ejecute bytecode de Python a la vez. Los hilos limitados por CPU se turnan para tener el GIL, así que no hay aceleración. Los hilos limitados por E/S liberan el GIL mientras esperan, así que sus esperas se solapan. Y el GIL NO hace que tu código sea seguro para hilos: los cambios siguen ocurriendo entre bytecodes. Términos para quien empieza: GIL = Global Interpreter Lock, un candado dentro de CPython para que solo un hilo ejecute bytecode de Python a la vez; limitado por CPU = limitado por la velocidad de cómputo; limitado por E/S = casi todo es esperar a la red o al disco; seguro para hilos (thread-safe) = varios hilos pueden usarlo a la vez sin problema.</aside>
+</section>
+
+<section>
+  <h2>Demostración: hilos frente a procesos, medidos</h2>
+  <div class="cols w60">
+    <div id="term-gil"></div>
+    <ul class="smaller">
+      <li><b>Python puro limitado por CPU:</b> los hilos ≈ secuencial. Procesos: 3.2 veces más rápido (4 trabajadores, menos el costo de arranque).</li>
+      <li><b>Limitado por E/S:</b> los hilos dan ~4 veces porque el GIL se libera mientras se duerme o se espera a la red.</li>
+      <li>NumPy y muchas extensiones en C liberan el GIL, así que los hilos pueden ayudar ahí.</li>
+      <li>Python 3.13+ tiene una compilación experimental <b>sin GIL (free-threaded)</b>. Pueden empezar a aparecer carreras en código que «siempre funcionó».</li>
+    </ul>
+  </div>
+  <aside class="notes">Términos para quien empieza: Python puro = código que no llama a bibliotecas en C; ProcessPool = un grupo de procesos de trabajo; NumPy = una biblioteca numérica rápida; extensión en C = un módulo escrito en C; aceleración (speedup) = cuántas veces más rápido.</aside>
+</section>
+
+<section>
+  <h2>Hilos frente a procesos frente a async</h2>
+  <table class="tiny">
+    <tr><th></th><th>Hilos</th><th>Procesos</th><th>Tareas de asyncio</th></tr>
+    <tr><td><b>¿Quién cambia?</b></td><td>El SO, en cualquier momento (expropiativo)</td><td>El SO</td><td>Tú, en cada <code>await</code> (cooperativo)</td></tr>
+    <tr><td><b>¿Memoria compartida?</b></td><td>Sí, toda</td><td>No: los datos se pasan con pickle</td><td>Sí, en un solo hilo</td></tr>
+    <tr><td><b>Dónde ocurren las carreras</b></td><td>Entre cualquier par de bytecodes</td><td>En archivos compartidos, bases de datos, estado externo</td><td>A través de los puntos <code>await</code></td></tr>
+    <tr><td><b>Paralelismo de CPU en Python</b></td><td>No (GIL)</td><td>Sí</td><td>No</td></tr>
+    <tr><td><b>Costo por unidad</b></td><td>~MB de pila; miles son viables</td><td>Decenas de MB; decenas son viables</td><td>~KB; cientos de miles son viables</td></tr>
+    <tr><td><b>Peligro principal</b></td><td>Carreras de datos, interbloqueos</td><td>Costo de arranque, memoria</td><td>Una llamada bloqueante lo congela todo</td></tr>
+    <tr><td><b>Úsalo para</b></td><td>Unas pocas llamadas de E/S bloqueantes; bibliotecas síncronas</td><td>Trabajo limitado por CPU; aislamiento</td><td>Muchas llamadas de red concurrentes</td></tr>
+  </table>
+  <aside class="notes">Términos para quien empieza: expropiativo (preemptive) = el SO puede pausarte en cualquier momento; cooperativo = te pausas voluntariamente; await = una marca que dice «estoy esperando; que se ejecuten otras»; pickle = la forma que tiene Python de convertir objetos en bytes para poder enviarlos a otro proceso; pila = memoria reservada por hilo (Módulo 09); síncrono = no asíncrono.</aside>
+</section>
+
+<section>
+  <h2>El bucle de eventos: un hilo, muchas tareas</h2>
+  <div id="cells-loop"></div>
+  <aside class="notes">Generado simulando un diminuto bucle de eventos. Cada tarea se ejecuta una unidad, espera E/S unas cuantas unidades y se ejecuta de nuevo. Mientras una tarea espera, el bucle ejecuta la tarea que esté lista. El último fotograma compara el total con ejecutar las tres solicitudes una tras otra. El bucle solo cambia en los await, así que el código entre un await y otro se ejecuta sin interrupciones. Términos para quien empieza: bucle de eventos = el planificador dentro de asyncio que elige la siguiente tarea lista; await = pausar hasta que lo esperado esté listo; E/S = entrada/salida, esperar a la red o al disco.</aside>
+</section>
+
+<section>
+  <h2>Demostración: nunca bloquees el bucle de eventos</h2>
+  <div class="cols w60">
+    <div id="term-aio"></div>
+<pre><code class="language-python" data-trim>
+async def good(i):
+    await asyncio.sleep(1)     # yields to the loop
+
+async def bad(i):
+    time.sleep(1)              # blocks the loop
+
+await asyncio.gather(*(f(i) for i in range(10)))
+</code></pre>
+  </div>
+  <p class="smaller">Llamadas bloqueantes dentro de <code>async def</code>: <code>time.sleep</code>, <code>requests.get</code>, controladores síncronos de base de datos, bucles pesados de CPU. Una sola congela <b>todas</b> las solicitudes de ese trabajador. Solución: bibliotecas asíncronas (<code>httpx.AsyncClient</code>) o <code>await asyncio.to_thread(fn)</code>.</p>
+  <aside class="notes">Términos para quien empieza: asyncio.gather ejecuta varias corrutinas juntas; time.sleep bloquea todo el hilo, asyncio.sleep solo pausa esa tarea; requests = una biblioteca HTTP síncrona; cliente HTTP = código que hace solicitudes web (Módulo 12); to_thread ejecuta una función bloqueante en un hilo aparte.</aside>
+</section>
+
+<section>
+  <h2>Demostración: las carreras asíncronas ocurren a través de <code>await</code></h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+seats = {"A1": "available"}
+
+async def book(user):
+    if seats["A1"] == "available":       # check
+        await db_roundtrip()             # others run here
+        seats["A1"] = f"booked by {user}"   # act
+        return f"{user}: success"
+    return f"{user}: sold out"
+
+await asyncio.gather(book("alice"), book("bob"))
+</code></pre>
+    <div id="term-await"></div>
+  </div>
+  <p class="smaller">Sin hilos ni trucos del GIL: un programa de un solo hilo reservó dos veces. Cada <code>await</code> es un lugar donde se ejecutan otras tareas.</p>
+  <aside class="notes">Términos para quien empieza: corrutina = una función asíncrona; db_roundtrip = una petición y respuesta a la base de datos; sold out = la comprobación falló.</aside>
+</section>
+
+<section>
+  <h2>Cómo elegir una herramienta de concurrencia</h2>
+  <table class="smaller">
+    <tr><th>Carga de trabajo</th><th>Elección en Python</th></tr>
+    <tr><td>Muchas llamadas de red concurrentes (2,000 descargas)</td><td><code>asyncio</code>, o un grupo de hilos si las bibliotecas son síncronas</td></tr>
+    <tr><td>Unas pocas llamadas de E/S bloqueantes en paralelo</td><td><code>ThreadPoolExecutor</code></td></tr>
+    <tr><td>Python puro limitado por CPU (sumas de verificación, análisis sintáctico)</td><td><code>ProcessPoolExecutor</code> / varios procesos</td></tr>
+    <tr><td>Servidor web</td><td>Varios <b>procesos</b> de trabajo, cada uno con hilos o un bucle de eventos</td></tr>
+  </table>
+  <div class="callout warn smaller">Esa última fila es la que importa para el Proyecto 2: tu servicio se ejecuta como <b>varios procesos</b>, a menudo en <b>varias máquinas</b>.</div>
+  <aside class="notes">Términos para quien empieza: ThreadPoolExecutor = un grupo reutilizable de hilos de trabajo; ProcessPoolExecutor = un grupo reutilizable de procesos de trabajo; suma de verificación (checksum) = un número calculado a partir de los datos para detectar cambios.</aside>
+</section>
+
+<!-- ============================================================ 8 -->
+<section class="section-slide">
+  <h2>8 · Carreras entre procesos y entre máquinas</h2>
+  <p>Las que más importan en los servicios web</p>
+</section>
+
+<section>
+  <h2>Tu candado en memoria protege a un solo proceso</h2>
+  <div id="graph-multi"></div>
+  <aside class="notes">Términos para quien empieza: candado en memoria = un candado que existe solo dentro de la memoria de un proceso, así que los demás procesos no lo ven; máquina = una computadora servidor independiente.</aside>
+</section>
+
+<section>
+  <h2>Demostración: 8 procesos, 1 asiento, 3 estrategias</h2>
+  <div id="term-sql" class="tall-term"></div>
+  <aside class="notes">Ejecuciones reales contra SQLite con 8 procesos iniciados a la vez por una Barrier de multiprocessing y una ventana ensanchada de 10 ms. El manejador ingenuo estilo ORM: 8 «éxitos» para un solo asiento. Agregar un threading.Lock no cambia nada, porque cada proceso tiene su propio candado. Un solo UPDATE condicional: exactamente 1 éxito, en cada ejecución. Términos para quien empieza: SQLite = una base de datos pequeña basada en un archivo; multiprocessing = el módulo de Python para varios procesos; ORM = una biblioteca que permite tratar las filas de la base de datos como objetos de Python; UPDATE = una sentencia SQL que modifica filas.</aside>
+</section>
+
+<section>
+  <h2>La solución: que la comprobación y la acción sean una sola sentencia</h2>
+  <div class="cols w60">
+    <div id="seq-cond"></div>
+<pre><code class="language-sql" data-trim>
+UPDATE seats
+SET status = 'booked', booked_by = :user
+WHERE id = :seat_id AND status = 'available';
+-- rowcount 1: you got it.  0: someone else did.
+</code></pre>
+  </div>
+  <aside class="notes">Términos para quien empieza: SQL = el lenguaje que entienden las bases de datos; UPDATE modifica filas; SET indica qué cambiar; WHERE elige qué filas; rowcount = cuántas filas se modificaron.</aside>
+</section>
+
+<section>
+  <h2>Herramientas de la base de datos para la atomicidad</h2>
+  <table class="tiny">
+    <tr><th>Herramienta</th><th>SQL</th><th>Úsala cuando</th></tr>
+    <tr><td><b>Actualización condicional</b></td><td><code>UPDATE … WHERE id = ? AND status = 'available'</code></td><td>Reclamar una sola fila (asientos, tareas, cupones)</td></tr>
+    <tr><td><b>Restricción de unicidad</b></td><td><code>CREATE UNIQUE INDEX … ON bookings(event_id, seat_id)</code></td><td>Reglas de «como máximo uno»; el INSERT de quien pierde falla</td></tr>
+    <tr><td><b>Incremento atómico</b></td><td><code>UPDATE counters SET n = n + 1 WHERE id = ?</code></td><td>Contadores, niveles de inventario. Nunca leer-y-luego-escribir en el código de la aplicación.</td></tr>
+    <tr><td><b>Candado de fila en una transacción</b></td><td><code>SELECT … FOR UPDATE</code> y luego UPDATE, COMMIT</td><td>Lógica de varios pasos sobre una fila (no en SQLite)</td></tr>
+    <tr><td><b>Concurrencia optimista</b></td><td><code>UPDATE … WHERE id = ? AND version = ?</code></td><td>Poca contención; ediciones que pueden entrar en conflicto</td></tr>
+    <tr><td><b>Clave de idempotencia</b></td><td>Índice único sobre la clave de la solicitud</td><td>Reintentos y dobles clics (Módulo 16)</td></tr>
+  </table>
+  <p class="smaller"><b>Regla práctica:</b> si la corrección depende de un estado compartido entre solicitudes, la base de datos (u otra autoridad única) debe imponerla de forma atómica. Las comprobaciones a nivel de aplicación sirven para dar mensajes de error amables.</p>
+  <aside class="notes">Términos para quien empieza: restricción de unicidad = una regla de la base de datos que rechaza valores duplicados; índice = una estructura de búsqueda que mantiene la base de datos; INSERT = agregar una fila; SELECT ... FOR UPDATE = leer una fila y bloquearla hasta que termine la transacción; COMMIT = hacer permanente; concurrencia optimista = asumir que no habrá conflicto y detectarlo después con un número de versión; clave de idempotencia = un ID que hace que una solicitud repetida cuente una sola vez.</aside>
+</section>
+
+<section>
+  <h2>Concurrencia optimista: detectar y luego reintentar</h2>
+  <div id="seq-optimistic"></div>
+  <aside class="notes">No se mantiene ningún candado mientras la persona piensa. Cada escritor dice «solo si nadie lo cambió desde que leí la versión 7». Quien pierde obtiene 0 filas y debe recargar y reintentar, o mostrar un conflicto. Funciona bien cuando los conflictos son raros. Términos para quien empieza: versión = un número que aumenta con cada cambio; «recargar y reintentar» = leer la fila actualizada e intentarlo de nuevo.</aside>
+</section>
+
+<!-- ============================================================ 9 -->
+<section class="section-slide">
+  <h2>9 · Probar la existencia de carreras</h2>
+  <p>Pasar una vez no demuestra nada</p>
+</section>
+
+<section>
+  <h2>¿Cuántos intentos hacen falta hasta que aparece una carrera?</h2>
+  <div class="cols w60">
+    <div id="plot-prob"></div>
+    <div class="smaller">
+      <p>Si la ventana de carrera se alcanza con probabilidad <i>p</i> en cada intento, en <i>n</i> intentos:</p>
+      $$P(\text{detectada}) = 1 - (1 - p)^n$$
+      <ul class="tight">
+        <li><i>p</i> = 0.1%, <i>n</i> = 100: <b>9.5 %</b></li>
+        <li><i>p</i> = 0.1%, <i>n</i> = 5,000: <b>99.3 %</b></li>
+        <li><i>p</i> = 0.05%, <i>n</i> = 2,000: <b>63 %</b>; para el 99 % hacen falta <b>≈ 9,200</b></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: probabilidad P(detectada) = la posibilidad de que la carrera aparezca al menos una vez; p = la probabilidad por intento; n = intentos.</aside>
+</section>
+
+<section>
+  <h2>Una prueba de estrés que sí encuentra carreras</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+def test_seat_books_exactly_once():
+    N = 50
+    barrier = threading.Barrier(N)        # start together
+    results = []
+
+    def attempt(i):
+        barrier.wait()
+        results.append(book_seat(1, f"user{i}"))
+
+    run_threads(attempt, N)
+    assert results.count(True) == 1       # invariant
+    assert db.count_bookings(seat=1) == 1
+</code></pre>
+    <ul class="smaller">
+      <li><b>Estrés:</b> muchos hilos o procesos sobre el <b>mismo</b> recurso</li>
+      <li><b>Colisión:</b> inícialos con una <code>Barrier</code></li>
+      <li><b>Ensancha la ventana:</b> inserta una espera entre la comprobación y la acción en las compilaciones de prueba; una vez cada 10,000 pasa a ser casi cada ejecución</li>
+      <li><b>Comprueba invariantes</b>, no salidas: no puedes predecir <i>quién</i> gana, pero debe ganar exactamente uno</li>
+      <li><b>La capa correcta:</b> solicitudes HTTP concurrentes a un servidor y una base de datos reales con varios trabajadores</li>
+      <li><b>Herramientas:</b> ThreadSanitizer, la opción <code>-race</code> de Go</li>
+    </ul>
+  </div>
+  <aside class="notes">Términos para quien empieza: assert = detenerse con un error si esto es falso; run_threads = una función auxiliar que inicia los hilos; ThreadSanitizer = una herramienta que detecta accesos a memoria sin sincronizar; -race de Go = la misma idea integrada en Go; solicitud HTTP = un mensaje enviado a un servidor.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="crosses smaller">
+    <li><b>Implementar candados, semáforos y variables de condición</b> a partir de instrucciones atómicas. Usas las versiones de la biblioteca.</li>
+    <li><b>Estructuras de datos sin candados, modelos de memoria, barreras.</b> Territorio de especialistas. Trata con profunda sospecha el código «lock-free» en una revisión.</li>
+    <li><b>Los puzles clásicos</b> (los filósofos cenando, el barbero dormilón) más allá de las condiciones de interbloqueo que ilustran.</li>
+    <li><b>Programación de GPU y SIMD.</b> Materia optativa.</li>
+    <li><b>Consenso distribuido.</b> Se introduce de forma conceptual en el Módulo 24.</li>
+  </ul>
+  <aside class="notes">Términos para quien empieza: semáforo = un contador que limita cuántos hilos pueden entrar; variable de condición = una forma de esperar hasta que algo cambie; modelo de memoria = reglas sobre cuándo las escrituras de un hilo se hacen visibles para otros; SIMD = una instrucción sobre muchos datos a la vez; consenso = lograr que las máquinas se pongan de acuerdo (Módulo 24).</aside>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en esto</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Comprobar-y-luego-actuar en manejadores</td><td><code>if seat.available: seat.book()</code> mediante un ORM</td><td>Lectura seguida de escritura del mismo registro → actualización condicional o restricción</td></tr>
+    <tr><td>Candados en proceso para estado compartido</td><td><code>threading.Lock()</code> alrededor de filas de la base de datos</td><td>«¿Cuántos procesos ejecutan esto?»</td></tr>
+    <tr><td>Contadores de leer-modificar-escribir</td><td><code>obj.count = obj.count + 1; save()</code></td><td><code>SET n = n + 1</code></td></tr>
+    <tr><td>Lecturas sin proteger; secciones críticas divididas</td><td>Escrituras con candado, lecturas sin él; comprobación y acción protegidas por separado</td><td>Todo acceso bajo el mismo candado</td></tr>
+    <tr><td>Orden de candados inconsistente</td><td>Candados anidados en el orden de los argumentos</td><td>Orden global</td></tr>
+    <tr><td>Bloquear el bucle de eventos</td><td><code>requests.get</code> en <code>async def</code></td><td>Buscar con grep llamadas bloqueantes en las funciones asíncronas</td></tr>
+    <tr><td>Colas e hilos sin límite</td><td>Un hilo por solicitud; <code>Queue()</code> sin <code>maxsize</code></td><td>Grupos y límites</td></tr>
+    <tr><td>«El GIL lo hace seguro»</td><td>Comentarios que afirman seguridad entre hilos</td><td>Rechazar la afirmación</td></tr>
+    <tr><td>Solo pruebas de un hilo</td><td>Ninguna prueba concurrente</td><td>Prueba de estrés + invariantes</td></tr>
+  </table>
+  <aside class="notes">Términos para quien empieza: ORM = mapeador objeto-relacional; a nivel de módulo = definido al principio de un archivo, compartido por todo el código; sin límite (unbounded) = sin máximo.</aside>
+</section>
+
+<section>
+  <h2>Revisa un manejador de IA</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+counts = {}                      # module-level
+
+@app.post("/seats/{sid}/book")
+async def book(sid: int, user: str):
+    seat = db.get(Seat, sid)
+    if seat.status != "available":
+        raise HTTPException(409)
+    seat.status = "booked"
+    seat.booked_by = user
+    db.commit()
+    counts[user] = counts.get(user, 0) + 1
+    requests.post(NOTIFY_URL, json={"seat": sid})
+    return {"ok": True}
+</code></pre>
+    <ol class="smaller">
+      <li class="fragment"><b>Comprobar-y-luego-actuar</b> entre procesos: dos trabajadores ven «available» → <code>UPDATE … WHERE status='available'</code> condicional, comprobando el rowcount</li>
+      <li class="fragment"><b>Leer-modificar-escribir</b> sobre un diccionario compartido, y además es por proceso → un contador en la base de datos, o eliminarlo</li>
+      <li class="fragment">Una <b>llamada bloqueante</b> (<code>requests.post</code>, base de datos síncrona) dentro de <code>async def</code> congela el bucle</li>
+      <li class="fragment">Sin idempotencia: una solicitud reintentada vuelve a reservar para el mismo usuario (Módulo 16)</li>
+      <li class="fragment">No existe ninguna prueba concurrente para nada de esto</li>
+    </ol>
+  </div>
+  <aside class="notes">Términos para quien empieza: FastAPI es un framework web de Python; @app.post marca una función que atiende solicitudes POST; 409 = código de estado HTTP «Conflict»; commit = hacer permanente un cambio en la base de datos; HTTPException lanza una respuesta de error; rowcount = filas modificadas; idempotencia = repetir tiene el mismo efecto que hacerlo una vez.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación de revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>¿Qué estado se comparte y entre qué: hilos, tareas, procesos, máquinas?</li>
+      <li>En cada leer-y-luego-escribir: ¿qué pasa si otra ejecución se intercala en medio?</li>
+      <li>¿Comprobación y acción en una sola sección crítica, o en una sola sentencia SQL atómica?</li>
+      <li>¿Todo acceso, incluidas las lecturas, bajo el mismo candado?</li>
+      <li>Varios candados: ¿un orden global? ¿Tiempos de espera?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>¿Sin E/S lenta mientras se sostiene un candado?</li>
+      <li>Servicios con varios procesos: ¿la corrección la impone la base de datos?</li>
+      <li>Async: ¿sin llamadas bloqueantes y sin comprobar-y-luego-actuar a través de <code>await</code>?</li>
+      <li>¿Colas y grupos acotados?</li>
+      <li>¿Una prueba de estrés concurrente que compruebe invariantes?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>11.1 Reproduce una carrera y luego corrígela</b><br>Predice el resultado de <code>bank_race.py</code>, ejecútalo 5 veces, prueba <code>RACE_WINDOW = 0</code>, haz que un modelo lo corrija, revisa la corrección y somételo a estrés 20 veces.</div>
+    <div class="callout lab smaller"><b>11.2 Interbloqueo</b><br>Ejecuta <code>deadlock.py</code>, identifica las condiciones de Coffman, pídele a un modelo que lo corrija <i>sin</i> nombrar la causa, critica su respuesta y luego implementa el orden de candados.</div>
+    <div class="callout lab smaller"><b>11.3 La caza de la doble reserva</b><br>Un endpoint de asientos en FastAPI generado por IA, <code>--workers 4</code>, 50 solicitudes concurrentes. Encuentra la reserva doble; corrígela con un UPDATE condicional; explica por qué un <code>threading.Lock</code> no puede.</div>
+  </div>
+  <aside class="notes">Términos para quien empieza: FastAPI = framework web de Python; --workers 4 = cuatro procesos del servidor; UPDATE condicional = un UPDATE con una condición WHERE que hace que la comprobación y la acción sean un solo paso; Aider = un asistente de programación con IA para la línea de comandos.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Dos hilos ejecutan cada uno <code>x = x + 1</code> 1,000 veces sobre <code>x = 0</code>. ¿Valores finales mínimo y máximo?</li>
+      <li class="fragment" data-fragment-index="1">¿Qué condición de Coffman rompe cada técnica: (a) candados en orden de id (b) <code>acquire(timeout=1)</code> + reintentar (c) adquirir todos los candados a la vez?</li>
+      <li class="fragment" data-fragment-index="2">Descargar 2,000 páginas y luego calcular la suma de verificación de cada una en Python puro. ¿Qué herramienta para cada fase?</li>
+      <li class="fragment" data-fragment-index="3">Haz que esto esté libre de carreras: <code>SELECT stock …; if stock &gt; 0: UPDATE items SET stock = ?</code></li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) Máximo 2,000; mínimo <b>2</b> (la secuencia de la diapositiva «¿qué tan bajo puede llegar?»). (2) (a) espera circular (b) retener y esperar / sin apropiación (c) retener y esperar. (3) <code>asyncio</code> o un grupo de hilos para las descargas (limitadas por E/S); <code>ProcessPoolExecutor</code> para las sumas de verificación (limitadas por CPU, GIL). (4) <code>UPDATE items SET stock = stock - 1 WHERE id = ? AND stock &gt; 0</code>; rowcount 1 = vendido, 0 = agotado.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Los errores vienen de las <b>intercalaciones</b>: «¿y si otra ejecución se intercala justo aquí?»</li>
+    <li>Los tres grandes: <b>leer-modificar-escribir</b>, <b>comprobar-y-luego-actuar</b>, publicar antes de inicializar</li>
+    <li>Los candados funcionan solo si <i>todo</i> acceso usa el <i>mismo</i> candado, con la comprobación + la acción dentro</li>
+    <li>Previene el interbloqueo con <b>orden de candados</b> y tiempos de espera</li>
+    <li>Prefiere la inmutabilidad, el confinamiento y las <b>colas acotadas</b></li>
+    <li>El GIL no hace que el código sea seguro para hilos. <b>No bloquees el bucle de eventos.</b></li>
+    <li>En los servicios web las carreras son <b>entre procesos</b>: impón la atomicidad en la <b>base de datos</b></li>
+    <li>Prueba con <b>estrés + invariantes + ventanas ensanchadas</b></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const C = (v, cls, extra) => Object.assign({ v, cls }, extra || {});
+  const pad = (arr, n) => arr.concat(Array.from({ length: Math.max(0, n - arr.length) }, () => C('', 'ghost')));
+
+  // ---------------------------------------------------------------- opening ticket race
+  Viz.sequence('#seq-ticket', {
+    actors: [{ id: 'a', label: 'Solicitud de Alice', cls: 'blue' }, { id: 'db', label: 'Base de datos', cls: 'amber' }, { id: 'b', label: 'Solicitud de Bob', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'db', label: 'SELECT status (asiento 7)', time: '0 ms' },
+      { from: 'db', to: 'a', label: 'available', dashed: true, cls: 'green' },
+      { from: 'b', to: 'db', label: 'SELECT status (asiento 7)', time: '3 ms', caption: 'La solicitud de Bob llega 3 ms después, a otro servidor' },
+      { from: 'db', to: 'b', label: 'available', dashed: true, cls: 'green', caption: 'Alice todavía no ha escrito, así que Bob también ve «available»' },
+      { from: 'a', to: 'db', label: 'UPDATE status = booked', time: '6 ms' },
+      { from: 'b', to: 'db', label: 'UPDATE status = booked', time: '9 ms', cls: 'red' },
+      { from: 'db', to: 'a', label: '200 ¡Éxito!', dashed: true, cls: 'green' },
+      { from: 'db', to: 'b', label: '200 ¡Éxito!', dashed: true, cls: 'red' },
+      { note: 'Un asiento, dos entradas vendidas. La escritura de Bob sobrescribió en silencio la de Alice.', over: ['a', 'b'], cls: 'bad', caption: 'Comprobar-y-luego-actuar. Lo corregimos con una sola sentencia SQL en la sección 8.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrency vs parallelism (generated)
+  (() => {
+    const work = { A: 3, B: 2, C: 3 }, T = 8;
+    const col = { A: 'blue', B: 'purple', C: 'amber' };
+    // one core: round-robin 1 unit each
+    const one = [];
+    const left = Object.assign({}, work);
+    const q = ['A', 'B', 'C'];
+    while (one.length < T && q.length) { const p = q.shift(); one.push(p); if (--left[p] > 0) q.push(p); }
+    // two cores: core0 takes A then B tail, core1 C...; greedy list scheduling, 1 unit slices
+    const two = [[], []];
+    const l2 = Object.assign({}, work); const q2 = ['A', 'B', 'C'];
+    for (let t = 0; t < T && q2.length; t++) {
+      const picked = q2.splice(0, 2);
+      picked.forEach((p, k) => { two[k][t] = p; if (--l2[p] > 0) q2.push(p); });
+    }
+    const row = (label, arr, upto) => ({ label, cells: pad(arr.slice(0, upto).map((p) => p ? C(p, col[p]) : C('–', 'dim')), T) });
+    const frames = [];
+    for (let t = 1; t <= one.length; t++) frames.push({ rows: [{ label: 'tiempo', cells: pad(Array.from({ length: t }, (_, k) => C(k, 'ghost')), T) }, row('1 núcleo', one, t)], caption: t === 1 ? 'Concurrencia en un núcleo: las tareas A, B y C se turnan. Las tres están «en curso» a la vez.' : `t=${t - 1}: el núcleo ejecuta ${one[t - 1]}` });
+    const twoLen = Math.max(two[0].length, two[1].length);
+    for (let t = 1; t <= twoLen; t++) frames.push({ rows: [{ label: 'tiempo', cells: pad(Array.from({ length: one.length }, (_, k) => C(k, 'ghost')), T) }, row('1 núcleo', one, one.length), row('núcleo 0', Array.from(two[0]), t), row('núcleo 1', Array.from(two[1]), t)], caption: t === 1 ? 'Paralelismo en dos núcleos: dos tareas se ejecutan en el mismo instante' : `t=${t - 1}` });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `El mismo trabajo: un núcleo necesita ${one.length} unidades, dos núcleos necesitan ${twoLen}. En ambos casos las tareas se intercalan, así que en ambos casos puede haber carreras.` }));
+    Viz.cells('#cells-par', { frames, interval: 700 });
+  })();
+
+  Viz.graph('#graph-units', {
+    width: 620, height: 360, directed: false, interval: 1500,
+    groups: [
+      { x: 10, y: 10, w: 290, h: 340, label: 'Proceso 1', cls: 'blue' },
+      { x: 320, y: 10, w: 290, h: 340, label: 'Proceso 2', cls: 'solid' },
+    ],
+    nodes: [
+      { id: 'm1', x: 155, y: 300, shape: 'db', w: 200, h: 56, label: 'memoria (heap)' },
+      { id: 't1', x: 75, y: 120, shape: 'rect', w: 100, h: 46, label: 'hilo 1' },
+      { id: 't2', x: 225, y: 120, shape: 'rect', w: 100, h: 46, label: 'hilo 2' },
+      { id: 'm2', x: 465, y: 300, shape: 'db', w: 200, h: 56, label: 'memoria (heap)' },
+      { id: 'loop', x: 465, y: 80, shape: 'rect', w: 200, h: 46, label: 'bucle de eventos', sub: 'un hilo' },
+      { id: 'k1', x: 395, y: 185, shape: 'pill', w: 80, h: 36, label: 'tarea' },
+      { id: 'k2', x: 465, y: 185, shape: 'pill', w: 80, h: 36, label: 'tarea' },
+      { id: 'k3', x: 535, y: 185, shape: 'pill', w: 80, h: 36, label: 'tarea' },
+    ],
+    edges: [{ from: 't1', to: 'm1' }, { from: 't2', to: 'm1' }, { from: 'loop', to: 'k2' }, { from: 'k2', to: 'm2' }],
+    frames: [
+      { nodes: { loop: { hidden: true }, k1: { hidden: true }, k2: { hidden: true }, k3: { hidden: true }, t1: { hidden: true }, t2: { hidden: true } }, caption: 'Dos procesos: espacios de direcciones separados. Ninguno puede tocar la memoria del otro.' },
+      { nodes: { t1: { hidden: false, cls: 'blue' }, t2: { hidden: false, cls: 'blue' }, m1: 'amber' }, edges: { 't1-m1': 'hl', 't2-m1': 'hl' }, caption: 'Los hilos de un proceso comparten su memoria. Comunicación rápida, y fuente de carreras.' },
+      { nodes: { loop: { hidden: false, cls: 'purple' }, k1: { hidden: false }, k2: { hidden: false }, k3: { hidden: false } }, caption: 'Las tareas asíncronas comparten un solo hilo. El bucle cambia de tarea solo en los await, así que las carreras ocurren solo a través de los await.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- interleavings
+  Viz.terminal('#term-dis', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { cmd: 'def inc():\n...     global count\n...     count += 1\n>>> dis.dis(inc)', out: '  3           0 RESUME                   0\n\n  5           2 LOAD_GLOBAL              0 (count)\n             12 LOAD_CONST               1 (1)\n             14 BINARY_OP               13 (+=)\n             18 STORE_GLOBAL             0 (count)\n             20 RETURN_CONST             0 (None)', caption: 'LOAD (leer), BINARY_OP (sumar), STORE (escribir): tres pasos separados' },
+    ],
+  });
+
+  Viz.sequence('#seq-lost', {
+    actors: [{ id: 'a', label: 'Hilo A', cls: 'blue' }, { id: 'm', label: 'count (compartido)', cls: 'amber' }, { id: 'b', label: 'Hilo B', cls: 'purple' }],
+    intro: 'count = 0. Ambos hilos ejecutan count += 1.',
+    steps: [
+      { from: 'm', to: 'a', label: 'lee → 0', dashed: true, cls: 'blue', caption: 'A lee 0 en su temporal' },
+      { from: 'a', to: 'a', label: 'tmp = 0 + 1' },
+      { note: '← el planificador cambia a B aquí', over: ['a', 'b'] },
+      { from: 'm', to: 'b', label: 'lee → 0', dashed: true, cls: 'purple', caption: 'B también lee 0: A todavía no ha escrito' },
+      { from: 'b', to: 'b', label: 'tmp = 0 + 1' },
+      { from: 'b', to: 'm', label: 'escribe 1', cls: 'purple', caption: 'B escribe 1' },
+      { from: 'a', to: 'm', label: 'escribe 1', cls: 'blue', caption: 'A se reanuda y escribe su resultado desactualizado: 1' },
+      { note: 'Dos incrementos. count = 1. Se pierde una actualización.', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  // Enumerate all C(6,3)=20 interleavings of [read, add, write] x 2 threads
+  (() => {
+    const steps = ['R', '+', 'W'];
+    const orders = [];
+    const rec = (seq, a, b) => {
+      if (a === 3 && b === 3) { orders.push(seq.slice()); return; }
+      if (a < 3) { seq.push(['A', a]); rec(seq, a + 1, b); seq.pop(); }
+      if (b < 3) { seq.push(['B', b]); rec(seq, a, b + 1); seq.pop(); }
+    };
+    rec([], 0, 0);
+    const tally = { 1: 0, 2: 0 };
+    const frames = [];
+    const rowsShown = [];
+    orders.forEach((ord, idx) => {
+      let count = 0; const tmp = { A: 0, B: 0 };
+      for (const [t, k] of ord) { if (k === 0) tmp[t] = count; else if (k === 1) tmp[t] += 1; else count = tmp[t]; }
+      tally[count]++;
+      const cells = ord.map(([t, k]) => C(`${t}:${steps[k]}`, t === 'A' ? 'blue' : 'purple'));
+      cells.push(C(`= ${count}`, count === 2 ? 'ok' : 'bad'));
+      rowsShown.push({ label: `#${idx + 1}`, cells });
+      const visible = rowsShown.slice(-5);
+      frames.push({
+        rows: visible.concat([{ label: 'cuenta', cells: [C(`final 2: ${tally[2]}`, 'ok', { w: 2 }), C(`final 1: ${tally[1]}`, 'bad', { w: 2 })], note: `${idx + 1} de ${orders.length} revisadas` }]),
+        caption: count === 2 ? `Intercalación #${idx + 1}: un hilo terminó antes de que el otro leyera. Correcto.` : `Intercalación #${idx + 1}: ambos leyeron antes de que el otro escribiera. Actualización perdida.`,
+        hold: idx < 3 || idx > 17 ? 2 : 1,
+      });
+    });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `De ${orders.length} intercalaciones, solo ${tally[2]} (las totalmente seriales) dan 2. Las otras ${tally[1]} pierden una actualización.` }));
+    Viz.cells('#cells-enum', { frames, interval: 650 });
+  })();
+
+  // The minimum-2 schedule, simulated, plus histogram over all interleavings for n = 3
+  (() => {
+    const n = 3;
+    // schedule of [thread, op] where op 'R' reads into reg, 'W' writes reg + 1
+    const sched = [['A', 'R']];
+    for (let i = 0; i < n - 1; i++) sched.push(['B', 'R'], ['B', 'W']);
+    sched.push(['A', 'W'], ['B', 'R']);
+    for (let i = 0; i < n - 1; i++) sched.push(['A', 'R'], ['A', 'W']);
+    sched.push(['B', 'W']);
+    const explain = {
+      0: 'A lee x = 0 y se pausa antes de escribir',
+      1: 'B ejecuta n − 1 = 2 incrementos completos…',
+      5: 'A despierta y escribe 0 + 1 = 1, borrando todo el trabajo de B',
+      6: 'B lee ese 1 y se pausa antes de su última escritura',
+      7: 'A ejecuta sus n − 1 = 2 incrementos restantes…',
+      11: 'B despierta y escribe 1 + 1 = 2, borrando todo el trabajo de A',
+    };
+    let x = 0; const reg = { A: null, B: null }; const done = { A: 0, B: 0 };
+    const log = [];
+    const frames = [{ rows: [{ label: 'x', cells: [C(0, 'hl')] }, { label: 'reg. A', cells: [C('–', 'dim')] }, { label: 'reg. B', cells: [C('–', 'dim')] }], caption: `x = 0. Cada hilo hace n = ${n} iteraciones de: leer x en un registro y luego escribir registro + 1.` }];
+    sched.forEach(([t, op], i) => {
+      if (op === 'R') reg[t] = x; else { x = reg[t] + 1; done[t]++; }
+      log.push(C(`${t}:${op}`, t === 'A' ? 'blue' : 'purple'));
+      frames.push({
+        rows: [
+          { label: 'x', cells: [C(x, op === 'W' ? 'hl' : '')], note: `A completó ${done.A}/${n}, B completó ${done.B}/${n}` },
+          { label: 'reg. A', cells: [C(reg.A === null ? '–' : reg.A, t === 'A' ? 'blue' : '')] },
+          { label: 'reg. B', cells: [C(reg.B === null ? '–' : reg.B, t === 'B' ? 'purple' : '')] },
+          { label: 'pasos', cells: log.slice() },
+        ],
+        caption: explain[i] || `${t} ${op === 'R' ? 'lee x = ' + reg[t] : 'escribe ' + x}`,
+      });
+    });
+    // histogram over every interleaving of 2n reads/writes per thread
+    const hist = {};
+    const L = 2 * n;
+    const recur = (a, b, xv, ra, rb) => {
+      if (a === L && b === L) { hist[xv] = (hist[xv] || 0) + 1; return; }
+      if (a < L) { if (a % 2 === 0) recur(a + 1, b, xv, xv, rb); else recur(a + 1, b, ra + 1, ra, rb); }
+      if (b < L) { if (b % 2 === 0) recur(a, b + 1, xv, ra, xv); else recur(a, b + 1, rb + 1, ra, rb); }
+    };
+    recur(0, 0, 0, 0, 0);
+    const total = Object.values(hist).reduce((s, v) => s + v, 0);
+    const last = frames[frames.length - 1];
+    frames.push({ rows: last.rows.concat([{ label: 'todas las ejecuciones', cells: Object.keys(hist).sort((p, q) => p - q).map((k) => C(hist[k], +k === 2 * n ? 'ok' : +k === 2 ? 'bad' : 'hl', { top: `x=${k}` })), note: `${total} intercalaciones` }]), caption: `x final = 2 tras ${2 * n} incrementos. Al enumerar las ${total} intercalaciones: x va de 2 a ${2 * n}; solo ${hist[2 * n]} dan la respuesta correcta.` });
+    Viz.cells('#cells-min2', { frames, interval: 900 });
+  })();
+
+  (() => {
+    const fact = (k) => { let r = 1; for (let i = 2; i <= k; i++) r *= i; return r; };
+    Viz.plot('#plot-interleave', {
+      x: [1, 10], y: [1, 1e13], logY: true, height: 340, interval: 1600,
+      xlabel: 'pasos por hilo (k)', ylabel: 'intercalaciones posibles',
+      series: [
+        { label: '2 hilos: C(2k, k)', points: Array.from({ length: 10 }, (_, i) => [i + 1, fact(2 * (i + 1)) / fact(i + 1) ** 2]), color: 0, caption: 'Dos hilos: 184,756 órdenes con k = 10' },
+        { label: '3 hilos: (3k)! / (k!)³', points: Array.from({ length: 10 }, (_, i) => [i + 1, fact(3 * (i + 1)) / fact(i + 1) ** 3]), color: 3, caption: 'Tres hilos con k = 10: unos 5.6 billones (5.6 × 10¹²)' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-counter', {
+    title: 'zsh · CPython 3.12, sys.setswitchinterval(1e-6), 4 threads × 100,000', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'count += 1 en el bucle', cmd: 'for i in 1 2 3; do python3 counter.py; done', out: 'expected 400000, got 400000\nexpected 400000, got 400000\nexpected 400000, got 400000', cls: 'ok', caption: '«Funciona». En CPython 3.12, los hilos solo cambian en ciertos bytecodes, y este bucle casualmente los evita.' },
+      { comment: 'count = plus_one(count): una llamada entre la lectura y la escritura', cmd: 'for i in 1 2 3; do python3 counter2.py; done', out: 'expected 400000, got 182501\nexpected 400000, got 184868\nexpected 400000, got 170585', cls: 'err', caption: 'Una llamada a una función entre la lectura y la escritura le da al planificador un punto de cambio. Más de la mitad de los incrementos desaparece.' },
+      { comment: 'igual, con un candado alrededor de leer-modificar-escribir', cmd: 'for i in 1 2 3; do python3 counter_lock.py; done', out: 'expected 400000, got 400000\nexpected 400000, got 400000\nexpected 400000, got 400000', cls: 'ok', caption: 'Con un candado es correcto por construcción, no por suerte' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- withdraw race
+  Viz.sequence('#seq-withdraw', {
+    actors: [{ id: 'a', label: 'Hilo A', cls: 'blue' }, { id: 'acct', label: 'saldo', cls: 'amber' }, { id: 'b', label: 'Hilo B', cls: 'purple' }],
+    intro: 'saldo = $10. Cada hilo retira $10.',
+    steps: [
+      { from: 'a', to: 'acct', label: 'saldo >= 10?' },
+      { from: 'acct', to: 'a', label: 'sí (10)', dashed: true, cls: 'green' },
+      { from: 'b', to: 'acct', label: 'saldo >= 10?', caption: 'B comprueba antes de que A actúe' },
+      { from: 'acct', to: 'b', label: 'sí (10)', dashed: true, cls: 'green' },
+      { from: 'a', to: 'acct', label: 'saldo -= 10 → 0', cls: 'blue' },
+      { from: 'b', to: 'acct', label: 'saldo -= 10 → −10', cls: 'red', caption: 'B actúa a partir de una comprobación desactualizada' },
+      { note: 'Ambos devuelven True. El banco pagó $20 de una cuenta de $10.', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#term-bank', {
+    title: 'zsh · lab/bank_race.py', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'RACE_WINDOW = 0.001', cmd: 'for i in 1 2 3 4 5; do python3 bank_race.py; done', out: 'successful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED', cls: 'err', caption: 'Con una ventana de 1 ms, todos los hilos pasan la comprobación antes de que nadie reste' },
+      { comment: 'RACE_WINDOW = 0: «¿desapareció el error?»', cmd: 'for i in 1 2 3 4 5; do python3 bank_race_w0.py; done', out: 'successful withdrawals: 12  final balance: -20  invariant VIOLATED\nsuccessful withdrawals: 13  final balance: -30  invariant VIOLATED\nsuccessful withdrawals: 10  final balance: 0  invariant HOLDS\nsuccessful withdrawals: 11  final balance: -10  invariant VIOLATED\nsuccessful withdrawals: 11  final balance: -10  invariant VIOLATED', cls: 'err', caption: 'Más raro, no desaparecido. La ejecución 3 pasó: una prueba que se ejecutara una sola vez podría haber salido en verde.' },
+    ],
+  });
+
+  Viz.sequence('#seq-toctou', {
+    width: 560, rowHeight: 36,
+    actors: [{ id: 'a', label: 'Proceso A', cls: 'blue' }, { id: 'fs', label: 'sistema de archivos', cls: 'amber' }, { id: 'b', label: 'Proceso B', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'fs', label: '¿existe(lock)?' },
+      { from: 'fs', to: 'a', label: 'no', dashed: true },
+      { from: 'b', to: 'fs', label: '¿existe(lock)?' },
+      { from: 'fs', to: 'b', label: 'no', dashed: true },
+      { from: 'a', to: 'fs', label: 'crea el candado', cls: 'blue' },
+      { from: 'b', to: 'fs', label: 'crea el candado (sobrescribe)', cls: 'red' },
+      { note: 'ambos creen que tienen el candado', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#term-excl', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: "open('report.lock', 'x').write('pid 1')", out: '5', cls: 'ok' },
+      { cmd: "open('report.lock', 'x')", out: "FileExistsError: [Errno 17] File exists: 'report.lock'", cls: 'err', caption: 'Quien pierde recibe un error en lugar de sobrescribir en silencio' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- locks
+  Viz.sequence('#seq-mutex', {
+    actors: [{ id: 'a', label: 'Hilo A', cls: 'blue' }, { id: 'l', label: 'candado', cls: 'green' }, { id: 'm', label: 'count', cls: 'amber' }, { id: 'b', label: 'Hilo B', cls: 'purple' }],
+    intro: 'count = 0. Ambos hilos ejecutan: with lock: count += 1',
+    steps: [
+      { from: 'a', to: 'l', label: 'acquire', cls: 'blue' },
+      { from: 'l', to: 'a', label: 'concedido', dashed: true, cls: 'green' },
+      { from: 'b', to: 'l', label: 'acquire', cls: 'purple', caption: 'B intenta hacer acquire…' },
+      { note: 'B se bloquea: el candado está ocupado', over: ['l', 'b'] },
+      { from: 'm', to: 'a', label: 'lee 0', dashed: true },
+      { from: 'a', to: 'm', label: 'escribe 1', cls: 'blue' },
+      { from: 'a', to: 'l', label: 'release', cls: 'blue' },
+      { from: 'l', to: 'b', label: 'concedido', dashed: true, cls: 'green', caption: 'Solo ahora obtiene B el candado' },
+      { from: 'm', to: 'b', label: 'lee 1', dashed: true, caption: 'B ve la escritura de A' },
+      { from: 'b', to: 'm', label: 'escribe 2', cls: 'purple' },
+      { from: 'b', to: 'l', label: 'release', cls: 'purple', caption: 'count = 2. Correcto, siempre.' },
+    ],
+  });
+
+  Viz.terminal('#term-bankfix', {
+    title: 'zsh · bank_fixed.py, RACE_WINDOW = 0.001', prompt: '$', interval: 1600,
+    steps: [
+      { cmd: 'for i in $(seq 20); do python3 bank_fixed.py; done | sort | uniq -c', out: '  20 successful withdrawals: 10  final balance: 0  invariant HOLDS', cls: 'ok', caption: '20 de 20 ejecuciones, con la ventana aún ensanchada' },
+    ],
+  });
+
+  // lock granularity, generated
+  (() => {
+    const tx = [{ id: 'T1', acc: ['a', 'b'], cls: 'blue' }, { id: 'T2', acc: ['c', 'd'], cls: 'purple' }, { id: 'T3', acc: ['b', 'c'], cls: 'amber' }];
+    const DUR = 2;
+    const simulate = (global) => {
+      const timeline = { T1: [], T2: [], T3: [] };
+      const left = { T1: DUR, T2: DUR, T3: DUR };
+      for (let t = 0; t < 8; t++) {
+        const held = new Set(); let globalHeld = false;
+        // keep running transactions first (they already hold locks)
+        const order = tx.slice().sort((p, q) => (left[q.id] < DUR) - (left[p.id] < DUR));
+        const running = new Set();
+        for (const x of order) {
+          if (!left[x.id]) continue;
+          const ok = global ? !globalHeld : x.acc.every((a) => !held.has(a));
+          if (ok) { running.add(x.id); if (global) globalHeld = true; x.acc.forEach((a) => held.add(a)); }
+        }
+        for (const x of tx) {
+          if (!left[x.id] && timeline[x.id].length && timeline[x.id][timeline[x.id].length - 1] !== 'wait' && timeline[x.id].includes('run') && !running.has(x.id)) timeline[x.id].push('done');
+          else if (running.has(x.id)) { timeline[x.id].push('run'); left[x.id]--; }
+          else if (left[x.id]) timeline[x.id].push('wait');
+          else timeline[x.id].push('done');
+        }
+        if (!left.T1 && !left.T2 && !left.T3) break;
+      }
+      return timeline;
+    };
+    const g = simulate(true), f = simulate(false);
+    const cellOf = (st, x) => st === 'run' ? C(x.id, x.cls) : st === 'wait' ? C('espera', 'dim') : C('✓', 'ghost');
+    const rowsFor = (tl, upto, pref) => tx.map((x) => ({ label: `${pref} ${x.id}`, cells: pad(tl[x.id].slice(0, upto).map((st) => cellOf(st, x)), 7), note: upto === 1 ? `bloquea ${x.acc.join(', ')}` : '' }));
+    const len = (tl) => Math.max(...Object.values(tl).map((a) => a.lastIndexOf('run') + 1));
+    const frames = [];
+    for (let t = 1; t <= len(g); t++) frames.push({ rows: rowsFor(g, t, 'global'), caption: t === 1 ? 'Un candado global: T1 (a→b), T2 (c→d), T3 (b→c) toman 2 unidades cada una' : `t=${t - 1}` });
+    const gl = rowsFor(g, len(g), 'global');
+    for (let t = 1; t <= len(f); t++) frames.push({ rows: gl.concat(rowsFor(f, t, 'por cta.')), caption: t === 1 ? 'Candados por cuenta: T1 y T2 tocan cuentas distintas, así que se ejecutan en paralelo' : `t=${t - 1}` + (f.T3[t - 1] === 'wait' ? ': T3 necesita b (en poder de T1), así que espera' : '') });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `Candado global: ${len(g)} unidades. Candados por cuenta: ${len(f)} unidades. El precio: cada transferencia ahora sostiene dos candados a la vez…` }));
+    Viz.cells('#cells-grain', { frames, interval: 900 });
+  })();
+
+  // ---------------------------------------------------------------- deadlock
+  Viz.graph('#graph-deadlock', {
+    width: 560, height: 380, directed: true, interval: 1500,
+    nodes: [
+      { id: 't1', x: 110, y: 80, shape: 'circle', label: 'T1' },
+      { id: 't2', x: 450, y: 300, shape: 'circle', label: 'T2' },
+      { id: 'lx', x: 110, y: 300, shape: 'rect', w: 130, h: 50, label: 'x.lock' },
+      { id: 'ly', x: 450, y: 80, shape: 'rect', w: 130, h: 50, label: 'y.lock' },
+    ],
+    edges: [
+      { from: 'lx', to: 't1', id: 'hx', label: 'en poder de' },
+      { from: 't1', to: 'ly', id: 'w1', label: 'espera a' },
+      { from: 'ly', to: 't2', id: 'hy', label: 'en poder de' },
+      { from: 't2', to: 'lx', id: 'w2', label: 'espera a' },
+    ],
+    frames: [
+      { nodes: { t1: 'blue', t2: 'purple' }, edges: { hx: { hidden: true }, w1: { hidden: true }, hy: { hidden: true }, w2: { hidden: true } }, caption: 'Un grafo de espera: quién tiene qué y quién espera a qué' },
+      { edges: { hx: { hidden: false, cls: 'blue' } }, caption: 'T1: transfer(x, y) toma x.lock' },
+      { edges: { hy: { hidden: false, cls: 'blue' } }, caption: 'T2: transfer(y, x) toma y.lock, casi al mismo tiempo' },
+      { edges: { w1: { hidden: false, cls: 'active' } }, nodes: { t1: 'current' }, caption: 'T1 ahora necesita y.lock. Lo tiene T2, así que T1 espera.' },
+      { edges: { w2: { hidden: false, cls: 'active' } }, nodes: { t2: 'current' }, caption: 'T2 necesita x.lock. Lo tiene T1, así que T2 espera.' },
+      { edges: { hx: 'bad', w1: 'bad', hy: 'bad', w2: 'bad' }, nodes: { t1: 'bad', t2: 'bad' }, caption: 'Un ciclo: <b>interbloqueo</b>. Ningún hilo avanzará jamás. Sin error, sin uso de CPU, solo silencio.' },
+    ],
+  });
+
+  Viz.terminal('#term-deadlock', {
+    title: 'zsh · lab/deadlock.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'time python3 deadlock.py', out: 'DEADLOCK: threads still waiting after 5 seconds\npython3 deadlock.py  0.01s user 0.01s system 0% cpu 10.042 total', cls: 'err', caption: '0 % de CPU: los hilos interbloqueados no giran, simplemente esperan para siempre' },
+      { comment: 'fix: first, second = sorted([src, dst], key=lambda a: a.id)', cmd: 'for i in $(seq 20); do python3 deadlock_fixed.py; done | sort | uniq -c', out: '  20 done. balances a=1000 b=1000 total=2000 (invariant total == 2000: HOLDS)', cls: 'ok' },
+      { cmd: 'time python3 deadlock_fixed.py', out: 'done. balances a=1000 b=1000 total=2000 (invariant total == 2000: HOLDS)\npython3 deadlock_fixed.py  0.01s user 0.01s system 0% cpu 2.475 total', cls: 'ok', caption: '200 transferencias × 10 ms de espera cada una, serializadas por el orden de candados compartido ≈ 2.4 s' },
+    ],
+  });
+
+  Viz.sequence('#seq-order', {
+    rowHeight: 34,
+    actors: [{ id: 't1', label: 'T1: x→y', cls: 'blue' }, { id: 'l1', label: 'candado #1 (x)', cls: 'green' }, { id: 'l2', label: 'candado #2 (y)', cls: 'green' }, { id: 't2', label: 'T2: y→x', cls: 'purple' }],
+    steps: [
+      { from: 't1', to: 'l1', label: 'acquire #1', cls: 'blue' },
+      { from: 't2', to: 'l1', label: 'acquire #1 (¡primero el id menor!)', cls: 'purple', caption: 'T2 también empieza por el id menor, no por su origen' },
+      { note: 'T2 espera el #1, sin retener nada', over: ['l1', 't2'] },
+      { from: 't1', to: 'l2', label: 'acquire #2', cls: 'blue', caption: 'Nadie retiene el #2 mientras espera el #1, así que no puede haber un ciclo' },
+      { from: 't1', to: 't1', label: 'transfiere' },
+      { from: 't1', to: 'l1', label: 'release de ambos', dashed: true },
+      { from: 't2', to: 'l2', label: 'obtiene el #1 y luego el #2', cls: 'purple' },
+      { note: 'ambas transferencias terminan', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- producer/consumer
+  Viz.graph('#graph-pc', {
+    width: 960, height: 330, directed: true, interval: 1300,
+    nodes: [
+      { id: 'p', x: 110, y: 160, shape: 'rect', w: 160, h: 64, label: 'productor', sub: 'lee elementos' },
+      { id: 'q', x: 480, y: 160, shape: 'rect', w: 300, h: 70, label: 'Queue(maxsize=3)', sub: '[ ]' },
+      { id: 'c1', x: 840, y: 90, shape: 'rect', w: 150, h: 56, label: 'consumidor 1' },
+      { id: 'c2', x: 840, y: 230, shape: 'rect', w: 150, h: 56, label: 'consumidor 2' },
+    ],
+    edges: [{ from: 'p', to: 'q', label: 'put()' }, { from: 'q', to: 'c1', label: 'get()' }, { from: 'q', to: 'c2' }],
+    frames: [
+      { nodes: { q: { sub: '[ ]' } }, caption: 'Los hilos nunca comparten los elementos directamente; la cola es el único objeto compartido, y es segura para hilos' },
+      { nodes: { q: { sub: '[1, 2]' } }, packets: [{ from: 'p', to: 'q', label: '1' }, { from: 'p', to: 'q', label: '2', delay: 0.5 }], caption: 'El productor pone elementos' },
+      { nodes: { q: { sub: '[2]' }, c1: 'current' }, packets: [{ from: 'q', to: 'c1', label: '1' }], caption: 'Un consumidor toma uno. Cada elemento va a exactamente un consumidor.' },
+      { nodes: { q: { sub: '[2, 3, 4]', cls: 'amber' } }, packets: [{ from: 'p', to: 'q', label: '3' }, { from: 'p', to: 'q', label: '4', delay: 0.5 }], caption: 'La cola está llena (3 elementos)' },
+      { nodes: { p: 'bad', q: { sub: '[2, 3, 4]  FULL' } }, packets: [{ from: 'p', to: 'q', label: '5', lost: true }], caption: 'El siguiente put() <b>se bloquea</b>: contrapresión. El productor rápido se frena al ritmo de los consumidores en lugar de llenar la memoria.' },
+      { nodes: { p: '', q: { sub: '[3, 4, 5]', cls: '' }, c2: 'current' }, packets: [{ from: 'q', to: 'c2', label: '2' }, { from: 'p', to: 'q', label: '5', delay: 0.6 }], caption: 'Un consumidor libera un espacio; el productor se desbloquea' },
+      { nodes: { q: { sub: '[…, None, None]' }, c1: 'ok', c2: 'ok' }, packets: [{ from: 'q', to: 'c1', label: 'None', cls: 'ok' }, { from: 'q', to: 'c2', label: 'None', cls: 'ok' }], caption: 'Al final, un centinela (None) por consumidor le indica a cada uno que se detenga' },
+    ],
+  });
+
+  Viz.terminal('#term-pc', {
+    title: 'zsh · pc.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 pc.py', out: 'put 1  (queue size 1)\nput 2  (queue size 2)\nput 3  (queue size 3)\nput 4  (queue size 3)\n        handled 1\nput 5  (queue size 3)  blocked 0.5s: queue full\n        handled 2\nput 6  (queue size 3)  blocked 0.5s: queue full\n        handled 3\n        handled 4\n        handled 5\n        handled 6', caption: 'Ejecución real: una vez llena la cola, cada put espera ~0.5 s, el ritmo del consumidor. El uso de memoria se mantiene acotado.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- GIL (generated)
+  (() => {
+    const T = 12;
+    const frames = [];
+    // CPU-bound: 3 threads take turns on the GIL, 1 unit each
+    const cpu = [[], [], []];
+    for (let t = 0; t < T; t++) for (let k = 0; k < 3; k++) cpu[k].push(t % 3 === k ? 'gil' : 'wait');
+    // I/O-bound: each thread runs 1 unit (needs GIL) then waits 3 units on I/O (GIL released)
+    const io = [[], [], []];
+    const next = [0, 1, 2];
+    for (let t = 0; t < T; t++) {
+      for (let k = 0; k < 3; k++) io[k].push(next[k] === t ? 'gil' : (io[k].lastIndexOf('gil') >= 0 && t - io[k].lastIndexOf('gil') <= 3 ? 'io' : 'wait'));
+      for (let k = 0; k < 3; k++) if (next[k] === t) next[k] = t + 4;
+    }
+    const cell = (st) => st === 'gil' ? C('Py', 'ok') : st === 'io' ? C('io', 'amber') : C('·', '');
+    const rows = (arr, pref, upto) => arr.map((r, k) => ({ label: `${pref} ${k + 1}`, cells: pad(r.slice(0, upto).map(cell), T) }));
+    const countGil = (arr, upto) => arr.reduce((s, r) => s + r.slice(0, upto).filter((x) => x === 'gil').length, 0);
+    for (let t = 1; t <= T; t += 1) frames.push({ rows: rows(cpu, 'hilo CPU', t), caption: t === 1 ? 'Tres hilos limitados por CPU. «Py» = tiene el GIL y ejecuta bytecode de Python.' : `${countGil(cpu, t)} unidades de trabajo de Python en ${t} unidades de tiempo: un hilo a la vez, sin aceleración` });
+    for (let t = 1; t <= T; t += 1) frames.push({ rows: rows(cpu, 'hilo CPU', T).concat(rows(io, 'hilo E/S', t)), caption: t === 1 ? 'Tres hilos limitados por E/S: se ejecutan brevemente y luego esperan a la red con el GIL liberado' : 'Mientras un hilo espera E/S (ámbar), otro se ejecuta. Las esperas se solapan, así que los hilos limitados por E/S sí se aceleran.' });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: 'El GIL limita el bytecode de Python a un hilo a la vez. NO hace que tu código sea seguro para hilos: el cambio puede ocurrir entre cualquier par de bytecodes.' }));
+    Viz.cells('#cells-gil', { frames, interval: 450 });
+  })();
+
+  Viz.terminal('#term-gil', {
+    title: 'zsh · gil.py (14-core Mac)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '4 × suma de cuadrados hasta 20M; 4 × sleep(0.5)', cmd: 'python3 gil.py', out: 'CPU-bound x4   sequential 2.19s  threads 2.25s  processes 0.69s\nI/O-bound x4   sequential 2.01s  threads 0.51s', caption: 'Hilos: no ayudan al Python limitado por CPU (2.25 s), 4× para el limitado por E/S. Procesos: 3.2× para el limitado por CPU.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- event loop (generated)
+  (() => {
+    // Each task: run 1, await I/O for d units, run 1, await I/O for e units, run 1 (done)
+    const tasks = [
+      { id: 'A', plan: ['run', 3, 'run', 1, 'run'], cls: 'blue' },
+      { id: 'B', plan: ['run', 2, 'run'], cls: 'purple' },
+      { id: 'C', plan: ['run', 1, 'run', 2, 'run'], cls: 'amber' },
+    ];
+    const st = tasks.map((t) => ({ i: 0, wait: 0, done: false, hist: [] }));
+    const loopRow = [];
+    const frames = [];
+    const ready = () => st.map((s, k) => k).filter((k) => !st[k].done && st[k].wait === 0 && tasks[k].plan[st[k].i] === 'run');
+    for (let t = 0; t < 12; t++) {
+      const r = ready();
+      const pick = r.length ? r[0] : -1;
+      // rotate fairness: move picked to back by tracking order
+      st.forEach((s, k) => {
+        if (s.done) { s.hist.push('done'); return; }
+        if (k === pick) s.hist.push('run');
+        else if (s.wait > 0) s.hist.push('io');
+        else s.hist.push('ready');
+      });
+      loopRow.push(pick >= 0 ? tasks[pick].id : 'idle');
+      // advance
+      st.forEach((s, k) => { if (!s.done && s.wait > 0) { s.wait--; if (s.wait === 0) s.i++; } });
+      if (pick >= 0) {
+        const s = st[pick]; s.i++;
+        if (s.i >= tasks[pick].plan.length) s.done = true;
+        else { s.wait = tasks[pick].plan[s.i]; }
+        // move picked task to the back of the scan order
+        tasks.push(tasks.splice(pick, 1)[0]); st.push(st.splice(pick, 1)[0]);
+      }
+      const byId = {}; tasks.forEach((tk, k) => { byId[tk.id] = { tk, s: st[k] }; });
+      const cell = (h, tk) => h === 'run' ? C(tk.id, tk.cls) : h === 'io' ? C('await', 'dim') : h === 'ready' ? C('rdy', 'hl') : C('✓', 'ghost');
+      const N = 9;
+      frames.push({
+        rows: [{ label: 'bucle', cells: pad(loopRow.map((x) => x === 'idle' ? C('idle', 'dim') : C(x, 'ok')), N) }]
+          .concat(['A', 'B', 'C'].map((id) => ({ label: `tarea ${id}`, cells: pad(byId[id].s.hist.map((h) => cell(h, byId[id].tk)), N) }))),
+        caption: pick < 0 ? `t=${t}: todas las tareas esperan E/S, así que el bucle duerme hasta que una esté lista` : `t=${t}: el bucle ejecuta ${loopRow[t]} hasta su siguiente await`,
+      });
+      if (st.every((s) => s.done)) break;
+    }
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `Las tres solicitudes terminan en ${loopRow.length} unidades en un solo hilo. De forma secuencial (ejecutar, esperar, ejecutar…) tardarían ${tasks.reduce((sum, tk) => sum + tk.plan.reduce((u, x) => u + (x === 'run' ? 1 : x), 0), 0)} unidades.` }));
+    Viz.cells('#cells-loop', { frames, interval: 900 });
+  })();
+
+  Viz.terminal('#term-aio', {
+    title: 'zsh · aio.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 aio.py', out: '10 x good: 1.00s\n10 x bad : 10.04s\n10 x to_thread(time.sleep): 1.01s', caption: 'Una llamada bloqueante por tarea convierte 10 solicitudes concurrentes en 10 secuenciales. to_thread saca la llamada bloqueante del bucle.' },
+    ],
+  });
+
+  Viz.terminal('#term-await', {
+    title: 'zsh · await_race.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 await_race.py', out: "['alice: success', 'bob: success']\n{'A1': 'booked by bob'}", cls: 'err', caption: 'A ambos se les dijo «success»; Bob sobrescribió a Alice en silencio' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- multi-process
+  Viz.graph('#graph-multi', {
+    width: 960, height: 400, directed: true, interval: 1400,
+    groups: [{ x: 300, y: 20, w: 330, h: 150, label: 'proceso del servidor 1', cls: 'blue' }, { x: 300, y: 230, w: 330, h: 150, label: 'proceso del servidor 2', cls: 'solid' }],
+    nodes: [
+      { id: 'alice', x: 90, y: 95, shape: 'pill', w: 120, h: 46, label: 'Alice' },
+      { id: 'bob', x: 90, y: 305, shape: 'pill', w: 120, h: 46, label: 'Bob' },
+      { id: 'h1', x: 390, y: 95, shape: 'rect', w: 120, h: 50, label: 'manejador' },
+      { id: 'l1', x: 550, y: 95, shape: 'rect', w: 120, h: 50, label: 'candado #1', sub: 'threading.Lock' },
+      { id: 'h2', x: 390, y: 305, shape: 'rect', w: 120, h: 50, label: 'manejador' },
+      { id: 'l2', x: 550, y: 305, shape: 'rect', w: 120, h: 50, label: 'candado #2', sub: '¡un candado distinto!' },
+      { id: 'db', x: 840, y: 200, shape: 'db', w: 150, h: 70, label: 'base de datos', sub: 'asiento 7' },
+    ],
+    edges: [
+      { from: 'alice', to: 'h1' }, { from: 'bob', to: 'h2' }, { from: 'h1', to: 'l1', dashed: true }, { from: 'h2', to: 'l2', dashed: true },
+      { from: 'h1', to: 'db', id: 'q1' }, { from: 'h2', to: 'db', id: 'q2' },
+    ],
+    frames: [
+      { caption: 'Producción: varios procesos de trabajo, a menudo en varias máquinas, detrás de un balanceador de carga' },
+      { nodes: { h1: 'current', h2: 'current' }, packets: [{ from: 'alice', to: 'h1', label: 'reservar 7' }, { from: 'bob', to: 'h2', label: 'reservar 7' }], caption: 'Las solicitudes de Alice y de Bob llegan a procesos distintos' },
+      { nodes: { l1: 'ok', l2: 'ok' }, edges: { 'h1-l1': 'ok', 'h2-l2': 'ok' }, caption: 'Cada uno adquiere «el» candado y lo obtiene de inmediato. Son dos objetos sin relación en dos espacios de direcciones.' },
+      { packets: [{ from: 'h1', to: 'db', label: 'SELECT' }, { from: 'h2', to: 'db', label: 'SELECT', delay: 0.3 }, { from: 'db', to: 'h1', label: 'available', cls: 'ok', delay: 1.2 }, { from: 'db', to: 'h2', label: 'available', cls: 'ok', delay: 1.4 }], caption: 'Ambos consultan la base de datos: disponible' },
+      { nodes: { db: 'bad' }, edges: { q1: 'bad', q2: 'bad' }, packets: [{ from: 'h1', to: 'db', label: 'UPDATE', cls: 'bad' }, { from: 'h2', to: 'db', label: 'UPDATE', cls: 'bad', delay: 0.3 }], caption: 'Ambos lo reservan. <b>El estado compartido vive en la base de datos, así que la atomicidad debe imponerse allí.</b>' },
+    ],
+  });
+
+  Viz.terminal('#term-sql', {
+    title: 'zsh · seats_sql.py (SQLite, 8 processes, Barrier, 10 ms window)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'SELECT status; si está disponible: UPDATE … (estilo ORM)', cmd: 'python3 seats_sql.py naive', out: "naive: 8 processes, 8 got a 'success'; final row: (1, 'booked', 'user1')", cls: 'err' },
+      { comment: 'igual, envuelto en un threading.Lock a nivel de módulo', cmd: 'python3 seats_sql.py locked', out: "locked: 8 processes, 8 got a 'success'; final row: (1, 'booked', 'user5')", cls: 'err', caption: 'Cada proceso tiene su propio candado, así que el candado no cambia nada' },
+      { comment: "UPDATE … WHERE id=1 AND status='available'; success = rowcount == 1", cmd: 'python3 seats_sql.py atomic', out: "atomic: 8 processes, 1 got a 'success'; final row: (1, 'booked', 'user2')", cls: 'ok' },
+      { cmd: 'python3 seats_sql.py atomic', out: "atomic: 8 processes, 1 got a 'success'; final row: (1, 'booked', 'user7')", cls: 'ok', caption: 'Un ganador distinto en cada ejecución, pero siempre exactamente uno: comprueba la invariante, no el ganador' },
+    ],
+  });
+
+  Viz.sequence('#seq-cond', {
+    width: 620, rowHeight: 38,
+    actors: [{ id: 'a', label: 'Alice (servidor 1)', cls: 'blue' }, { id: 'db', label: 'Base de datos', cls: 'amber' }, { id: 'b', label: 'Bob (servidor 2)', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'db', label: "UPDATE … AND status='available'", cls: 'blue' },
+      { from: 'b', to: 'db', label: 'el mismo UPDATE', cls: 'purple', caption: 'Ambos llegan a la vez' },
+      { from: 'db', to: 'db', label: 'candado de fila: de uno en uno', caption: 'La base de datos serializa las escrituras sobre la fila' },
+      { from: 'db', to: 'a', label: '1 fila actualizada', dashed: true, cls: 'green' },
+      { from: 'db', to: 'b', label: '0 filas (ya reservada)', dashed: true, cls: 'red', caption: 'Para Bob, la cláusula WHERE ya no coincide' },
+      { note: 'Alice → 200 OK      Bob → 409 Conflict', over: ['a', 'b'], cls: 'ok', caption: 'Exactamente un ganador, decidido por la base de datos, sin importar cuántos servidores haya' },
+    ],
+  });
+
+  Viz.sequence('#seq-optimistic', {
+    actors: [{ id: 'a', label: 'Editor A', cls: 'blue' }, { id: 'db', label: 'Base de datos', cls: 'amber' }, { id: 'b', label: 'Editor B', cls: 'purple' }],
+    steps: [
+      { from: 'db', to: 'a', label: 'lee el documento (versión 7)', dashed: true },
+      { from: 'db', to: 'b', label: 'lee el documento (versión 7)', dashed: true },
+      { from: 'a', to: 'db', label: 'UPDATE … SET v=8 WHERE id=1 AND v=7', cls: 'blue' },
+      { from: 'db', to: 'a', label: '1 fila: guardado como v8', dashed: true, cls: 'green' },
+      { from: 'b', to: 'db', label: 'UPDATE … SET v=8 WHERE id=1 AND v=7', cls: 'purple', caption: 'La actualización de B se basa en una versión desactualizada' },
+      { from: 'db', to: 'b', label: '0 filas: la versión ahora es 8', dashed: true, cls: 'red' },
+      { from: 'db', to: 'b', label: 'recarga (v8), reaplica, reintenta', dashed: true, cls: 'amber', caption: 'B recarga, fusiona o pregunta a la persona, y reintenta. No se pierde ninguna actualización y no se mantuvo ningún candado.' },
+    ],
+  });
+
+  Viz.plot('#plot-prob', {
+    x: [1, 20000], y: [0, 1], logX: true, height: 340, interval: 1600,
+    xlabel: 'intentos concurrentes (n)', ylabel: 'P(carrera observada al menos una vez)',
+    series: [
+      { label: 'p = 0.1%', f: (n) => 1 - Math.pow(0.999, n), color: 0, caption: 'p = 0.1 %: 100 intentos la detectan el 9.5 % de las veces; 5,000 la detectan el 99.3 %' },
+      { label: 'p = 0.05%', f: (n) => 1 - Math.pow(0.9995, n), color: 2, caption: 'p = 0.05 %: 2,000 intentos → 63 %. Necesitas ~9,200 para el 99 %.' },
+      { label: 'ventana ensanchada: p = 50 %', f: (n) => 1 - Math.pow(0.5, n), color: 1, caption: 'Ensancha la ventana (inyecta una espera) y un puñado de intentos la detecta casi con seguridad. Por eso los laboratorios lo hacen.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

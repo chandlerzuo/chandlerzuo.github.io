@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>15 · Modelado de datos y bases de datos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  .cells-sm .cells-stage { font-size: 15px; }
+  .cells-sm .cell { min-height: 50px; }
+  #cells-iso .cells-label { width: 190px; } #cells-iso .cells-stage { font-size: 26px; } #cells-iso .cells-row:first-child .cell { font-size: 16px; } #cells-iso .cell-sub, #cells-iso .cell { font-size: inherit; }
+  .codecmp pre { font-size: 0.56em; }
+  .term-short .term-body { height: 250px; }
+  .term-tall .term-body { height: 400px; font-size: 14px !important; }
+  .reveal pre.sm { font-size: 0.5em; }
+  .cells-big .cell { min-height: 72px; }
+  #cells-dynamo .cells-stage { font-size: 17px; }
+</style>
+</head>
+<body data-footer="Módulo 15 · Modelado de datos y bases de datos">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 4 · Diseño de software · Módulo 15</div>
+  <h1>Modelado de datos y bases de datos</h1>
+  <p class="subtitle">El código es fácil de cambiar. Los datos, no.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 3</p>
+  <aside class="notes">Todas las salidas de demostración de esta presentación se capturaron ejecutando sqlite3 3.51 o el módulo sqlite3 de Python 3.12 en un directorio temporal. El comportamiento específico de Postgres se marca como ilustrativo.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>Calidad de código</small></div>
+    <div><b>14</b><small>OO y funcional</small></div>
+    <div class="on"><b>15</b><small>Bases de datos</small></div>
+    <div><b>16</b><small>Diseño de APIs</small></div>
+    <div><b>P2</b><small>Servicio de entradas</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>El modelo relacional y las restricciones</li>
+      <li>Normalización</li>
+      <li>SQL que debes leer con fluidez</li>
+      <li>Índices y planes de consulta</li>
+      <li>Transacciones y ACID</li>
+      <li>Niveles de aislamiento y anomalías</li>
+      <li>La condición de carrera de la doble reserva y cinco soluciones</li>
+      <li>Migraciones · Más allá de lo relacional</li>
+    </ol>
+    <div class="callout smaller">El requisito más difícil de P2, <b>nunca vender el mismo asiento dos veces</b>, es un problema de base de datos. Al terminar hoy habrás reproducido el error y lo habrás corregido, con salidas reales.</div>
+  </div>
+  <aside class="notes">Glosario para quien empieza: base de datos = un programa que almacena datos de forma permanente y permite que muchos programas los lean y los modifiquen con seguridad; esquema = su plano de tablas, columnas y reglas; tabla = como una hoja de cálculo con reglas estrictas; fila = un registro; columna = un campo con nombre y con un tipo; SQL = el lenguaje para consultar bases de datos relacionales; consulta = una solicitud de datos.</aside>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols c3">
+    <div class="card fragment"><h4>Los datos sobreviven al código</h4>Una función mala: se reescribe en una tarde. Un esquema malo con 10M de filas: una migración de varias semanas, y cambia todo lo que lo lee.</div>
+    <div class="card fragment"><h4>Aquí viven los incidentes</h4>Un índice que falta y tumba el sitio bajo carga. Una condición de carrera que vende un asiento dos veces. Una migración que bloquea una tabla durante una hora.</div>
+    <div class="card fragment"><h4>El SQL de la IA funciona en una laptop</h4>50 filas, un usuario: todo pasa. Los fallos aparecen <b>a escala</b> y <b>bajo concurrencia</b>, justo donde no mira una prueba rápida.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Modelar</b> un dominio como tablas con claves, relaciones y restricciones; normalizar para evitar anomalías de actualización</li>
+    <li><b>Leer y revisar</b> joins, agregaciones y subconsultas, y predecir sus resultados</li>
+    <li><b>Explicar</b> los índices de árbol B y <b>elegir</b> índices (incluidos los compuestos) para una carga de trabajo</li>
+    <li><b>Leer</b> un plan de consulta y detectar recorridos completos e índices que faltan</li>
+    <li><b>Explicar</b> ACID y los niveles de aislamiento; <b>reproducir</b> actualizaciones perdidas, lecturas no repetibles, fantasmas y sesgo de escritura</li>
+    <li><b>Elegir</b> un control de concurrencia: actualización atómica, bloqueo de fila, versión optimista, restricción, serializable</li>
+    <li><b>Planificar</b> una migración retrocompatible; <b>comparar</b> almacenes relacionales y no relacionales</li>
+  </ul>
+</section>
+
+<!-- ============================================================ RELATIONAL -->
+<section class="section-slide">
+  <h2>1 · El modelo relacional</h2>
+  <p>Tablas, claves y las restricciones que hacen la mayor parte del trabajo</p>
+</section>
+
+<section>
+  <h2>El esquema de P2</h2>
+  <div id="graph-er"></div>
+  <aside class="notes">Avanza paso a paso: claves primarias, luego claves foráneas (las flechas salen del lado «muchos»), luego la tabla de unión y por último las restricciones que codifican las reglas de negocio.</aside>
+</section>
+
+<section>
+  <h2>El DDL</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-sql" data-trim>
+CREATE TABLE events (
+  id          BIGSERIAL PRIMARY KEY,
+  name        TEXT        NOT NULL,
+  starts_at   TIMESTAMPTZ NOT NULL,
+  capacity    INTEGER     NOT NULL CHECK (capacity &gt; 0),
+  seats_sold  INTEGER     NOT NULL DEFAULT 0,
+  CHECK (seats_sold &gt;= 0 AND seats_sold &lt;= capacity)
+);
+CREATE TABLE users (
+  id     BIGSERIAL PRIMARY KEY,
+  email  TEXT NOT NULL UNIQUE
+);
+CREATE TABLE bookings (
+  id          BIGSERIAL PRIMARY KEY,
+  event_id    BIGINT  NOT NULL REFERENCES events(id),
+  user_id     BIGINT  NOT NULL REFERENCES users(id),
+  qty         INTEGER NOT NULL CHECK (qty &gt; 0),
+  status      TEXT    NOT NULL
+              CHECK (status IN ('held','paid','cancelled')),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+    </code></pre>
+    <div class="smaller">
+      <p><b>Las restricciones son tu última línea de defensa.</b> El código de la aplicación tiene errores, varios servicios pueden escribir en la misma tabla y alguien corregirá datos a mano a las 2 a. m.</p>
+      <p><code>CHECK (seats_sold &lt;= capacity)</code> hace <b>imposible</b> la sobreventa, haga lo que haga el código.</p>
+      <div class="callout ai">Los esquemas generados por IA con frecuencia omiten restricciones. Revisa el DDL, no solo los modelos del ORM.</div>
+    </div>
+  </div>
+  <aside class="notes">DDL (lenguaje de definición de datos) = las sentencias CREATE TABLE que definen el esquema. BIGSERIAL = un identificador entero que la base de datos numera automáticamente; TIMESTAMPTZ = fecha y hora con zona horaria; NOT NULL prohíbe los valores vacíos; REFERENCES declara una clave foránea; CHECK es una regla que la base de datos hace cumplir en cada escritura.</aside>
+</section>
+
+<section>
+  <h2>Demostración: la base de datos dice que no</h2>
+  <p class="smaller">El mismo esquema en SQLite y luego cinco tipos de escrituras incorrectas. Salida real.</p>
+  <div id="term-constraints" class="term-tall"></div>
+  <aside class="notes">sqlite3 3.51.0. Fíjate en PRAGMA foreign_keys = ON: SQLite no hace cumplir las claves foráneas por defecto, una diferencia clásica de «en mi máquina funciona» frente a Postgres.</aside>
+</section>
+
+<section>
+  <h2>Tres formas de relación</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Uno a muchos</h4>Un evento tiene muchas reservas. La clave foránea va en el lado <b>«muchos»</b>: <code>bookings.event_id</code>.</div>
+    <div class="card"><h4>Muchos a muchos</h4>Los usuarios marcan favoritos muchos eventos; los eventos tienen muchos fans. Una <b>tabla de unión</b> <code>favorites(user_id, event_id)</code> con clave primaria compuesta.</div>
+    <div class="card"><h4>Uno a uno</h4>Poco común. Normalmente son solo columnas adicionales en la misma tabla, salvo que una parte sea grande, opcional o tenga seguridad aparte.</div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:18px">Señal de alerta: una columna <code>event_ids TEXT</code> separada por comas en <code>users</code>. No se puede unir, indexar ni restringir. Conviértela en una tabla de unión.</div>
+  <aside class="notes">Una tabla de unión contiene filas que solo emparejan los dos lados de una relación de muchos a muchos. Una clave compuesta es una clave formada por dos columnas juntas.</aside>
+</section>
+
+<!-- ============================================================ NORMALIZATION -->
+<section class="section-slide">
+  <h2>2 · Normalización</h2>
+  <p>Cada hecho almacenado en un único lugar: DRY para los datos</p>
+</section>
+
+<section>
+  <h2>La anomalía de actualización</h2>
+  <div id="cells-anomaly" class="cells-sm"></div>
+  <aside class="notes">El UPDATE que se salta una fila es realista: se limitó a «las reservas de esta semana» o se ejecutó por lotes y uno falló.</aside>
+</section>
+
+<section>
+  <h2>La regla práctica</h2>
+  <div class="callout ok">Cada columna que no es clave debe describir <b>la clave, toda la clave y nada más que la clave</b>. (Aproximadamente la tercera forma normal.)</div>
+  <ul class="smaller">
+    <li><code>bookings.event_name</code> describe el evento, no la reserva. Pertenece a <code>events</code>.</li>
+    <li><code>bookings.user_email</code>: el mismo problema. Haz un join con <code>users</code>.</li>
+    <li><code>bookings.price_cents</code> está bien: registra el precio <i>en el momento de la compra</i>, un hecho sobre la reserva.</li>
+  </ul>
+  <div class="callout warn smaller fragment">La <b>desnormalización</b> es un compromiso legítimo, por ejemplo guardar en caché <code>events.seats_sold</code> en lugar de sumar las reservas cada vez. Entonces la consistencia es tu responsabilidad: actualiza ambos en la <b>misma transacción</b> y ejecuta una comprobación de conciliación (<code>seats_sold = SUM(qty)</code>).</div>
+  <aside class="notes">Normalización = guardar cada hecho en un único lugar. Desnormalización = duplicar datos deliberadamente para ganar velocidad, lo que luego exige un plan de consistencia.</aside>
+</section>
+
+<!-- ============================================================ SQL -->
+<section class="section-slide">
+  <h2>3 · SQL que debes leer con fluidez</h2>
+  <p>La IA lo escribe; tú predices qué devuelve</p>
+</section>
+
+<section>
+  <h2>Un JOIN, fila por fila</h2>
+  <p class="smaller"><code>FROM bookings b JOIN events e ON e.id = b.event_id</code>: conceptualmente, se prueba cada par.</p>
+  <div id="cells-join"></div>
+  <aside class="notes">Esta es la semántica lógica, un bucle anidado. El motor real usa un índice o un hash join para no probar todos los pares, pero el resultado es el mismo.</aside>
+</section>
+
+<section>
+  <h2>LEFT JOIN: importa dónde va el filtro</h2>
+  <div id="cells-left"></div>
+  <aside class="notes">JOIN combina filas de dos tablas donde se cumple una condición; un JOIN interno descarta las filas sin coincidencia, un LEFT JOIN conserva todas las filas de la tabla izquierda y rellena los huecos con NULL (que significa «sin valor»). WHERE filtra después del join; ON filtra durante el join.</aside>
+</section>
+
+<section>
+  <h2>Demostración: predice y luego ejecuta</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>Los mismos datos: 3 eventos, 3 reservas (2 pagadas para Jazz Night, 1 retenida para Robotics Expo).</p>
+      <ol>
+        <li class="fragment">Join interno: ¿cuántas filas?</li>
+        <li class="fragment">LEFT JOIN con el filtro en <code>ON</code>: ¿cuántos eventos?</li>
+        <li class="fragment">LEFT JOIN con el filtro en <code>WHERE</code>: ¿cuántos?</li>
+        <li class="fragment">¿<code>NULL = NULL</code>?</li>
+      </ol>
+    </div>
+    <div id="term-sql" class="term-tall"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Multiplicación accidental de filas (fan-out)</h2>
+  <div class="cols">
+    <div id="cells-fanout" class="cells-big"></div>
+    <div id="term-fanout"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Cinco cosas que comprobar en cada consulta</h2>
+  <ul>
+    <li class="fragment"><b><code>JOIN</code> frente a <code>LEFT JOIN</code></b>: un join interno descarta en silencio los eventos sin reservas. ¿Es lo que se pretende?</li>
+    <li class="fragment"><b>Ubicación del filtro</b>: una condición sobre la tabla derecha en <code>WHERE</code> convierte de nuevo un left join en un join interno</li>
+    <li class="fragment"><b><code>NULL</code></b>: <code>= NULL</code> nunca es verdadero; <code>COUNT(col)</code> omite los nulos, <code>COUNT(*)</code> no; <code>NOT IN</code> con un NULL no devuelve nada</li>
+    <li class="fragment"><b>Fan-out</b>: dos joins uno a muchos a la vez multiplican las filas</li>
+    <li class="fragment"><b>Sin <code>ORDER BY</code> no hay orden</b>, aunque parezca ordenado en las pruebas</li>
+  </ul>
+</section>
+
+<!-- ============================================================ INDEXES -->
+<section class="section-slide">
+  <h2>4 · Índices</h2>
+  <p>Los recorridos O(n) pasan a ser búsquedas O(log n), a cambio de un costo de escritura</p>
+</section>
+
+<section>
+  <h2>Sin índice: leer cada fila</h2>
+  <p class="smaller"><code>SELECT * FROM bookings WHERE user_id = 42</code>, sobre una tabla guardada en orden de inserción</p>
+  <div id="cells-scan" class="cells-big"></div>
+  <aside class="notes">Índice = una estructura de búsqueda aparte, como el índice de un libro, que asocia valores con ubicaciones de filas. Recorrido completo de la tabla (full table scan) = revisar cada fila. O(n) = el tiempo crece en proporción al número de filas (Módulo 08).</aside>
+</section>
+
+<section>
+  <h2>Con un árbol B: seguir un solo camino</h2>
+  <div id="graph-btree"></div>
+  <aside class="notes">El árbol B del Módulo 07. Lo clave es el factor de ramificación: cada página contiene cientos de claves, así que el árbol es muy poco profundo.</aside>
+</section>
+
+<section>
+  <h2>¿Cuán poco profundo es «poco profundo»?</h2>
+  <div id="plot-depth"></div>
+</section>
+
+<section>
+  <h2>Demostración: <code>EXPLAIN QUERY PLAN</code> con 1,000,000 de reservas</h2>
+  <div id="term-explain" class="term-tall"></div>
+  <aside class="notes">Real: sqlite3 3.51.0 en una laptop con chip serie M. 1,000,000 de reservas sintéticas generadas con una CTE recursiva. Los tiempos por consulta son promedios de un bucle de Python (50 ejecuciones sin el índice, 5,000 con él). Postgres mostraría «Seq Scan» e «Index Scan»; ese es el ejemplo de EXPLAIN ANALYZE del README.</aside>
+</section>
+
+<section>
+  <h2>Índices compuestos: la guía telefónica</h2>
+  <p class="smaller">Índice sobre <code>(user_id, status)</code>: entradas ordenadas por usuario y, dentro de cada usuario, por estado</p>
+  <div id="cells-prefix" class="cells-big"></div>
+  <aside class="notes">Compuesto = sobre varias columnas. La regla del prefijo más a la izquierda: un índice sobre (event_id, status) ayuda a las consultas por event_id solo, o por ambas, pero no por status solo, igual que una guía telefónica ordenada por apellido y luego por nombre no te sirve para encontrar a todos los que se llaman Sam.</aside>
+</section>
+
+<section>
+  <h2>Los índices no son gratis</h2>
+  <div class="cols">
+    <div>
+      <div id="term-writes" class="term-short"></div>
+    </div>
+    <ul class="smaller">
+      <li>Cada inserción o actualización también actualiza <b>todos los índices</b>. Aquí, tres índices hicieron las inserciones masivas unas 3× más lentas.</li>
+      <li>Los índices usan disco y, más importante, memoria.</li>
+      <li><b>Crea índices para las consultas que realmente ejecutas.</b> Redundante: <code>(event_id)</code> junto a <code>(event_id, status)</code>.</li>
+      <li class="fragment"><b>Postgres no indexa las claves foráneas automáticamente.</b> <code>bookings.event_id</code> necesita su propio índice, y vas a buscar reservas por evento.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>El problema de las consultas N+1</h2>
+  <div class="cols w60">
+    <div id="seq-nplus1"></div>
+    <pre class="sm"><code class="language-python" data-trim>
+# así se ve el código de ORM generado por IA
+events = Event.objects.all()          # 1 consulta
+for e in events:
+    print(e.name, e.bookings.count()) # +1 consulta CADA UNA
+
+# la solución: una consulta de agregación
+SELECT e.id, COUNT(b.id)
+FROM events e
+LEFT JOIN bookings b ON b.event_id = e.id
+GROUP BY e.id;
+    </code></pre>
+  </div>
+  <aside class="notes">ORM = mapeador objeto-relacional, una biblioteca que permite usar las filas de la base de datos como objetos en lugar de escribir SQL. N+1 = una consulta para la lista más una por elemento; cada consulta es un viaje de ida y vuelta por la red a la base de datos (Módulo 12).</aside>
+</section>
+
+<section>
+  <h2>N+1: medido y luego extrapolado</h2>
+  <div class="cols">
+    <div>
+      <div id="term-nplus1" class="term-short"></div>
+      <p class="tiny muted">Ejecución real: SQLite dentro del proceso no tiene red, así que 1,001 consultas cuestan solo milisegundos aquí.</p>
+    </div>
+    <div id="plot-nplus1"></div>
+  </div>
+  <aside class="notes">La terminal es real. La gráfica es aritmética: consultas × tiempo de ida y vuelta, por eso el costo es invisible en una laptop con SQLite y dominante en producción con una base de datos en red. Marcado como ilustrativo.</aside>
+</section>
+
+<!-- ============================================================ TRANSACTIONS -->
+<section class="section-slide">
+  <h2>5 · Transacciones y ACID</h2>
+  <p>Operaciones que tienen éxito o fallan juntas</p>
+</section>
+
+<section>
+  <h2>ACID</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>Atomicidad</h4>Todo o nada. Si falla la inserción de la reserva, se deshace la actualización del contador de asientos.</div>
+    <div class="card fragment"><h4>Consistencia</h4>Las restricciones se cumplen después de cada transacción confirmada.</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card fragment"><h4>Aislamiento</h4>Las transacciones concurrentes no interfieren… <b>hasta el grado que fije el nivel de aislamiento.</b> Aquí están los errores.</div>
+    <div class="card fragment"><h4>Durabilidad</h4>Una vez confirmados, los datos sobreviven a una caída: un registro de escritura anticipada volcado con <code>fsync</code> (Módulo 10).</div>
+  </div>
+  <aside class="notes">Transacción = un grupo de operaciones que tienen éxito o fallan juntas. BEGIN la inicia, COMMIT la hace permanente, ROLLBACK la cancela. Registro de escritura anticipada (write-ahead log) = un archivo donde se anota un cambio antes de aplicarlo, para poder recuperarse tras una caída.</aside>
+</section>
+
+<section>
+  <h2>Demostración: atomicidad</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-python" data-trim>
+c.execute("BEGIN")                       # (solo en la 2.ª ejecución)
+c.execute("UPDATE events SET seats_sold = seats_sold + 2 WHERE id = 1")
+c.execute("INSERT INTO bookings (event_id, qty) VALUES (1, 0)")  # CHECK (qty &gt; 0)
+c.execute("COMMIT")
+# si hay IntegrityError: ROLLBACK
+    </code></pre>
+    <div></div>
+  </div>
+  <div id="term-atom" class="term-short"></div>
+</section>
+
+<section>
+  <h2>Durabilidad: el registro de escritura anticipada</h2>
+  <div id="graph-wal"></div>
+</section>
+
+<!-- ============================================================ ISOLATION -->
+<section class="section-slide">
+  <h2>6 · Niveles de aislamiento y anomalías</h2>
+  <p>«Está dentro de una transacción» no es un argumento de seguridad</p>
+</section>
+
+<section>
+  <h2>Por qué existen las anomalías</h2>
+  <ul>
+    <li>Ejecutar las transacciones una a una (<b>en serie</b>) sería perfectamente seguro, y lento.</li>
+    <li>Por eso las bases de datos dejan que las transacciones se superpongan, y el <b>nivel de aislamiento</b> dice qué entrelazados se permiten.</li>
+    <li>Cada entrelazado permitido que rompe tu lógica es una <b>anomalía</b>.</li>
+  </ul>
+  <div class="callout">Ante cada comprobar-y-luego-escribir, pregunta: <b>¿qué anomalía podría ocurrir aquí y qué la previene?</b> Las próximas cuatro diapositivas son el vocabulario.</div>
+  <aside class="notes">Nivel de aislamiento = un ajuste de cuánto pueden ver unas de otras las transacciones que se superponen. Anomalía = un resultado erróneo causado por la superposición. T1 y T2 son simplemente dos transacciones que se ejecutan al mismo tiempo. Instantánea (snapshot) = una vista congelada de los datos tal como estaban cuando empezó una transacción.</aside>
+</section>
+
+<section>
+  <h2>Lectura sucia</h2>
+  <div id="seq-dirty"></div>
+</section>
+
+<section>
+  <h2>Lectura no repetible</h2>
+  <div id="seq-nonrep"></div>
+</section>
+
+<section>
+  <h2>Actualización perdida</h2>
+  <div id="seq-lost"></div>
+  <aside class="notes">Esta es la que escribe la IA para «reservar un asiento». La reproduciremos de verdad dentro de unas diapositivas.</aside>
+</section>
+
+<section>
+  <h2>Sesgo de escritura (write skew)</h2>
+  <div id="seq-skew"></div>
+  <aside class="notes">La sutil. Ninguna transacción sobrescribió la fila de la otra, así que el aislamiento por instantánea (Repeatable Read de Postgres) no ve ningún conflicto. Solo lo detectan Serializable o una restricción.</aside>
+</section>
+
+<section>
+  <h2>Qué previene cada nivel (PostgreSQL)</h2>
+  <div id="cells-iso"></div>
+  <p class="tiny muted">Semántica de Postgres, según su documentación. Ilustrativo: no se ejecutó aquí. MySQL InnoDB usa Repeatable Read por defecto con un bloqueo distinto; SQLite permite un solo escritor a la vez. Consulta la documentación de tu base de datos.</p>
+</section>
+
+<!-- ============================================================ RACE -->
+<section class="section-slide">
+  <h2>7 · La condición de carrera de la doble reserva</h2>
+  <p>El error de base de datos más común generado por IA</p>
+</section>
+
+<section>
+  <h2>El código que escribe la IA para «reservar un asiento»</h2>
+  <pre><code class="language-python" data-trim data-line-numbers="1-2|3|4|1-5">
+sold, cap = db.execute("SELECT seats_sold, capacity FROM events WHERE id = ?",
+                       (event_id,)).fetchone()
+time.sleep(0.01)  # cualquier retraso: pausa del GC, un salto de red, una línea de log
+if sold + qty &lt;= cap:
+    db.execute("UPDATE events SET seats_sold = ? WHERE id = ?", (sold + qty, event_id))
+  </code></pre>
+  <div class="callout bad smaller">Lee, comprueba en Python, escribe. Entre la lectura y la escritura, otra solicitud puede hacer la misma lectura. Toda prueba con un solo usuario pasa.</div>
+</section>
+
+<section>
+  <h2>Demostración: 50 compradores, 10 asientos</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-python" data-trim>
+def book_atomic(event_id, qty):
+    db = sqlite3.connect(DB, timeout=30, isolation_level=None)
+    db.execute("BEGIN IMMEDIATE")      # SQLite: toma ya el bloqueo de escritura
+    cur = db.execute(
+        "UPDATE events SET seats_sold = seats_sold + ? "
+        "WHERE id = ? AND seats_sold + ? &lt;= capacity",
+        (qty, event_id, qty))
+    if cur.rowcount == 1:
+        db.execute("INSERT INTO bookings (event_id, qty) VALUES (?, ?)",
+                   (event_id, qty))
+    db.execute("COMMIT")
+    return cur.rowcount == 1
+
+# 50 hilos, cada uno con su propia conexión, cada uno reserva 1 asiento
+    </code></pre>
+    <div id="term-race" class="term-short"></div>
+  </div>
+  <aside class="notes">Ejecución real de race.py. La versión con el error «tiene éxito» para los 50 compradores, registra 50 reservas y el contador dice que se vendió 1 asiento: todos los hilos leyeron 0 y escribieron 1. La versión atómica vende exactamente 10.</aside>
+</section>
+
+<section>
+  <h2>Solución 1: actualización condicional atómica</h2>
+  <div id="seq-atomic"></div>
+  <aside class="notes">Atómico = no se puede interrumpir a la mitad: la comprobación y la escritura ocurren como un solo paso. Bloqueo de fila = una marca que obliga a los demás escritores a esperar su turno. El bloqueo pesimista bloquea primero; la concurrencia optimista detecta los conflictos después con un número de versión.</aside>
+</section>
+
+<section>
+  <h2>Soluciones 2 y 3: bloquear, o detectar el conflicto</h2>
+  <div class="cols codecmp">
+    <div>
+      <h4>Pesimista: <code>SELECT … FOR UPDATE</code></h4>
+      <pre><code class="language-sql" data-trim>
+BEGIN;
+SELECT seats_sold, capacity
+  FROM events WHERE id = 7
+  FOR UPDATE;           -- los demás esperan aquí
+-- comprobar en el código de la app
+UPDATE events SET seats_sold = 100
+  WHERE id = 7;
+COMMIT;                 -- se libera el bloqueo
+      </code></pre>
+      <p class="tiny">Bueno cuando los conflictos son comunes y el trabajo entre la lectura y la escritura es corto.</p>
+    </div>
+    <div>
+      <h4>Optimista: una columna <code>version</code></h4>
+      <pre><code class="language-sql" data-trim>
+SELECT seats_sold, version
+  FROM events WHERE id = 7;    -- 99, v=12
+UPDATE events
+   SET seats_sold = 100, version = 13
+ WHERE id = 7 AND version = 12;
+-- ¿0 filas actualizadas? otro ganó:
+-- vuelve a leer y reintenta
+      </code></pre>
+      <p class="tiny">Bueno cuando los conflictos son raros. No se mantienen bloqueos mientras el usuario piensa.</p>
+    </div>
+  </div>
+  <p class="tiny muted">Sintaxis de Postgres; ilustrativo (SQLite no tiene FOR UPDATE).</p>
+</section>
+
+<section>
+  <h2>Solución 4: una restricción unique acaba con el sesgo de escritura</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>Asientos asignados: dos compradores comprueban cada uno «¿está libre A12?» e insertan cada uno una fila.</p>
+      <p>Son filas distintas, así que no hay conflicto de actualización. Añade <code>UNIQUE (event_id, seat_label)</code> y la segunda inserción es una violación de restricción que manejas como «asiento ocupado».</p>
+    </div>
+    <div id="term-skew" class="term-tall"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Solución 5: Serializable, más reintentos</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-python" data-trim>
+def with_retries(fn, attempts=5):
+    for k in range(attempts):
+        try:
+            with conn.transaction(isolation="serializable"):
+                return fn(conn)
+        except SerializationFailure:      # SQLSTATE 40001
+            time.sleep(random.uniform(0, 0.05 * 2**k))
+    raise TooMuchContention()
+    </code></pre>
+    <div class="smaller">
+      <p>La más general: la base de datos detecta los entrelazados peligrosos y aborta una transacción.</p>
+      <p>La aplicación <b>debe</b> reintentar la transacción <b>completa</b>, desde su primera lectura.</p>
+      <div class="callout ai">La IA a menudo captura el error y reintenta solo la última sentencia, o no reintenta en absoluto.</div>
+    </div>
+  </div>
+  <p class="tiny muted">Pseudocódigo al estilo de psycopg; ilustrativo.</p>
+</section>
+
+<section>
+  <h2>Cómo elegir un mecanismo</h2>
+  <table class="smaller">
+    <tr><th>Situación</th><th>Usa</th></tr>
+    <tr><td>Un contador con un límite (asientos de entrada general)</td><td><code>UPDATE … WHERE seats_sold + n &lt;= capacity</code> condicional atómico</td></tr>
+    <tr><td>Algo concreto que solo puede tomarse una vez (asiento A12)</td><td>Restricción <code>UNIQUE</code>; trata la violación como «ocupado»</td></tr>
+    <tr><td>Leer, pensar, escribir; conflictos frecuentes</td><td><code>SELECT … FOR UPDATE</code></td></tr>
+    <tr><td>Leer, el usuario edita durante minutos, escribir; conflictos raros</td><td>Columna <code>version</code> optimista</td></tr>
+    <tr><td>Regla compleja sobre muchas filas</td><td>Serializable + reintentar la transacción completa</td></tr>
+    <tr><td><b>Siempre</b></td><td>Restricciones <code>CHECK</code> como respaldo</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Adelanto: inyección SQL (Módulo 18)</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <pre><code class="language-python" data-trim>
+email = "nobody@example.com' OR '1'='1"
+# MAL
+c.execute(f"SELECT id, email FROM users "
+          f"WHERE email = '{email}'")
+# BIEN
+c.execute("SELECT id, email FROM users "
+          "WHERE email = ?", (email,))
+      </code></pre>
+      <p>Los parámetros se envían aparte del texto SQL, así que la entrada nunca puede convertirse en sintaxis.</p>
+    </div>
+    <div id="term-inj" class="term-short"></div>
+  </div>
+  <aside class="notes">Inyección SQL = la entrada de un atacante pasa a formar parte de tu comando SQL. Una consulta parametrizada pasa los valores aparte del texto SQL, de modo que la entrada nunca se puede ejecutar como código.</aside>
+</section>
+
+<!-- ============================================================ MIGRATIONS -->
+<section class="section-slide">
+  <h2>8 · Migraciones de esquema</h2>
+  <p>El código viejo y el nuevo se ejecutan contra la misma base de datos durante un despliegue</p>
+</section>
+
+<section>
+  <h2>Expandir / contraer: renombrar <code>qty</code> → <code>quantity</code></h2>
+  <div id="graph-migrate"></div>
+  <aside class="notes">Migración = un script versionado que cambia el esquema. Backfill (rellenar) = llenar la columna nueva de las filas existentes. Despliegue gradual (rolling deploy) = los servidores se reemplazan poco a poco, así que el código viejo y el nuevo se ejecutan a la vez contra la misma base de datos. Cero tiempo de inactividad = el servicio sigue respondiendo en todo momento.</aside>
+</section>
+
+<section>
+  <h2>Reglas para revisar migraciones</h2>
+  <ul class="smaller">
+    <li><b>Las migraciones son código</b>: versionadas (Alembic, Flyway, Prisma Migrate, Django), revisadas y probadas con datos con la forma de los de producción.</li>
+    <li><b>Retrocompatibles a lo largo de un despliegue</b>: durante un despliegue gradual, v1 y v2 se ejecutan a la vez (Módulo 20).</li>
+    <li><b>Cuidado con los bloqueos</b>: algunos cambios de tipo reescriben toda la tabla; <code>CREATE INDEX</code> sin <code>CONCURRENTLY</code> bloquea las escrituras en Postgres. En una tabla grande y muy activa de 50M de filas, eso es una caída del servicio.</li>
+    <li><b>Rellena en lotes pequeños</b>, no con un único <code>UPDATE</code> gigante que mantiene bloqueos e infla el log.</li>
+    <li><b>Los cambios destructivos son difíciles de revertir</b>: <code>DROP COLUMN</code> borra datos. Haz una copia de seguridad y planifica la reversión.</li>
+  </ul>
+  <div class="callout ai smaller">Migración típica de la IA: <code>ALTER TABLE bookings RENAME COLUMN qty TO quantity;</code> en el mismo PR que el cambio de código. Correcta en una laptop; una caída del servicio durante un despliegue gradual.</div>
+</section>
+
+<!-- ============================================================ NOSQL -->
+<section class="section-slide">
+  <h2>9 · Más allá de lo relacional</h2>
+  <p>Usa lo relacional por defecto; elige otros para un patrón de acceso concreto</p>
+</section>
+
+<section>
+  <h2>El panorama</h2>
+  <table class="tiny">
+    <tr><th>Tipo de almacén</th><th>Modelo</th><th>Bueno para</th><th>Renuncia a</th><th>Ejemplos</th></tr>
+    <tr><td>Relacional</td><td>Tablas, joins, transacciones</td><td>La mayoría de los datos de aplicaciones</td><td>Escalar escrituras horizontalmente con facilidad</td><td>PostgreSQL, MySQL, SQLite</td></tr>
+    <tr><td>Clave-valor</td><td>get/put por clave</td><td>Cachés, sesiones, búsquedas simples enormes</td><td>Consultas por algo que no sea la clave</td><td>Redis, DynamoDB</td></tr>
+    <tr><td>Documentos</td><td>Documentos JSON</td><td>Datos que se leen/escriben como una unidad</td><td>Joins; a menudo las transacciones de varios documentos</td><td>MongoDB, DynamoDB</td></tr>
+    <tr><td>Columnas anchas</td><td>Filas particionadas</td><td>Series temporales masivas con muchas escrituras</td><td>Consultas ad hoc, consistencia fuerte por defecto</td><td>Cassandra, Bigtable</td></tr>
+    <tr><td>Búsqueda</td><td>Índice invertido</td><td>Búsqueda de texto completo, ordenación por relevancia</td><td>Ser la fuente de verdad</td><td>Elasticsearch, OpenSearch</td></tr>
+    <tr><td>Columnar</td><td>Almacenamiento por columnas</td><td>Agregaciones sobre miles de millones de filas</td><td>Escrituras rápidas de una sola fila</td><td>BigQuery, ClickHouse, DuckDB</td></tr>
+  </table>
+  <aside class="notes">NoSQL = bases de datos no relacionales. Los almacenes clave-valor buscan por clave; los de documentos guardan registros anidados tipo JSON; los columnares guardan cada columna junta para agregar rápido. Caché = una copia temporal rápida; sesión = el estado recordado de un inicio de sesión.</aside>
+</section>
+
+<section>
+  <h2>NoSQL significa diseñar de antemano para los patrones de acceso</h2>
+  <div id="cells-dynamo" class="cells-big"></div>
+  <p class="tiny muted">Diseño de tabla única al estilo de DynamoDB; ilustrativo, no se ejecutó.</p>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="crosses smaller">
+    <li>La notación del álgebra y el cálculo relacionales: en la práctica lo que se lee es SQL</li>
+    <li>Las formas normales más allá de la 3FN (BCNF, 4FN, 5FN): rara vez son el factor decisivo</li>
+    <li>Los detalles internos del motor de almacenamiento y del optimizador: lo suficiente para leer un plan, no para construir un motor</li>
+    <li>Escribir a mano grandes cantidades de SQL o de código repetitivo de ORM: la IA lo hace bien; tú lo revisas</li>
+    <li>Ejercicios de notación de diagramas ER: bastan cajas, claves y flechas</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en este tema</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Qué aspecto tiene</th><th>Detectar / prevenir</th></tr>
+    <tr><td>Condiciones de carrera de leer-modificar-escribir</td><td><code>SELECT</code>, comprobación en Python, <code>UPDATE</code></td><td>Busca cada comprobar-y-luego-escribir; pruebas concurrentes</td></tr>
+    <tr><td>Restricciones que faltan</td><td>Sin <code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code> ni claves foráneas</td><td>Revisa el DDL explícitamente</td></tr>
+    <tr><td>Índices que faltan</td><td>Búsquedas por clave foránea o por correo, sin índice</td><td><code>EXPLAIN</code> con un tamaño realista</td></tr>
+    <tr><td>Consultas N+1</td><td>Acceso a atributos del ORM en bucles</td><td>Cuenta las consultas por solicitud en las pruebas</td></tr>
+    <tr><td>Inyección SQL</td><td><code>f"... WHERE email = '{email}'"</code></td><td>Consultas parametrizadas en todas partes</td></tr>
+    <tr><td>Suposiciones erróneas sobre el aislamiento</td><td>«Está en una transacción, así que es seguro»</td><td>Nombra la anomalía y el mecanismo</td></tr>
+    <tr><td>Floats para dinero · horas sin zona horaria</td><td><code>price FLOAT</code> · <code>TIMESTAMP</code></td><td>Centavos enteros o <code>NUMERIC</code> · <code>TIMESTAMPTZ</code> en UTC</td></tr>
+    <tr><td>Migraciones inseguras</td><td>Renombrar en el sitio; índice no concurrente</td><td>Revisa bloqueos, reversibilidad y compatibilidad v1/v2</td></tr>
+    <tr><td>Errores de transacción tragados</td><td>Capturar sin hacer rollback; reintentar una sola sentencia</td><td>Revisa cada ruta de error alrededor de una transacción</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Lista de verificación para la revisión</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="checks tiny">
+        <li>Toda tabla tiene una clave primaria; las relaciones son claves foráneas</li>
+        <li>Las reglas que deben cumplirse son <code>NOT NULL</code> / <code>UNIQUE</code> / <code>CHECK</code></li>
+        <li>Cada hecho se almacena una vez; las copias desnormalizadas se actualizan en la misma transacción</li>
+        <li>Dinero como enteros o <code>NUMERIC</code>; horas como <code>TIMESTAMPTZ</code> en UTC</li>
+        <li>Todas las consultas parametrizadas</li>
+      </ul>
+      <ul class="checks tiny">
+        <li>Las consultas frecuentes tienen índices, verificados con <code>EXPLAIN</code>; ninguno redundante</li>
+        <li>Sin patrones N+1</li>
+        <li>En cada comprobar-y-luego-escribir: ¿qué anomalía y qué la previene?</li>
+        <li>Las rutas de error hacen rollback; los fallos de serialización se reintentan</li>
+        <li>Migraciones: retrocompatibles, sin bloqueos, reversibles o con copia de seguridad</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>15.1 Revisión del esquema</b><br>Diseña tú el DDL de P2, compáralo con el de la IA y prueba cinco inserciones inválidas en ambos. ¿Cuál rechaza más?</div>
+    <div class="callout lab smaller"><b>15.2 Índices y planes</b><br>2M de reservas con <code>generate_series</code>. <code>EXPLAIN ANALYZE</code> en cinco consultas, predice qué índices ayudan (prefijo más a la izquierda), mide el costo de escritura.</div>
+    <div class="callout lab smaller"><b>15.3 Anomalías de aislamiento</b><br>Dos sesiones de <code>psql</code>: actualización perdida y luego Repeatable Read; sesgo de escritura, luego Serializable, luego <code>UNIQUE</code>. Prueba de sobreventa con 50 hilos para P2.</div>
+  </div>
+  <p class="smaller muted">Postgres 16 en Docker, enlazado solo a <code>127.0.0.1:5432</code>.</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Existe un índice sobre <code>(event_id, status)</code>. ¿Cuáles de estas consultas lo usan: <code>WHERE event_id = 7</code>, <code>WHERE status = 'held'</code>, <code>WHERE event_id = 7 AND status = 'held'</code>?</li>
+      <li class="fragment" data-fragment-index="1">Dos transacciones con Repeatable Read de Postgres comprueban cada una «¿está libre A12?» e insertan una fila para A12. ¿Qué ocurre y cuál es la solución correcta?</li>
+      <li class="fragment" data-fragment-index="2">El código de una IA envuelve «SELECT asientos, comprobar, UPDATE asientos = valor» en <code>BEGIN … COMMIT</code> con Read Committed. ¿Es seguro?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (1) La primera y la tercera (prefijo más a la izquierda). La segunda no puede buscar directamente; recorrería todo, como mostró nuestro <code>EXPLAIN</code> real. (2) Ambas confirman: sesgo de escritura, porque escribieron filas distintas. Se corrige con <code>UNIQUE (event_id, seat_label)</code> (o Serializable + reintento). (3) No. Read Committed permite la actualización perdida; la transacción solo garantiza atomicidad. Usa una actualización condicional atómica o <code>FOR UPDATE</code>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Los datos sobreviven al código: diseña los esquemas con cuidado y <b>haz cumplir las invariantes con restricciones</b></li>
+    <li>Lee el SQL con sentido crítico: los tipos de join, <code>NULL</code> y el fan-out dan resultados erróneos sin avisar</li>
+    <li>Índices: O(n) → O(log n) a cambio de un costo de escritura. <b>Verifícalo con <code>EXPLAIN</code> con un tamaño realista</b></li>
+    <li>«Está dentro de una transacción» no es un argumento de seguridad: <b>nombra la anomalía y el mecanismo</b></li>
+    <li>Comprobar-y-luego-escribir es el error clásico de la IA: actualizaciones atómicas, bloqueos, restricciones o serializable + reintento</li>
+    <li>Las migraciones deben funcionar con el código que sigue en ejecución; usa lo relacional por defecto</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Lecturas adicionales</h2>
+  <ul class="smaller">
+    <li>Martin Kleppmann, <i>Designing Data-Intensive Applications</i>, capítulos 2, 3 y 7</li>
+    <li>Documentación de PostgreSQL: «Transaction Isolation» y «Using EXPLAIN»</li>
+    <li>Markus Winand, <i>Use The Index, Luke!</i> (use-the-index-luke.com)</li>
+    <li>Berenson et al., «A Critique of ANSI SQL Isolation Levels» (1995)</li>
+    <li>Documentación de SQLite: «Query Planning» y «EXPLAIN QUERY PLAN»</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { sideList, sideTable } = Viz.util;
+
+  // ---------------------------------------------------------------- ER diagram
+  Viz.graph('#graph-er', {
+    height: 400, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'users', x: 110, y: 150, shape: 'rect', w: 190, h: 70, label: 'users', sub: 'id PK · email UNIQUE' },
+      { id: 'events', x: 610, y: 150, shape: 'rect', w: 200, h: 70, label: 'events', sub: 'id PK · capacity · seats_sold' },
+      { id: 'bookings', x: 360, y: 260, shape: 'rect', w: 230, h: 70, label: 'bookings', sub: 'event_id FK · user_id FK · qty' },
+      { id: 'fav', x: 360, y: 40, shape: 'rect', w: 200, h: 60, label: 'favorites', sub: 'PK (user_id, event_id)' },
+      { id: 'pay', x: 610, y: 365, shape: 'rect', w: 200, h: 60, label: 'payments', sub: 'booking_id FK · amount_cents' },
+    ],
+    edges: [
+      { from: 'bookings', to: 'users', id: 'bu', label: 'N:1' }, { from: 'bookings', to: 'events', id: 'be', label: 'N:1' },
+      { from: 'fav', to: 'users', id: 'fu' }, { from: 'fav', to: 'events', id: 'fe' }, { from: 'pay', to: 'bookings', id: 'pb' },
+    ],
+    frames: [
+      { nodes: { fav: { hidden: true }, pay: { hidden: true } }, edges: { bu: 'faint', be: 'faint' }, caption: 'Tres tablas centrales. Cada una tiene una clave primaria que identifica de forma única una fila.', side: sideList('claves primarias', ['users.id', 'events.id', 'bookings.id']) },
+      { edges: { bu: 'blue', be: 'blue' }, nodes: { bookings: 'blue' }, caption: 'Uno a muchos: las claves foráneas viven en el lado «muchos». La base de datos rechaza una reserva para un evento que no existe.', side: sideList('claves foráneas', ['bookings.event_id → events', 'bookings.user_id → users']) },
+      { nodes: { fav: { hidden: false, cls: 'purple' } }, edges: { fu: 'blue', fe: 'blue' }, caption: 'Muchos a muchos: una tabla de unión con clave primaria compuesta, de modo que un usuario solo puede marcar un evento como favorito una vez', side: sideList('tabla de unión', ['favorites(user_id, event_id)']) },
+      { nodes: { pay: { hidden: false } }, edges: { pb: 'blue' }, caption: 'Los pagos hacen referencia a las reservas. El dinero son centavos enteros, nunca FLOAT.', side: sideList('tipos', ['amount_cents BIGINT', 'starts_at TIMESTAMPTZ']) },
+      { nodes: { events: { cls: 'ok', badge: 'CHECK' }, bookings: { cls: 'ok', badge: 'CHECK' }, users: { cls: 'ok', badge: 'UNIQUE' } }, caption: 'Las restricciones codifican las reglas de negocio en cada escritura, sin importar qué ruta de código escriba', side: sideList('reglas', ['seats_sold ≤ capacity', 'qty > 0', 'status ∈ {held, paid, cancelled}', 'email único']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- constraints terminal (real)
+  Viz.terminal('#term-constraints', {
+    title: 'sqlite3 3.51.0 · demo.db', prompt: 'sqlite>', interval: 1500,
+    steps: [
+      { comment: 'esquema de la diapositiva anterior, adaptado a SQLite', cmd: 'PRAGMA foreign_keys = ON;', out: '' },
+      { cmd: 'UPDATE events SET seats_sold = 101 WHERE id = 1;', out: 'Runtime error: CHECK constraint failed: seats_sold BETWEEN 0 AND capacity (19)', cls: 'err', caption: 'Sobreventa: rechazada' },
+      { cmd: "INSERT INTO bookings (event_id, user_id, qty, status) VALUES (1, 99, 1, 'paid');", out: 'Runtime error: FOREIGN KEY constraint failed (19)', cls: 'err', caption: 'Reserva para un usuario que no existe: rechazada' },
+      { cmd: "INSERT INTO users (email) VALUES ('ana@example.com');", out: 'Runtime error: UNIQUE constraint failed: users.email (19)', cls: 'err', caption: 'Correo duplicado: rechazado' },
+      { cmd: "INSERT INTO bookings (event_id, user_id, qty, status) VALUES (1, 1, 1, 'payed');", out: "Runtime error: CHECK constraint failed: status IN ('held','paid','cancelled') (19)", cls: 'err', caption: 'Un error tipográfico en un estado: rechazado. Sin el CHECK, «payed» se quedaría en la tabla para siempre, sin coincidir con ninguna consulta.' },
+      { cmd: 'SELECT NULL = NULL AS eq, NULL IS NULL AS is_null;', out: '┌────┬─────────┐\n│ eq │ is_null │\n├────┼─────────┤\n│    │ 1       │\n└────┴─────────┘', caption: 'Extra: NULL = NULL es NULL (no verdadero). Usa IS NULL.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- update anomaly
+  (() => {
+    const base = [
+      [101, 7, 'Jazz Night', 'ana'], [102, 7, 'Jazz Night', 'ben'], [103, 9, 'Poetry Slam', 'ana'], [104, 7, 'Jazz Night', 'cai'], [105, 7, 'Jazz Night', 'dee'],
+    ];
+    const row = (r, cls) => ({ label: 'reserva ' + r[0], cells: [{ v: 'evento ' + r[1] }, { v: r[2], cls, w: 3 }, { v: r[3] }] });
+    const head = { label: 'bookings', cells: [{ v: 'event_id', cls: 'ghost' }, { v: 'event_name', cls: 'ghost', w: 3 }, { v: 'usuario', cls: 'ghost' }] };
+    const late = 'Jazz Night (Late Show)';
+    Viz.cells('#cells-anomaly', {
+      interval: 1800,
+      frames: [
+        { rows: [head].concat(base.map((r) => row(r, r[1] === 7 ? 'blue' : ''))), caption: 'El nombre del evento se copia en cada reserva: 4 copias del mismo hecho' },
+        { rows: [head].concat(base.map((r) => row(r[1] === 7 && r[0] !== 105 ? [r[0], r[1], late, r[3]] : r, r[1] === 7 ? (r[0] === 105 ? 'bad' : 'ok') : ''))), html: "<code>UPDATE bookings SET event_name = 'Jazz Night (Late Show)' WHERE id IN (101, 102, 104)</code>", caption: 'La organizadora renombra el evento. La actualización se limitó a «las reservas de esta semana» y se salta la reserva 105.' },
+        { rows: [head].concat(base.map((r) => row(r[1] === 7 && r[0] !== 105 ? [r[0], r[1], late, r[3]] : r, r[0] === 105 ? 'bad' : ''))), html: '<code>SELECT DISTINCT event_name FROM bookings WHERE event_id = 7</code> → <b>2 filas</b>', caption: '<b>Anomalía de actualización</b>: ahora los datos se contradicen. ¿Qué nombre es el correcto? Nada en la base de datos puede decírtelo.' },
+        { rows: [{ label: 'events', cells: [{ v: 'id 7' }, { v: late, cls: 'ok', w: 3 }] }, { label: 'bookings', cells: [101, 102, 104, 105].map((id) => ({ v: id, sub: 'evento 7' })) }], html: '<code>UPDATE events SET name = \'Jazz Night (Late Show)\' WHERE id = 7</code>', caption: 'Normalizado: el nombre vive en una sola fila. Una actualización, sin contradicción posible. Las reservas hacen referencia al evento por su id.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- JOIN row by row
+  (() => {
+    const B = [{ id: 1, e: 1, u: 'ana', q: 2, s: 'paid' }, { id: 2, e: 1, u: 'ben', q: 3, s: 'paid' }, { id: 3, e: 2, u: 'ana', q: 1, s: 'held' }];
+    const E = [{ id: 1, n: 'Jazz Night' }, { id: 2, n: 'Robotics Expo' }, { id: 3, n: 'Poetry Slam' }];
+    const frames = [];
+    const out = [];
+    const snap = (bi, ej, match, caption) => frames.push({
+      rows: [
+        { label: 'bookings b', cells: B.map((b, k) => ({ v: 'b' + b.id, sub: 'event_id=' + b.e, cls: k === bi ? 'hl' : '' })) },
+        { label: 'events e', cells: E.map((e, k) => ({ v: 'e' + e.id, sub: e.n, cls: k === ej ? (match ? 'ok' : 'bad') : '' })) },
+        { label: 'resultado', cells: out.length ? out.map((o) => ({ v: o.v, sub: o.sub, cls: 'ok' })) : [{ v: '(vacío)', cls: 'ghost' }] },
+      ],
+      caption,
+    });
+    snap(-1, -1, false, 'Dos tablas. La condición ON decide qué pares se convierten en filas del resultado.');
+    B.forEach((b, bi) => E.forEach((e, ej) => {
+      const m = b.e === e.id;
+      if (m) out.push({ v: `b${b.id} · ${e.n}`, sub: `${b.u} · ${b.q} · ${b.s}` });
+      snap(bi, ej, m, `b${b.id}.event_id = ${b.e}, e.id = ${e.id}: ${m ? '<b>coincide</b> → emite una fila' : 'no coincide'}`);
+    }));
+    snap(-1, 2, false, `${out.length} filas de resultado. Poetry Slam (e3) no coincidió con nada, así que un join interno lo descarta en silencio.`);
+    Viz.cells('#cells-join', { frames, interval: 700 });
+  })();
+
+  // ---------------------------------------------------------------- LEFT JOIN ON vs WHERE
+  (() => {
+    const ev = (name, sub, cls) => ({ v: name, sub, cls });
+    Viz.cells('#cells-left', {
+      interval: 1900,
+      frames: [
+        { html: "<code>FROM events e LEFT JOIN bookings b ON b.event_id = e.id <b>AND b.status = 'paid'</b></code>", rows: [{ label: 'Jazz Night', cells: [ev('b1', 'paid · 2', 'ok'), ev('b2', 'paid · 3', 'ok')] }], caption: 'Se conserva cada evento. Jazz Night coincide con dos reservas pagadas.' },
+        { html: "<code>FROM events e LEFT JOIN bookings b ON b.event_id = e.id <b>AND b.status = 'paid'</b></code>", rows: [{ label: 'Jazz Night', cells: [ev('b1', 'paid · 2', 'ok'), ev('b2', 'paid · 3', 'ok')] }, { label: 'Robotics', cells: [ev('NULL', 'b3 held: sin coincidencia', 'ghost')] }, { label: 'Poetry', cells: [ev('NULL', 'sin reservas', 'ghost')] }], caption: 'La única reserva de Robotics Expo está retenida (held), así que no cumple la condición ON. El evento se conserva igualmente, relleno con NULL.' },
+        { html: "<code>… GROUP BY e.id</code> → <code>COALESCE(SUM(b.qty), 0)</code>", rows: [{ label: 'resultado', cells: [ev('Jazz Night', 'vendidos 5', 'ok'), ev('Robotics Expo', 'vendidos 0', 'ok'), ev('Poetry Slam', 'vendidos 0', 'ok')] }], caption: '«Asientos vendidos por evento, incluidos los eventos sin ventas»: 3 filas. Correcto.' },
+        { html: "<code>… LEFT JOIN bookings b ON b.event_id = e.id <b>WHERE b.status = 'paid'</b></code>", rows: [{ label: 'Jazz Night', cells: [ev('b1', 'paid · 2', 'ok'), ev('b2', 'paid · 3', 'ok')] }, { label: 'Robotics', cells: [ev('b3', "held ≠ 'paid'", 'bad')] }, { label: 'Poetry', cells: [ev('NULL', "NULL = 'paid' → no verdadero", 'bad')] }], caption: 'Mueve el filtro a WHERE: se ejecuta <i>después</i> del join, y las filas rellenas con NULL no lo cumplen' },
+        { html: "<code>… WHERE b.status = 'paid' GROUP BY e.id</code>", rows: [{ label: 'resultado', cells: [ev('Jazz Night', 'vendidos 5', 'ok'), ev('Robotics Expo', 'descartado', 'dim'), ev('Poetry Slam', 'descartado', 'dim')] }], caption: 'El LEFT JOIN se convirtió en un join interno. Los eventos sin ventas desaparecen del informe en silencio.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- SQL terminal (real)
+  Viz.terminal('#term-sql', {
+    title: 'sqlite3 · .mode box', prompt: 'sqlite>', interval: 1700,
+    steps: [
+      { cmd: 'SELECT b.id, e.name, u.email, b.qty, b.status FROM bookings b JOIN events e ON e.id = b.event_id JOIN users u ON u.id = b.user_id;', out: '┌────┬───────────────┬─────────────────┬─────┬────────┐\n│ id │     name      │      email      │ qty │ status │\n├────┼───────────────┼─────────────────┼─────┼────────┤\n│ 1  │ Jazz Night    │ ana@example.com │ 2   │ paid   │\n│ 2  │ Jazz Night    │ ben@example.com │ 3   │ paid   │\n│ 3  │ Robotics Expo │ ana@example.com │ 1   │ held   │\n└────┴───────────────┴─────────────────┴─────┴────────┘' },
+      { cmd: "SELECT e.name, COALESCE(SUM(b.qty),0) AS sold FROM events e LEFT JOIN bookings b ON b.event_id = e.id AND b.status = 'paid' GROUP BY e.id;", out: '┌───────────────┬──────┐\n│     name      │ sold │\n├───────────────┼──────┤\n│ Jazz Night    │ 5    │\n│ Robotics Expo │ 0    │\n│ Poetry Slam   │ 0    │\n└───────────────┴──────┘' },
+      { cmd: "… LEFT JOIN bookings b ON b.event_id = e.id WHERE b.status = 'paid' GROUP BY e.id;", out: '┌────────────┬──────┐\n│    name    │ sold │\n├────────────┼──────┤\n│ Jazz Night │ 5    │\n└────────────┴──────┘', cls: 'err', caption: 'Salida real: dos eventos desaparecieron' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- fan-out
+  (() => {
+    const bk = [2, 3], rv = [5, 4, 3];
+    const pairs = []; bk.forEach((q) => rv.forEach((s) => pairs.push({ q, s })));
+    Viz.cells('#cells-fanout', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: 'reservas', cells: bk.map((q) => ({ v: 'qty ' + q, cls: 'blue' })) }, { label: 'reseñas', cells: rv.map((s) => ({ v: s + '★', cls: 'purple' })) }], caption: 'Jazz Night: 2 reservas (5 asientos), 3 reseñas' },
+        { rows: [{ label: 'unido', cells: pairs.map((p) => ({ v: 'qty ' + p.q, sub: p.s + '★', cls: 'hl' })) }], html: '<code>events JOIN bookings JOIN reviews</code>', caption: 'Unir a la vez ambas tablas uno a muchos: 2 × 3 = 6 filas. Cada reserva aparece una vez por reseña.' },
+        { rows: [{ label: 'unido', cells: pairs.map((p) => ({ v: 'qty ' + p.q, sub: p.s + '★', cls: 'bad' })) }, { label: 'SUM(qty)', cells: [{ v: '15', cls: 'bad', sub: 'debería ser 5' }] }], caption: 'SUM(qty) = 15, tres veces demasiado. COUNT(reviews) = 6, el doble. Sin error, simplemente mal.' },
+        { rows: [{ label: 'corregido', cells: [{ v: '5', sub: 'SUM(qty)', cls: 'ok' }, { v: '3', sub: 'reseñas', cls: 'ok' }] }], html: 'Agrega cada tabla hija por separado (subconsultas o CTE) y luego une los resultados', caption: 'Solución: agregar antes de unir' },
+      ],
+    });
+  })();
+  Viz.terminal('#term-fanout', {
+    title: 'sqlite3 · fanout.sql', prompt: 'sqlite>', interval: 1800,
+    steps: [
+      { cmd: 'SELECT e.name, SUM(b.qty) AS sold, COUNT(r.id) AS reviews FROM events e JOIN bookings b ON ... JOIN reviews r ON ... GROUP BY e.id;', out: '┌────────────┬──────┬─────────┐\n│    name    │ sold │ reviews │\n├────────────┼──────┼─────────┤\n│ Jazz Night │ 15   │ 6       │\n└────────────┴──────┴─────────┘', cls: 'err' },
+      { cmd: 'SELECT e.name, (SELECT SUM(qty) FROM bookings WHERE event_id = e.id) AS sold, (SELECT COUNT(*) FROM reviews WHERE event_id = e.id) AS reviews FROM events e;', out: '┌────────────┬──────┬─────────┐\n│    name    │ sold │ reviews │\n├────────────┼──────┼─────────┤\n│ Jazz Night │ 5    │ 3       │\n└────────────┴──────┴─────────┘', cls: 'ok', caption: 'Salida real de ambas consultas' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- full scan cells
+  (() => {
+    const ids = [17, 903, 42, 5512, 88, 42, 7310, 260, 4401, 42, 19, 6650, 311, 980, 42, 77];
+    const frames = [];
+    let found = 0;
+    const mk = (k, caption) => ({
+      rows: [{ label: 'páginas de heap', cells: ids.map((u, j) => ({ v: u, top: 'fila ' + (j + 1), cls: j < k ? (u === 42 ? 'ok' : 'dim') : j === k ? 'hl' : '' })) }],
+      pointers: k < ids.length ? [{ row: 0, col: k, label: 'lee', cls: 'amber' }] : [],
+      caption,
+    });
+    frames.push(mk(-1, 'El user_id de cada fila. Nada le dice a la base de datos dónde están los 42.'));
+    ids.forEach((u, k) => { if (u === 42) found++; frames.push(mk(k, `Fila ${k + 1}: user_id = ${u}${u === 42 ? ' ✓ coincide' : ''} · filas leídas: ${k + 1} · coincidencias: ${found}`)); });
+    frames.push(mk(ids.length, `Listo: leyó las 16 filas para encontrar 4. No puede parar antes: podría haber otro 42 en la última fila. Con 1,000,000 de filas, lee 1,000,000.`));
+    Viz.cells('#cells-scan', { frames, interval: 450, cellWidth: 62 });
+  })();
+
+  // ---------------------------------------------------------------- B-tree lookup
+  Viz.graph('#graph-btree', {
+    height: 400, interval: 1400, directed: true, side: true,
+    nodes: [
+      { id: 'root', x: 360, y: 40, shape: 'rect', w: 200, h: 46, label: '25000 | 50000 | 75000' },
+      { id: 'a', x: 110, y: 160, shape: 'rect', w: 190, h: 46, label: '40 | 6000 | 12000' },
+      { id: 'b', x: 360, y: 160, shape: 'rect', w: 170, h: 46, label: '…', cls: 'ghost' },
+      { id: 'c', x: 600, y: 160, shape: 'rect', w: 170, h: 46, label: '…', cls: 'ghost' },
+      { id: 'l1', x: 40, y: 280, shape: 'rect', w: 76, h: 46, label: '<40' },
+      { id: 'l2', x: 140, y: 280, shape: 'rect', w: 110, h: 46, label: '40 … 5999' },
+      { id: 'l3', x: 260, y: 280, shape: 'rect', w: 90, h: 46, label: '…', cls: 'ghost' },
+      { id: 'rows', x: 140, y: 380, shape: 'pill', w: 260, h: 36, label: '(42,paid)→fila 3, fila 6, …' },
+    ],
+    edges: [
+      { from: 'root', to: 'a', id: 'ra' }, { from: 'root', to: 'b', id: 'rb' }, { from: 'root', to: 'c', id: 'rc' },
+      { from: 'a', to: 'l1', id: 'a1' }, { from: 'a', to: 'l2', id: 'a2' }, { from: 'a', to: 'l3', id: 'a3' }, { from: 'l2', to: 'rows', id: 'lr' },
+    ],
+    frames: [
+      { nodes: { rows: { hidden: true } }, caption: 'Un índice sobre user_id: un árbol equilibrado de páginas, con las claves guardadas en orden. Las páginas reales contienen cientos de claves.', side: sideTable(['', 'lecturas'], [['páginas', '0']]) },
+      { nodes: { root: 'current' }, caption: '42 < 25000: ir al primer hijo', side: sideTable(['', 'lecturas'], [['páginas', '1']]) },
+      { nodes: { root: 'visited', a: 'current' }, edges: { ra: 'active' }, caption: '40 ≤ 42 < 6000: ir al segundo hijo', side: sideTable(['', 'lecturas'], [['páginas', '2']]) },
+      { nodes: { a: 'visited', l2: 'current' }, edges: { a2: 'active' }, caption: 'Página hoja: las entradas del 42 son contiguas, porque las claves están ordenadas', side: sideTable(['', 'lecturas'], [['páginas', '3']]) },
+      { nodes: { l2: 'ok', rows: { hidden: false, cls: 'ok' } }, edges: { lr: 'ok' }, packets: [{ from: 'l2', to: 'rows', label: 'IDs de fila' }], caption: 'Se siguen los punteros a las filas. 3 lecturas de página en lugar de un millón de filas. El orden también abarata los rangos y ORDER BY.', side: sideTable(['', 'lecturas'], [['páginas', '3 + coincidencias'], ['recorrido', '1,000,000']]) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- depth plot
+  Viz.plot('#plot-depth', {
+    x: [1e3, 1e9], y: [1, 1e9], logX: true, logY: true, mode: 'sweep', sweepSteps: 30, interval: 180,
+    xlabel: 'filas de la tabla', ylabel: 'lecturas por búsqueda',
+    series: [
+      { label: 'recorrido completo: filas leídas', f: (n) => n, color: 3 },
+      { label: 'árbol B, ramificación 200: páginas leídas', f: (n) => Math.ceil(Math.log(n) / Math.log(200)), color: 1 },
+    ],
+    sweepCaption: (n) => `${Math.round(n).toLocaleString()} filas: un recorrido lee ${Math.round(n).toLocaleString()} filas; el árbol B lee unas ${Math.ceil(Math.log(n) / Math.log(200))} páginas, una por nivel. Modelo, no medición.`,
+  });
+
+  // ---------------------------------------------------------------- explain terminal (real)
+  Viz.terminal('#term-explain', {
+    title: 'sqlite3 3.51.0 · big.db (1,000,000 bookings)', prompt: 'sqlite>', interval: 1700,
+    steps: [
+      { cmd: "EXPLAIN QUERY PLAN SELECT * FROM bookings WHERE user_id = 42 AND status = 'paid';", outHtml: 'QUERY PLAN\n`--<span class="r">SCAN bookings</span>', caption: 'Sin índice: un recorrido completo' },
+      { cmd: 'CREATE INDEX idx_user_status ON bookings(user_id, status);', out: 'Run Time: real 0.218 user 0.182859 sys 0.029656', caption: 'Crear el índice una sola vez: unos 0.2 s' },
+      { cmd: "EXPLAIN QUERY PLAN SELECT * FROM bookings WHERE user_id = 42 AND status = 'paid';", outHtml: 'QUERY PLAN\n`--<span class="g">SEARCH bookings USING INDEX idx_user_status (user_id=? AND status=?)</span>' },
+      { cmd: "EXPLAIN QUERY PLAN SELECT * FROM bookings WHERE status = 'held';", outHtml: 'QUERY PLAN\n`--<span class="r">SCAN bookings</span>', caption: 'status solo no puede usar un índice que empieza por user_id: la regla del prefijo más a la izquierda (siguiente diapositiva)' },
+      { comment: 'bucle de medición sobre una copia de la tabla (shell)', cmd: '.shell python3 timing.py', outHtml: 'no index:   <span class="r">18.524 ms/query</span>  (avg of 50)\nCREATE INDEX on 1,000,000 rows: 0.208 s\nwith index: <span class="g">0.0059 ms/query</span>  (avg of 5000)', caption: 'De 18.5 ms a 6 µs por consulta: unas 3,000 veces más rápido' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- leftmost prefix cells
+  (() => {
+    const entries = [[17, 'paid'], [42, 'held'], [42, 'paid'], [42, 'paid'], [42, 'paid'], [58, 'held'], [58, 'paid'], [88, 'cancelled'], [88, 'held'], [91, 'paid'], [103, 'held'], [103, 'paid']];
+    const row = (pred) => ({ label: 'índice', cells: entries.map(([u, s]) => ({ v: u, sub: s, cls: pred ? (pred(u, s) ? 'ok' : 'dim') : '' })) });
+    Viz.cells('#cells-prefix', {
+      interval: 2000, cellWidth: 74,
+      frames: [
+        { rows: [row(null)], caption: 'Ordenado primero por user_id y luego por status dentro de cada usuario, como (apellido, nombre)' },
+        { rows: [row((u) => u === 42)], html: '<code>WHERE user_id = 42</code>', caption: '✓ Un único rango contiguo: se busca el primer 42 y se lee hasta que termina' },
+        { rows: [row((u, s) => u === 42 && s === 'paid')], html: "<code>WHERE user_id = 42 AND status = 'paid'</code>", caption: '✓ Un rango contiguo aún más estrecho' },
+        { rows: [row((u, s) => s === 'held')], html: "<code>WHERE status = 'held'</code>", caption: '✕ Disperso por todo el índice: no hay dónde posicionarse. El planificador recorre todo. (Nuestro plan real dijo SCAN.)' },
+        { rows: [row((u) => u >= 42 && u <= 88)], html: '<code>WHERE user_id BETWEEN 42 AND 88 ORDER BY user_id</code>', caption: '✓ Los rangos y la ordenación por la columna inicial salen gratis' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- write cost (real)
+  Viz.terminal('#term-writes', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 ins.py', out: 'insert 100,000 rows with 0 secondary indexes: 0.036 s\ninsert 100,000 rows with 3 secondary indexes: 0.119 s', caption: 'Ejecución real: cada índice debe actualizarse en cada inserción' }],
+  });
+
+  // ---------------------------------------------------------------- N+1 sequence
+  Viz.sequence('#seq-nplus1', {
+    actors: [{ id: 'app', label: 'App', cls: 'blue' }, { id: 'db', label: 'Base de datos' }],
+    rowHeight: 36, width: 620,
+    intro: 'Una página que lista 1,000 eventos con su número de reservas',
+    steps: [
+      { from: 'app', to: 'db', label: 'SELECT * FROM events', caption: 'Consulta 1: la lista' },
+      { from: 'db', to: 'app', label: '1,000 filas', dashed: true },
+      { from: 'app', to: 'db', label: 'COUNT … event_id = 1', cls: 'amber', caption: 'Luego una consulta más por cada evento' },
+      { from: 'db', to: 'app', label: '12', dashed: true },
+      { from: 'app', to: 'db', label: 'COUNT … event_id = 2', cls: 'amber' },
+      { from: 'db', to: 'app', label: '0', dashed: true },
+      { note: '… 998 viajes más …', over: ['app', 'db'], cls: 'bad', caption: '1,001 viajes de ida y vuelta. Cada uno paga latencia de red.' },
+      { from: 'app', to: 'db', label: 'una consulta GROUP BY', cls: 'green', caption: 'La solución: una sola consulta de agregación (o la carga anticipada del ORM)' },
+      { from: 'db', to: 'app', label: '1,000 filas (id, count)', dashed: true, cls: 'green' },
+    ],
+  });
+
+  Viz.terminal('#term-nplus1', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 nplus1.py', out: 'N+1 loop:      1001 queries, 22 ms\none aggregate: 1 query,  28 ms   same result: True', caption: 'Contado con set_trace_callback de sqlite3. Dentro del proceso: sin red, así que N+1 hasta parece competitivo.' }],
+  });
+  Viz.plot('#plot-nplus1', {
+    x: [0, 2], y: [0, 2.2], mode: 'sweep', sweepSteps: 20, interval: 220,
+    xlabel: 'tiempo de ida y vuelta a la BD (ms)', ylabel: 'tiempo de página (s)',
+    series: [
+      { label: 'N+1: 1,001 viajes de ida y vuelta', f: (t) => (1001 * t + 22) / 1000, color: 3 },
+      { label: '1 consulta de agregación', f: (t) => (t + 28) / 1000, color: 1 },
+    ],
+    sweepCaption: (t) => `Con ${t.toFixed(1)} ms por viaje de ida y vuelta: N+1 ≈ ${((1001 * t + 22) / 1000).toFixed(2)} s, agregación ≈ ${((t + 28) / 1000).toFixed(3)} s. Aritmética ilustrativa a partir de los costos de consulta medidos.`,
+  });
+
+  // ---------------------------------------------------------------- atomicity (real)
+  Viz.terminal('#term-atom', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1600,
+    steps: [{ cmd: 'python3 atom.py', outHtml: 'autocommit (no transaction):\n  error: CHECK constraint failed: qty &gt; 0\n  <span class="r">seats_sold = 2  bookings = 0</span>\ninside BEGIN ... COMMIT:\n  error: CHECK constraint failed: qty &gt; 0\n  <span class="g">seats_sold = 0  bookings = 0</span>', caption: 'Ejecución real. Sin transacción, el contador dice que se vendieron 2 asientos sin ninguna reserva detrás. Con una, el ROLLBACK también deshace la actualización.' }],
+  });
+
+  // ---------------------------------------------------------------- WAL
+  Viz.graph('#graph-wal', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'app', x: 100, y: 190, shape: 'rect', w: 150, h: 56, label: 'App' },
+      { id: 'mem', x: 400, y: 190, shape: 'rect', w: 200, h: 70, label: 'memoria de la BD', sub: 'buffer pool' },
+      { id: 'wal', x: 760, y: 80, shape: 'db', w: 200, h: 80, label: 'WAL en disco', sub: 'solo anexa' },
+      { id: 'data', x: 760, y: 300, shape: 'db', w: 200, h: 80, label: 'archivos de datos' },
+    ],
+    edges: [{ from: 'app', to: 'mem', id: 'am' }, { from: 'mem', to: 'wal', id: 'mw' }, { from: 'mem', to: 'data', id: 'md' }, { from: 'wal', to: 'mem', id: 'wm' }],
+    frames: [
+      { edges: { wm: { hidden: true } }, packets: [{ from: 'app', to: 'mem', label: 'UPDATE + COMMIT' }], nodes: { mem: { sub: 'página cambiada en memoria' } }, caption: 'El cambio se aplica a la página en memoria' },
+      { packets: [{ from: 'mem', to: 'wal', label: 'registro del log' }], nodes: { wal: { cls: 'blue', sub: 'anexado + fsync' } }, caption: 'Se anexa un registro de log pequeño y secuencial y se hace fsync. Solo entonces se confirma el COMMIT.' },
+      { packets: [{ from: 'mem', to: 'app', label: 'COMMIT ok', cls: 'ok' }], caption: 'Durable: el commit está en disco, aunque los archivos de datos aún no se hayan actualizado' },
+      { nodes: { mem: { cls: 'down', sub: 'sin energía' } }, caption: 'Caída antes de escribir los archivos de datos. La memoria se perdió.' },
+      { nodes: { mem: { cls: 'ok', sub: 'reproduciendo el log' } }, edges: { wm: { hidden: false, cls: 'ok' } }, packets: [{ from: 'wal', to: 'mem', label: 'reproducir', cls: 'ok' }], caption: 'Al reiniciar, la base de datos reproduce el log. Se recupera todo commit confirmado.' },
+      { packets: [{ from: 'mem', to: 'data', label: 'checkpoint' }], nodes: { data: 'ok' }, caption: 'Los archivos de datos se escriben después, en segundo plano (checkpoints). Las escrituras aleatorias se agrupan; la escritura del log es secuencial y rápida.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- isolation sequences
+  const ACT = [{ id: 't1', label: 'T1', cls: 'blue' }, { id: 'db', label: 'fila de events' }, { id: 't2', label: 'T2', cls: 'purple' }];
+  Viz.sequence('#seq-dirty', {
+    actors: ACT, rowHeight: 38, interval: 1300,
+    intro: 'T2 es un pago cuya tarjeta está a punto de ser rechazada. Ilustrativo: Postgres nunca permite esto.',
+    steps: [
+      { from: 't2', to: 'db', label: 'BEGIN; SET seats_sold = 100', cls: 'purple', caption: 'T2 escribe, pero no ha confirmado' },
+      { from: 't1', to: 'db', label: 'SELECT seats_sold', cls: 'blue' },
+      { from: 'db', to: 't1', label: '100 (¡sin confirmar!)', cls: 'red', dashed: true, caption: 'T1 lee la escritura no confirmada de T2' },
+      { from: 't1', to: 't1', label: 'mostrar «Agotado»', caption: 'y actúa en consecuencia' },
+      { from: 't2', to: 'db', label: 'ROLLBACK (tarjeta rechazada)', cls: 'purple' },
+      { note: 'seats_sold en realidad es 99. T1 actuó sobre datos que nunca existieron.', over: ['t1', 't2'], cls: 'bad' },
+      { note: 'Lo previene: Read Committed (el predeterminado de Postgres) y superiores', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+  Viz.sequence('#seq-nonrep', {
+    actors: [{ id: 't1', label: 'T1 pago', cls: 'blue' }, { id: 'db', label: 'fila de events' }, { id: 't2', label: 'T2 admin', cls: 'purple' }], rowHeight: 38, interval: 1300,
+    intro: 'Una transacción lee la misma fila dos veces',
+    steps: [
+      { from: 't1', to: 'db', label: 'BEGIN; SELECT price', cls: 'blue' },
+      { from: 'db', to: 't1', label: '40 USD', dashed: true, caption: 'T1 muestra al comprador 40 USD' },
+      { from: 't2', to: 'db', label: 'UPDATE price = 50 USD; COMMIT', cls: 'purple', caption: 'Un administrador cambia el precio y confirma' },
+      { from: 't1', to: 'db', label: 'SELECT price  (misma transacción)', cls: 'blue' },
+      { from: 'db', to: 't1', label: '50 USD', dashed: true, cls: 'red', caption: 'La misma consulta, la misma transacción, otra respuesta' },
+      { note: 'Se comprobó 40 USD, se cobró 50 USD', over: ['t1', 't2'], cls: 'bad' },
+      { note: 'Lo previene: Repeatable Read (una instantánea para toda la transacción)', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+  Viz.sequence('#seq-lost', {
+    actors: ACT, rowHeight: 38, interval: 1300,
+    intro: 'Dos compradores, queda un asiento (seats_sold = 99, capacity = 100)',
+    steps: [
+      { from: 't1', to: 'db', label: 'SELECT seats_sold', cls: 'blue' },
+      { from: 'db', to: 't1', label: '99', dashed: true },
+      { from: 't2', to: 'db', label: 'SELECT seats_sold', cls: 'purple' },
+      { from: 'db', to: 't2', label: '99', dashed: true, caption: 'Ambas leen 99 y ambas pasan la comprobación «99 + 1 ≤ 100» en el código de la aplicación' },
+      { from: 't1', to: 'db', label: 'SET seats_sold = 100; COMMIT', cls: 'blue' },
+      { from: 't2', to: 'db', label: 'SET seats_sold = 100; COMMIT', cls: 'purple', caption: 'T2 sobrescribe la escritura de T1 con el mismo valor' },
+      { note: 'Dos asientos vendidos, uno contado. Ambos compradores tienen entrada.', over: ['t1', 't2'], cls: 'bad' },
+      { note: 'Lo previene: SET seats_sold = seats_sold + 1 … WHERE atómico, FOR UPDATE,', over: ['t1', 't2'], cls: 'ok' },
+      { note: 'o Repeatable Read en Postgres (T2 recibe un error de serialización)', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+  Viz.sequence('#seq-skew', {
+    actors: [{ id: 't1', label: 'T1', cls: 'blue' }, { id: 'db', label: 'seat_assignments' }, { id: 't2', label: 'T2', cls: 'purple' }], rowHeight: 38, interval: 1300,
+    intro: 'Asientos asignados. Regla: como máximo una reserva por asiento.',
+    steps: [
+      { from: 't1', to: 'db', label: "COUNT WHERE seat = 'A12'", cls: 'blue' },
+      { from: 'db', to: 't1', label: '0: libre', dashed: true },
+      { from: 't2', to: 'db', label: "COUNT WHERE seat = 'A12'", cls: 'purple' },
+      { from: 'db', to: 't2', label: '0: libre', dashed: true, caption: 'Ambas comprueban la misma condición y ambas ven «libre»' },
+      { from: 't1', to: 'db', label: "INSERT (A12, reserva 1)", cls: 'blue' },
+      { from: 't2', to: 'db', label: "INSERT (A12, reserva 2)", cls: 'purple', caption: 'Cada una inserta una fila nueva distinta. Nadie sobrescribió a nadie.' },
+      { from: 't1', to: 'db', label: 'COMMIT ✓', cls: 'blue' },
+      { from: 't2', to: 'db', label: 'COMMIT ✓', cls: 'purple' },
+      { note: 'Dos reservas para A12. El aislamiento por instantánea no ve conflicto de escritura-escritura.', over: ['t1', 't2'], cls: 'bad' },
+      { note: 'Lo previene: Serializable (una aborta; reintentar) o UNIQUE (event_id, seat)', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- isolation matrix
+  (() => {
+    const cols = ['lectura sucia', 'no repetible', 'fantasma', 'act. perdida', 'sesgo escr.'];
+    const levels = [
+      ['Read Uncommitted', [1, 0, 0, 0, 0], 'se trata como Read Committed'],
+      ['Read Committed', [1, 0, 0, 0, 0], 'el predeterminado'],
+      ['Repeatable Read', [1, 1, 1, 1, 0], 'instantánea; errores de serialización'],
+      ['Serializable', [1, 1, 1, 1, 1], 'reintentar txns abortadas'],
+    ];
+    const head = { label: 'nivel', cells: cols.map((c) => ({ v: c, cls: 'ghost' })) };
+    const row = ([n, v, note]) => ({ label: n, cells: v.map((p) => ({ v: p ? '✓' : '✕', cls: p ? 'ok' : 'bad' })), note });
+    const frames = [{ rows: [head], caption: 'Cinco anomalías. ¿Cuáles previene cada nivel?' }];
+    levels.forEach((l, k) => frames.push({ rows: [head].concat(levels.slice(0, k + 1).map(row)), caption: ['Postgres trata Read Uncommitted como Read Committed: nunca hay lecturas sucias', '<b>Read Committed (predeterminado de Postgres)</b>: cada sentencia ve datos confirmados. Son posibles las actualizaciones perdidas y el sesgo de escritura.', 'Repeatable Read: una instantánea por transacción. Postgres también bloquea aquí los fantasmas (el estándar SQL no lo exige). El sesgo de escritura sigue siendo posible.', 'Serializable: como si se ejecutaran una a una. El precio: algunas transacciones abortan con SQLSTATE 40001 y deben reintentarse.'][k] }));
+    Viz.cells('#cells-iso', { frames, interval: 1800, cellWidth: 128 });
+  })();
+
+  // ---------------------------------------------------------------- race terminal (real)
+  Viz.terminal('#term-race', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1700,
+    steps: [{ cmd: 'python3 race.py', outHtml: 'book_buggy: 50 buyers, capacity 10 -> <span class="r">successes=50 bookings=50 seats_sold=1</span>\nbook_atomic: 50 buyers, capacity 10 -> <span class="g">successes=10 bookings=10 seats_sold=10</span>', caption: 'Salida real: la versión con el error vendió 50 entradas para 10 asientos, y su contador dice 1' }],
+  });
+
+  // ---------------------------------------------------------------- atomic update sequence
+  Viz.sequence('#seq-atomic', {
+    actors: ACT, rowHeight: 38, interval: 1300,
+    intro: 'Queda un asiento. Comportamiento del bloqueo de fila de Postgres; ilustrativo (nuestra demo con SQLite usó BEGIN IMMEDIATE, un bloqueo de escritor único).',
+    steps: [
+      { from: 't1', to: 'db', label: 'UPDATE … +1 WHERE id=7 AND seats_sold+1 <= capacity', cls: 'blue', caption: 'La comprobación y la escritura son una sola sentencia' },
+      { from: 'db', to: 'db', label: '99 → 100, fila bloqueada por T1' },
+      { from: 't2', to: 'db', label: 'el mismo UPDATE', cls: 'purple' },
+      { note: 'T2 espera el bloqueo de fila de T1', over: ['db', 't2'], caption: 'T2 se bloquea en el bloqueo de fila en lugar de leer un valor desactualizado' },
+      { from: 't1', to: 'db', label: 'COMMIT', cls: 'blue' },
+      { from: 'db', to: 'db', label: 'revisa WHERE de nuevo: 100 + 1 <= 100? no', caption: 'Tras liberarse el bloqueo, Postgres vuelve a evaluar la cláusula WHERE con la fila nueva' },
+      { from: 'db', to: 't2', label: 'UPDATE 0', dashed: true, cls: 'red' },
+      { from: 't2', to: 't2', label: '0 filas → 409 Agotado' },
+      { note: 'Se vende exactamente un asiento. Sin comprobación en la aplicación que pueda estar mal.', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- skew terminal (real)
+  Viz.terminal('#term-skew', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1700,
+    steps: [{ cmd: 'python3 skew.py', outHtml: 'no constraint\n  A checks A12 free? True\n  B checks A12 free? True\n  A inserts A12 for booking 1: ok\n  B inserts A12 for booking 2: ok\n  rows for A12: <span class="r">[(1,), (2,)]</span>\nunique\n  A checks A12 free? True\n  B checks A12 free? True\n  A inserts A12 for booking 1: ok\n  B inserts A12 for booking 2: <span class="g">IntegrityError: UNIQUE constraint failed: seat_assignments.event_id, seat_assignments.seat_label</span>\n  rows for A12: <span class="g">[(1,)]</span>', caption: 'Ejecución real: dos conexiones, cada una comprueba y luego inserta. La restricción convierte una doble reserva en un error que puedes manejar.' }],
+  });
+
+  // ---------------------------------------------------------------- injection (real)
+  Viz.terminal('#term-inj', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1700,
+    steps: [{ cmd: 'python3 inj.py', outHtml: "SELECT id, email FROM users WHERE email = 'nobody@example.com' <span class=\"r\">OR '1'='1'</span>\n<span class=\"r\">[(1, 'ana@example.com'), (2, 'ben@example.com'), (3, 'cai@example.com')]</span>\n<span class=\"g\">[]</span>", caption: 'Ejecución real. La consulta con f-string devuelve a todos los usuarios; la parametrizada devuelve correctamente nada.' }],
+  });
+
+  // ---------------------------------------------------------------- migration
+  Viz.graph('#graph-migrate', {
+    height: 380, interval: 1700, directed: true, side: true,
+    nodes: [
+      { id: 'v1', x: 130, y: 90, shape: 'rect', w: 230, h: 64, label: 'app v1', sub: 'lee y escribe qty' },
+      { id: 'v2', x: 130, y: 290, shape: 'rect', w: 230, h: 64, label: 'app v2', sub: ' ' },
+      { id: 'qty', x: 560, y: 90, shape: 'rect', w: 170, h: 56, label: 'qty', sub: 'columna' },
+      { id: 'quant', x: 560, y: 290, shape: 'rect', w: 170, h: 56, label: 'quantity', sub: 'columna' },
+    ],
+    edges: [{ from: 'v1', to: 'qty', id: 'v1q' }, { from: 'v2', to: 'qty', id: 'v2q' }, { from: 'v2', to: 'quant', id: 'v2n' }, { from: 'qty', to: 'quant', id: 'bf' }],
+    frames: [
+      { nodes: { v2: { hidden: true }, quant: { hidden: true } }, edges: { v1q: 'ok' }, caption: 'Hoy: v1 lee y escribe qty', side: sideList('estado', ['v1 en ejecución']) },
+      { nodes: { v2: { hidden: false, sub: 'lee quantity' }, quant: { hidden: false, cls: 'ok' }, qty: { cls: 'bad', sub: 'renombrada' } }, edges: { v1q: 'bad', v2n: 'ok', v2q: { hidden: true } }, packets: [{ from: 'v1', to: 'qty', lost: true, label: 'SELECT qty' }], caption: '<b>La forma incorrecta</b>: RENAME COLUMN en un solo paso. Durante el despliegue gradual, los servidores v1 fallan con «column qty does not exist».', side: sideList('caída', ['v1 sigue atendiendo tráfico']) },
+      { reset: true, nodes: { v2: { sub: 'escribe ambas, lee qty' }, quant: { cls: 'blue', sub: 'nueva, admite nulos' } }, edges: { v1q: 'ok', v2q: 'ok', v2n: 'blue', bf: { hidden: true } }, caption: '1 · <b>Expandir</b>: añade quantity (que admita nulos). Despliega v2, que escribe ambas columnas y sigue leyendo qty. v1 y v2 pueden ejecutarse a la vez.', side: sideList('paso', ['expandir']) },
+      { edges: { bf: { hidden: false, cls: 'active' } }, packets: [{ from: 'qty', to: 'quant', label: 'lote de 10k' }, { from: 'qty', to: 'quant', label: 'lote', delay: 0.6 }], nodes: { quant: { cls: 'blue', sub: 'rellenada' } }, caption: '2 · <b>Rellenar</b> (backfill) las filas viejas en lotes pequeños, sin bloqueos largos', side: sideList('paso', ['rellenar']) },
+      { nodes: { v1: { hidden: true }, v2: { sub: 'lee quantity' } }, edges: { bf: { hidden: true }, v2n: 'ok' }, caption: '3 · <b>Cambiar las lecturas</b> a quantity cuando esté completa. v1 queda totalmente retirada.', side: sideList('paso', ['cambiar lecturas']) },
+      { nodes: { qty: { hidden: true }, quant: { cls: 'ok', sub: 'columna' }, v2: { sub: 'v3: solo quantity' } }, caption: '4 · <b>Contraer</b>: en una versión posterior, cuando nada lea qty, elimínala (después de una copia de seguridad)', side: sideList('paso', ['contraer']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dynamo access pattern
+  (() => {
+    const items = [['EVENT#7', 'META'], ['EVENT#7', 'BOOKING#101'], ['EVENT#7', 'BOOKING#102'], ['EVENT#7', 'BOOKING#104'], ['EVENT#9', 'META'], ['EVENT#9', 'BOOKING#103']];
+    const row = (pred, extra) => ({ label: 'ítems', cells: items.map(([pk, sk]) => ({ v: pk, sub: sk, cls: pred ? (pred(pk, sk) ? 'ok' : 'dim') : 'blue' })) });
+    Viz.cells('#cells-dynamo', {
+      interval: 2000, cellWidth: 140,
+      frames: [
+        { rows: [row(null)], caption: 'Clave de partición EVENT#id; clave de ordenación META o BOOKING#id. Elegidas para una pregunta: «un evento y sus reservas».' },
+        { rows: [row((pk) => pk === 'EVENT#7')], html: '<code>Query(PK = "EVENT#7")</code>', caption: '✓ El patrón de acceso para el que se diseñó: una partición, una solicitud rápida, a cualquier escala' },
+        { rows: [row((pk, sk) => sk === 'BOOKING#101' || sk === 'BOOKING#103')], html: '«Todas las reservas del usuario ana» (101, 103)', caption: '✕ No está indexado por usuario: un Scan de toda la tabla, o un índice secundario nuevo (GSI) diseñado de antemano' },
+        { rows: [row(() => false)], html: '«Ingresos por evento del último mes, unidos con el recinto»', caption: '✕ Sin joins ni agregaciones ad hoc. Exporta a un almacén analítico. En Postgres, cada una de estas es una sola consulta.' },
+      ],
+    });
+  })();
+});
+</script>
+</body>
+</html>

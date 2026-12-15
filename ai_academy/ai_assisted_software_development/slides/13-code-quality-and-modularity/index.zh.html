@@ -1,0 +1,1193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>13 · 代码质量与模块化</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* deck-local: moving-node diagram */
+  .mv-svg { width: 100%; height: auto; max-height: 430px; display: block; }
+  .mv-group rect { fill: var(--surface); stroke: var(--line); stroke-width: 2; stroke-dasharray: 6 4; transition: opacity 400ms; }
+  .mv-group text { font: 700 15px var(--font); fill: var(--muted); transition: opacity 400ms; }
+  .mv-group.mud rect { fill: #fef2f2; stroke: #fecaca; }
+  .mv-group.mod rect { fill: #eef4ff; stroke: #bcd0fb; stroke-dasharray: none; }
+  .mv-group.off rect, .mv-group.off text { opacity: 0; }
+  .mv-edge { stroke: #9aa3b2; stroke-width: 2.2; transition: stroke 300ms, opacity 300ms; }
+  .mv-edge.bad { stroke: var(--bad); stroke-width: 2.6; }
+  .mv-edge.ok { stroke: var(--ok); stroke-width: 3.5; }
+  .mv-edge.off { opacity: 0; }
+  .mv-node rect { fill: #fff; stroke: #64748b; stroke-width: 2; rx: 8; transition: fill 300ms, stroke 300ms; }
+  .mv-node text { font: 700 15px var(--font); fill: var(--ink); }
+  .mv-node.hl rect { fill: #fde68a; stroke: var(--amber); stroke-width: 3; }
+  .mv-node.glob rect { fill: var(--bad-soft); stroke: var(--bad); }
+  .mv-node.ok rect { fill: var(--ok-soft); stroke: var(--ok); }
+  .mv-stat { font: 700 16px var(--font); fill: var(--ink); }
+  .cells-label { width: 150px; }
+  .mod-box { display: inline-block; border: 3px solid var(--ink); background: var(--surface); margin-right: 18px; vertical-align: bottom; }
+  .codecmp pre { font-size: 0.52em; }
+  .lines-hl { font-family: var(--mono); font-size: 15px; background:#272822; color:#f8f8f2; border-radius:10px; padding:10px 14px; line-height:1.45; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.25); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .gone { background: rgba(239,68,68,.25); text-decoration: line-through; display:inline-block; width:100%; }
+</style>
+</head>
+<body data-footer="模块 13 · 代码质量与模块化">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 4 单元 · 软件设计 · 模块 13</div>
+  <h1>代码质量与模块化</h1>
+  <p class="subtitle">代码质量就是下一次改动的成本。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 1 周</p>
+  <aside class="notes">欢迎来到第 2 学期。第 4 单元是软件设计。本模块对任何代码都只问一个问题:下一次改动会有多昂贵?AI 让编写代码变得廉价,却没有让修改代码变得廉价。</aside>
+</section>
+
+<section>
+  <h2>我们的位置</h2>
+  <div class="pipeline">
+    <div><b>12</b><small>网络</small></div>
+    <div class="on"><b>13</b><small>代码质量</small></div>
+    <div><b>14</b><small>面向对象与函数式设计</small></div>
+    <div><b>15–16</b><small>数据与 API</small></div>
+    <div><b>P2</b><small>票务服务</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>“复杂性”究竟指什么</li>
+        <li>可读性:名称、函数、嵌套</li>
+        <li>模块:内聚与耦合</li>
+        <li>深模块与信息隐藏</li>
+        <li>DRY,以及何时可以重复自己</li>
+        <li>把代码异味作为评审词汇</li>
+        <li>借助特征化测试安全地重构</li>
+        <li>让工具检查工具能检查的事</li>
+      </ol>
+    </div>
+    <div>
+      <h4>贯穿示例</h4>
+      <p class="smaller">实验中的 <code>ticket_report.py</code>:一个一次性写成的、76 行、“基本能用”的销售报表。本幻灯片中的每个演示输出都来自实际运行它。</p>
+      <div class="callout smaller">动画:<b>▶</b> 播放,<b>▶|</b> 单步,或按 <code>]</code> / <code>[</code> / <code>\</code>。</div>
+    </div>
+  </div>
+  <aside class="notes">给新手解释术语:重构 = 在不改变代码行为的前提下重新组织代码。模块 = 有清晰边界的一块代码(函数、文件或服务)。测试 = 检查代码是否给出预期答案的小程序。CI = 对每次改动自动运行检查的服务器。代码库 = 一个项目的全部源代码。</aside>
+</section>
+
+<section>
+  <h2>为什么重要</h2>
+  <p>智能体几分钟内就能写出一千行可运行的代码。六周后,有人提出:<i>“允许对部分参加的活动退款。”</i></p>
+  <div class="cols c3" style="margin-top:18px">
+    <div class="card fragment"><h4>被复制 4 次</h4>退款规则存在于四个地方,每处都略有不同。哪一个才对?</div>
+    <div class="card fragment"><h4>一个 400 行的函数</h4>HTTP 解析、定价、数据库写入和邮件,全都交织在一起。</div>
+    <div class="card fragment"><h4>每次改动都会弄坏点什么</h4>没有人能安全地修改它,包括智能体。</div>
+  </div>
+  <div class="callout fragment smaller">模型一次只能看到代码库的一部分(模块 03)。带有隐藏依赖的纠缠代码,会导致<b>局部看似合理、整体却出错</b>的编辑。</div>
+  <aside class="notes">要强调:AI 同样是糟糕结构的受害者。它只读到代码的一个窗口;如果退款规则分散在四个文件里,它就只会更新它能看到的那一个。</aside>
+</section>
+
+<section>
+  <h2>下一次改动的成本</h2>
+  <p class="smaller">同一个团队,同样的 AI 工具。每次修改纠缠的代码,都会让下一次稍微贵一点;少量的维护就能让曲线几乎保持平坦。</p>
+  <div id="plot-debt"></div>
+  <aside class="notes">这是一个示意模型,不是实测数据:整洁代码的成本每次改动线性增长 2%,纠缠代码的成本每次改动复合增长 6%。重要的是曲线的形状:复合增长最终会超过线性增长,而且来得很突然。</aside>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks">
+    <li><b>解释</b>复杂性,即变更放大、认知负荷和未知的未知</li>
+    <li><b>识别</b> AI 生成代码中的代码异味,并能说出它们的名称</li>
+    <li><b>评估</b>模块边界,依据内聚、耦合和“深模块”</li>
+    <li><b>选择</b>能让意图一目了然的名称、签名和错误风格</li>
+    <li><b>规划</b>重构,把它拆成小而经过测试、保持行为不变的步骤</li>
+    <li><b>指挥</b> AI 在不改变行为的前提下重构,并<b>验证</b>它确实没有改变</li>
+    <li><b>区分</b>重构与重写,并知道各自在什么时候是合理的</li>
+  </ul>
+</section>
+
+<!-- ============================================================ COMPLEXITY -->
+<section class="section-slide">
+  <h2>1 · “复杂性”是什么意思</h2>
+  <p>系统结构中任何使其难以理解和修改的东西</p>
+</section>
+
+<section>
+  <h2>三种症状(Ousterhout)</h2>
+  <table>
+    <tr><th>症状</th><th>表现</th><th>示例</th></tr>
+    <tr><td><b>变更放大</b></td><td>一个简单的改动需要在许多地方编辑</td><td>5% 的费用被硬编码在九个文件中</td></tr>
+    <tr class="fragment"><td><b>认知负荷</b></td><td>为了安全地修改,你必须在脑子里记住很多东西</td><td><code>process()</code> 会修改一个全局缓存,而 <code>render()</code> 稍后会读取它</td></tr>
+    <tr class="fragment"><td><b>未知的未知</b></td><td>不清楚你需要知道什么、需要改什么</td><td>修改日志行的日期格式,弄坏了一个解析该日志行的夜间报表</td></tr>
+  </table>
+  <div class="callout warn fragment smaller">未知的未知最糟糕:对于前两种,至少你事先知道代价。</div>
+</section>
+
+<section>
+  <h2>变更放大</h2>
+  <p class="smaller">产品提出:“把服务费从 5% 提高到 6%。”这会涉及多少个文件?</p>
+  <div id="graph-amp"></div>
+  <aside class="notes">前半部分:费率常量分散各处,所以这个变更请求会扩散到九个文件,并且有一个被漏掉。后半部分:由一个定价模块掌管这个决策;改动只涉及一个文件。</aside>
+</section>
+
+<section>
+  <h2>认知负荷:你看不见的状态</h2>
+  <p class="smaller"><code>render()</code> 的签名里没有任何东西说明它依赖于 <code>process()</code> 先运行过。</p>
+  <div id="trace-cache"></div>
+</section>
+
+<section>
+  <h2>未知的未知</h2>
+  <p class="smaller">一个模块里看似无害的改动,弄坏了一个没人知道依赖它的模块。</p>
+  <div id="graph-unknown"></div>
+</section>
+
+<section>
+  <h2>复杂性是逐步累积的</h2>
+  <p class="smaller">没有哪一次提交会让代码库变得无法维护。每次 AI 的改动都小而合理,并被单独评审。</p>
+  <div id="cells-decay"></div>
+  <div class="callout ai smaller">智能体加快了这一过程:每个 diff 单独看都没问题,而整体结构却在退化。必须有人审视全局,而这个人就是你。</div>
+</section>
+
+<!-- ============================================================ READABILITY -->
+<section class="section-slide">
+  <h2>2 · 可读性</h2>
+  <p>名称、函数、嵌套、注释</p>
+</section>
+
+<section>
+  <h2>名称承载了大部分含义</h2>
+  <div class="cols codecmp">
+    <pre><code class="language-python" data-trim>
+def calc(d, f):
+    t = 0
+    for x in d:
+        if x[2] and not f:
+            t += x[1] * 1.08
+        else:
+            t += x[1]
+    return t
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+SALES_TAX_RATE = Decimal("0.08")
+
+def order_total(line_items: list[LineItem],
+                tax_exempt: bool) -> Decimal:
+    total = Decimal("0")
+    for item in line_items:
+        if item.taxable and not tax_exempt:
+            total += item.price * (1 + SALES_TAX_RATE)
+        else:
+            total += item.price
+    return total
+    </code></pre>
+  </div>
+  <p class="smaller">行为和形状都相同。现在读者可以对照需求来检查它,<b>而且</b>它还暴露了一个隐藏的缺陷:用浮点数表示金额(模块 09)。</p>
+</section>
+
+<section>
+  <h2>重命名,一次一步</h2>
+  <p class="smaller">成本最低、价值很高的重构。每一步都是机械的,并且保持行为不变。</p>
+  <div id="frames-rename"></div>
+</section>
+
+<section>
+  <h2>经得起检验的命名准则</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>描述做什么,而不是怎么做:</b>用 <code>active_users</code>,而不是 <code>filtered_list</code></li>
+      <li><b>布尔值读起来像问句:</b><code>is_expired</code>、<code>has_seats_available</code></li>
+      <li><b>有歧义时带上单位:</b><code>timeout_seconds</code>、<code>price_cents</code></li>
+      <li><b>名称长度 ∝ 作用域:</b>3 行循环里的 <code>i</code> 没问题;模块级别的 <code>d</code> 就不行</li>
+      <li><b>一个概念一个词:</b>同一个意思不要混用 <code>fetch_</code>、<code>get_</code>、<code>load_</code></li>
+    </ul>
+    <div>
+      <table class="smaller">
+        <tr><th>来自实验</th><th>更好的写法</th></tr>
+        <tr><td><code>go(path, flag, flag2)</code></td><td><code>build_report(path, hide_empty, show_buyers)</code></td></tr>
+        <tr><td><code>data</code>, <code>d["rev"]</code></td><td><code>totals_by_event</code>, <code>t.gross</code></td></tr>
+        <tr><td><code>p[4] == "paid"</code></td><td><code>row.status is Status.PAID</code></td></tr>
+        <tr><td><code>errs</code></td><td><code>bad_row_count</code></td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>卫语句:让正常路径一路读下去</h2>
+  <div class="cols codecmp">
+    <pre><code class="language-python" data-trim data-line-numbers="2,3,4|5|1-12">
+def book(user, event, qty):
+    if user is not None:
+        if event.is_open:
+            if qty &lt;= event.remaining:
+                return reserve(user, event, qty)
+            else:
+                raise SoldOut()
+        else:
+            raise EventClosed()
+    else:
+        raise NotAuthenticated()
+    </code></pre>
+    <pre><code class="language-python" data-trim data-line-numbers="2-7|8">
+def book(user, event, qty):
+    if user is None:
+        raise NotAuthenticated()
+    if not event.is_open:
+        raise EventClosed()
+    if qty &gt; event.remaining:
+        raise SoldOut()
+    return reserve(user, event, qty)
+    </code></pre>
+  </div>
+  <p class="smaller">左:要看哪个错误对应哪个检查,你得跨 3 层去匹配 <code>else</code>。右:每个前置条件都紧挨着它的错误。</p>
+  <div class="callout q smaller fragment">卫语句的顺序重要吗?<span class="fragment">重要:匿名用户询问一个已关闭的活动,得到的是 <code>NotAuthenticated</code>,而不是 <code>EventClosed</code>。这个顺序是行为的一部分(也是安全方面的考虑:不要向匿名用户透露活动状态)。</span></div>
+</section>
+
+<section>
+  <h2>标志参数与注释</h2>
+  <div class="cols">
+    <div>
+      <h4>标志参数</h4>
+      <pre><code class="language-python" data-trim>
+send(msg, True, False)          # ?
+go("sales.csv", True, False)    # ?
+
+send(msg, urgent=True)          # 可读
+send_urgent(msg)                # 或者拆成两个函数
+      </code></pre>
+      <p class="smaller">在函数内部切换行为的布尔值是<b>控制耦合</b>:调用者在操控被调用者的内部。</p>
+    </div>
+    <div>
+      <h4>注释解释<i>为什么</i></h4>
+      <pre><code class="language-python" data-trim>
+i += 1   # increment i                     (噪音)
+
+# 支付提供商在部署期间会返回约 30 秒的 503;
+# 重试是安全的,因为每笔扣款都带有幂等键。
+for attempt in range(3): ...               (有价值)
+      </code></pre>
+      <div class="callout ai smaller">AI 的输出充斥着说明“是什么”的注释,缺少说明“为什么”的注释。评审时,删掉前一种,并要求补上后一种。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ MODULES -->
+<section class="section-slide">
+  <h2>3 · 模块、内聚、耦合</h2>
+  <p>模块是任何带有接口和实现的东西</p>
+</section>
+
+<section>
+  <h2>模块 = 接口 + 实现</h2>
+  <div class="pipeline">
+    <div><b>函数</b><small>签名</small></div>
+    <div><b>类</b><small>公有方法</small></div>
+    <div><b>文件</b><small>导出的名称</small></div>
+    <div><b>包</b><small><code>__init__</code> API</small></div>
+    <div><b>服务</b><small>HTTP / RPC API</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="card"><h4>内聚:高为好</h4>模块内容彼此属于一体的紧密程度。一个包含费用、折扣和税则的 <code>pricing</code> 模块是内聚的。</div>
+    <div class="card"><h4>耦合:低为好</h4>一个模块对另一个模块内部细节的依赖程度。如果 <code>notifications.py</code> 读取 <code>booking._state["seats"]</code>,它们就是紧耦合。</div>
+  </div>
+  <p class="smaller muted">同样的思想适用于每一种规模,从 10 行的函数到一整批服务(第 6 单元)。</p>
+  <aside class="notes">接口 = 外部可以使用的部分(函数的名称和参数;服务的 URL)。实现 = 隐藏在内部的部分。像 _state 这样的前导下划线,按约定表示该名称是私有的。类是数据与使用它的函数的捆绑体(模块 14);包是一个存放相关文件的文件夹;RPC 是调用另一台机器上的函数。</aside>
+</section>
+
+<section>
+  <h2>内聚:拆解 <code>utils.py</code></h2>
+  <p class="smaller">十二个函数之所以凑在一起,是因为“utils”什么都收。按它们会发生变化的原因来分组。</p>
+  <div id="mv-utils"></div>
+</section>
+
+<section>
+  <h2>耦合的种类,从最差到最好</h2>
+  <div id="frames-coupling"></div>
+</section>
+
+<section>
+  <h2>时间耦合:“按顺序调用这些”</h2>
+  <p class="smaller">AI 生成的类常常需要先 <code>init()</code>,再 <code>load()</code>,再 <code>run()</code>。没有任何东西强制这一点。</p>
+  <div id="trace-temporal"></div>
+  <div class="callout ok smaller">修复:让对象一经构造就可立即使用。在 <code>__init__</code> 中接收配置,或者让工厂函数返回一个完全加载好的对象。</div>
+</section>
+
+<section>
+  <h2>重构“大泥球”</h2>
+  <p class="smaller"><code>ticket_report.go()</code> 内部的各项职责及其依赖。红色的边经过全局变量。</p>
+  <div id="mv-mud"></div>
+  <aside class="notes">慢慢逐步演示。每一步都把一项职责移入一个掌管单一决策的模块。最后,纠缠的边被四个狭窄的接口取代。提问:如果费用规则变了,哪个模块要改?如果 CSV 格式变了呢?如果我们增加 JSON 输出呢?</aside>
+</section>
+
+<!-- ============================================================ DEEP MODULES -->
+<section class="section-slide">
+  <h2>4 · 深模块与信息隐藏</h2>
+  <p>简单的接口,背后有大量功能</p>
+</section>
+
+<section>
+  <h2>深与浅</h2>
+  <div class="cols middle">
+    <div class="center">
+      <div><span class="mod-box" style="width:90px;height:230px"></span><span class="mod-box" style="width:300px;height:40px"></span></div>
+      <p class="smaller"><b>深</b>(上窄,身高) &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <b>浅</b>(上宽,身矮)</p>
+      <p class="tiny muted">上边 = 你必须学习的接口。面积 = 你得到的功能。</p>
+    </div>
+    <div>
+      <div class="card fragment"><h4>深:文件系统</h4><code>open / read / write / close</code>:四个调用隐藏了缓存、磁盘布局、权限、日志。</div>
+      <div class="card fragment" style="margin-top:12px"><h4>浅:getter/setter 包装</h4>包在字典外面的 <code>get_x() set_x() get_y() set_y()</code>:增加了接口,什么也没隐藏。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>信息隐藏:把每个可能的变化放到一堵墙后面</h2>
+  <p class="smaller">问自己:<i>什么可能会变,并且每个这样的决策能否只存在于一个模块里?</i>这里:P2 更换支付提供商。</p>
+  <div id="graph-hide"></div>
+  <aside class="notes">Parnas 1972:按可能变化的设计决策来分解,而不是按流程图的步骤。改造前的提供商决策:四个文件都知道 Stripe SDK。改造后:由一个适配器(模块 14)把它隐藏起来。</aside>
+</section>
+
+<section>
+  <h2>P2 中该隐藏的决策</h2>
+  <table class="smaller">
+    <tr><th>可能改变的决策</th><th>应该被谁知道</th><th>隐藏在</th></tr>
+    <tr><td>数据库引擎与 SQL</td><td>1 个模块</td><td><code>EventRepository</code></td></tr>
+    <tr><td>支付提供商</td><td>1 个模块</td><td><code>PaymentGateway</code> 适配器</td></tr>
+    <tr><td>定价与费用规则</td><td>1 个模块</td><td><code>pricing.quote(...)</code></td></tr>
+    <tr><td>通知渠道(邮件、短信)</td><td>1 个模块</td><td><code>Notifier</code></td></tr>
+    <tr><td>占座保留时长</td><td>1 个常量</td><td>配置中的 <code>HOLD_DURATION</code></td></tr>
+  </table>
+  <div class="callout lab smaller">实验 13.3:在你的 P2 仓库里对每个决策运行 <code>grep</code>,数一数有多少文件“知道”它,并提出该由哪个模块掌管。</div>
+</section>
+
+<!-- ============================================================ DRY -->
+<section class="section-slide">
+  <h2>5 · 不要重复自己</h2>
+  <p>……以及何时可以重复自己</p>
+</section>
+
+<section>
+  <h2>DRY 讲的是知识,而不是代码行</h2>
+  <p class="smaller">退款规则(“退款减去一笔不可退的费用”)被粘贴到了四个地方。看看一次政策变更会发生什么。</p>
+  <div id="cells-dry"></div>
+</section>
+
+<section>
+  <h2>何时重复才是正确的选择</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def library_late_fee(days):
+    return min(days * 25, 1000)   # cents
+
+def transfer_late_fee(days):
+    return min(days * 25, 1000)   # cents
+      </code></pre>
+      <p class="smaller">今天完全一样。要合并它们吗?</p>
+    </div>
+    <div class="fragment">
+      <p class="smaller"><b>不要。</b>它们是由不同的人负责的不同业务规则。当图书馆提高上限时,门票费用不能跟着变。合并它们会造出<b>虚假的抽象</b>,它会长出一个 <code>kind</code> 参数,接着又长出一个 <code>if</code>。</p>
+      <div class="callout smaller"><b>三次法则:</b>容忍重复两次;到第三次出现时,在你明白真正变化的是什么之后再抽象。</div>
+    </div>
+  </div>
+  <div class="callout ai smaller fragment">AI 在两个方向上都会失败:它复制粘贴逻辑,而不复用它看不见的辅助函数;被要求“清理”时,又会发明一个带五个参数、覆盖所有情形的抽象。</div>
+</section>
+
+<!-- ============================================================ SMELLS -->
+<section class="section-slide">
+  <h2>6 · 代码异味</h2>
+  <p>不是缺陷:而是下一次改动将代价高昂的迹象</p>
+</section>
+
+<section>
+  <h2>评审的词汇</h2>
+  <table class="tiny">
+    <tr><th>异味</th><th>信号</th><th>典型修复</th></tr>
+    <tr><td>长函数</td><td>&gt;40 行,有以注释为标题的“段落”</td><td>每段提取为一个函数</td></tr>
+    <tr><td>上帝对象</td><td>每个功能都要碰的一个类</td><td>按职责拆分</td></tr>
+    <tr><td>重复的逻辑</td><td>同一条规则出现在多处</td><td>提取并复用</td></tr>
+    <tr><td>长参数列表</td><td>5 个以上参数,常常一起传递</td><td>参数对象</td></tr>
+    <tr><td>基本类型偏执</td><td>金额用 float,状态用魔法字符串</td><td>值类型、枚举</td></tr>
+    <tr><td>特性依恋</td><td>函数主要使用另一个对象的数据</td><td>把它移到那里</td></tr>
+    <tr><td>霰弹式修改</td><td>一个改动 → 需要编辑许多文件</td><td>合并该决策</td></tr>
+    <tr><td>发散式变化</td><td>一个文件因许多互不相关的原因而改动</td><td>拆分它</td></tr>
+    <tr><td>臆测的通用性</td><td>只有一个使用者的钩子</td><td>需要时再加,先移除</td></tr>
+    <tr><td>魔法数字</td><td><code>* 0.05</code>、<code>&gt; 100</code></td><td>具名常量</td></tr>
+  </table>
+  <p class="smaller">精确地命名一种异味,会让你的评审意见和提示词都可以付诸行动。</p>
+  <aside class="notes">简要释义:上帝对象是包办一切的一个类;参数对象把相关参数捆绑成一条记录;枚举是固定的允许值列表;魔法数字是像 0.05 这样没有解释的字面量;浮点数(float)是不精确的带小数点的数(模块 09),因此用来表示金额有风险。</aside>
+</section>
+
+<section>
+  <h2>寻找异味:<code>ticket_report.py</code></h2>
+  <div id="trace-smells"></div>
+  <aside class="notes">逐步演示:每一帧高亮相关的行并说出异味的名称。在你翻到下一步之前,先让学生喊出这是什么异味。</aside>
+</section>
+
+<section>
+  <h2>是测量出来的,不是猜出来的</h2>
+  <div class="cols c3">
+    <div class="card center"><h4>长度</h4><p style="font-size:2em;margin:0"><b>54</b></p><code>go()</code> 中的行数</div>
+    <div class="card center"><h4>圈复杂度</h4><p style="font-size:2em;margin:0"><b>16</b></p>独立路径(&gt;10 就值得看一看)</div>
+    <div class="card center"><h4>重复</h4><p style="font-size:2em;margin:0"><b>11</b></p>行在索引 <code>data[p[0]]</code></div>
+  </div>
+  <p class="smaller">圈复杂度 = 1 + 判断点的数量(<code>if</code>、<code>for</code>、<code>while</code>、<code>except</code>,以及每多一个 <code>and</code>/<code>or</code>)。它大致是覆盖每条路径所需的最少测试数。</p>
+  <aside class="notes">这些数字是用一个基于 ast 的小脚本对实验文件运行得到的:54 行,复杂度 16,data[p[0]] 出现在 11 行上,费用的魔法数字 2.5/0.05/100 出现在 6 行上。</aside>
+</section>
+
+<!-- ============================================================ REFACTORING -->
+<section class="section-slide">
+  <h2>7 · 安全地重构</h2>
+  <p>改变结构,保持行为,并加以证明</p>
+</section>
+
+<section>
+  <h2>纪律</h2>
+  <ol>
+    <li class="fragment"><b>先写测试。</b>没有测试?编写<b>特征化测试</b>来固定当前行为,包括你认为错误的行为。</li>
+    <li class="fragment"><b>每次只做一个小改动:</b>重命名、提取、移动、内联、参数对象。</li>
+    <li class="fragment"><b>每一步之后运行测试。</b>每个绿色的步骤之后提交。</li>
+    <li class="fragment"><b>绝不在同一次提交中混合重构与行为变更。</b>评审者无法分辨哪些行是有意的改动。</li>
+  </ol>
+  <div class="callout warn smaller fragment">“你认为错误的行为”也要被固定下来。把它记下来,完成重构,然后在单独、标注清楚的提交中修复它。</div>
+  <aside class="notes">提交是在 git 中保存的你的改动快照(工具箱 T1)。特征化测试记录代码今天的行为,无论对错,这样你就能判断重构是否改变了什么。“绿色”表示测试通过。</aside>
+</section>
+
+<section>
+  <h2>演示:它实际上做了什么?</h2>
+  <p class="smaller">在改动任何东西之前,先运行它。以下是实验文件及其 <code>sales.csv</code> 的真实输出。</p>
+  <div id="term-quirks"></div>
+  <aside class="notes">所有输出都是在临时目录中运行实验起始文件捕获的。怪异之处:(1) 一条 pending 行会创建一个幽灵活动 E4,同时还被计为坏行;(2) 退款仍然要付费用;(3) 调用 go() 两次会让所有数字翻倍,因为状态是全局的;(4) 金额用浮点数。</aside>
+</section>
+
+<section>
+  <h2>特征化测试固定今天的行为</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim>
+import importlib
+import ticket_report
+
+def fresh():
+    # go() 把状态保存在模块级全局变量中
+    return importlib.reload(ticket_report)
+
+def test_report_lines():
+    t = fresh()
+    assert t.go("sales.csv") == [
+      "E1 | Robotics Expo | tickets=4 | gross=50.0 | ...",
+      ...
+      "WARNING: 3 bad rows",
+    ]
+
+def test_refunds_still_pay_fees():   # 怪异之处:固定下来,但不认可
+    assert "fees=5.0" in fresh().go("sales.csv")[0]
+
+def test_second_call_double_counts():  # 怪异之处:全局状态
+    t = fresh(); t.go("sales.csv")
+    assert t.go("sales.csv")[0].startswith(
+        "E1 | Robotics Expo | tickets=8")
+    </code></pre>
+    <div class="smaller">
+      <p>它们检查<b>确切的输出值</b>,而不是“能运行”。</p>
+      <p>怪异行为对应的测试都有标注。之后每一个都会成为单独、有意的缺陷修复。</p>
+      <div class="callout review">评审 AI 写的特征化测试:它们断言了具体的值吗?覆盖了空输入、退款、没有销售的活动、格式错误的行吗?智能体有没有动被测试的文件?</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>演示:安全网抓住了一次“干净”的重写</h2>
+  <p class="smaller">提示词:<i>“Refactor this file to be clean and well-structured.”</i>结果看起来很棒:有 dataclass、具名常量、f-string。然后运行测试。</p>
+  <div id="term-pytest"></div>
+</section>
+
+<section>
+  <h2>一次性重构改变的每一处行为</h2>
+  <table class="smaller">
+    <tr><th>行为</th><th>原版</th><th>“干净”的重写</th></tr>
+    <tr><td>已退款行的费用</td><td>收取(E1 的 fees = 5.0)</td><td>被去掉(2.50)</td></tr>
+    <tr><td>Pending 行</td><td>幽灵活动 E4 + 计为坏行</td><td>只计为坏行</td></tr>
+    <tr><td>第二次调用</td><td>重复计数(全局状态)</td><td>全新的合计</td></tr>
+    <tr><td>数字格式</td><td><code>gross=50.0</code>, <code>refunds=0</code></td><td><code>gross=50.00</code>, <code>refunds=0.00</code></td></tr>
+    <tr><td><code>--buyers</code> 标志</td><td>增加 <code>unique_buyers=</code></td><td><b>被悄悄移除</b></td></tr>
+  </table>
+  <div class="callout ai smaller">其中有些是改进!这正是重点:它们必须是<b>决策</b>,在单独的提交中公开做出,而不是“清理”的副作用。一个解析 <code>gross=50.0</code> 的下游脚本刚刚坏了。</div>
+</section>
+
+<section>
+  <h2>改用逐步方式</h2>
+  <p class="smaller">每一步一个提示词:<i>“Perform only this refactoring: &lt;step&gt;. Do not change behavior. Do not change the tests.”</i></p>
+  <div id="cells-steps"></div>
+</section>
+
+<section>
+  <h2>提取函数:前 → 后</h2>
+  <div id="frames-extract"></div>
+  <aside class="notes">费用规则在 paid 和 refunded 两个分支中重复了。把它提取一次,然后给魔法数字命名。行为完全相同,包括退款也要付费用这个怪异之处:那是单独的一次提交。</aside>
+</section>
+
+<section>
+  <h2>拆分阶段:解析 → 计算 → 格式化</h2>
+  <p class="smaller">把“理解输入”、“做计算”和“呈现结果”分开。每个阶段只有一个变化的原因,而中间那个是纯函数。</p>
+  <div id="graph-phase"></div>
+</section>
+
+<section>
+  <h2>构成大部分重构的手法</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>提取函数:</b>把一个连贯的代码块抽成一个有名字的函数</li>
+      <li><b>内联:</b>反向操作,当某个抽象毫无价值时使用</li>
+      <li><b>重命名:</b>成本最低、价值很高的重构</li>
+      <li><b>移动函数:</b>把行为放到它所使用的数据旁边</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>用多态或查找表替换条件语句</b>(模块 14)</li>
+      <li><b>引入参数对象 / 值对象</b></li>
+      <li><b>拆分阶段:</b>解析 → 计算 → 格式化</li>
+      <li><b>用参数替换全局变量</b>(我们就是这样修复 <code>data</code> 和 <code>errs</code> 的)</li>
+    </ul>
+  </div>
+  <p class="smaller muted">IDE 和智能体能机械而出色地执行这些手法。你的工作是规划顺序并验证每一步。</p>
+</section>
+
+<section>
+  <h2>重构还是重写?</h2>
+  <div class="cols">
+    <div class="card"><h4>在以下情况下渐进式重构……</h4>
+      <ul class="tight">
+        <li>代码在生产环境中,并且积累了许多修复</li>
+        <li>行为只有部分被明确规定</li>
+        <li>测试覆盖率很低(先写特征化测试)</li>
+      </ul></div>
+    <div class="card"><h4>在以下情况下重写……</h4>
+      <ul class="tight">
+        <li>代码很小,规格明确</li>
+        <li>存在新版本必须通过的测试套件</li>
+        <li>你可以让新旧版本并排运行并比较</li>
+      </ul></div>
+  </div>
+  <div class="callout ai smaller">有了 AI,“直接重新生成一份干净的”很诱人。但这会丢掉多年来不为人知的边界情况处理。让重写变得安全的是测试套件,而不是模型。</div>
+</section>
+
+<!-- ============================================================ TOOLS -->
+<section class="section-slide">
+  <h2>8 · 自动化质量工具</h2>
+  <p>让机器检查机器能检查的事</p>
+</section>
+
+<section>
+  <h2>格式化工具、代码检查工具、类型检查器</h2>
+  <div class="cols">
+    <div>
+      <table class="smaller">
+        <tr><th>工具</th><th>能捕获</th></tr>
+        <tr><td><b>格式化工具</b>(<code>ruff format</code>、<code>prettier</code>)</td><td>彻底消除风格争论</td></tr>
+        <tr><td><b>代码检查工具(linter)</b>(<code>ruff</code>、<code>eslint</code>)</td><td>未使用的名称、裸 <code>except</code>、有风险的写法</td></tr>
+        <tr><td><b>类型检查器</b>(<code>mypy</code>、<code>pyright</code>、<code>tsc</code>)</td><td>在运行前发现错误的类型、缺失的 <code>None</code> 检查</td></tr>
+      </table>
+      <p class="smaller">在 CI(模块 20)中运行它们,让 AI 的输出与所有人的输出遵循同一标准。</p>
+  <aside class="notes">格式化工具:把代码重写成统一的排版。Linter:不运行代码就扫描它,并标出可能的错误。类型检查器:在程序运行之前,验证各个值是否按其声明的种类(数字、文本、列表)使用。CI:对每次改动运行这些检查的服务器(模块 20)。</aside>
+    </div>
+    <div id="term-lint"></div>
+  </div>
+  <aside class="notes">这个终端是示意:录制环境中没有安装 ruff 和 mypy。ruff 的发现是它的默认规则集对这个文件会报告的内容(E741 含糊的名称 l、E722 裸 except);mypy 的示例展示了它能捕获的那类 Optional 缺陷。</aside>
+</section>
+
+<section>
+  <h2>把约定作为上下文</h2>
+  <div class="cols w60">
+    <pre><code class="language-markdown" data-trim>
+# CONVENTIONS.md(传给每一次智能体会话)
+- 金额用整数分(`price_cents: int`),绝不用 float。
+- 状态是 `domain/status.py` 中的枚举。
+- 错误:抛出 `domain/errors.py` 中的领域异常;
+  只有 HTTP 层把它们转换为状态码。
+- 日志用 `log.info("event", key=value)`;不用 f-string。
+- 共享的辅助函数放在 `lib/`;新增之前先搜索。
+- 超过 40 行的函数,评审时需要说明理由。
+- 测试:pytest,每个模块一个文件,用 `Clock` 提供假时钟。
+    </code></pre>
+    <div class="smaller">
+      <p>每次生成都是独立的,所以没有这个文件,智能体每次会话都会发明一套新约定。</p>
+      <p><code>aider --read CONVENTIONS.md</code> 每次都会把它放入上下文。</p>
+  <aside class="notes">Aider 是终端里的 AI 编程助手;--read 把一个文件作为只读参考加载到模型的提示词中。“上下文”指模型在一次请求中能看到的一切。pip install ruff mypy 会安装这两个工具;pip 是 Python 的包安装器。</aside>
+      <div class="callout lab">实验 13.2 会衡量它:统计在没有该文件、有该文件、以及运行 <code>ruff</code> 和 <code>mypy</code> 之后,两个端点各自的约定违规数。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 在这方面如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>表现</th><th>检测 / 预防</th></tr>
+    <tr><td>重新发明辅助函数</td><td>在已有的旁边又新写了 <code>parse_date()</code></td><td>把智能体指向相关模块;用 grep 搜索重复项</td></tr>
+    <tr><td>静默的行为变化</td><td>“重构”去掉了一个标志、改变了一种格式</td><td>特征化测试;“列出每一处行为差异”</td></tr>
+    <tr><td>过度抽象</td><td>为一个 30 行的脚本写工厂和注册表</td><td>“这有多少个调用者?”</td></tr>
+    <tr><td>注释噪音</td><td>复述每一行的注释</td><td>只要求写“为什么”的注释</td></tr>
+    <tr><td>上帝函数</td><td>一个提示词 → 一个 200 行函数</td><td>在提示词中指定结构</td></tr>
+    <tr><td>不一致的约定</td><td>命名、错误、日志风格混杂</td><td><code>CONVENTIONS.md</code> + linter</td></tr>
+    <tr><td>重构与功能混在一起</td><td>“既然我在这里,我还改了……”</td><td>每个提示词一项任务;拒绝混合的 diff</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>我能仅凭名称和签名就知道每个函数做什么吗?</li>
+      <li>每个函数是否在一个抽象层次上只做一件事?</li>
+      <li>是否有应该成为常量或枚举的魔法数字或字符串?</li>
+      <li>这是否重复了已有的逻辑?(去搜一搜。)</li>
+      <li>有没有伸手去取另一个模块的内部,或依赖共享的可变状态?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>是否存在隐藏的时间耦合?</li>
+      <li>新的抽象是否有不止一个当前用途来支撑?</li>
+      <li>注释是否解释了<i>为什么</i>,并且仍然准确?</li>
+      <li>如果是重构:行为不变,测试不变,没有夹带功能改动?</li>
+      <li>格式化工具、linter、类型检查器是否通过?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>13.1 大泥球</b><br>按名称列出异味,让智能体编写特征化测试,用 4–6 个“一次一个提示词”的步骤重构,然后与一次性的“把它弄干净”作比较。</div>
+    <div class="callout lab smaller"><b>13.2 把约定作为上下文</b><br>衡量一份 20 行的 <code>CONVENTIONS.md</code> 能在多大程度上提高一致性,以及 <code>ruff</code>/<code>mypy</code> 能自动捕获什么。</div>
+    <div class="callout lab smaller"><b>13.3 P2 中的边界</b><br>五个可能改变的决策、知道每个决策的文件,以及对 AI 所提模块边界的批判。</div>
+  </div>
+  <p class="smaller muted">13.1 使用你的机器能运行的最大模型;13.2 使用小而快的模型。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>智能体的“重构”PR 还把默认超时从 30 秒改成了 10 秒。你会提出什么要求?</li>
+      <li class="fragment" data-fragment-index="1"><code>ReportFormatter</code> 类只有一个公有方法,只在一个地方使用。是深还是浅?要保留吗?</li>
+      <li class="fragment" data-fragment-index="2">“修改 CSV 的列顺序弄坏了夜间财务导出”属于 Ousterhout 的哪一种症状?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) 拆开:一个测试不变的纯重构 PR,以及一个单独的行为变更 PR 来说明新超时的理由。(2) 取决于它隐藏了什么。如果该方法在小接口后面隐藏了真正的格式化逻辑,它就是深的,没问题。如果它只是转发给 <code>str.format</code>,就把它内联,因为只有一个调用者不足以支撑这一层。(3) 未知的未知:没有任何东西告诉你那个导出依赖列顺序。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>代码质量就是<b>下一次改动的成本</b>;当 AI 来写代码时,人类主要在阅读和修改</li>
+    <li>说清症状:<b>变更放大</b>、<b>认知负荷</b>,还是<b>未知的未知</b></li>
+    <li>高内聚、低耦合,以及隐藏可能变化之决策的<b>深模块</b></li>
+    <li><b>DRY 适用于知识</b>,而不是碰巧看起来相像的代码行</li>
+    <li>以<b>小而经过测试、保持行为不变的步骤</b>重构;绝不与功能改动混在一起</li>
+    <li>明确地把你的约定交给 AI;用工具来强制执行</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸阅读</h2>
+  <ul class="smaller">
+    <li>John Ousterhout,<i>A Philosophy of Software Design</i>,第 2 版(2021):第 2–5 章和第 10 章</li>
+    <li>Martin Fowler,<i>Refactoring</i>,第 2 版(2018):第 1–3 章;把目录当作参考</li>
+    <li>David Parnas,"On the Criteria To Be Used in Decomposing Systems into Modules,"<i>CACM</i>(1972)</li>
+    <li>Michael Feathers,<i>Working Effectively with Legacy Code</i>(2004):特征化测试</li>
+    <li>Ruff 和 mypy 文档</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+// Deck-local component: nodes that animate between positions (for "move into modules" refactors).
+function movingGraph(el, o) {
+  const W = o.width || 960, H = o.height || 400, NW = o.nodeW || 150, NH = 38;
+  const { s } = Viz.util;
+  const states = [];
+  let cur = { pos: {}, cls: {}, groups: {}, edges: o.edges || [] };
+  for (const f of o.frames) {
+    const n = { pos: Object.assign({}, cur.pos, f.pos || {}), cls: Object.assign({}, cur.cls, f.cls || {}), groups: Object.assign({}, cur.groups, f.groups || {}), edges: f.edges || cur.edges, stat: f.stat != null ? f.stat : cur.stat };
+    states.push(n); cur = n;
+  }
+  let svg, nodeEls = {}, groupEls = {}, edgeLayer, statEl, shown = {}, raf;
+  const draw = (pos, st) => {
+    edgeLayer.innerHTML = '';
+    for (const [a, b, c] of st.edges) {
+      if (!pos[a] || !pos[b]) continue;
+      edgeLayer.append(s('line', { class: 'mv-edge ' + (c || ''), x1: pos[a][0], y1: pos[a][1], x2: pos[b][0], y2: pos[b][1] }));
+    }
+    for (const [id, g] of Object.entries(nodeEls)) if (pos[id]) g.setAttribute('transform', `translate(${pos[id][0]},${pos[id][1]})`);
+  };
+  return Viz.custom(el, {
+    frames: o.frames, interval: o.interval || 1700,
+    init(stage) {
+      svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mv-svg' });
+      for (const g of o.groups || []) {
+        const ge = s('g', { class: 'mv-group ' + (g.cls || '') });
+        ge.append(s('rect', { x: g.x, y: g.y, width: g.w, height: g.h, rx: 12 }));
+        const t = s('text', { x: g.x + 10, y: g.y + 20 }); t.textContent = g.label; ge.append(t);
+        svg.append(ge); groupEls[g.id] = { el: ge, base: g.cls || '' };
+      }
+      edgeLayer = s('g'); svg.append(edgeLayer);
+      for (const n of o.nodes) {
+        const g = s('g', { class: 'mv-node' });
+        const w = n.w || NW;
+        g.append(s('rect', { x: -w / 2, y: -NH / 2, width: w, height: NH, rx: 8 }));
+        const t = s('text', { 'text-anchor': 'middle', y: 5 }); t.textContent = n.label; g.append(t);
+        svg.append(g); nodeEls[n.id] = g;
+      }
+      statEl = s('text', { class: 'mv-stat', x: W - 10, y: H - 10, 'text-anchor': 'end' }); svg.append(statEl);
+      stage.append(svg);
+    },
+    render(f, i, stage, prev) {
+      const st = states[i];
+      for (const [id, g] of Object.entries(groupEls)) g.el.setAttribute('class', `mv-group ${g.base} ${st.groups[id] === false ? 'off' : ''}`);
+      for (const [id, g] of Object.entries(nodeEls)) g.setAttribute('class', 'mv-node ' + (st.cls[id] || ''));
+      statEl.textContent = st.stat || '';
+      cancelAnimationFrame(raf);
+      const from = Object.assign({}, shown), to = st.pos;
+      const animate = prev === i - 1 && Object.keys(from).length;
+      if (!animate) { shown = Object.assign({}, to); draw(shown, st); return; }
+      const dur = Math.max(250, (this.opts.interval / this.speed) * 0.7), t0 = performance.now();
+      const stepFn = (now) => {
+        const u = Math.min(1, (now - t0) / dur), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+        const p = {};
+        for (const id of Object.keys(to)) { const a = from[id] || to[id], b = to[id]; p[id] = [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e]; }
+        draw(p, st);
+        if (u < 1) raf = requestAnimationFrame(stepFn); else shown = Object.assign({}, to);
+      };
+      raf = requestAnimationFrame(stepFn);
+    },
+  });
+}
+
+Deck.ready(() => {
+  // ---------------------------------------------------------------- debt plot (illustrative model)
+  Viz.plot('#plot-debt', {
+    x: [0, 60], y: [0, 40], mode: 'sweep', sweepSteps: 40, interval: 160,
+    xlabel: '已做的改动次数', ylabel: '每次改动耗时(小时,示意)',
+    series: [
+      { label: '纠缠:每次改动让下一次增加 6%', f: (t) => 1.5 * Math.pow(1.06, t), color: 3 },
+      { label: '有维护:每次改动 +2%,之后会偿还', f: (t) => 2 * (1 + 0.02 * t), color: 1 },
+    ],
+    sweepCaption: (t) => `${Math.round(t)} 次改动之后:纠缠 ≈ 每次改动 ${(1.5 * Math.pow(1.06, t)).toFixed(1)} 小时,有维护 ≈ ${(2 * (1 + 0.02 * t)).toFixed(1)} 小时。示意模型,不是数据。`,
+  });
+
+  // ---------------------------------------------------------------- change amplification
+  (() => {
+    const files = ['checkout.py', 'cart.py', 'refunds.py', 'invoice.py', 'admin.py', 'reports.py', 'email.py', 'api.py', 'mobile_api.py'];
+    const nodes = [{ id: 'req', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: '费用 5% → 6%', cls: 'amber' }];
+    const edges = [];
+    files.forEach((f, k) => {
+      const col = k % 3, row = Math.floor(k / 3);
+      nodes.push({ id: 'f' + k, x: 370 + col * 190, y: 80 + row * 120, shape: 'rect', w: 150, h: 46, label: f, sub: '* 0.05' });
+      edges.push({ from: 'req', to: 'f' + k, cls: 'faint' });
+    });
+    nodes.push({ id: 'pricing', x: 560, y: 200, shape: 'rect', w: 170, h: 60, label: 'pricing.py', sub: 'SERVICE_FEE_RATE', cls: 'blue' });
+    edges.push({ from: 'req', to: 'pricing', directed: true });
+    const hideP = { pricing: { hidden: true } };
+    const fadeFiles = Object.fromEntries(files.map((_, k) => ['f' + k, { hidden: true }]));
+    Viz.graph('#graph-amp', {
+      nodes, edges, height: 400, interval: 1300,
+      frames: [
+        { nodes: hideP, caption: '费率在九个文件中都被写成字面量 <code>0.05</code>' },
+        { packets: files.map((_, k) => ({ from: 'req', to: 'f' + k, label: '', delay: k * 0.12 })), caption: '这个改动必须触及它们中的每一个……' },
+        { nodes: Object.fromEntries(files.map((_, k) => ['f' + k, { cls: k === 6 ? 'bad' : 'ok', sub: k === 6 ? '被漏掉:0.05' : '0.06' }])), caption: '……结果漏掉了一个。现在邮件里写的是 5%,而结账时收的是 6%。' },
+        { nodes: Object.assign({}, fadeFiles, { pricing: { hidden: false } }), caption: '另一种做法:由一个模块掌管这个决策' },
+        { packets: [{ from: 'req', to: 'pricing', label: '6%' }], nodes: { pricing: { cls: 'ok', sub: 'SERVICE_FEE_RATE = 0.06' } }, caption: '改动只涉及一行,而每个调用者都会自动采用它。这就是消除变更放大所带来的好处。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cognitive load: hidden cache
+  Viz.trace('#trace-cache', {
+    code: `
+_cache = {}
+
+def process(order):
+    _cache["total"] = sum(i.price for i in order.items)
+
+def render(order):
+    return f"Total: {_cache['total']}"
+
+# 一个新端点,由只看到了 render() 的智能体编写:
+print(render(order))`,
+    frames: [
+      { line: 1, vars: { _cache: '{}' }, caption: '一个模块级字典:共享的可变状态' },
+      { line: 3, vars: { _cache: '{}' }, caption: 'process() 把它当作副作用来写入。它的签名没有说明这一点。' },
+      { line: 6, vars: { _cache: '{}' }, caption: 'render() 从中读取。它的签名同样没有说明这一点。' },
+      { line: 10, vars: { _cache: '{}' }, caption: '一个新的调用者单独使用 render()。就签名所承诺的内容来说,这是合理的。' },
+      { line: 7, vars: { _cache: '{}' }, error: "KeyError: 'total'", caption: '要安全地使用 render(),你必须知道 process()、_cache,以及它们的运行顺序。这些知识就是认知负荷。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- unknown unknowns
+  Viz.graph('#graph-unknown', {
+    height: 380, interval: 1400, directed: true,
+    nodes: [
+      { id: 'svc', x: 130, y: 120, shape: 'rect', w: 170, h: 56, label: '预订服务', sub: '写日志行' },
+      { id: 'log', x: 470, y: 120, shape: 'db', w: 140, h: 70, label: 'app.log' },
+      { id: 'dash', x: 800, y: 70, shape: 'rect', w: 170, h: 52, label: '日志查看器' },
+      { id: 'fin', x: 800, y: 260, shape: 'rect', w: 200, h: 60, label: '夜间财务任务', sub: '对日志文本做正则匹配', cls: 'ghost' },
+      { id: 'dev', x: 130, y: 300, shape: 'pill', w: 170, h: 46, label: '你', cls: 'amber' },
+    ],
+    edges: [{ from: 'svc', to: 'log' }, { from: 'log', to: 'dash' }, { from: 'log', to: 'fin', id: 'lf' }, { from: 'dev', to: 'svc', label: '修改日期格式', id: 'ds' }],
+    frames: [
+      { nodes: { fin: { hidden: true } }, edges: { lf: { hidden: true }, ds: { hidden: true } }, caption: '你能看到的:服务写日志,人在查看器里读它们' },
+      { edges: { ds: { hidden: false, cls: 'active' } }, packets: [{ from: 'dev', to: 'svc', label: 'MM/DD → ISO' }], caption: '一个合理的改动:把日志时间戳改成 ISO 8601。测试通过。评审通过。' },
+      { packets: [{ from: 'svc', to: 'log', label: '2026-03-01T…' }, { from: 'log', to: 'dash', label: '', delay: 1 }], nodes: { dash: 'ok' }, caption: '日志查看器处理得很好' },
+      { nodes: { fin: { hidden: false, cls: 'bad', sub: '解析出 0 行' } }, edges: { lf: { hidden: false, cls: 'bad' } }, packets: [{ from: 'log', to: 'fin', label: '?', cls: 'bad' }], caption: '凌晨 2 点,一个没人提过的任务用正则表达式解析这些行,并报告营收为 $0。<b>没有任何东西告诉你它的存在。</b>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- incremental decay
+  (() => {
+    const commits = ['添加退款', '修复时区缺陷', 'VIP 定价', '促销码', '修复 VIP+促销', '团体销售', '修复舍入', '学生价'];
+    const ifs = [3, 4, 6, 9, 11, 14, 15, 19];
+    const files = [1, 1, 2, 3, 3, 4, 4, 5];
+    const frames = [{ rows: [{ label: '提交', cells: commits.map(() => ({ v: '' })) }, { label: '分支数', cells: commits.map(() => ({ v: '' })) }, { label: '含价格的文件', cells: commits.map(() => ({ v: '' })) }], caption: '对同一个定价函数的八次小的、经过评审并已合并的提交' }];
+    commits.forEach((c, k) => {
+      frames.push({
+        rows: [
+          { label: '提交', cells: commits.map((x, j) => ({ v: j <= k ? '✓' : '', sub: j <= k ? x : '', cls: j === k ? 'ok' : '' })) },
+          { label: '分支数', cells: ifs.map((v, j) => ({ v: j <= k ? v : '', cls: j <= k ? (v > 10 ? 'bad' : v > 6 ? 'hl' : '') : '' })) },
+          { label: '含价格的文件', cells: files.map((v, j) => ({ v: j <= k ? v : '', cls: j <= k && v > 2 ? 'bad' : '' })) },
+        ],
+        caption: `“${c}”:一个${k % 2 ? '一行的' : '很小的'} diff,单独看没问题。函数中的分支数:${ifs[k]};计算价格的文件数:${files[k]}。`,
+      });
+    });
+    frames[frames.length - 1].caption = '没有哪一次提交是糟糕的。合在一起:19 个分支,价格逻辑分散在 5 个文件里。示意性的历史。';
+    Viz.cells('#cells-decay', { frames, interval: 1300, cellWidth: 110 });
+  })();
+
+  // ---------------------------------------------------------------- rename frames
+  (() => {
+    const base = [
+      'def calc(d, f):',
+      '    t = 0',
+      '    for x in d:',
+      '        if x[2] and not f:',
+      '            t += x[1] * 1.08',
+      '        else:',
+      '            t += x[1]',
+      '    return t',
+    ];
+    const steps = [
+      { caption: '起点:读者必须逆向推断每一个名称', sub: [] },
+      { caption: '重命名 <code>calc</code> → <code>order_total</code>:说明它计算的是什么', sub: [['calc', 'order_total']] },
+      { caption: '<code>d</code> → <code>line_items</code>, <code>x</code> → <code>item</code>', sub: [['calc', 'order_total'], ['(d, ', '(line_items, '], ['in d:', 'in line_items:'], ['for x', 'for item'], ['x[', 'item['], ['x[', 'item[']] },
+      { caption: '<code>f</code> → <code>tax_exempt</code>, <code>t</code> → <code>total</code>', sub: [['calc', 'order_total'], ['(d, ', '(line_items, '], ['in d:', 'in line_items:'], ['for x', 'for item'], ['x[', 'item['], ['x[', 'item['], [', f)', ', tax_exempt)'], ['not f', 'not tax_exempt'], ['t = 0', 'total = 0'], ['t +=', 'total +='], ['t +=', 'total +='], ['return t', 'return total']] },
+      { caption: '元组下标 → 具名字段;魔法数字 1.08 → 具名常量。现在你可以对照“除非免税,应税商品按 8% 收税”来检查它。', sub: 'final' },
+    ];
+    const final = ['SALES_TAX_RATE = 0.08', '', 'def order_total(line_items, tax_exempt):', '    total = 0', '    for item in line_items:', '        if item.taxable and not tax_exempt:', '            total += item.price * (1 + SALES_TAX_RATE)', '        else:', '            total += item.price', '    return total'];
+    const esc = Viz.util.esc;
+    const frames = steps.map((st, k) => {
+      let lines = base.slice(), changed = new Set();
+      if (st.sub === 'final') { lines = final; changed = new Set([0, 2, 5, 6, 8]); }
+      else for (const [a, b] of st.sub) for (let j = 0; j < lines.length; j++) { if (lines[j].includes(a)) { lines[j] = lines[j].replace(a, b); if (k === steps.indexOf(st)) changed.add(j); } }
+      const prevSubs = k > 0 && steps[k - 1].sub !== 'final' ? steps[k - 1].sub.length : 0;
+      return { html: `<div class="lines-hl">${lines.map((l, j) => `<span class="${changed.has(j) && k > 0 ? 'new' : ''}">${esc(l) || ' '}</span>`).join('\n')}</div>`, caption: st.caption };
+    });
+    Viz.frames('#frames-rename', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- utils cohesion
+  (() => {
+    const fns = ['parse_date', 'format_date', 'to_utc', 'retry', 'backoff_delay', 'is_retryable', 'render_email', 'send_email', 'slugify', 'truncate', 'cents_to_str', 'round_cents'];
+    const nodes = fns.map((f) => ({ id: f, label: f + '()', w: 150 }));
+    const scatter = {};
+    const order = [0, 4, 8, 11, 3, 6, 1, 10, 9, 2, 7, 5];
+    order.forEach((fi, k) => { scatter[fns[fi]] = [130 + (k % 4) * 233, 75 + Math.floor(k / 4) * 50]; });
+    const groups = [
+      { id: 'u', x: 20, y: 30, w: 920, h: 180, label: 'utils.py(因任何原因都会改动)', cls: 'mud' },
+      { id: 'd', x: 10, y: 235, w: 180, h: 190, label: 'dates.py', cls: 'mod' },
+      { id: 'r', x: 200, y: 235, w: 180, h: 190, label: 'retry.py', cls: 'mod' },
+      { id: 'e', x: 390, y: 235, w: 180, h: 190, label: 'email.py', cls: 'mod' },
+      { id: 't', x: 580, y: 235, w: 180, h: 190, label: 'text.py', cls: 'mod' },
+      { id: 'm', x: 770, y: 235, w: 180, h: 190, label: 'money.py', cls: 'mod' },
+    ];
+    const at = (gx, k) => [gx + 90, 285 + k * 46];
+    const target = {
+      parse_date: at(10, 0), format_date: at(10, 1), to_utc: at(10, 2),
+      retry: at(200, 0), backoff_delay: at(200, 1), is_retryable: at(200, 2),
+      render_email: at(390, 0), send_email: at(390, 1),
+      slugify: at(580, 0), truncate: at(580, 1),
+      cents_to_str: at(770, 0), round_cents: at(770, 1),
+    };
+    const pick = (...ids) => Object.fromEntries(ids.map((id) => [id, target[id]]));
+    const ok = (...ids) => Object.fromEntries(ids.map((id) => [id, 'ok']));
+    movingGraph('#mv-utils', {
+      nodes, groups, height: 440, interval: 1500, edges: [], nodeW: 150,
+      frames: [
+        { pos: scatter, groups: { u: true, d: false, r: false, e: false, t: false, m: false }, caption: '一个杂物袋:日期、重试、邮件、文本、金额。内聚度低:任何东西变了它都得变。' },
+        { cls: { parse_date: 'hl', format_date: 'hl', to_utc: 'hl' }, caption: '对每个函数问:<b>什么决策会让我去编辑它?</b>当日期处理发生变化时,这三个函数都要改。' },
+        { pos: pick('parse_date', 'format_date', 'to_utc'), groups: { d: true }, cls: ok('parse_date', 'format_date', 'to_utc'), caption: '→ <code>dates.py</code>' },
+        { pos: pick('retry', 'backoff_delay', 'is_retryable'), groups: { r: true }, cls: ok('retry', 'backoff_delay', 'is_retryable'), caption: '→ <code>retry.py</code>:重试策略变化时才会改' },
+        { pos: pick('render_email', 'send_email', 'slugify', 'truncate'), groups: { e: true, t: true }, cls: ok('render_email', 'send_email', 'slugify', 'truncate'), caption: '→ <code>email.py</code> and <code>text.py</code>' },
+        { pos: pick('cents_to_str', 'round_cents'), groups: { m: true, u: false }, cls: ok('cents_to_str', 'round_cents'), caption: '→ <code>money.py</code>。每个模块都只有<b>一个变化的原因</b>,它的名称告诉你该去哪里找。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- coupling kinds
+  (() => {
+    const kinds = [
+      ['内容耦合', 'bad', 'notifications.py 读取 <code>booking._state["seats"]</code>', '伸手去取私有数据。任何内部改动都会弄坏调用者。'],
+      ['全局 / 共享状态', 'bad', 'ticket_report.py 中的 <code>global data, errs</code>', '模块通过可变的全局变量通信。调用顺序在不知不觉中变得重要。'],
+      ['控制耦合', 'hl', '<code>go(path, flag=True, flag2=False)</code>', '调用者传入标志,操控被调用者的内部。'],
+      ['数据耦合', 'ok', '<code>totals = summarize(sales: list[Sale])</code>', '通过定义好的接口,只传递所需的数据。这是目标。'],
+    ];
+    const row = (k) => kinds.map((x, j) => `<div class="card" style="flex:1;opacity:${j === k ? 1 : 0.35};border:3px solid ${j === k ? (x[1] === 'ok' ? 'var(--ok)' : x[1] === 'bad' ? 'var(--bad)' : 'var(--amber)') : 'transparent'}"><h4>${j + 1} · ${x[0]}</h4>${j === k ? x[2] : ''}</div>`).join('');
+    Viz.frames('#frames-coupling', {
+      interval: 2200,
+      frames: kinds.map((x, k) => ({ html: `<div style="display:flex;gap:12px">${row(k)}</div><p class="smaller" style="margin-top:18px">${x[3]}</p>`, caption: k === 3 ? '尽量把每一项依赖都往右移' : `从最差到最好:第 ${k + 1} 种,共 4 种` })),
+    });
+  })();
+
+  // ---------------------------------------------------------------- temporal coupling
+  Viz.trace('#trace-temporal', {
+    code: `
+class Report:
+    def init(self, path):
+        self.path = path
+    def load(self):
+        self.rows = open(self.path).readlines()
+    def run(self):
+        return len(self.rows)
+
+r = Report()
+r.init("sales.csv")
+print(r.run())      # forgot load()`,
+    frames: [
+      { line: 9, vars: { r: 'Report()' }, caption: '已构造,但还不能使用' },
+      { line: 10, vars: { 'r.path': "'sales.csv'" }, caption: '一套类型系统一无所知的协议中的第 1 步' },
+      { line: 11, vars: { 'r.path': "'sales.csv'" }, caption: '调用者跳过了 load()。没有任何东西阻止他们。' },
+      { line: 7, vars: { 'r.path': "'sales.csv'" }, error: "AttributeError: 'Report' object has no attribute 'rows'", caption: '在远离真正错误的地方失败' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- big ball of mud
+  (() => {
+    const N = [['argv', 'sys.argv 标志'], ['read', '读取 + 拆分行'], ['valid', '校验行'], ['parse', '解析价格/数量'], ['fee', '费用规则 ×2'],
+      ['data', '全局 data'], ['errs', '全局 errs'], ['buyers', '买家列表'], ['fmt', '格式化行'], ['flags', 'hide/buyers 标志']];
+    const nodes = N.map(([id, label]) => ({ id, label, w: 170 }));
+    const mud = {};
+    ['fmt', 'read', 'data', 'flags', 'fee', 'errs', 'valid', 'buyers', 'argv', 'parse'].forEach((id, k) => { mud[id] = [130 + (k % 4) * 233, 75 + Math.floor(k / 4) * 52]; });
+    const tangled = [['argv', 'flags'], ['flags', 'fmt'], ['read', 'valid'], ['valid', 'errs', 'bad'], ['parse', 'errs', 'bad'], ['parse', 'fee'], ['fee', 'data', 'bad'], ['parse', 'data', 'bad'], ['buyers', 'data', 'bad'], ['fmt', 'data', 'bad'], ['fmt', 'errs', 'bad'], ['read', 'parse'], ['flags', 'buyers'], ['argv', 'read']];
+    const groups = [
+      { id: 'mud', x: 20, y: 30, w: 920, h: 185, label: 'ticket_report.go():54 行,复杂度 16', cls: 'mud' },
+      { id: 'cli', x: 10, y: 235, w: 220, h: 200, label: 'cli.py', cls: 'mod' },
+      { id: 'parse', x: 245, y: 235, w: 220, h: 200, label: 'parse.py', cls: 'mod' },
+      { id: 'pricing', x: 480, y: 235, w: 220, h: 200, label: 'pricing.py', cls: 'mod' },
+      { id: 'report', x: 715, y: 235, w: 235, h: 200, label: 'report.py', cls: 'mod' },
+    ];
+    const at = (gx, k) => [gx + 110, 282 + k * 45];
+    const clean = [['argv', 'flags'], ['argv', 'read', 'ok'], ['read', 'valid'], ['valid', 'parse'], ['parse', 'errs'], ['parse', 'data', 'ok'], ['fee', 'data', 'ok'], ['data', 'buyers'], ['data', 'fmt'], ['flags', 'fmt', 'ok']];
+    movingGraph('#mv-mud', {
+      nodes, groups, height: 445, interval: 1800, edges: tangled, nodeW: 170,
+      frames: [
+        { pos: mud, groups: { mud: true, cli: false, parse: false, pricing: false, report: false }, stat: '依赖:14 · 经过全局变量:7', caption: '一切都在一个函数里。红色的边经过模块级全局变量。' },
+        { cls: { read: 'hl', valid: 'hl', parse: 'hl', errs: 'hl' }, caption: '第 1 步:所有关于<i>理解 CSV</i> 的内容属于一体' },
+        { pos: { read: at(245, 0), valid: at(245, 1), parse: at(245, 2), errs: at(245, 3) }, groups: { parse: true }, cls: { read: 'ok', valid: 'ok', parse: 'ok', errs: 'ok' }, caption: '→ <code>parse.py</code> 返回 <code>(sales, bad_row_count)</code>。全局的 <code>errs</code> 变成了返回值。' },
+        { pos: { fee: at(480, 0) }, groups: { pricing: true }, cls: { fee: 'ok' }, caption: '→ <code>pricing.py</code>:费用规则,用具名常量只写一次' },
+        { pos: { data: at(715, 0), buyers: at(715, 1), fmt: at(715, 2) }, groups: { report: true }, cls: { data: 'ok', buyers: 'ok', fmt: 'ok' }, caption: '→ <code>report.py</code>:每个活动的合计(局部变量,而不是全局变量)和格式化' },
+        { pos: { argv: at(10, 0), flags: at(10, 1) }, groups: { cli: true, mud: false }, cls: { argv: 'ok', flags: 'ok' }, caption: '→ <code>cli.py</code>:读取 <code>sys.argv</code>,把标志变成具名选项' },
+        { edges: clean, stat: '依赖:10 · 经过全局变量:0', caption: '纠缠的边变成了狭窄的接口。费用变了,哪个模块要改?CSV 格式呢?增加 JSON 输出呢?<b>各只改一个。</b>' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- information hiding
+  Viz.graph('#graph-hide', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'book', x: 120, y: 70, shape: 'rect', w: 160, h: 46, label: 'booking.py' },
+      { id: 'ref', x: 120, y: 160, shape: 'rect', w: 160, h: 46, label: 'refunds.py' },
+      { id: 'adm', x: 120, y: 250, shape: 'rect', w: 160, h: 46, label: 'admin.py' },
+      { id: 'hook', x: 120, y: 340, shape: 'rect', w: 160, h: 46, label: 'webhooks.py' },
+      { id: 'gw', x: 480, y: 205, shape: 'rect', w: 210, h: 64, label: 'PaymentGateway', sub: 'charge · refund', cls: 'blue' },
+      { id: 'stripe', x: 830, y: 120, shape: 'rect', w: 170, h: 52, label: 'Stripe SDK' },
+      { id: 'other', x: 830, y: 290, shape: 'rect', w: 170, h: 52, label: '新提供商 SDK' },
+    ],
+    edges: [
+      { from: 'book', to: 'stripe', id: 'b-s' }, { from: 'ref', to: 'stripe', id: 'r-s' }, { from: 'adm', to: 'stripe', id: 'a-s' }, { from: 'hook', to: 'stripe', id: 'h-s' },
+      { from: 'book', to: 'gw' }, { from: 'ref', to: 'gw' }, { from: 'adm', to: 'gw' }, { from: 'hook', to: 'gw' },
+      { from: 'gw', to: 'stripe', id: 'g-s' }, { from: 'gw', to: 'other', id: 'g-o' },
+    ],
+    frames: [
+      { nodes: { gw: { hidden: true }, other: { hidden: true } }, edges: { 'b-s': 'bad', 'r-s': 'bad', 'a-s': 'bad', 'h-s': 'bad' }, caption: '之前:四个模块直接导入 Stripe SDK。提供商这个决策散布各处。' },
+      { nodes: { other: { hidden: false, cls: 'amber' }, book: 'bad', ref: 'bad', adm: 'bad', hook: 'bad' }, caption: '更换提供商意味着要编辑并重新测试这四个模块,还要找出每个模块里每一处细微的 Stripe 特有写法' },
+      { reset: true, nodes: { other: { hidden: true } }, edges: { 'b-s': { hidden: true }, 'r-s': { hidden: true }, 'a-s': { hidden: true }, 'h-s': { hidden: true }, 'g-o': { hidden: true } }, caption: '之后:调用者依赖同一个接口。只有适配器知道 Stripe 的存在。' },
+      { nodes: { other: { hidden: false, cls: 'ok' }, gw: 'ok' }, edges: { 'g-s': 'faint', 'g-o': { hidden: false, cls: 'ok' } }, packets: [{ from: 'gw', to: 'other', label: 'charge' }], caption: '更换提供商现在只需新增一个适配器。四个调用者完全不用改。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DRY drift
+  (() => {
+    const places = ['checkout.py', 'refunds.py', 'admin.py', 'mobile_api.py'];
+    const mk = (vals, cls, note) => ({ rows: places.map((p, k) => ({ label: p, cells: [{ v: vals[k], cls: cls[k] || '' }], note: note ? note[k] : '' })) });
+    const r = '已付 − $2.50';
+    Viz.cells('#cells-dry', {
+      interval: 1700, cellWidth: 320,
+      frames: [
+        Object.assign(mk([r, r, r, r], []), { caption: '“退款 = 已付金额减去一笔 $2.50 的不可退费用”的四份副本' }),
+        Object.assign(mk([r, r, r, r], ['hl', 'hl', 'hl', 'hl']), { caption: '政策变更:如果活动被主办方取消,则免除该费用' }),
+        Object.assign(mk(['已付 − 费用,除非主办方取消', '已付 − 费用,除非主办方取消', '已付 − 费用,除非取消', r], ['ok', 'ok', 'hl', 'bad'], ['', '', '措辞略有不同 → 规则不同', '被漏掉:没人知道它在这里']), { caption: '三处被更新,其中一处略有不同,另有一处被完全漏掉。这些副本已经<b>分歧</b>了。' }),
+        { rows: [{ label: 'refunds.policy', cells: [{ v: 'refund_amount(booking)', cls: 'blue' }], note: '唯一权威的规则' }, ...places.map((p) => ({ label: p, cells: [{ v: '→ refund_amount()', cls: 'ok' }] }))], caption: 'DRY:<b>知识</b>只有一个表示,处处使用' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- smell hunt
+  Viz.trace('#trace-smells', {
+    code: `
+data = {}
+errs = 0
+
+def go(path, flag=False, flag2=False):
+    global errs
+    f = open(path)
+    for l in f.readlines()[1:]:
+        p = l.strip().split(",")
+        try:
+            pr = float(p[2]); q = int(p[3])
+        except:
+            errs = errs + 1; continue
+        if p[4] == "paid":
+            data[p[0]]["rev"] += pr * q
+            if pr * q > 100:
+                data[p[0]]["fees"] += pr * q * 0.05
+            else:
+                data[p[0]]["fees"] += 2.5
+        elif p[4] == "refunded":
+            if pr * q > 100:   # same fee rule, again`,
+    varsLabel: '异味',
+    interval: 2000,
+    frames: [
+      { line: [1, 2, 5], vars: { 异味: '全局可变状态', 修复: '返回值 / 参数' }, caption: 'data 和 errs 位于模块级别,所以调用 go() 两次会重复计数' },
+      { line: 4, vars: { 异味: '标志参数 + 糟糕的名称', 修复: 'build_report(path, hide_empty=…, show_buyers=…)' }, caption: 'flag 和 flag2 是什么?不读函数体,调用者根本看不出来' },
+      { line: 6, vars: { 异味: '资源泄漏', 修复: 'with open(path) as f:' }, caption: '文件从未被关闭' },
+      { line: [8, 10, 13], vars: { 异味: '基本类型偏执', 修复: 'Sale dataclass、Status 枚举' }, caption: 'p[2]、p[3]、p[4]:行是裸列表,状态是魔法字符串,金额是 float' },
+      { line: [11, 12], vars: { 异味: '裸 except', 修复: 'except ValueError:' }, caption: '吞掉了每一种异常,包括拼写错误和 KeyboardInterrupt' },
+      { line: [15, 16, 17, 18], vars: { 异味: '魔法数字', 修复: 'FEE_RATE、FLAT_FEE、FEE_THRESHOLD' }, caption: '0.05、2.5、100:它们是什么,又由谁决定?' },
+      { line: [15, 16, 17, 18, 20], vars: { 异味: '重复的逻辑', 修复: '提取 fee_for(amount)' }, caption: '费用规则出现了两次,每个分支一次。改了一处,忘了另一处。' },
+      { line: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], vars: { 异味: '长函数,层次混杂', 修复: '拆分阶段:解析 → 计算 → 格式化' }, caption: '文件 I/O、解析、校验、定价、汇总、格式化:全在一个函数里' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- real quirks terminal
+  Viz.terminal('#term-quirks', {
+    title: 'zsh · /tmp/slides-13', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 ticket_report.py sales.csv', outHtml: 'E1 | Robotics Expo | tickets=4 | gross=50.0 | refunds=12.5 | <span class="y">fees=5.0</span> | net=32.5\nE2 | Jazz Night | tickets=6 | gross=270.0 | refunds=0 | fees=11.75 | net=258.25\nE3 | Poetry Slam | tickets=10 | gross=0 | refunds=0 | fees=0 | net=0\n<span class="y">E4 | Film Club | tickets=0 | gross=0 | refunds=0 | fees=0 | net=0</span>\nWARNING: 3 bad rows', caption: '怪异之处 1:E1 付了 $5.00 的费用:销售时 $2.50,退款时又 $2.50。怪异之处 2:E4 之所以存在,只是因为一条“pending”行,而这条行<i>同时</i>还被计为坏行。' },
+      { cmd: 'python3 ticket_report.py sales.csv --hide-empty --buyers', out: 'E1 | Robotics Expo | tickets=4 | gross=50.0 | refunds=12.5 | fees=5.0 | net=32.5 | unique_buyers=1\nE2 | Jazz Night | tickets=6 | gross=270.0 | refunds=0 | fees=11.75 | net=258.25 | unique_buyers=2\nE3 | Poetry Slam | tickets=10 | gross=0 | refunds=0 | fees=0 | net=0 | unique_buyers=0\nWARNING: 3 bad rows', caption: '两个标志:隐藏没有门票的活动,以及增加买家计数' },
+      { cmd: "python3 -c \"import ticket_report as t; t.go('sales.csv'); print(t.go('sales.csv')[0])\"", outHtml: 'E1 | Robotics Expo | <span class="r">tickets=8</span> | <span class="r">gross=100.0</span> | refunds=25.0 | fees=10.0 | net=65.0', caption: '怪异之处 3:在同一进程中调用两次,每个数字都会翻倍。全局的 <code>data</code> 字典从未被重置。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pytest terminal
+  Viz.terminal('#term-pytest', {
+    title: 'zsh · /tmp/slides-13', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '原始文件', cmd: 'python3 -m pytest -q test_characterization.py', outHtml: '....                                                         [100%]\n<span class="g">4 passed in 0.01s</span>' },
+      { comment: '一次性的“干净”重构之后', cmd: 'python3 -m pytest -q test_characterization.py', outHtml: `<span class="d">E   AssertionError: assert 'fees=5.0' in 'E1 | Robotics Expo | tickets=4 |
+      gross=50.00 | refunds=12.50 | fees=2.50 | net=35.00'</span>
+...
+=========================== short test summary info ============================
+<span class="r">FAILED</span> test_characterization.py::test_report_lines - AssertionError: assert [...
+<span class="r">FAILED</span> test_characterization.py::test_refunds_still_pay_fees - AssertionError...
+<span class="r">FAILED</span> test_characterization.py::test_pending_row_creates_phantom_event - Ass...
+<span class="r">FAILED</span> test_characterization.py::test_second_call_double_counts - AssertionEr...
+<span class="r">4 failed in 0.02s</span>`, caption: '真实输出。这次重写改变了四处可观察的行为,而测试在评审之前就把每一处都抓住了。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- refactor steps
+  (() => {
+    const steps = ['固定测试', 'with open()', 'fee_for()', '常量', 'Sale dataclass', '解析阶段', '局部而非全局'];
+    const frames = [];
+    for (let k = 0; k <= steps.length; k++) {
+      frames.push({
+        rows: [
+          { label: '步骤', cells: steps.map((s2, j) => ({ v: j + 1, sub: s2, cls: j < k ? 'ok' : j === k ? 'hl' : '' })) },
+          { label: 'pytest', cells: steps.map((_, j) => ({ v: j < k ? '4 ✓' : '' , cls: j < k ? 'ok' : '' })) },
+          { label: '提交', cells: steps.map((_, j) => ({ v: j < k ? '●' : '', cls: j < k ? 'blue' : '' })) },
+        ],
+        caption: k === 0 ? '先做计划。每一步是一个提示词、一次绿色的测试运行、一次提交。' : k === 6 ? '第 7 步是有意改变行为(不再重复计数),所以它是唯一需要修改测试的一步,放在它自己有标注的提交中。' : k === steps.length ? '七个小而便于评审的 diff。如果出了问题,用 <code>git revert</code> 回退其中一步,而不是整个重构。' : `第 ${k} 步:“${steps[k - 1]}” → 测试仍然通过 → 提交`,
+      });
+    }
+    frames[7].rows[1].cells[6] = { v: '4 ✓*', cls: 'hl', sub: '测试已更新' };
+    Viz.cells('#cells-steps', { frames, interval: 1300, cellWidth: 118 });
+  })();
+
+  // ---------------------------------------------------------------- extract function frames
+  (() => {
+    const esc = Viz.util.esc;
+    const block = (lines) => `<div class="lines-hl">${lines.map(([t, c]) => `<span class="${c || ''}">${esc(t) || ' '}</span>`).join('\n')}</div>`;
+    const before = [
+      ['if p[4] == "paid":'], ['    rev += pr * q'], ['    if pr * q > 100:', 'on'], ['        fees += pr * q * 0.05', 'on'], ['    else:', 'on'], ['        fees += 2.5', 'on'], ['elif p[4] == "refunded":'], ['    ref += pr * q'], ['    if pr * q > 100:', 'on'], ['        fees += pr * q * 0.05', 'on'], ['    else:', 'on'], ['        fees += 2.5', 'on'],
+    ];
+    const mid = [
+      ['def fee_for(amount):', 'new'], ['    if amount > 100:', 'new'], ['        return amount * 0.05', 'new'], ['    return 2.5', 'new'], [''],
+      ['if p[4] == "paid":'], ['    rev += pr * q'], ['    fees += fee_for(pr * q)', 'new'], ['elif p[4] == "refunded":'], ['    ref += pr * q'], ['    fees += fee_for(pr * q)   # 保留怪异行为', 'new'],
+    ];
+    const fin = [
+      ['FEE_THRESHOLD = 100', 'new'], ['PERCENT_FEE = 0.05', 'new'], ['FLAT_FEE = 2.5', 'new'], [''],
+      ['def fee_for(amount):'], ['    """服务费:超过 $100 收 5%,否则收固定的 $2.50。"""', 'new'], ['    if amount > FEE_THRESHOLD:', 'new'], ['        return amount * PERCENT_FEE', 'new'], ['    return FLAT_FEE', 'new'],
+    ];
+    Viz.frames('#frames-extract', {
+      interval: 2500,
+      frames: [
+        { html: block(before), caption: '之前:费用规则出现了两次(已高亮)。要修改它,就得找到两处。' },
+        { html: block(mid), caption: '提取 <code>fee_for(amount)</code>,并在两个分支中调用它。测试:4 个通过。提交。' },
+        { html: block(fin), caption: '给魔法数字命名,并写下一行“为什么”。测试:4 个通过。提交。退款费用这个怪异之处没有动:修复它是另一个单独的决策。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- split phase graph
+  Viz.graph('#graph-phase', {
+    height: 300, interval: 1300, directed: true,
+    nodes: [
+      { id: 'csv', x: 90, y: 150, shape: 'db', w: 120, h: 70, label: 'sales.csv' },
+      { id: 'parse', x: 320, y: 150, shape: 'rect', w: 170, h: 70, label: 'parse()', sub: 'rows → list[Sale]' },
+      { id: 'compute', x: 580, y: 150, shape: 'rect', w: 180, h: 70, label: 'summarize()', sub: '纯函数:Sales → Totals', cls: 'blue' },
+      { id: 'fmt', x: 840, y: 150, shape: 'rect', w: 170, h: 70, label: 'format()', sub: 'Totals → lines' },
+    ],
+    edges: [{ from: 'csv', to: 'parse' }, { from: 'parse', to: 'compute', label: 'list[Sale]' }, { from: 'compute', to: 'fmt', label: 'dict[id, Totals]' }],
+    frames: [
+      { caption: '三个阶段,由普通数据连接' },
+      { nodes: { parse: 'current' }, packets: [{ from: 'csv', to: 'parse', label: 'text' }], caption: '只有 parse() 知道 CSV 的布局。新的输入格式?只有它需要改。' },
+      { nodes: { parse: '', compute: 'current' }, packets: [{ from: 'parse', to: 'compute', label: 'Sale(…)' }], caption: 'summarize() 是纯函数:没有文件,没有全局变量。用一个三行的列表就能测试它,不需要 CSV。' },
+      { nodes: { compute: '', fmt: 'current' }, packets: [{ from: 'compute', to: 'fmt', label: 'Totals' }], caption: '只有 format() 知道输出的布局。要 JSON 输出?新增 format_json();其余部分不动。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lint terminal (illustrative)
+  Viz.terminal('#term-lint', {
+    title: '示意 · ruff + mypy', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: 'ruff check ticket_report.py', outHtml: 'ticket_report.py:20:9: <span class="r">E741</span> Ambiguous variable name: `l`\nticket_report.py:28:9: <span class="r">E722</span> Do not use bare `except`\nFound 2 errors.' },
+      { cmd: 'mypy booking.py', outHtml: 'booking.py:14: <span class="r">error</span>: Item "None" of "Event | None" has\n  no attribute "remaining"  [union-attr]\nFound 1 error in 1 file (checked 1 source file)', caption: '类型检查器在任何测试运行之前,就找出了缺失的“未找到活动”分支。示意输出。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

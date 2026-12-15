@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>19 · Fiabilidad y observabilidad</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .svgviz svg { width: 100%; height: auto; display: block; }
+  .svgviz text { font-family: var(--font); }
+  .svgviz .mono { font-family: var(--mono); }
+  .loglines { font-family: var(--mono); font-size: 15px; line-height: 1.5; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px 14px; white-space: pre-wrap; word-break: break-all; }
+  .loglines .k { color: #93c5fd; } .loglines .v { color: #fde047; } .loglines .bad { color: #fca5a5; } .loglines .dim { color: #64748b; }
+  .loglines .hit { background: rgba(250, 204, 21, 0.2); display: block; border-radius: 4px; }
+  .pm-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .pm-grid .card { font-size: 16px; padding: 10px 12px; }
+  .pm-grid .card h4 { font-size: 17px; margin-bottom: 4px; }
+  .bigcode pre code { font-size: 19px !important; line-height: 1.45 !important; max-height: none !important; }
+  .cb-log { font-family: var(--mono); font-size: 16px; }
+  .alerts .cell, .actions .cell { font-family: var(--font); font-size: 16px; font-weight: 600; text-align: center; line-height: 1.25; padding: 6px 10px; }
+  .alerts .cells-label, .actions .cells-label { font-size: 15px; }
+</style>
+</head>
+<body data-footer="Módulo 19 · Fiabilidad y observabilidad">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 5 · Ingeniería de producción · Módulo 19</div>
+  <h1>Fiabilidad y observabilidad</h1>
+  <p class="subtitle">Cómo se comporta el software cuando el mundo se porta mal, y cómo te enteras</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 7</p>
+  <aside class="notes">Enmarca la clase en torno a una sola historia: la mañana en que sale a la venta un concierto popular y el proveedor de pagos pasa de 200 ms a 20 s. Volveremos a ella varias veces.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>16</b><small>Diseño de APIs</small></div>
+    <div><b>18</b><small>Seguridad</small></div>
+    <div class="on"><b>19</b><small>Fiabilidad</small></div>
+    <div><b>20</b><small>Entrega y CI/CD</small></div>
+    <div><b>22</b><small>Operaciones</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>Qué significa «fiable»: SLI, SLO, presupuestos de error</li>
+      <li>Cómo fallan los sistemas</li>
+      <li>Patrones que contienen los fallos: timeouts, reintentos, cortacircuitos, mamparos, descarte de carga</li>
+      <li>Manejo de errores en el código</li>
+      <li>Observabilidad: registros, métricas, trazas</li>
+      <li>Alertas</li>
+      <li>Incidentes y análisis posincidente</li>
+    </ol>
+    <div class="callout smaller">Animaciones: <b>▶</b> reproducir, <b>▶|</b> avanzar un paso. Teclado: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.<br><br>Todos los servidores de demostración de esta presentación se ejecutaron en <code>127.0.0.1</code> y se detuvieron después.</div>
+  </div>
+  <aside class="notes">Términos sencillos: producción es el sistema en vivo que usan los usuarios reales. La fiabilidad es cómo se comporta el software cuando las cosas salen mal (dependencias lentas o caídas, picos de tráfico). La observabilidad es poder ver desde fuera lo que está haciendo el sistema. Una dependencia es otro servicio o sistema del que depende tu código. Estar de guardia (on-call) significa turnarse para ser la persona que responde cuando el servicio falla.</aside>
+</section>
+
+<section>
+  <h2>La mañana de la venta</h2>
+  <div id="graph-story"></div>
+  <aside class="notes">Nada en el código es incorrecto en el sentido habitual. Cada línea pasa sus pruebas unitarias. Aun así el sistema está caído y nadie puede decir cuándo empezó. Esa es la brecha que cierra este módulo. Un hilo es una línea de ejecución que atiende una solicitud (Módulo 11). Un balanceador de carga reparte las solicitudes entrantes entre copias del servicio. La latencia es lo que tarda una solicitud. Una comprobación de salud (health check) es una URL que la plataforma invoca con regularidad para preguntar si el servicio está bien.</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Definir</b> SLI, SLO y presupuestos de error, y <b>calcular</b> el tiempo de inactividad permitido a partir de un objetivo</li>
+    <li><b>Explicar</b> la caída, el bloqueo, la lentitud, la sobrecarga y los fallos parciales y en cascada, y los patrones que los contienen</li>
+    <li><b>Especificar</b> timeouts, reintentos con espera exponencial y jitter, e idempotencia</li>
+    <li><b>Instrumentar</b> un servicio con registros estructurados, métricas RED/USE y trazas, y <b>elegir</b> la señal adecuada</li>
+    <li><b>Diseñar</b> alertas basadas en síntomas y en la tasa de consumo</li>
+    <li><b>Ejecutar</b> una respuesta básica a un incidente y <b>redactar</b> un análisis posincidente sin culpas</li>
+    <li><b>Revisar</b> código de IA en busca de timeouts ausentes, reintentos inseguros, errores silenciados y registros inútiles</li>
+  </ul>
+</section>
+
+<!-- ============================================================ SLOs -->
+<section class="section-slide">
+  <h2>1 · Qué significa «fiable»</h2>
+  <p>«El servicio debería ser fiable» no es un requisito</p>
+</section>
+
+<section>
+  <h2>SLI → SLO → presupuesto de error</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>SLI: indicador</h4>Una proporción medida que refleja la experiencia del usuario.<br><br><code>eventos buenos / eventos totales</code><br><br>p. ej., solicitudes de reserva que no devolvieron 5xx; solicitudes atendidas en &lt; 300 ms</div>
+    <div class="card smaller"><h4>SLO: objetivo</h4>Una meta para el SLI durante una ventana de tiempo.<br><br>«El 99.9% de las solicitudes de reserva tienen éxito, durante 28 días.»<br><br><span class="muted">(Un <b>SLA</b> es un contrato con reembolsos; siempre más laxo que el SLO.)</span></div>
+    <div class="card smaller"><h4>Presupuesto de error</h4>Puede fallar <code>1 − SLO</code> de las solicitudes.<br><br>Con 1M de reservas al mes y 99.9%: se permiten <b>1,000 fallos</b>.<br><br>Presupuesto de sobra → asume riesgo. Presupuesto gastado → frena los lanzamientos y arregla la fiabilidad.</div>
+  </div>
+  <p class="smaller fragment">Solo los <b>5xx</b> cuentan contra la disponibilidad. Un 400 es culpa de quien llama y no te cuesta nada.</p>
+  <aside class="notes">SLI (indicador de nivel de servicio): un número medido que refleja la experiencia del usuario, como la fracción de solicitudes que tienen éxito. SLO (objetivo de nivel de servicio): la meta para ese número durante una ventana de tiempo. Presupuesto de error: cuánto fallo permite el SLO, es decir, 1 menos el SLO. SLA: un contrato con consecuencias si no se cumple. Disponibilidad significa que el servicio funciona cuando se necesita. 5xx es un código de estado HTTP que empieza por 5 y significa que falló el servidor (Módulo 12).</aside>
+</section>
+
+<section>
+  <h2>Los nueves, calculados</h2>
+  <div id="cells-nines"></div>
+  <aside class="notes">Cada fila se calcula en JavaScript a partir de 1 − SLO. El estudiantado debería poder producir esta tabla de cabeza: cada nueve adicional divide la inactividad entre diez. 99.9% se llama tres nueves. La inactividad permitida es simplemente (1 menos la disponibilidad) por la duración del periodo.</aside>
+</section>
+
+<section>
+  <h2>Gastar el presupuesto a lo largo de un mes</h2>
+  <div id="plot-budget"></div>
+  <aside class="notes">Mes ilustrativo para un SLO de 99.9%. Recórranlo con el avance paso a paso. La línea punteada es «gastar de forma pareja». El despliegue defectuoso del día 9 se come una cuarta parte del mes en una tarde; hacia el día 21 el equipo debería estar congelando los lanzamientos arriesgados.</aside>
+</section>
+
+<section>
+  <h2>Tasa de consumo (burn rate): qué tan rápido gastas</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>Tasa de consumo = proporción de errores observada ÷ proporción de errores presupuestada.</p>
+      <p>Con 99.9%, la proporción presupuestada es 0.1%. Una proporción de errores de 1.44% es una tasa de consumo de <b>14.4</b>.</p>
+      <p>$$\frac{14.4 \times 1\,\text{h}}{30 \times 24\,\text{h}} = 2\%\ \text{del presupuesto mensual}$$</p>
+      <p>Lo bastante rápido como para despertar a alguien. Un consumo más lento (digamos 1×–3×) abre un ticket en su lugar.</p>
+    </div>
+    <div class="card smaller">
+      <h4>Política habitual con varias ventanas</h4>
+      <table class="tiny">
+        <tr><th>Tasa de consumo</th><th>Ventana larga</th><th>Ventana corta</th><th>Acción</th></tr>
+        <tr><td>14.4</td><td>1 h</td><td>5 min</td><td><b>Página</b></td></tr>
+        <tr><td>6</td><td>6 h</td><td>30 min</td><td><b>Página</b></td></tr>
+        <tr><td>1</td><td>3 días</td><td>6 h</td><td>Ticket</td></tr>
+      </table>
+      <p class="tiny muted">Del <i>Site Reliability Workbook</i>, «Alerting on SLOs». La ventana corta hace que la alerta se apague pronto tras la recuperación.</p>
+    </div>
+  </div>
+  <aside class="notes">Tasa de consumo: cuántas veces más rápido que el ritmo sostenible estás agotando el presupuesto de error. Una tasa de consumo de 1 gastaría exactamente todo el presupuesto al final de la ventana.</aside>
+</section>
+
+<section>
+  <h2>Una alerta de tasa de consumo, disparándose</h2>
+  <div id="plot-burn"></div>
+  <aside class="notes">Datos sintéticos, generados en JS. La ventana de 5 minutos por sí sola habría enviado una página por el pico breve de la hora 2. Exigir también la ventana de 1 hora lo suprime. Durante el incidente real de la hora 6, se cruzan ambas ventanas y se dispara la página. La hora de disparo del pie se calcula a partir de la serie. Una alerta es una notificación automática cuando una señal medida cruza un umbral. Enviar una página a alguien es notificarle con urgencia, por ejemplo en su teléfono.</aside>
+</section>
+
+<section>
+  <h2>Las dependencias en serie se multiplican</h2>
+  <div id="graph-serial"></div>
+  <aside class="notes">Cada paso multiplica una dependencia obligatoria más. Añadir una dependencia obligatoria solo puede reducir la disponibilidad. Después, los pasos de redundancia: las réplicas independientes ayudan mucho, pero los fallos correlacionados (el mismo rack, el mismo despliegue defectuoso) rompen el supuesto de independencia. En serie significa que cada solicitud necesita todas a la vez. Una réplica es una copia idéntica en ejecución. Fallos independientes significa que el fallo de una no hace más probable el fallo de la otra.</aside>
+</section>
+
+<section>
+  <h2>Percentiles, no promedios, y la cola a gran escala</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>99 solicitudes a 50 ms y una a 5 s: media ≈ <b>100 ms</b>, que no describe a nadie.</p>
+      <p>Una página que se abre en abanico hacia <i>n</i> llamadas al backend es lenta si <b>alguna</b> llamada es lenta:</p>
+      <p>$$P(\text{la página toca una llamada más lenta que } p_{98}) = 1 - 0.98^{\,n}$$</p>
+      <p class="muted">Dean y Barroso, «The Tail at Scale» (2013).</p>
+    </div>
+    <div id="plot-tail"></div>
+  </div>
+  <aside class="notes">p99 significa que 99 de cada 100 solicitudes son más rápidas que este valor. La media es el promedio ordinario. Latencia de cola significa el pequeño porcentaje de solicitudes más lentas.</aside>
+</section>
+
+<!-- ============================================================ FAILURES -->
+<section class="section-slide">
+  <h2>2 · Cómo fallan los sistemas</h2>
+  <p>Lento es peor que caído</p>
+</section>
+
+<section>
+  <h2>Siete maneras de fallar</h2>
+  <table class="smaller">
+    <tr><th>Fallo</th><th>Cómo se ve</th><th>Ejemplo en P2</th></tr>
+    <tr><td>Caída (crash)</td><td>El proceso muere</td><td>Terminación por falta de memoria (OOM); excepción no controlada</td></tr>
+    <tr><td>Bloqueo (hang)</td><td>Vivo, sin avanzar</td><td>Esperar en un socket sin timeout</td></tr>
+    <tr><td>Lentitud (fallo gris)</td><td>Funciona, pero muy despacio</td><td>Proveedor de pagos a 20 s</td></tr>
+    <tr><td>Sobrecarga</td><td>Más trabajo que capacidad</td><td>Pico de tráfico por la venta</td></tr>
+    <tr><td>Fallo parcial</td><td>Algunas llamadas fallan</td><td>Una réplica de la BD con un disco defectuoso</td></tr>
+    <tr><td>Fallo en cascada</td><td>Un fallo causa otros</td><td>Siguiente diapositiva</td></tr>
+    <tr><td>Cambio defectuoso</td><td>Un despliegue o una configuración rompe cosas</td><td>La mayoría de los incidentes empiezan aquí (Módulo 20)</td></tr>
+  </table>
+  <p class="smaller fragment">Un servidor caído se detecta y se retira en segundos. Uno lento sigue aceptando trabajo y acapara recursos en todo lo que está aguas arriba.</p>
+  <aside class="notes">Un proceso es un programa en ejecución (Módulo 10). Interbloqueo (deadlock): dos tareas que se esperan mutuamente para siempre (Módulo 11). Pausa del GC: el recolector de memoria congela brevemente el programa. Un nodo es una máquina de un clúster. Fallo gris: funciona, pero mal.</aside>
+</section>
+
+<section>
+  <h2>Anatomía de un fallo en cascada</h2>
+  <div id="graph-cascade"></div>
+  <aside class="notes">Avancen despacio. Cada servidor de API tiene 8 hilos de trabajo. Cada llamada de pago deja un hilo atascado 20 segundos esperando a los pagos. En segundos todos los hilos están atascados, incluidos los que habrían atendido GET /events. Las comprobaciones de salud caducan, el balanceador de carga retira API-1, su tráfico pasa a API-2, que se cae más rápido. Los usuarios reintentan y duplican la carga. Cascada: un fallo causa otros. Agotamiento de hilos significa que todos los hilos de trabajo están ocupados o atascados. Desplegar es publicar código nuevo en producción.</aside>
+</section>
+
+<!-- ============================================================ PATTERNS -->
+<section class="section-slide">
+  <h2>3 · Patrones que contienen los fallos</h2>
+  <p>Timeouts · reintentos · cortacircuitos · mamparos · descarte de carga · degradación · comprobaciones de salud</p>
+</section>
+
+<section>
+  <h2>Timeouts: toda llamada de red necesita uno</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+# AI default: no timeout. Hangs as long as the server does.
+resp = requests.post(PAYMENT_URL, json=payload)
+
+# Better: connect timeout, read timeout
+resp = requests.post(PAYMENT_URL, json=payload,
+                     timeout=(1.0, 3.0))
+      </code></pre>
+      <p class="smaller"><code>requests</code> y <code>urllib</code> de Python <b>no</b> tienen timeout por defecto.</p>
+    </div>
+    <div id="term-timeout"></div>
+  </div>
+  <aside class="notes">Salida real. slow.py es un http.server de 7 líneas en 127.0.0.1:9100 que duerme 30 s por solicitud. Sin timeout el cliente esperó los 30 segundos completos; con timeout=2.0 se rindió a los 2.01 s. El servidor se detuvo después de la demostración. Un timeout es un límite de cuánto esperar una respuesta antes de rendirse. requests es una biblioteca popular de Python para llamar a servicios web. (1.0, 3.0) significa un límite de 1 segundo para conectar y de 3 segundos para leer.</aside>
+</section>
+
+<section>
+  <h2>Elegir el número: un presupuesto de latencia</h2>
+  <div id="seq-budget"></div>
+  <aside class="notes">El endpoint promete 1 s en p99. Ese presupuesto se reparte entre las llamadas que hace. Un timeout de 5 segundos en una llamada no tiene sentido si toda la solicitud debe terminar en uno. Elige cada timeout algo por encima del p99.9 medido de la dependencia, y dentro de tu presupuesto restante. Un presupuesto de latencia es el tiempo total que promete tu endpoint, que debe repartirse entre todas las llamadas que hace.</aside>
+</section>
+
+<section>
+  <h2>Reintentos: cuándo y cómo</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Solo errores <b>transitorios</b>: errores de conexión, timeouts, 429, 503</li>
+      <li>Solo operaciones <b>idempotentes</b>, o con una <b>clave de idempotencia</b> (Módulo 16)</li>
+      <li><b>Espera exponencial:</b> 100, 200, 400 ms…</li>
+      <li><b>Jitter:</b> aleatoriza cada espera</li>
+      <li><b>Limita</b> los intentos y el tiempo total</li>
+      <li>Reintenta en <b>una</b> capa</li>
+    </ul>
+    <pre><code class="language-python" data-trim>
+def call_with_retries(fn, attempts=3, base=0.1, cap=2.0):
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except TransientError:
+            if attempt == attempts - 1:
+                raise
+            # full jitter
+            time.sleep(random.uniform(
+                0, min(cap, base * 2 ** attempt)))
+    </code></pre>
+  </div>
+  <div class="callout bad smaller">Nunca reintentes un 400 ni un 401. Y un timeout en «cobrar tarjeta» no te dice si el cobro ocurrió, así que un reintento a ciegas puede cobrar dos veces.</div>
+  <aside class="notes">Los errores transitorios son temporales y pueden tener éxito en un segundo intento. 429 significa demasiadas solicitudes; 503 significa temporalmente no disponible; 400 significa que tu solicitud es incorrecta; 401 significa que no has iniciado sesión. Idempotente significa que es seguro repetirlo (Módulo 16). La espera exponencial espera más tras cada fallo. El jitter añade aleatoriedad a la espera.</aside>
+</section>
+
+<section>
+  <h2>La función auxiliar, en ejecución</h2>
+  <div id="term-retry"></div>
+  <aside class="notes">Salida real de retry_demo.py con random.seed(4). El proveedor falso falla dos veces con 503 y luego tiene éxito. Observa que las esperas son aleatorias y están por debajo del límite exponencial.</aside>
+</section>
+
+<section>
+  <h2>Por qué el jitter: 500 clientes tras un contratiempo</h2>
+  <div id="plot-herd"></div>
+  <aside class="notes">Esto es una simulación que se ejecuta ahora mismo en tu navegador (con semilla fija). 500 clientes fallan todos en t=0. El servidor puede atender 40 solicitudes por intervalo de 50 ms; el resto falla y reintenta. Sin jitter, cada reintento cae en el mismo intervalo y vuelve a fallar: oleadas sincronizadas. Con jitter completo, los reintentos se reparten por debajo de la capacidad y la cola se vacía. Los tiempos de vaciado del pie salen de la simulación. Una estampida (thundering herd) es cuando muchos clientes reintentan en el mismo instante y sobrecargan a un servicio que se está recuperando. Contratiempo (blip) significa una caída breve.</aside>
+</section>
+
+<section>
+  <h2>Reintenta en una sola capa</h2>
+  <div id="cells-amp"></div>
+  <aside class="notes">Un gateway es la puerta de entrada que dirige las solicitudes a los servicios. Los reintentos se multiplican entre capas: 3 reintentos en cada una de 4 capas son 81 llamadas.</aside>
+</section>
+
+<section>
+  <h2>Cortacircuitos (circuit breaker)</h2>
+  <div id="cb"></div>
+  <aside class="notes">Generado por una implementación real de un cortacircuitos en el JS de la presentación: se abre tras 3 fallos consecutivos, se enfría durante 3 ciclos y luego deja pasar una sonda. Observa el registro de la derecha: mientras está abierto, las llamadas fallan rápido sin tocar la dependencia. Eso protege tus hilos y da a la dependencia margen para recuperarse. Su nombre viene del cortacircuitos eléctrico: tras fallos repetidos se abre y detiene las llamadas. Semiabierto deja pasar unas pocas solicitudes de prueba para comprobar la recuperación.</aside>
+</section>
+
+<section>
+  <h2>Mamparos: una dependencia lenta no puede con todo</h2>
+  <div id="cells-bulk"></div>
+  <div class="cols" style="margin-top:18px">
+    <div class="card smaller"><h4>En el código</h4>Un pool de conexiones o semáforo separado y acotado por dependencia: <code>httpx.Limits(max_connections=3)</code> para pagos; otro cliente para todo lo demás.</div>
+    <div class="card smaller"><h4>Cuando el compartimento está lleno</h4>No encoles sin límite. Falla rápido con un 503 claro <i>solo para el pago</i>, y deja que el cortacircuitos deje de enviar llamadas.</div>
+  </div>
+  <aside class="notes">Los mismos 8 hilos de la diapositiva del fallo en cascada. Sin mamparos, los pagos se quedan con los 8. Con un pool acotado de 3 para pagos, los otros 5 siguen atendiendo eventos y retenciones. La metáfora del barco: compartimentos estancos. Su nombre viene de los compartimentos de un barco que evitan que la inundación se extienda. Un pool de conexiones es un conjunto fijo de conexiones reutilizables a un servicio.</aside>
+</section>
+
+<section>
+  <h2>Descarte de carga: rechaza rápido en lugar de fallar despacio</h2>
+  <div class="cols w60">
+    <div id="term-queue"></div>
+    <div class="smaller">
+      <p>Una cola sin límite convierte la sobrecarga en latencia ilimitada y luego en falta de memoria.</p>
+      <p>Una cola <b>acotada</b> da un comportamiento definido cuando se llena: <code>503</code> con <code>Retry-After</code>, o <code>429</code> por cliente.</p>
+      <p class="fragment"><b>Degradación elegante:</b> decide de antemano qué apagar. ¿Recomendaciones caídas? Muestra la página del evento sin ellas.</p>
+    </div>
+  </div>
+  <aside class="notes">Salida real de queue_demo.py: queue.Queue(maxsize=3) con put_nowait. El código de la IA casi siempre escribe queue.Queue() sin maxsize. La carga es la cantidad de trabajo entrante. Descartar (shedding) es dejar caer parte de él. Una cola es una fila de espera; acotada significa que tiene una longitud máxima. Contrapresión (backpressure) significa hacer retroceder a quienes envían cuando estás lleno.</aside>
+</section>
+
+<section>
+  <h2>Comprobaciones de salud: liveness frente a readiness</h2>
+  <div id="graph-health"></div>
+  <aside class="notes">Liveness: ¿el proceso está en ejecución? Si no, reinícialo. Readiness: ¿puedo atender ahora mismo? Si no, deja de enviarme tráfico. La trampa es una sonda de readiness que comprueba todas las dependencias, incluidas las opcionales: un contratiempo en recomendaciones saca de rotación a toda la flota. Liveness pregunta si el proceso está en ejecución; si no, se reinicia. Readiness pregunta si puede recibir tráfico ahora mismo. Una flota es el conjunto de copias en ejecución; la rotación es el conjunto que recibe tráfico en este momento.</aside>
+</section>
+
+<!-- ============================================================ ERROR HANDLING -->
+<section class="section-slide">
+  <h2>4 · Manejo de errores en el código</h2>
+  <p>Falla de forma ruidosa en el borde de lo que entiendes</p>
+</section>
+
+<section>
+  <h2>Cuatro reglas</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li><b>Captura solo lo que puedes manejar.</b> Deja que el resto llegue a un manejador de nivel superior que registre y devuelva 500.</li>
+      <li><b>Nunca te tragues los errores.</b> <code>except Exception: pass</code> convierte un fallo visible en corrupción silenciosa.</li>
+      <li><b>Conserva la causa:</b> <code>raise BookingError(...) from e</code></li>
+      <li><b>4xx frente a 5xx:</b> solo los 5xx cuentan contra tu SLI.</li>
+    </ol>
+    <pre><code class="language-python" data-trim>
+# Typical AI "robustness"
+def get_hold(hold_id):
+    try:
+        return db.fetch_hold(hold_id)
+    except Exception:
+        return None   # DB down? bad SQL? timeout?
+                      # The caller sees "no such hold"
+                      # and returns 404. SLI looks great.
+    </code></pre>
+  </div>
+  <aside class="notes">Una excepción es la forma en que Python señala un error. Propagar significa pasar el error hacia arriba, a un manejador que pueda tratarlo. Una traza de pila es la lista de llamadas a funciones que llevaron al error.</aside>
+</section>
+
+<section>
+  <h2>Conservar la causa</h2>
+  <div id="term-cause"></div>
+  <aside class="notes">Traza real de cause_demo.py, Python 3.12, con el directorio recortado de las rutas de archivo. La sección de «causa directa» es lo que quieres a las 3 de la madrugada: la reserva falló porque el pago agotó el tiempo.</aside>
+</section>
+
+<!-- ============================================================ OBSERVABILITY -->
+<section class="section-slide">
+  <h2>5 · Observabilidad</h2>
+  <p>El monitoreo te dice <i>si</i> algo va mal. La observabilidad te deja preguntar <i>por qué</i>, sin lanzar código nuevo.</p>
+</section>
+
+<section>
+  <h2>Tres señales</h2>
+  <table class="smaller">
+    <tr><th>Señal</th><th>Qué es</th><th>Sirve para</th><th>Costo</th></tr>
+    <tr><td><b>Registros (logs)</b></td><td>Registros de eventos con marca de tiempo</td><td>Detalles de una solicitud o un error</td><td>Gran volumen; caros de almacenar y buscar</td></tr>
+    <tr><td><b>Métricas</b></td><td>Series temporales numéricas: contadores, medidores, histogramas</td><td>Paneles, alertas, SLO, tendencias</td><td>Baratas; agregadas, así que se pierde detalle</td></tr>
+    <tr><td><b>Trazas</b></td><td>El recorrido de una solicitud por los servicios, como spans con tiempos</td><td><i>Dónde</i> se fue el tiempo</td><td>Moderado; normalmente con muestreo</td></tr>
+  </table>
+  <div class="callout smaller"><b>OpenTelemetry</b> es el estándar independiente de proveedor para emitir las tres. Aprende sus conceptos una vez; los paneles cambian.</div>
+  <aside class="notes">Un registro (log) es un historial escrito con marca de tiempo de un evento. Una métrica es un número registrado a lo largo del tiempo. Una traza sigue una solicitud por los servicios, como un árbol de spans con tiempos (uno por paso). Con muestreo significa que solo se registra una fracción. El monitoreo te dice si algo va mal; la observabilidad te ayuda a preguntar por qué.</aside>
+</section>
+
+<section>
+  <h2>Registros estructurados frente a no estructurados</h2>
+  <div id="frames-logs"></div>
+  <aside class="notes">La línea JSON es la salida real del logger estructurado de nuestra demostración. Lo importante es lo que puedes preguntar después: filtrar por request_id, agregar por reason, calcular el p99 de duration_ms. Estructurado significa campos clave-valor con nombre (normalmente JSON, un formato de texto con campos con nombre) que los programas pueden buscar, en lugar de frases libres. Un ID de solicitud es una etiqueta única de una solicitud, que sirve para encontrar todas las líneas de registro que le corresponden. Los niveles de registro (DEBUG, INFO, WARNING, ERROR) etiquetan la gravedad.</aside>
+</section>
+
+<section>
+  <h2>Hacer preguntas a los registros estructurados</h2>
+  <div id="term-jq"></div>
+  <aside class="notes">Salida real de jq sobre un registro de muestra de 6 líneas, app.log, en /tmp. Con print("booking failed") lo mejor que podrías hacer es grep -c, que te dice que algo ocurrió dos veces y nada más.</aside>
+</section>
+
+<section>
+  <h2>Métricas: RED y USE</h2>
+  <div class="cols">
+    <div class="card"><h4>RED, para cada endpoint</h4><ul class="smaller"><li><b>R</b>ate: solicitudes/s</li><li><b>E</b>rrors: solicitudes fallidas/s</li><li><b>D</b>uration: un <b>histograma</b> de latencia</li></ul><pre><code class="language-text" data-trim>
+http_requests_total{route,method,status}
+http_request_duration_seconds_bucket{route,le}
+    </code></pre></div>
+    <div class="card"><h4>USE, para cada recurso</h4><ul class="smaller"><li><b>U</b>tilization: % ocupado</li><li><b>S</b>aturation: longitud de la cola, hilos en espera</li><li><b>E</b>rrors: errores del dispositivo o del pool</li></ul><p class="smaller muted">En la cascada: la saturación del pool de pagos habría mostrado 8/8 hilos esperando antes de que algún usuario lo notara.</p></div>
+  </div>
+  <aside class="notes">RED: Rate, Errors, Duration (tasa, errores, duración), para servicios dirigidos por solicitudes. USE: Utilization, Saturation, Errors (utilización, saturación, errores), para recursos como la CPU o el disco. Saturación significa cuánto trabajo está esperando. Un contador solo sube; un medidor sube y baja; un histograma cuenta valores por rangos.</aside>
+</section>
+
+<section>
+  <h2>Un histograma de latencia y sus percentiles</h2>
+  <div id="hist"></div>
+  <aside class="notes">2,000 latencias sintéticas, generadas con un generador aleatorio con semilla en la presentación: sobre todo alrededor de 45 ms, un 7% más lento alrededor de 200 ms y una cola del 1% que llega a segundos. Cada número de esta diapositiva (media, p50, p95, p99) se calcula en JS por rango más cercano. Observa que la media cae donde casi no hay solicitudes. Un histograma cuenta cuántas solicitudes cayeron en cada rango de tiempo, de lo cual se pueden calcular los percentiles.</aside>
+</section>
+
+<section>
+  <h2>No se pueden promediar percentiles</h2>
+  <div id="cells-merge"></div>
+  <aside class="notes">Calculado a partir de muestras sintéticas: un servidor sano y ocupado y uno lento y tranquilo. Promediar sus p99 da un número que está mal para todos. Combinar histogramas (sumar los recuentos de cada rango) da la respuesta correcta para toda la flota, y por eso los sistemas de métricas guardan rangos, no percentiles.</aside>
+</section>
+
+<section>
+  <h2>Cardinalidad: etiqueta por plantilla, nunca por valor sin procesar</h2>
+  <div id="cells-card"></div>
+  <aside class="notes">La cardinalidad es el número de valores distintos de las etiquetas; cada uno crea su propia serie temporal. Una etiqueta es un nombre asignado a una métrica, como route. Una plantilla de ruta es la ruta con un marcador (/events/{id}) en lugar del ID real.</aside>
+</section>
+
+<section>
+  <h2>Trazado: ¿adónde se fueron los 3 segundos?</h2>
+  <div id="waterfall"></div>
+  <aside class="notes">Traza ilustrativa de una solicitud de confirmación. El ID de traza se crea en el borde y se propaga en la cabecera traceparent del W3C a cada llamada aguas abajo. Cada servicio registra spans. La cascada responde de un vistazo lo que los registros tardarían veinte minutos en reconstruir. Un span es un paso con tiempo dentro de una traza. Propagado significa que el ID de traza se transmite en las cabeceras (líneas de metadatos etiquetadas de una solicitud). OpenTelemetry es el estándar independiente de proveedor para emitir registros, métricas y trazas.</aside>
+</section>
+
+<section>
+  <h2>¿Qué señal responde a qué pregunta?</h2>
+  <table class="smaller">
+    <tr><th>Pregunta</th><th>Recurre primero a</th></tr>
+    <tr><td>¿Estamos cumpliendo el SLO esta semana?</td><td class="fragment">Métricas</td></tr>
+    <tr><td>¿Qué hizo el servidor con la solicitud <code>req-7f3a9c</code>?</td><td class="fragment">Registros, filtrados por ID de solicitud</td></tr>
+    <tr><td>¿Qué salto hace lento <code>/confirm</code> para algunos usuarios?</td><td class="fragment">Trazas</td></tr>
+    <tr><td>¿Empezó a subir la memoria tras el despliegue del martes?</td><td class="fragment">Métricas</td></tr>
+    <tr><td>¿Por qué solo algunos usuarios de una región ven timeouts?</td><td class="fragment">Trazas, y luego los registros de un ejemplo</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ ALERTING -->
+<section class="section-slide">
+  <h2>6 · Alertas</h2>
+  <p>Urgente, accionable y con impacto en el usuario, o no debería enviar una página</p>
+</section>
+
+<section>
+  <h2>Los síntomas avisan; las causas van en los paneles</h2>
+  <div id="cells-alerts"></div>
+  <aside class="notes">Ejemplos distintos de los de los ejercicios, a propósito. Para cada uno pregunta: si se dispara a las 3 de la madrugada, ¿hay un usuario afectado y puede la persona de guardia hacer algo? Cada página enlaza un runbook: qué significa, cómo comprobar el impacto y los primeros pasos de mitigación. Un síntoma es lo que sienten los usuarios (errores, lentitud); una causa es la razón de fondo (CPU alta). Un panel (dashboard) es una pantalla con gráficas en vivo. Un runbook es una guía paso a paso para responder a una alerta concreta. Fatiga de alertas: tantas alertas ruidosas que la gente empieza a ignorarlas.</aside>
+</section>
+
+<!-- ============================================================ INCIDENTS -->
+<section class="section-slide">
+  <h2>7 · Incidentes y análisis posincidente</h2>
+  <p>Primero mitiga. Después diagnostica.</p>
+</section>
+
+<section>
+  <h2>Un incidente, minuto a minuto</h2>
+  <div id="timeline"></div>
+  <aside class="notes">Cronología ilustrativa. Señala los intervalos: 4 minutos desde el despliegue defectuoso hasta el síntoma, 7 más hasta la página (ventanas de alerta) y 17 desde la página hasta la mitigación. La causa raíz tardó una hora más, pero los usuarios dejaron de sufrir a las 09:31 porque el equipo revirtió primero. Un incidente es un problema en vivo que afecta a los usuarios. Mitigar significa detener primero el impacto en los usuarios (por ejemplo revertir, es decir, volver a la versión anterior; o conmutar por error, es decir, cambiar a un respaldo) y diagnosticar después.</aside>
+</section>
+
+<section>
+  <h2>Roles, incluso en un equipo pequeño</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>Persona al mando del incidente</h4>Coordina y decide. No depura. Pregunta «¿cuál es nuestra mitigación?» cada pocos minutos.</div>
+    <div class="card smaller"><h4>Comunicaciones</h4>Publica el estado para usuarios y partes interesadas según un calendario, aunque la actualización sea «sin cambios».</div>
+    <div class="card smaller"><h4>Operadores</h4>Hacen el trabajo: revertir, conmutar por error, descartar carga. Anuncian cada acción antes de ejecutarla.</div>
+  </div>
+  <div class="callout smaller" style="margin-top:16px">Mantén un registro con marcas de tiempo en un único canal compartido. Se convierte en la cronología del análisis posincidente.</div>
+</section>
+
+<section>
+  <h2>El análisis posincidente sin culpas</h2>
+  <div class="pm-grid">
+    <div class="card fragment"><h4>1 · Resumen e impacto</h4>Quién, cuánto tiempo, qué gravedad; presupuesto de error usado</div>
+    <div class="card fragment"><h4>2 · Cronología</h4>Detección, escalamiento, mitigación, resolución</div>
+    <div class="card fragment"><h4>3 · Causa raíz y factores</h4>Cinco porqués; espera más de una causa</div>
+    <div class="card fragment"><h4>4 · Qué salió bien / mal / por suerte</h4>La suerte es un hallazgo, no un consuelo</div>
+    <div class="card fragment"><h4>5 · Acciones de seguimiento</h4>Responsable y fecha límite; arreglar sistemas</div>
+  </div>
+  <div class="callout ok smaller fragment" style="margin-top:16px">«Sin culpas» no significa que nadie sea responsable. Significa asumir que las personas actuaron de forma razonable con lo que sabían, y arreglar el sistema que permitió que una acción razonable causara una caída.</div>
+  <aside class="notes">Un análisis posincidente (postmortem) es una revisión escrita después de un incidente. Sin culpas significa asumir que las personas actuaron de forma razonable con lo que sabían y arreglar el sistema en su lugar. Cinco porqués: pregunta «¿por qué?» repetidamente para ir más allá de la causa superficial. Una acción de seguimiento es una tarea concreta con responsable y fecha.</aside>
+</section>
+
+<section>
+  <h2>Reescribir las acciones de seguimiento</h2>
+  <div id="cells-actions"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Qué omitimos (y por qué)</h2>
+  <ul class="smaller">
+    <li><b>Matemáticas formales de fiabilidad</b> (modelos de disponibilidad de Markov, distribuciones de MTBF). Las reglas de multiplicación cubren la mayor parte del razonamiento práctico.</li>
+    <li><b>Productos de monitoreo de proveedores</b> en profundidad. Las herramientas cambian; RED/USE, los SLO y OpenTelemetry se transfieren.</li>
+    <li><b>Plataformas de ingeniería del caos a gran escala.</b> Aquí y en P3 hacemos inyección sencilla de fallos.</li>
+    <li><b>Planificación detallada de capacidad.</b> El Módulo 25 cubre la estimación aproximada que necesita quien se inicia como ingeniero.</li>
+  </ul>
+  <aside class="notes">Ingeniería del caos significa romper cosas a propósito para probar la resiliencia. MTBF es el tiempo medio entre fallos. La planificación de capacidad estima cuánto hardware necesitas.</aside>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en fiabilidad</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Cómo se ve</th><th>Detectar / prevenir</th></tr>
+    <tr><td>Sin timeouts</td><td><code>requests.get(url)</code>; cliente de BD con espera infinita</td><td>Especificación: «toda llamada saliente tiene un timeout de X»; lint</td></tr>
+    <tr><td>Reintentos ingenuos</td><td><code>while True: try … except: continue</code>; reintenta los 400; sin jitter</td><td>Una función auxiliar de reintentos compartida con límite, espera exponencial, jitter y lista de errores reintentables</td></tr>
+    <tr><td>Reintentar llamadas no idempotentes</td><td>Reintento alrededor de «cobrar tarjeta»</td><td>Pregunta «¿y si la primera llamada tuvo éxito?»; claves de idempotencia</td></tr>
+    <tr><td>Excepciones silenciadas</td><td><code>except Exception: pass</code> / <code>return None</code></td><td>Comentario de revisión bloqueante</td></tr>
+    <tr><td>Registro con print</td><td><code>print(f"error {e}")</code>, sin ID de solicitud</td><td>Logger estructurado con ID de solicitud</td></tr>
+    <tr><td>Registrar datos sensibles</td><td>Cuerpos de solicitud completos, cabeceras de autenticación</td><td>Redacción; revisar cada línea de registro</td></tr>
+    <tr><td>Métricas de alta cardinalidad</td><td>Etiquetas con IDs de usuario o rutas sin procesar</td><td>Revisar los conjuntos de etiquetas</td></tr>
+    <tr><td>Alertas basadas en causas</td><td>«CPU &gt; 70%»</td><td>«¿Qué impacto en el usuario indica esto?»</td></tr>
+    <tr><td>Comprobaciones de salud profundas</td><td>La readiness llama a todas las dependencias</td><td>Separar liveness y readiness</td></tr>
+    <tr><td>Colas y pools sin límite</td><td><code>queue.Queue()</code>; un hilo por solicitud</td><td>Prueba de carga (Módulo 21); límites explícitos</td></tr>
+  </table>
+  <aside class="notes">Un bucle de reintentos que nunca hace pausa e ignora los errores puede machacar a un servicio que está fallando. Redacción significa quitar valores sensibles de los registros. Una sonda de readiness es la comprobación de salud que pregunta si puedes recibir tráfico.</aside>
+</section>
+
+<section>
+  <h2>Encuentra los problemas</h2>
+  <div class="cols w60">
+    <div class="bigcode"><pre><code class="language-python" data-trim data-line-numbers>
+def send_confirmation_email(booking):
+    while True:
+        try:
+            smtp = smtplib.SMTP(MAIL_HOST)
+            smtp.sendmail(FROM, booking.email, body(booking))
+            print("sent", booking.email,
+                  booking.card_last4, booking.user.password_hash)
+            return True
+        except Exception:
+            pass
+            # loop again immediately
+    </code></pre></div>
+    <div class="smaller">
+      <p>Encuentra al menos cinco problemas de fiabilidad antes de revelarlos.</p>
+      <ul class="crosses fragment tight">
+        <li>Bucle sin límite, sin espera exponencial ni jitter</li>
+        <li>Sin timeout en la conexión SMTP</li>
+        <li>Reintenta ante cualquier excepción, incluidas las permanentes</li>
+        <li>Silencia el error: no se registra nada</li>
+        <li><code>print</code>, sin ID de solicitud, y registra datos personales y un hash</li>
+        <li>¿Se ejecuta dentro de la solicitud? Entonces una caída del correo bloquea las reservas</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Lista de verificación de revisión</h2>
+  <div class="callout review tiny">
+    <ul class="checks tight">
+      <li>Toda llamada saliente (HTTP, BD, caché, cola) tiene un timeout explícito que cabe en el presupuesto de latencia de quien llama</li>
+      <li>Reintentos: solo errores transitorios, con límite, espera exponencial con jitter, una sola capa, idempotentes o con clave</li>
+      <li>Sin excepciones silenciadas; causas conservadas; 4xx frente a 5xx correctos</li>
+      <li>Colas, pools y concurrencia acotados, con comportamiento definido cuando se llenan</li>
+      <li>Registros estructurados, con ID de solicitud y niveles razonables; sin secretos ni datos personales innecesarios</li>
+      <li>Métricas RED por endpoint; latencia como histogramas; etiquetas de baja cardinalidad</li>
+      <li>Contexto de la traza propagado a las llamadas aguas abajo y al trabajo en segundo plano</li>
+      <li>Liveness y readiness separadas; la readiness solo comprueba las dependencias críticas</li>
+      <li>Alertas nuevas basadas en síntomas, accionables y con runbook</li>
+      <li>Dependencia nueva: ¿qué les pasa a <i>nuestros</i> usuarios cuando está lenta o caída?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>19.1 Instrumenta P2</b><br>Escribe tú la especificación (IDs de solicitud, registros JSON, métricas RED con plantillas de ruta). Haz que el agente la implemente y revisa el diff línea por línea. Luego añade trazado con OpenTelemetry.</div>
+    <div class="callout lab smaller"><b>19.2 Una dependencia que se porta mal</b><br>Un proveedor de pagos falso en 127.0.0.1:9100. Observa cómo un retraso de 30 s tumba <code>GET /events</code>. Especifica y prueba timeouts, reintentos con jitter y claves de idempotencia. ★ Cortacircuitos.</div>
+    <div class="callout lab smaller"><b>19.3 SLO y un incidente simulado</b><br>Define dos SLO y alertas por tasa de consumo. Tu pareja rompe en secreto tu servicio; tienes 20 minutos para detectar, mitigar y diagnosticar. Luego redacta el análisis posincidente.</div>
+  </div>
+  <p class="smaller muted">Enlaza el puerto de cada herramienta local a <code>127.0.0.1</code> (p. ej. <code>"127.0.0.1:9090:9090"</code> en Docker Compose).</p>
+  <aside class="notes">Prometheus almacena métricas y Grafana dibuja paneles a partir de ellas; Docker Compose inicia varios contenedores (entornos aislados, Herramientas T6) desde un archivo. curl es un comando de terminal que envía una solicitud web. 127.0.0.1 significa solo esta computadora. Un proveedor falso es un servidor sustituto que controlas, para hacer pruebas.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Tu SLO es 99.9% durante 30 días. A mitad del mes has usado el 80% del presupuesto. ¿Qué debería cambiar?</li>
+      <li class="fragment" data-fragment-index="1">El p99 de un endpoint es 400 ms. Fijas el timeout del cliente en 30 s «por si acaso». ¿Qué está mal?</li>
+      <li class="fragment" data-fragment-index="2">El agente añade reintentos alrededor de <code>POST /payments</code>. ¿Qué pregunta decide si eso es seguro?</li>
+      <li class="fragment" data-fragment-index="3">La latencia promedio se ve plana tras un despliegue, pero los usuarios se quejan. ¿Qué miras?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) Estás consumiendo más rápido que un ritmo parejo (1.6× el ritmo). Frena los lanzamientos arriesgados y dedica esfuerzo a la fiabilidad hasta que baje la tasa de consumo. (2) Un timeout de 30 s no te protege: los hilos se acumulan durante 30 s y el presupuesto de quien llama ya se agotó hace mucho. Fíjalo algo por encima del p99.9 de la dependencia y dentro de tu presupuesto de latencia. (3) Si la primera llamada tuvo éxito pero se perdió la respuesta, ¿reintentar cobra dos veces? Reintenta solo con una clave de idempotencia. (4) La cola: p95, p99, p99.9 por ruta, y una traza de una solicitud lenta. Una media oculta un 1% lento.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>La fiabilidad se mide: los SLI y los SLO la definen; los <b>presupuestos de error</b> la convierten en decisiones.</li>
+    <li><b>Lento es peor que caído.</b> Cada llamada de red lleva un timeout.</li>
+    <li>Los reintentos curan o causan caídas: <b>espera exponencial, jitter, límites, una sola capa, idempotencia</b>.</li>
+    <li><b>Acota todo.</b> Rechaza rápido en lugar de aceptar trabajo que no puedes terminar.</li>
+    <li>Los registros estructurados con IDs de solicitud, las métricas RED como histogramas y las trazas hacen diagnosticables los problemas.</li>
+    <li>Avisa por <b>síntomas</b>, con un runbook. En los incidentes, <b>mitiga primero</b> y luego redacta un análisis posincidente sin culpas.</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const S = Viz.util.s, esc = Viz.util.esc;
+  // seeded PRNG (mulberry32) so every viz is reproducible
+  const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const normal = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+  const pct = (sorted, p) => sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
+  const fmtDur = (min) => min >= 1440 ? (min / 1440).toFixed(2) + ' días' : min >= 60 ? (min / 60).toFixed(1) + ' h' : min >= 1 ? min.toFixed(1) + ' min' : (min * 60).toFixed(0) + ' s';
+
+  // ---------------------------------------------------------------- story
+  Viz.graph('#graph-story', {
+    width: 960, height: 380, directed: true, interval: 1800, side: true,
+    nodes: [
+      { id: 'u', x: 90, y: 190, shape: 'rect', w: 130, h: 56, label: 'Fans', sub: 'venta 10:00' },
+      { id: 'lb', x: 290, y: 190, shape: 'rect', w: 130, h: 56, label: 'Balanceador' },
+      { id: 'api', x: 500, y: 190, shape: 'rect', w: 150, h: 64, label: 'API de entradas', sub: 'P2' },
+      { id: 'pay', x: 740, y: 100, shape: 'rect', w: 160, h: 56, label: 'Pagos', sub: 'p50 200 ms' },
+      { id: 'db', x: 740, y: 290, shape: 'db', w: 130, h: 70, label: 'Postgres' },
+    ],
+    edges: [{ from: 'u', to: 'lb' }, { from: 'lb', to: 'api' }, { from: 'api', to: 'pay' }, { from: 'api', to: 'db' }],
+    frames: [
+      { packets: [{ from: 'u', to: 'lb', via: ['api', 'pay'], label: 'pago', cls: 'ok' }], side: '<div class="side-title">09:59</div>Todo funciona. p99 del pago: 450 ms.', caption: 'Una mañana normal' },
+      { nodes: { pay: { cls: 'amber', sub: 'p50 20 s' } }, packets: [{ from: 'api', to: 'pay', label: 'esperando…', cls: 'amber', stay: true }], side: '<div class="side-title">10:00</div>El proveedor de pagos pasa de 200 ms a <b>20 s</b>.', caption: 'No cambió nada en nuestro código' },
+      { nodes: { api: { cls: 'bad', badge: '8/8 ocupados' } }, side: '<div class="side-title">10:01</div>Cada hilo de trabajo está atascado en una llamada de pago. <code>GET /events</code> también se encola.' },
+      { nodes: { lb: 'bad' }, packets: [{ from: 'u', to: 'lb', label: 'reintento ×2', cls: 'bad' }], side: '<div class="side-title">10:02</div>Fallan las comprobaciones de salud. Los usuarios pulsan reintentar y duplican el tráfico.' },
+      { nodes: { u: 'bad' }, side: '<div class="side-title">10:20</div>Sin IDs de solicitud, sin gráficas de latencia, sin alertas. <b>Te enteras por las redes sociales.</b>', caption: 'El sistema está caído y nadie puede decir cuándo empezó' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- nines
+  (() => {
+    const slos = [0.99, 0.999, 0.9999, 0.99999];
+    const frames = [{ rows: [{ label: 'SLO', cells: ['presupuesto', 'cada 30 días', 'por año', 'por 1M sol.'].map((v) => ({ v, cls: 'ghost', w: 1 })) }], caption: 'Inactividad permitida = (1 − SLO) × ventana' }];
+    for (let k = 1; k <= slos.length; k++) {
+      const rows = [frames[0].rows[0]];
+      slos.slice(0, k).forEach((p, j) => {
+        const b = 1 - p;
+        rows.push({ label: (p * 100).toFixed(3).replace(/0+$/, '').replace(/\.$/, '') + '%', cells: [
+          { v: +(b * 100).toPrecision(2) + '%', w: 1, cls: j === k - 1 ? 'hl' : '' },
+          { v: fmtDur(b * 30 * 1440), w: 1, cls: j === k - 1 ? 'hl' : 'blue' },
+          { v: fmtDur(b * 365 * 1440), w: 1, cls: j === k - 1 ? 'hl' : 'blue' },
+          { v: Math.round(b * 1e6).toLocaleString() + ' fallos', w: 1, cls: j === k - 1 ? 'hl' : 'blue' },
+        ] });
+      });
+      frames.push({ rows, caption: k === slos.length ? 'Cada nueve adicional divide el presupuesto entre diez. Cinco nueves dejan 26 s al mes, menos que una reversión de despliegue.' : `${(slos[k - 1] * 100)}%: ${fmtDur((1 - slos[k - 1]) * 30 * 1440)} al mes` });
+    }
+    Viz.cells('#cells-nines', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- budget burn-down
+  (() => {
+    // budget % spent per day (illustrative): steady ~1.2%/day, a bad deploy on day 9, a slow leak days 17-20
+    const daily = [];
+    for (let d = 0; d < 30; d++) daily.push(d === 9 ? 26 : d >= 17 && d <= 20 ? 5 : 1.2);
+    const cum = [100]; daily.forEach((x) => cum.push(cum[cum.length - 1] - x));
+    const remaining = (d) => { const i = Math.min(29, Math.floor(d)); return cum[i] + (cum[i + 1] - cum[i]) * (d - i); };
+    Viz.plot('#plot-budget', {
+      x: [0, 30], y: [-20, 100], mode: 'sweep', sweepSteps: 30, interval: 450, height: 360,
+      xlabel: 'día de la ventana de 30 días', ylabel: 'presupuesto de error restante (%)',
+      series: [
+        { label: 'presupuesto restante', f: remaining, color: 0 },
+        { label: 'ritmo parejo', f: (d) => 100 - (100 * d) / 30, color: 6, dashed: true },
+      ],
+      caption: (fr) => { const d = fr.sweep;
+        const r = remaining(d), even = 100 - (100 * d) / 30;
+        if (d >= 9 && d < 10.5) return `Día ${d.toFixed(0)}: un despliegue defectuoso gasta el <b>26%</b> del presupuesto del mes en una tarde`;
+        if (r < 0) return `Día ${d.toFixed(0)}: presupuesto <b>agotado</b>. SLO incumplido en esta ventana.`;
+        if (r < even - 25) return `Día ${d.toFixed(0)}: queda ${r.toFixed(0)}% frente a ${even.toFixed(0)}% al ritmo previsto. Congela los lanzamientos arriesgados; arregla la fiabilidad.`;
+        return `Día ${d.toFixed(0)}: queda ${r.toFixed(0)}% del presupuesto (ritmo parejo: ${even.toFixed(0)}%)`;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- burn-rate alert (synthetic)
+  (() => {
+    const r = rng(19);
+    const pts = [];
+    for (let m = 0; m <= 720; m += 5) {
+      let e = 0.05 + 0.03 * r();
+      if (m >= 120 && m < 135) e = 3.0;          // brief spike
+      if (m >= 360 && m < 480) e = 2.3 + 0.4 * r(); // incident
+      pts.push([m / 60, e]);
+    }
+    const hourly = pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 11), i + 1); return [p[0], w.reduce((a, b) => a + b[1], 0) / w.length]; });
+    const thr = 1.44;
+    const fire = pts.findIndex((p, i) => p[1] > thr && hourly[i][1] > thr);
+    const spikeShort = pts.findIndex((p) => p[1] > thr);
+    const fireT = pts[fire][0];
+    const hm = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+    Viz.plot('#plot-burn', {
+      x: [0, 12], y: [0, 3.5], interval: 1800, height: 360,
+      xlabel: 'horas', ylabel: 'proporción de errores (%)',
+      series: [
+        { label: 'proporción de errores a 5 min', points: pts, color: 2, caption: `Ventana corta. Por sí sola, enviaría una página a las ${hm(pts[spikeShort][0])} por un contratiempo de 15 minutos.` },
+        { label: 'proporción de errores a 1 hora', points: hourly, color: 0, caption: 'Ventana larga: el pico breve apenas la mueve' },
+        { label: 'consumo 14.4× = 1.44%', points: [[0, thr], [12, thr]], color: 3, dashed: true, caption: `Envía la página cuando <b>ambas</b> ventanas superan 1.44%. Se dispara por primera vez a las <b>${hm(fireT)}</b>, ${Math.round((fireT - 6) * 60)} min después de empezar el incidente. El contratiempo nunca envía una página.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- serial availability
+  (() => {
+    const deps = [['api', 'API de P2', 0.9995], ['db', 'Postgres', 0.9995], ['pay', 'Pagos', 0.999]];
+    const frames = [];
+    let prod = 1;
+    const tbl = (rows, total) => Viz.util.sideTable(['parte', 'disp.'], rows.concat([['= toda la ruta', `${(total * 100).toFixed(3)}%`]]));
+    const rows = [];
+    frames.push({ nodes: { api: { hidden: true }, api2: { hidden: true }, db: { hidden: true }, pay: { hidden: true } }, side: '<div class="side-title">Cada solicitud necesita…</div>', caption: 'Una solicitud de reserva necesita que funcione cada una de estas' });
+    deps.forEach(([id, label, a]) => {
+      prod *= a; rows.push([label, (a * 100).toFixed(2) + '%']);
+      frames.push({ nodes: { [id]: { hidden: false, cls: 'current', badge: (a * 100).toFixed(2) + '%' } }, side: tbl(rows.slice(), prod), caption: `× ${a} → ${(prod * 100).toFixed(3)}%. Cada dependencia obligatoria solo puede reducir la disponibilidad.` });
+      frames.push({ nodes: { [id]: { cls: 'ok' } }, side: tbl(rows.slice(), prod) });
+    });
+    frames.pop();
+    frames.push({ nodes: { pay: { cls: 'ok' } }, side: tbl(rows.slice(), prod) + `<p style="font-size:14px">≈ ${fmtDur((1 - prod) * 30 * 1440)} de fallo al mes</p>`, caption: `En el mejor caso ≈ ${(prod * 100).toFixed(1)}%: peor que cualquiera de las partes por separado` });
+    const two = 1 - 0.01 * 0.01;
+    frames.push({ reset: true, nodes: { api: { cls: 'ok', badge: '99%' }, api2: { hidden: false, cls: 'ok', badge: '99%' }, db: { hidden: true }, pay: { hidden: true } }, edges: { 'lb-api2': '' }, side: `<div class="side-title">Redundancia</div>Dos réplicas al 99%, <b>independientes</b>:<br>1 − 0.01² = <b>${(two * 100).toFixed(2)}%</b>`, caption: 'Las réplicas en paralelo ayudan, si sus fallos son independientes' });
+    frames.push({ nodes: { api: 'bad', api2: 'bad' }, side: '<div class="side-title">Fallo correlacionado</div>El mismo despliegue defectuoso, el mismo rack, la misma configuración: ambas fallan juntas, y la cuenta anterior es ficción.', caption: 'Los fallos correlacionados importan más que la fiabilidad de cada componente' });
+    Viz.graph('#graph-serial', {
+      width: 960, height: 340, directed: true, interval: 1400, side: true, frames,
+      nodes: [
+        { id: 'lb', x: 90, y: 195, shape: 'rect', w: 120, h: 52, label: 'Solicitud' },
+        { id: 'api', x: 320, y: 130, shape: 'rect', w: 140, h: 56, label: 'API de P2' },
+        { id: 'api2', x: 320, y: 260, shape: 'rect', w: 140, h: 56, label: 'API de P2 n.º 2', hidden: true },
+        { id: 'db', x: 570, y: 130, shape: 'db', w: 130, h: 70, label: 'Postgres' },
+        { id: 'pay', x: 810, y: 130, shape: 'rect', w: 140, h: 56, label: 'Pagos' },
+      ],
+      edges: [{ from: 'lb', to: 'api' }, { from: 'lb', to: 'api2' }, { from: 'api', to: 'db' }, { from: 'db', to: 'pay' }],
+    });
+  })();
+
+  Viz.plot('#plot-tail', {
+    x: [1, 100], y: [0, 1], mode: 'sweep', sweepSteps: 33, interval: 350, height: 340,
+    xlabel: 'llamadas al backend por página (n)', ylabel: 'P(al menos una llamada lenta)',
+    series: [{ label: '1 − 0.98ⁿ', f: (n) => 1 - Math.pow(0.98, n), color: 3 }, { label: '1 − 0.99ⁿ', f: (n) => 1 - Math.pow(0.99, n), color: 2 }],
+    caption: (fr) => { const n = fr.sweep; return `n = ${Math.round(n)}: el ${(100 * (1 - Math.pow(0.98, Math.round(n)))).toFixed(0)}% de las páginas espera al menos una llamada más lenta que el p98 de esa llamada`; },
+  });
+
+  // ---------------------------------------------------------------- cascading failure
+  (() => {
+    const busy = (n, extra) => ({ badge: `hilos ${n}/8`, ...(extra || {}) });
+    Viz.graph('#graph-cascade', {
+      width: 960, height: 400, directed: true, interval: 1700, side: true,
+      nodes: [
+        { id: 'users', x: 80, y: 200, shape: 'rect', w: 110, h: 56, label: 'Usuarios' },
+        { id: 'lb', x: 270, y: 200, shape: 'rect', w: 120, h: 56, label: 'Balanceador' },
+        { id: 'a1', x: 520, y: 110, shape: 'rect', w: 140, h: 56, label: 'API-1' },
+        { id: 'a2', x: 520, y: 300, shape: 'rect', w: 140, h: 56, label: 'API-2' },
+        { id: 'pay', x: 830, y: 200, shape: 'rect', w: 150, h: 56, label: 'Pagos', sub: '20 s por llamada' },
+      ],
+      edges: [{ from: 'users', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'a1', to: 'pay' }, { from: 'a2', to: 'pay' }],
+      frames: [
+        { nodes: { a1: busy(1), a2: busy(1), pay: 'amber' }, packets: [{ from: 'a1', to: 'pay', label: 'cobro', cls: 'amber', stay: true }], side: '<div class="side-title">t = 0 s</div>Los pagos se ralentizan a 20 s. Cada llamada deja atascado un hilo de trabajo.', caption: 'Una dependencia lenta' },
+        { nodes: { a1: busy(4), a2: busy(4) }, packets: [{ from: 'a1', to: 'pay', label: '+3', cls: 'amber', stay: true }, { from: 'a2', to: 'pay', label: '+3', cls: 'amber', stay: true }], side: '<div class="side-title">t = 2 s</div>Siguen llegando solicitudes de pago. Sin timeout, nada regresa.' },
+        { nodes: { a1: busy(8, { cls: 'bad' }), a2: busy(8, { cls: 'bad' }) }, packets: [{ from: 'lb', to: 'a1', label: 'GET /events', cls: 'bad', lost: true }], side: '<div class="side-title">t = 4 s</div>Los 16 hilos esperan a los pagos. <code>GET /events</code>, que nunca toca los pagos, también agota el tiempo.', caption: '<b>Agotamiento de hilos:</b> la dependencia lenta ha consumido el recurso compartido' },
+        { nodes: { a1: { cls: 'down', badge: 'no saludable' } }, edges: { 'lb-a1': 'faint' }, packets: [{ from: 'lb', to: 'a2', label: 'todo el tráfico', cls: 'bad' }], side: '<div class="side-title">t = 10 s</div>API-1 falla su comprobación de salud. El balanceador de carga envía todo a API-2…' },
+        { nodes: { a2: { cls: 'down', badge: 'no saludable' }, lb: 'bad' }, edges: { 'lb-a2': 'faint' }, packets: [{ from: 'users', to: 'lb', label: 'tormenta de reintentos', cls: 'bad' }], side: '<div class="side-title">t = 15 s</div>…que se cae más rápido. Los usuarios reintentan. Una dependencia lenta se convirtió en una <b>caída total</b>.', caption: 'Cascada: lento → agotado → no saludable → la carga se desplaza → sobrecarga → reintentos' },
+        { reset: true, nodes: { a1: busy(3, { cls: 'ok' }), a2: busy(3, { cls: 'ok' }), pay: { cls: 'amber', sub: 'sigue lento' } }, edges: { 'a1-pay': 'dashed', 'a2-pay': 'dashed' }, packets: [{ from: 'a1', to: 'pay', label: 'timeout 2 s', cls: 'bad', lost: true }, { from: 'lb', to: 'a2', label: 'GET /events ✓', cls: 'ok' }], side: '<div class="side-title">Con los patrones</div>Timeout de 2 s · pool acotado de 3 para pagos · cortacircuitos · 503 solo para el pago.', caption: 'El pago se degrada; todo lo demás sigue funcionando' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-timeout', {
+    title: 'zsh · /tmp/slides-19 (slow.py en 127.0.0.1:9100)', interval: 1900,
+    steps: [
+      { comment: 'el servidor duerme 30 s por solicitud', cmd: 'python3 slow.py &', out: '' },
+      { comment: 'urlopen(url) sin timeout', cmd: 'python3 client_notimeout.py', out: "b'ok' after 30.01s", cls: 'err', caption: 'Sin timeout: quien llama se queda atascado tanto como el servidor' },
+      { comment: 'urlopen(url, timeout=2.0)', cmd: 'python3 client.py 2.0', out: 'TimeoutError: timed out  after 2.01s', cls: 'ok', caption: 'Con un timeout: un fallo rápido y manejable' },
+      { cmd: 'kill %1', out: '' },
+    ],
+  });
+
+  Viz.sequence('#seq-budget', {
+    rowHeight: 40,
+    actors: [{ id: 'c', label: 'Cliente', cls: 'blue' }, { id: 'api', label: 'POST /confirm', cls: 'purple' }, { id: 'db', label: 'Postgres', cls: 'green' }, { id: 'pay', label: 'Pagos', cls: 'amber' }],
+    intro: 'Promesa del endpoint: p99 por debajo de 1,000 ms',
+    steps: [
+      { from: 'c', to: 'api', label: 'confirmar retención 42', time: '0 ms', cls: 'blue' },
+      { from: 'api', to: 'db', label: 'SELECT hold (timeout 100 ms)', caption: 'El p99.9 de la BD es 40 ms, así que 100 ms es generoso' },
+      { from: 'db', to: 'api', label: 'fila', dashed: true, time: '35 ms' },
+      { from: 'api', to: 'pay', label: 'cobro (timeout 700 ms, sin reintento)', cls: 'amber', caption: 'El p99.9 de pagos es 600 ms. No hay margen en el presupuesto para un segundo intento.' },
+      { from: 'pay', to: 'api', label: 'timeout', lost: true, time: '735 ms' },
+      { from: 'api', to: 'c', label: '503 payment_unavailable, Retry-After: 5', dashed: true, cls: 'red', time: '740 ms', caption: 'Un fallo claro y rápido dentro de la promesa, y una clave de idempotencia hace seguro el reintento posterior' },
+    ],
+  });
+
+  Viz.terminal('#term-retry', {
+    title: 'python3 retry_demo.py', interval: 1500,
+    steps: [
+      { cmd: 'python3 retry_demo.py', outHtml: 'attempt 1: <span class="r">503 from provider (call 1)</span>; sleeping <span class="y">24 ms</span> <span class="d">(bound 100 ms)</span>' },
+      { outHtml: 'attempt 2: <span class="r">503 from provider (call 2)</span>; sleeping <span class="y">21 ms</span> <span class="d">(bound 200 ms)</span>', caption: 'El límite se duplica; la espera real es aleatoria por debajo de él' },
+      { outHtml: "attempt 3: <span class=\"g\">ok -> 'paid'</span>  total 0.052s", caption: 'Dos fallos transitorios absorbidos en 52 ms. Un 400 se habría lanzado de inmediato.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- thundering herd simulation
+  (() => {
+    const N = 500, CAP = 40, BIN = 50, T = 3000, MAXA = 8, BASE = 100, CEIL = 1600;
+    function simulate(jitter, seed) {
+      const r = rng(seed);
+      let pending = []; for (let i = 0; i < N; i++) pending.push({ t: 0, a: 0 });
+      const counts = new Array(T / BIN).fill(0);
+      let done = 0, drainedAt = null;
+      for (let b = 0; b < T / BIN; b++) {
+        const lo = b * BIN, hi = lo + BIN;
+        const now = pending.filter((p) => p.t >= lo && p.t < hi);
+        pending = pending.filter((p) => !(p.t >= lo && p.t < hi));
+        counts[b] = now.length;
+        now.forEach((p, k) => {
+          if (k < CAP) { done++; return; }
+          if (p.a + 1 >= MAXA) return;
+          const bound = Math.min(CEIL, BASE * 2 ** p.a);
+          const d = jitter ? r() * bound : bound;
+          pending.push({ t: p.t + d, a: p.a + 1 });
+        });
+        if (drainedAt == null && done === N) drainedAt = hi;
+      }
+      return { pts: counts.map((c, b) => [b * BIN, c]), done, drainedAt };
+    }
+    const sync = simulate(false, 1), jit = simulate(true, 7);
+    Viz.plot('#plot-herd', {
+      x: [0, T], y: [0, 520], interval: 2200, height: 360,
+      xlabel: 'tiempo (ms)', ylabel: 'solicitudes que llegan por cada 50 ms',
+      series: [
+        { label: 'espera exponencial, sin jitter', points: sync.pts, color: 3, caption: `Sin jitter: todos reintentan a los 100, 300, 700, 1500 ms… al unísono. Solo pasan ${CAP} por oleada; ${sync.done}/${N} atendidas en 3 s.` },
+        { label: 'espera exponencial + jitter completo', points: jit.pts, color: 1, caption: `El jitter completo reparte los reintentos. ${jit.done}/${N} atendidas${jit.drainedAt ? `; cola vaciada a los ${jit.drainedAt} ms` : ''}.` },
+        { label: 'capacidad del servidor', points: [[0, CAP], [T, CAP]], color: 6, dashed: true, caption: 'Los clientes sincronizados siguen machacando a múltiplos de la capacidad. Los que tienen jitter se quedan sobre todo por debajo.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- retry amplification
+  (() => {
+    const layers = ['navegador', 'gateway', 'servicio', 'biblioteca cliente'];
+    const frames = [];
+    for (let k = 0; k <= layers.length; k++) {
+      frames.push({ rows: layers.map((l, j) => ({ label: l, cells: [{ v: j < k ? '×3' : '', cls: j < k ? 'hl' : 'empty', w: 1 }, { v: j < k ? (3 ** (j + 1)).toString() + ' llamadas' : '', cls: j < k ? (j === layers.length - 1 ? 'bad' : 'blue') : 'empty', w: 2 }] })), caption: k === 0 ? 'Cada capa reintenta «amablemente» hasta 3 veces' : k === layers.length ? 'Un clic del usuario → <b>81</b> llamadas a una base de datos que ya está en apuros. Reintenta en una sola capa, normalmente la más cercana al fallo.' : `${layers[k - 1]} reintenta: ${3 ** k} llamadas aguas abajo` });
+    }
+    Viz.cells('#cells-amp', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- circuit breaker (real logic)
+  (() => {
+    // dependency health per tick: ok until 4, failing 4..13, recovered from 14
+    const depOk = (t) => t < 4 || t >= 14;
+    const THRESH = 3, COOL = 3;
+    let state = 'closed', fails = 0, openedAt = 0;
+    const log = [], frames = [];
+    for (let t = 0; t < 18; t++) {
+      let ev, cls;
+      if (state === 'open' && t - openedAt >= COOL) state = 'half';
+      if (state === 'open') { ev = 'falla rápido (no se envía)'; cls = 'fast'; }
+      else {
+        const ok = depOk(t);
+        if (ok) { ev = state === 'half' ? 'sonda ✓ → cerrado' : 'llamada ✓'; cls = 'ok'; fails = 0; state = 'closed'; }
+        else {
+          fails++;
+          if (state === 'half') { ev = 'sonda ✗ → abierto'; state = 'open'; openedAt = t; }
+          else if (fails >= THRESH) { ev = `llamada ✗ (${fails}) → abierto`; state = 'open'; openedAt = t; }
+          else ev = `llamada ✗ (${fails})`;
+          cls = 'bad';
+        }
+      }
+      log.push({ t, ev, cls });
+      frames.push({ state, fails, log: log.slice(-9), sent: log.filter((x) => x.cls !== 'fast').length, total: log.length, dep: depOk(t), caption: `ciclo ${t}: ${ev}${depOk(t) ? '' : ' (la dependencia está caída)'}` });
+    }
+    const pos = { closed: [150, 250], open: [420, 80], half: [420, 330] };
+    const names = { closed: 'CERRADO', open: 'ABIERTO', half: 'SEMIABIERTO' };
+    Viz.custom('#cb', {
+      frames, interval: 900, className: 'svgviz',
+      init(stage) {
+        const wrap = Viz.util.h('div', { class: 'cols w60' });
+        const svg = S('svg', { viewBox: '0 0 600 420' });
+        const defs = S('defs'); const m = S('marker', { id: 'cbar', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }); m.append(S('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#64748b' })); defs.append(m); svg.append(defs);
+        const arc = (d, label, lx, ly) => { svg.append(S('path', { d, fill: 'none', stroke: '#94a3b8', 'stroke-width': 2.5, 'marker-end': 'url(#cbar)' })); const t = S('text', { x: lx, y: ly, 'font-size': 15, fill: '#475569', 'font-weight': 600, 'text-anchor': 'middle' }); t.textContent = label; svg.append(t); };
+        arc('M 200 210 Q 250 110 355 85', `${THRESH} fallos`, 230, 130);
+        arc('M 440 145 Q 470 205 440 265', `tras ${COOL} ciclos`, 530, 210);
+        arc('M 360 330 Q 250 330 205 290', 'sonda ok', 255, 355);
+        arc('M 400 265 Q 370 205 400 145', 'sonda falla', 330, 210);
+        this.nodes = {};
+        for (const [k, [x, y]] of Object.entries(pos)) {
+          const g = S('g'); const c = S('circle', { cx: x, cy: y, r: 62, fill: '#fff', stroke: '#64748b', 'stroke-width': 3 });
+          const t = S('text', { x, y: y + 6, 'text-anchor': 'middle', 'font-size': k === 'half' ? 16 : 20, 'font-weight': 800, fill: '#1e293b' }); t.textContent = names[k];
+          g.append(c, t); svg.append(g); this.nodes[k] = c;
+        }
+        this.meta = S('text', { x: 20, y: 400, 'font-size': 16, fill: '#475569' }); svg.append(this.meta);
+        this.logEl = Viz.util.h('div', { class: 'cb-log' });
+        wrap.append(svg, this.logEl); stage.append(wrap);
+      },
+      render(f) {
+        const colors = { closed: ['#d1fae5', '#059669'], open: ['#fee2e2', '#dc2626'], half: ['#fef3c7', '#d97706'] };
+        for (const [k, c] of Object.entries(this.nodes)) { const on = k === f.state; c.setAttribute('fill', on ? colors[k][0] : '#fff'); c.setAttribute('stroke', on ? colors[k][1] : '#cbd5e1'); c.setAttribute('stroke-width', on ? 5 : 2); }
+        this.meta.textContent = `fallos consecutivos: ${f.fails}   ·   llamadas enviadas a la dependencia: ${f.sent} de ${f.total}`;
+        this.logEl.innerHTML = '<div class="side-title">Registro de llamadas</div>' + f.log.map((x) => `<div style="color:${x.cls === 'ok' ? 'var(--ok)' : x.cls === 'bad' ? 'var(--bad)' : 'var(--muted)'}">t${String(x.t).padStart(2, '0')}  ${esc(x.ev)}</div>`).join('');
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- bulkheads
+  (() => {
+    const row = (label, cells, note) => ({ label, cells, note });
+    const T = (v, cls) => ({ v, cls, w: 1 });
+    const frames = [
+      { rows: [row('pool compartido', Array.from({ length: 8 }, () => T('libre', 'ghost')), '8 hilos de trabajo')], caption: 'Un único pool compartido de 8 hilos para todos los endpoints' },
+      { rows: [row('pool compartido', [T('pago', 'bad'), T('pago', 'bad'), T('pago', 'bad'), T('eventos', 'ok'), T('pago', 'bad'), T('reten.', 'ok'), T('libre', 'ghost'), T('libre', 'ghost')], 'los pagos se ralentizan')], caption: 'Los pagos se ralentizan; sus llamadas se acumulan' },
+      { rows: [row('pool compartido', Array.from({ length: 8 }, () => T('pago', 'bad')), 'eventos y retenciones en cola: caída')], caption: 'Sin mamparos: los pagos se quedan con todos los hilos' },
+      { rows: [row('pool de pagos', [T('pago', 'bad'), T('pago', 'bad'), T('pago', 'bad')], 'acotado a 3; lleno → 503 rápido'), row('todo lo demás', [T('eventos', 'ok'), T('reten.', 'ok'), T('eventos', 'ok'), T('libre', 'ghost'), T('libre', 'ghost')], 'sigue atendiendo')], caption: '<b>Mamparo:</b> un pool separado y acotado por dependencia. Cuando el pool de pagos está lleno, el pago recibe un 503 rápido y todo lo demás no se ve afectado.' },
+    ];
+    Viz.cells('#cells-bulk', { frames, interval: 1800 });
+  })();
+
+  Viz.terminal('#term-queue', {
+    title: 'python3 queue_demo.py', interval: 900,
+    steps: [
+      { cmd: 'python3 queue_demo.py', out: 'accepted req-0  (depth 1)\naccepted req-1  (depth 2)\naccepted req-2  (depth 3)', cls: 'ok' },
+      { outHtml: '<span class="r">rejected req-3: queue.Full -> respond 503 + Retry-After\nrejected req-4: queue.Full -> respond 503 + Retry-After</span>', caption: '<code>Queue(maxsize=3)</code> + <code>put_nowait</code>: lleno significa un rechazo rápido y explícito' },
+    ],
+  });
+
+  Viz.graph('#graph-health', {
+    width: 960, height: 360, directed: true, interval: 1700, side: true,
+    nodes: [
+      { id: 'lb', x: 90, y: 180, shape: 'rect', w: 130, h: 56, label: 'Balanceador' },
+      { id: 'a1', x: 420, y: 80, shape: 'rect', w: 120, h: 52, label: 'API-1' },
+      { id: 'a2', x: 420, y: 180, shape: 'rect', w: 120, h: 52, label: 'API-2' },
+      { id: 'a3', x: 420, y: 280, shape: 'rect', w: 120, h: 52, label: 'API-3' },
+      { id: 'db', x: 780, y: 110, shape: 'db', w: 130, h: 70, label: 'Postgres', sub: 'crítica' },
+      { id: 'rec', x: 780, y: 270, shape: 'rect', w: 150, h: 52, label: 'Recomend.', sub: 'opcional' },
+    ],
+    edges: [{ from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a2', to: 'db' }, { from: 'a2', to: 'rec' }],
+    frames: [
+      { packets: [{ from: 'lb', to: 'a2', label: '/livez', cls: 'ok' }], side: '<div class="side-title">Liveness</div>«¿Está en ejecución el proceso?» No → <b>reiníciala</b>. Barata; no comprueba nada externo.' },
+      { packets: [{ from: 'lb', to: 'a2', label: '/readyz', cls: 'blue' }, { from: 'a2', to: 'db', label: 'ping', cls: 'blue', delay: 1 }], side: '<div class="side-title">Readiness</div>«¿Puedo atender ahora?» No → <b>deja de enviarme tráfico</b>. Comprueba solo las dependencias críticas.' },
+      { nodes: { rec: 'down' }, packets: [{ from: 'a2', to: 'rec', label: 'ping', cls: 'bad', lost: true }], side: '<div class="side-title">La trampa</div>Una comprobación de readiness «exhaustiva» también hace ping al servicio opcional de recomendaciones, que acaba de tener un contratiempo…', caption: 'Las comprobaciones de salud generadas por IA suelen ser «profundas»: comprueban todo' },
+      { nodes: { a1: 'down', a2: 'down', a3: 'down', lb: 'bad' }, edges: { 'lb-a1': 'faint', 'lb-a2': 'faint', 'lb-a3': 'faint' }, side: '<div class="side-title">Resultado</div>Todas las réplicas reportan «no listas» a la vez. Toda la flota sale de rotación por una funcionalidad que podrías haber ocultado.', caption: 'Readiness: solo las dependencias críticas. Las opcionales se degradan con elegancia.' },
+    ],
+  });
+
+  Viz.terminal('#term-cause', {
+    title: 'python3 cause_demo.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 cause_demo.py', out: 'Traceback (most recent call last):\n  File "cause_demo.py", line 6, in confirm\n    charge()\n  File "cause_demo.py", line 3, in charge\n    raise TimeoutError("payment provider read timed out after 3.0s")\nTimeoutError: payment provider read timed out after 3.0s', cls: 'err', caption: 'El fallo original' },
+      { outHtml: '\n<span class="y">The above exception was the direct cause of the following exception:</span>\n\nTraceback (most recent call last):\n  File "cause_demo.py", line 9, in &lt;module&gt;\n    confirm()\n  File "cause_demo.py", line 8, in confirm\n    raise BookingError("could not confirm hold 42") from e\n<span class="r">BookingError: could not confirm hold 42</span>', caption: '<code>raise … from e</code>: un error de dominio para quien llama, y la causa real para quien depura' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- logs
+  (() => {
+    const structured = '{"ts": "2026-12-10T09:14:03.512Z", "level": "ERROR", "msg": "booking_failed", "request_id": "req-7f3a9c", "route": "/v1/holds/{id}/confirm", "event_id": 42, "seats": 2, "reason": "payment_timeout", "duration_ms": 3012}';
+    const pretty = structured.replace(/"(\w+)": ("[^"]*"|\d+)/g, '<span class="k">"$1"</span>: <span class="v">$2</span>');
+    Viz.frames('#frames-logs', {
+      interval: 2400,
+      frames: [
+        { html: '<h4>No estructurado</h4><div class="loglines">print("booking failed")\n<span class="bad">booking failed</span>\n<span class="bad">booking failed</span>\n<span class="dim">…¿qué reserva? ¿qué usuario? ¿cuánto tardó? ¿por qué?</span></div>', caption: 'Solo se puede buscar con grep, sin contexto para correlacionar' },
+        { html: '<h4>No estructurado</h4><div class="loglines"><span class="bad">booking failed</span></div><h4 style="margin-top:12px">Estructurado (JSON), salida real</h4><div class="loglines">' + pretty + '</div>', caption: 'Cada campo se puede consultar. <b>request_id</b> te permite encontrar todas las líneas de esta solicitud, en todos los servicios.' },
+        { html: '<h4>Estructurado (JSON), salida real</h4><div class="loglines">' + pretty + '</div><ul class="smaller checks" style="margin-top:10px"><li>Niveles usados con criterio: DEBUG, INFO, WARNING, ERROR</li><li><b>Plantilla</b> de la ruta, no la ruta sin procesar</li></ul><ul class="smaller crosses"><li>Nunca: contraseñas, tokens, cabeceras Authorization, cuerpos de solicitud completos, números de tarjeta</li></ul>', caption: 'Qué incluir y qué no registrar nunca (Módulo 18)' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-jq', {
+    title: 'zsh · /tmp/slides-19', interval: 1800,
+    steps: [
+      { comment: 'todos los errores: quién, qué estado, cuánto tardó', cmd: "jq -c 'select(.level==\"ERROR\") | {request_id, status, duration_ms}' app.log", out: '{"request_id":"req-7f3a9c","status":503,"duration_ms":3012}\n{"request_id":"req-7f3b10","status":503,"duration_ms":3008}', cls: 'ok', caption: 'Ambos fallos tardaron ~3 s: un timeout, no una caída' },
+      { comment: 'recuento de errores de una ruta', cmd: "jq -s 'map(select(.route==\"/v1/holds/{id}/confirm\")) | {n: length, errors: map(select(.status>=500))|length}' -c app.log", out: '{"n":5,"errors":2}', cls: 'ok', caption: 'Un SLI improvisado a partir de registros. (En producción usarías una métrica para esto.)' },
+      { comment: 'el equivalente no estructurado', cmd: 'grep -c ERROR app.log', out: '2', caption: 'Que es más o menos todo lo que grep puede decirte' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency histogram (synthetic, computed)
+  (() => {
+    const r = rng(2026);
+    const xs = [];
+    for (let i = 0; i < 2000; i++) {
+      const u = r();
+      let v;
+      if (u < 0.92) v = 45 * Math.exp(0.35 * normal(r));
+      else if (u < 0.99) v = 200 * Math.exp(0.3 * normal(r));
+      else v = 700 + 2300 * r();
+      xs.push(Math.round(v));
+    }
+    const sorted = xs.slice().sort((a, b) => a - b);
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const P = { p50: pct(sorted, 50), p95: pct(sorted, 95), p99: pct(sorted, 99) };
+    const BW = 10, MAXX = 500;
+    const bins = new Array(MAXX / BW).fill(0); let over = 0;
+    xs.forEach((v) => (v >= MAXX ? over++ : bins[Math.floor(v / BW)]++));
+    const ymax = Math.max(...bins);
+    const W = 960, H = 380, L = 60, R = 120, TOP = 20, B = 50;
+    const tx = (v) => L + (Math.min(v, MAXX) / MAXX) * (W - L - R);
+    const ty = (c) => TOP + (H - TOP - B) * (1 - c / ymax);
+    const marks = [
+      { key: 'media', v: mean, color: '#7c3aed', cap: `Media = <b>${mean.toFixed(0)} ms</b>. Muy pocas solicitudes están cerca de ella: la cola la arrastra a la derecha.` },
+      { key: 'p50', v: P.p50, color: '#059669', cap: `p50 (mediana) = <b>${P.p50} ms</b>: la mitad de las solicitudes son más rápidas` },
+      { key: 'p95', v: P.p95, color: '#d97706', cap: `p95 = <b>${P.p95} ms</b>: 1 de cada 20 solicitudes es más lenta que esto` },
+      { key: 'p99', v: P.p99, color: '#dc2626', cap: `p99 = <b>${P.p99} ms</b>: ${over} de 2,000 solicitudes (${(over / 20).toFixed(1)}%) tardaron más de ${MAXX} ms, hasta ${sorted[sorted.length - 1]} ms. Esa cola es el pago de alguien.` },
+    ];
+    const frames = [{ show: 0, caption: `2,000 latencias de solicitudes (sintéticas, con semilla), en rangos de ${BW} ms` }].concat(marks.map((m, k) => ({ show: k + 1, caption: m.cap })));
+    Viz.custom('#hist', {
+      frames, interval: 1800, className: 'svgviz',
+      init(stage) {
+        const svg = S('svg', { viewBox: `0 0 ${W} ${H}` });
+        bins.forEach((c, k) => svg.append(S('rect', { x: tx(k * BW) + 0.5, y: ty(c), width: (W - L - R) / bins.length - 1, height: H - B - ty(c), fill: '#93c5fd' })));
+        const ob = S('rect', { x: W - R + 20, y: ty(over), width: 50, height: H - B - ty(over), fill: '#fca5a5' }); svg.append(ob);
+        const ot = S('text', { x: W - R + 45, y: H - B + 20, 'text-anchor': 'middle', 'font-size': 14, fill: '#475569' }); ot.textContent = `≥${MAXX}`; svg.append(ot);
+        const oc = S('text', { x: W - R + 45, y: ty(over) - 6, 'text-anchor': 'middle', 'font-size': 14, fill: '#dc2626', 'font-weight': 700 }); oc.textContent = over; svg.append(oc);
+        svg.append(S('line', { x1: L, y1: H - B, x2: W - R, y2: H - B, stroke: '#94a3b8', 'stroke-width': 2 }));
+        for (let v = 0; v <= MAXX; v += 100) { const t = S('text', { x: tx(v), y: H - B + 20, 'text-anchor': 'middle', 'font-size': 14, fill: '#475569' }); t.textContent = v; svg.append(t); }
+        const xl = S('text', { x: (L + W - R) / 2, y: H - 8, 'text-anchor': 'middle', 'font-size': 16, 'font-weight': 700, fill: '#1e293b' }); xl.textContent = 'latencia (ms)'; svg.append(xl);
+        this.marks = marks.map((m, k) => {
+          const g = S('g', { opacity: 0 });
+          g.append(S('line', { x1: tx(m.v), y1: TOP, x2: tx(m.v), y2: H - B, stroke: m.color, 'stroke-width': 3, 'stroke-dasharray': m.key === 'media' ? '6 4' : '' }));
+          const t = S('text', { x: tx(m.v) + 6, y: TOP + 16 + k * 22, 'font-size': 16, 'font-weight': 800, fill: m.color }); t.textContent = `${m.key} ${Math.round(m.v)}`; g.append(t);
+          svg.append(g); return g;
+        });
+        stage.append(svg);
+      },
+      render(f) { this.marks.forEach((g, k) => g.setAttribute('opacity', k < f.show ? 1 : 0)); },
+    });
+
+    // ---------------------------------------------------------------- can't average percentiles
+    const ra = rng(5), rb = rng(6);
+    const A = [], Bv = [];
+    for (let i = 0; i < 9000; i++) A.push(Math.round(40 * Math.exp(0.3 * normal(ra))));
+    for (let i = 0; i < 1000; i++) Bv.push(Math.round(900 * Math.exp(0.3 * normal(rb))));
+    const sa = A.slice().sort((a, b) => a - b), sb = Bv.slice().sort((a, b) => a - b), sm = A.concat(Bv).sort((a, b) => a - b);
+    const pa = pct(sa, 99), pb = pct(sb, 99), pm = pct(sm, 99), avg = Math.round((pa + pb) / 2);
+    const p90m = pct(sm, 90);
+    const base = [
+      { label: 'servidor A', cells: [{ v: '9,000 sol.', w: 1, cls: 'ghost' }, { v: `p99 ${pa} ms`, w: 1, cls: 'ok' }] },
+      { label: 'servidor B', cells: [{ v: '1,000 sol.', w: 1, cls: 'ghost' }, { v: `p99 ${pb} ms`, w: 1, cls: 'bad' }] },
+    ];
+    Viz.cells('#cells-merge', {
+      interval: 2000,
+      frames: [
+        { rows: base, caption: 'Un servidor sano y ocupado y otro lento y tranquilo (sintéticos, calculados en JS)' },
+        { rows: base.concat([{ label: 'prom. de p99', cells: [{ v: '(A + B) / 2', w: 1, cls: 'ghost' }, { v: `${avg} ms`, w: 1, cls: 'hl' }] }]), caption: `Promediar percentiles da ${avg} ms, un número sin relación con ninguna solicitud` },
+        { rows: base.concat([{ label: 'prom. de p99', cells: [{ v: '(A + B) / 2', w: 1, cls: 'ghost' }, { v: `${avg} ms`, w: 1, cls: 'dim' }] }, { label: 'combinado', cells: [{ v: 'sumar rangos', w: 1, cls: 'ghost' }, { v: `p99 ${pm} ms`, w: 1, cls: 'blue' }] }]), caption: `Combina los histogramas y luego toma el percentil: p99 de la flota = <b>${pm} ms</b>. Por eso las métricas guardan recuentos por rango, no percentiles.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cardinality
+  (() => {
+    const paths = ['/v1/events/1', '/v1/events/2', '/v1/events/3', '/v1/events/4', '/v1/events/…'];
+    Viz.cells('#cells-card', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: 'ruta sin procesar', cells: paths.map((p) => ({ v: p, cls: 'bad', w: 1 })), note: 'una serie cada una' }], caption: 'Etiqueta <code>route</code> con la ruta sin procesar, y cada ID de evento se convierte en su propia serie temporal' },
+        { rows: [{ label: 'ruta sin procesar', cells: paths.map((p) => ({ v: p, cls: 'bad', w: 1 })), note: '' }, { label: 'series', cells: [{ v: '50,000 eventos × 5 métodos × 8 estados × 20 hosts = 40,000,000 series', cls: 'bad', w: 5 }] }], caption: 'Cada etiqueta multiplica. Añade <code>user_id</code> y tumbas el sistema de métricas.' },
+        { rows: [{ label: 'plantilla', cells: [{ v: '/v1/events/{id}', cls: 'ok', w: 5 }] }, { label: 'series', cells: [{ v: '1 ruta × 5 métodos × 8 estados × 20 hosts = 800 series', cls: 'ok', w: 5 }] }], caption: 'Etiqueta por la <b>plantilla de la ruta</b>. El detalle de cada solicitud pertenece a los registros y las trazas.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- trace waterfall
+  (() => {
+    const spans = [
+      { name: 'POST /v1/holds/{id}/confirm', svc: 'api', s: 0, d: 3050, depth: 0 },
+      { name: 'auth.verify_token', svc: 'api', s: 4, d: 18, depth: 1 },
+      { name: 'db SELECT holds', svc: 'postgres', s: 26, d: 21, depth: 1 },
+      { name: 'payments.charge', svc: 'payments', s: 52, d: 2968, depth: 1, hot: true },
+      { name: 'attempt 1 (timeout)', svc: 'payments', s: 52, d: 2003, depth: 2, bad: true },
+      { name: 'attempt 2', svc: 'payments', s: 2081, d: 939, depth: 2 },
+      { name: 'db INSERT bookings', svc: 'postgres', s: 3024, d: 16, depth: 1 },
+      { name: 'queue email.send', svc: 'api', s: 3042, d: 5, depth: 1 },
+    ];
+    const total = 3050, W = 960, L = 330, R = 20, RH = 40, TOP = 34;
+    const colors = { api: '#2563eb', postgres: '#059669', payments: '#d97706' };
+    const frames = spans.map((sp, k) => ({ show: k + 1, caption: k === 0 ? 'trace_id 4bf92f35…  (propagado en la cabecera <code>traceparent</code>)' : `${sp.name}: ${sp.d} ms` }));
+    frames.push({ show: spans.length, hot: true, caption: '<b>2,968 de 3,050 ms</b> son de pagos, y 2,003 de ellos son un solo intento que agotó el tiempo. Ahora sabes qué timeout arreglar.' });
+    Viz.custom('#waterfall', {
+      frames, interval: 1000, className: 'svgviz',
+      init(stage) {
+        const H = TOP + spans.length * RH + 10;
+        const svg = S('svg', { viewBox: `0 0 ${W} ${H}` });
+        const tx = (ms) => L + (ms / total) * (W - L - R);
+        for (let ms = 0; ms <= 3000; ms += 500) {
+          svg.append(S('line', { x1: tx(ms), y1: 20, x2: tx(ms), y2: H, stroke: '#eef1f5' }));
+          const t = S('text', { x: tx(ms), y: 16, 'text-anchor': 'middle', 'font-size': 13, fill: '#64748b' }); t.textContent = ms + ' ms'; svg.append(t);
+        }
+        this.rows = spans.map((sp, k) => {
+          const y = TOP + k * RH;
+          const g = S('g', { opacity: 0 });
+          const nm = S('text', { x: 10 + sp.depth * 18, y: y + 22, 'font-size': 15, 'font-weight': 600, fill: '#1e293b', class: 'mono' }); nm.textContent = sp.name; g.append(nm);
+          const bar = S('rect', { x: tx(sp.s), y: y + 6, width: Math.max(3, tx(sp.s + sp.d) - tx(sp.s)), height: 24, rx: 4, fill: sp.bad ? '#dc2626' : colors[sp.svc], opacity: 0.85 });
+          g.append(bar);
+          const dl = S('text', { x: Math.min(tx(sp.s + sp.d) + 6, W - 60), y: y + 23, 'font-size': 13, fill: '#475569', 'font-weight': 700 }); dl.textContent = sp.d + ' ms';
+          if (sp.d < 2000) g.append(dl);
+          else { dl.setAttribute('x', tx(sp.s) + 8); dl.setAttribute('fill', '#fff'); g.append(dl); }
+          svg.append(g); return { g, bar, sp };
+        });
+        stage.append(svg);
+      },
+      render(f) {
+        this.rows.forEach((r, k) => {
+          r.g.setAttribute('opacity', k < f.show ? 1 : 0);
+          r.bar.setAttribute('stroke', f.hot && r.sp.hot ? '#1e293b' : 'none');
+          r.bar.setAttribute('stroke-width', 3);
+          r.g.style.opacity = f.hot && !(r.sp.hot || r.sp.depth === 2 || r.sp.depth === 0) ? 0.35 : '';
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- alerts
+  (() => {
+    const alerts = [
+      ['Memoria por encima del 90% en api-3', 'causa', 'Panel. Enviar página solo si causa errores o latencia.'],
+      ['Éxito del pago < 99% en 5 min y en 1 h a la vez', 'síntoma', 'Página: los usuarios no pueden comprar entradas'],
+      ['Un pod se reinició una vez', 'causa', 'Panel. Para eso están los orquestadores.'],
+      ['El certificado TLS caduca en 10 días', 'ticket', 'Ticket: real y accionable, pero no urgente'],
+      ['/events p99 > 800 ms durante 15 min', 'síntoma', 'Página (o ticket, según la gravedad), con un runbook'],
+    ];
+    const frames = [{ rows: [], caption: 'Para cada alerta: ¿hay un usuario afectado y puede la guardia hacer algo ahora?' }];
+    for (let k = 1; k <= alerts.length; k++) {
+      frames.push({ rows: alerts.slice(0, k).map((a, j) => ({ label: a[1], cells: [{ v: a[0], w: 3, cls: a[1] === 'síntoma' ? 'ok' : a[1] === 'ticket' ? 'blue' : 'bad' }, { v: a[2], w: 3, cls: j === k - 1 ? 'hl' : '' }] })), caption: alerts[k - 1][1] === 'causa' ? 'Una causa, no un síntoma. Una CPU o una memoria altas que no perjudican a nadie no son una emergencia.' : alerts[k - 1][1] === 'ticket' ? 'No todo problema real es una página' : 'Un síntoma visible para el usuario: esto envía una página' });
+    }
+    Viz.cells('#cells-alerts', { frames, interval: 1700, className: 'alerts' });
+  })();
+
+  // ---------------------------------------------------------------- incident timeline
+  (() => {
+    const ev = [
+      ['09:00', 'Despliegue v2.31 (nueva config. del cliente de pagos)', 'change'],
+      ['09:04', 'Los errores de pago suben al 3%', 'impact'],
+      ['09:11', 'Se dispara la página por tasa de consumo', 'detect'],
+      ['09:14', 'La guardia confirma; abre el canal #inc', 'respond'],
+      ['09:18', 'Se designa al mando del incidente; se publica el estado', 'respond'],
+      ['09:24', 'El pico de errores coincide con el despliegue → revertir', 'mitigate'],
+      ['09:31', 'Los errores vuelven a la línea base', 'mitigate'],
+      ['10:40', 'Causa raíz: timeout de lectura fijado en 30 ms, no 30 s', 'diagnose'],
+    ];
+    const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m - 540; };
+    const col = { change: '#7c3aed', impact: '#dc2626', detect: '#d97706', respond: '#2563eb', mitigate: '#059669', diagnose: '#64748b' };
+    const frames = ev.map((e, k) => ({ show: k + 1, caption: `${e[0]}: ${e[1]}` }));
+    frames.push({ show: ev.length, spans: true, caption: 'Tiempo hasta detectar: 11 min tras el cambio. Tiempo hasta mitigar: 20 min tras la página. Los usuarios dejaron de sufrir a las 09:31, una hora antes de que alguien supiera la causa raíz.' });
+    Viz.custom('#timeline', {
+      frames, interval: 1500, className: 'svgviz',
+      init(stage) {
+        const W = 960, H = 400, L = 60, R = 40, Y = 70;
+        const svg = S('svg', { viewBox: `0 0 ${W} ${H}` });
+        // compressed axis: 0-35 min linear over 70% width, then a break to 100 min
+        const tx = (m) => m <= 35 ? L + (m / 35) * (W - L - R) * 0.78 : L + (W - L - R) * 0.78 + ((m - 35) / 65) * (W - L - R) * 0.22;
+        svg.append(S('line', { x1: L, y1: Y, x2: W - R, y2: Y, stroke: '#94a3b8', 'stroke-width': 3 }));
+        const br = S('text', { x: tx(35) + 4, y: Y + 6, 'font-size': 20, fill: '#94a3b8' }); br.textContent = '≈'; svg.append(br);
+        this.spans = S('g', { opacity: 0 });
+        const span = (a, b, y, label, c) => { this.spans.append(S('rect', { x: tx(a), y, width: tx(b) - tx(a), height: 22, rx: 5, fill: c, opacity: 0.2, stroke: c })); const t = S('text', { x: (tx(a) + tx(b)) / 2, y: y + 16, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: c }); t.textContent = label; this.spans.append(t); };
+        span(0, 11, 18, 'detectar: 11 min', '#d97706');
+        span(11, 31, 18, 'mitigar: 20 min', '#059669');
+        span(31, 100, 18, 'diagnosticar (usuarios bien)', '#64748b');
+        svg.append(this.spans);
+        this.items = ev.map((e, k) => {
+          const x = tx(mins(e[0])), y = 110 + k * 34;
+          const g = S('g', { opacity: 0 });
+          g.append(S('line', { x1: x, y1: Y, x2: x, y2: y - 6, stroke: col[e[2]], 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+          g.append(S('circle', { cx: x, cy: Y, r: 7, fill: col[e[2]] }));
+          const anchorRight = x > W * 0.55;
+          const t = S('text', { x: anchorRight ? x - 8 : x + 8, y, 'font-size': 15, 'font-weight': 600, fill: col[e[2]], 'text-anchor': anchorRight ? 'end' : 'start' });
+          t.textContent = `${e[0]}  ${e[1]}`; g.append(t);
+          svg.append(g); return g;
+        });
+        stage.append(svg);
+      },
+      render(f) { this.items.forEach((g, k) => g.setAttribute('opacity', k < f.show ? 1 : 0)); this.spans.setAttribute('opacity', f.spans ? 1 : 0); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- action items rewrite
+  (() => {
+    const items = [
+      ['Sam debería revisar mejor las configuraciones', 'El esquema de configuración valida las unidades y rangos de los timeouts en CI; los 30 ms de la v2.31 fallarían', 'Priya · 20 dic'],
+      ['Ser más cuidadosos al desplegar', 'Despliegue canario al 5% con reversión automática al superar la tasa de errores (Módulo 20)', 'Lee · 15 ene'],
+      ['Monitorear mejor los pagos', 'Añadir paneles de timeout y tasa de errores del cliente de pagos; enlazar el runbook desde la página', 'Sam · 18 dic'],
+    ];
+    const frames = [{ rows: items.map((it) => ({ label: 'antes', cells: [{ v: it[0], cls: 'bad', w: 1 }] })), caption: 'Culpas e intenciones vagas. Ninguna de estas habría evitado este incidente.' }];
+    for (let k = 1; k <= items.length; k++) {
+      frames.push({ rows: items.map((it, j) => j < k ? { label: 'después', cells: [{ v: it[1], cls: j === k - 1 ? 'ok' : 'blue', w: 3 }, { v: it[2], cls: 'ghost', w: 1 }] } : { label: 'antes', cells: [{ v: it[0], cls: 'bad', w: 4 }] }), caption: 'Un cambio concreto en el sistema, con responsable y fecha límite' });
+    }
+    Viz.cells('#cells-actions', { frames, interval: 1800, className: 'actions' });
+  })();
+});
+</script>
+</body>
+</html>

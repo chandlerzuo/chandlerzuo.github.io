@@ -1,0 +1,1159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>14 · Object-Oriented &amp; Functional Design</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  #cells-states .cell { font-size: 14px; }
+  .core-code pre { font-size: 0.48em; }
+  #term-core .term-body, #term-fragile .term-body { height: 120px; }
+  .codecmp pre { font-size: 0.62em; }
+  .reveal pre.fragile { font-size: 0.5em; }
+  #cells-isp .cell { font-size: 14px; }
+  .lines-hl { font-family: var(--mono); font-size: 16px; background:#272822; color:#f8f8f2; border-radius:10px; padding:10px 14px; line-height:1.45; white-space:pre; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.22); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .45; }
+  .pf { display:flex; flex-wrap:wrap; gap:8px; font-size:0.62em; }
+  .pf span { font-family: var(--mono); background: var(--surface); border:2px solid var(--line); border-radius:8px; padding:4px 10px; }
+</style>
+</head>
+<body data-footer="Module 14 · Object-Oriented &amp; Functional Design">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 4 · Software design · Module 14</div>
+  <h1>Object-Oriented &amp; Functional Design</h1>
+  <p class="subtitle">Design the types and interfaces yourself. Delegate the implementation.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 2</p>
+  <aside class="notes">Last week was about recognizing expensive structure. This week is about creating good structure up front, which is the most valuable thing you can hand an AI.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>Code quality</small></div>
+    <div class="on"><b>14</b><small>OO &amp; functional design</small></div>
+    <div><b>15</b><small>Databases</small></div>
+    <div><b>16</b><small>API design</small></div>
+    <div><b>P2</b><small>Ticketing service</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>Objects protect invariants</li>
+        <li>Value objects vs. entities</li>
+        <li>Interfaces and polymorphism</li>
+        <li>Composition over inheritance</li>
+        <li>SOLID as review questions</li>
+        <li>Dependency injection (including the clock)</li>
+        <li>Five patterns worth recognizing</li>
+        <li>Functional core, imperative shell</li>
+        <li>Interface-first delegation</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Running example: P2's domain</h4>
+      <div id="graph-domain"></div>
+    </div>
+  </div>
+  <aside class="notes">Glossary for newcomers: class = blueprint for objects; object = one thing built from a class, bundling data and operations; method = a function belonging to a class; interface = the operations a part offers to others; invariant = a condition that must always be true; side effect = any visible change outside a function's return value (writing a file, sending a message).</aside>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>Give the AI a design…</h4>Types, interfaces, ownership rules. Each piece is small and well defined, so even a modest model fills in the implementation reliably.</div>
+    <div class="card fragment"><h4>…or give it a wish</h4>"Write a seat-hold system." No structure to fill in, so even a strong model produces a tangle: strings for statuses, <code>datetime.now()</code> everywhere, invariants checked in some paths but not others.</div>
+  </div>
+  <div class="callout fragment">This module's core workflow: <b>design interfaces first, delegate implementation second</b>.</div>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks">
+    <li><b>Explain</b> encapsulation, invariants, interfaces, polymorphism, composition, inheritance</li>
+    <li><b>Design</b> a class that makes invalid states impossible to construct</li>
+    <li><b>Choose</b> between inheritance and composition, and justify it</li>
+    <li><b>Apply</b> SOLID as review questions, not rules to recite</li>
+    <li><b>Recognize</b> strategy, adapter, factory, observer, repository, and when they're overkill</li>
+    <li><b>Separate</b> pure logic from side effects ("functional core, imperative shell")</li>
+    <li><b>Write</b> an interface-first spec and delegate its implementation</li>
+  </ul>
+</section>
+
+<!-- ============================================================ OBJECTS -->
+<section class="section-slide">
+  <h2>1 · Objects protect invariants</h2>
+  <p>Not code organization: rule enforcement</p>
+</section>
+
+<section>
+  <h2>Design A: a bag of data</h2>
+  <p class="smaller">Invariant: <code>0 ≤ seats_sold ≤ capacity</code>. Who enforces it?</p>
+  <div id="trace-bag"></div>
+  <aside class="notes">Nothing does. Every caller must remember the rule. With 20 callers written by an agent across several sessions, at least one won't.</aside>
+</section>
+
+<section>
+  <h2>Design B: the object enforces it</h2>
+  <div id="trace-event"></div>
+  <aside class="notes">One place where seats change, and it checks the rule. _seats_sold is private by convention. The public interface only allows valid transitions.</aside>
+</section>
+
+<section>
+  <h2>Make invalid states unrepresentable</h2>
+  <p class="smaller">A booking with <code>status: str</code>, <code>paid_at: datetime | None</code>, <code>refunded_at: datetime | None</code>. How many combinations can exist?</p>
+  <div id="cells-states"></div>
+  <aside class="notes">Enum = a type with a fixed list of allowed values, so a typo like 'payed' is impossible. Constructor = the method that runs when an object is created; making expiry a required constructor argument means no hold can exist without one.</aside>
+</section>
+
+<section>
+  <h2>Defense in depth</h2>
+  <p class="smaller">An object protects its invariant within <b>one process</b>. P2 runs many requests at once against a shared database.</p>
+  <div id="graph-depth"></div>
+  <div class="callout smaller">So the database must enforce <code>seats_sold &lt;= capacity</code> too (Modules 11 and 15). The object gives good errors; the constraint makes overselling impossible.</div>
+  <aside class="notes">Defense in depth = several independent layers of protection, so one failing layer is not fatal. 'Process' = one running program (Module 10); 'concurrently' = overlapping in time (Module 11); the database is the shared program that stores data permanently (Module 15).</aside>
+</section>
+
+<!-- ============================================================ VALUE OBJECTS -->
+<section class="section-slide">
+  <h2>2 · Value objects vs. entities</h2>
+  <p>Identity vs. equality</p>
+</section>
+
+<section>
+  <h2>Two kinds of domain objects</h2>
+  <div class="cols">
+    <div class="card"><h4>Entities: identity persists</h4>A <code>User</code>, an <code>Order</code>, a <code>Booking</code>. Two users named "Ana Lee" are still different users. Compared by ID. State changes over time.</div>
+    <div class="card"><h4>Value objects: defined by values</h4><code>Money(1500, "USD")</code>, <code>DateRange(start, end)</code>, <code>EmailAddress("a@b.com")</code>. Equal if their values are equal. <b>Immutable.</b></div>
+  </div>
+  <table class="smaller" style="margin-top:16px">
+    <tr><th>Primitive obsession (Module 13)</th><th>Value object</th><th>What it rules out</th></tr>
+    <tr><td><code>price: float</code></td><td><code>Money(cents: int, currency)</code></td><td>Rounding errors, adding USD to EUR, negative prices</td></tr>
+    <tr><td><code>email: str</code></td><td><code>EmailAddress</code></td><td>Unvalidated or unnormalized emails</td></tr>
+    <tr><td><code>start, end</code></td><td><code>DateRange</code></td><td><code>end &lt; start</code></td></tr>
+  </table>
+  <aside class="notes">Domain object = a class that models something from the business (a ticket, money). Immutable = cannot be changed after creation. A dataclass is a Python class that mostly just holds labeled fields; frozen=True makes it immutable.</aside>
+</section>
+
+<section>
+  <h2>Demo: a frozen dataclass doing its job</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim>
+@dataclass(frozen=True)
+class Money:
+    cents: int
+    currency: str
+
+    def __post_init__(self):
+        if self.cents &lt; 0:
+            raise ValueError("negative money")
+
+    def __add__(self, other):
+        if other.currency != self.currency:
+            raise ValueError("currency mismatch")
+        return Money(self.cents + other.cents,
+                     self.currency)
+    </code></pre>
+    <div id="term-money"></div>
+  </div>
+  <aside class="notes">Real Python 3.12 output. Note the last line: the float problem this type avoids by storing integer cents.</aside>
+</section>
+
+<!-- ============================================================ INTERFACES -->
+<section class="section-slide">
+  <h2>3 · Interfaces &amp; polymorphism</h2>
+  <p>Code written against a contract works with any implementation</p>
+</section>
+
+<section>
+  <h2>An interface is a contract</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim>
+class PaymentGateway(Protocol):
+    def charge(self, customer_id: str, amount: Money,
+               idempotency_key: str) -&gt; ChargeResult: ...
+    def refund(self, charge_id: str,
+               amount: Money) -&gt; RefundResult: ...
+
+class StripeGateway:           # production: talks to the network
+    def charge(self, customer_id, amount, idempotency_key): ...
+    def refund(self, charge_id, amount): ...
+
+class FakeGateway:             # tests: records calls, no network
+    def __init__(self):
+        self.charges = []
+    def charge(self, customer_id, amount, idempotency_key):
+        self.charges.append((customer_id, amount, idempotency_key))
+        return ChargeResult(ok=True, charge_id=f"fake-{len(self.charges)}")
+    def refund(self, charge_id, amount):
+        return RefundResult(ok=True)
+    </code></pre>
+    <div class="smaller">
+      <p><code>typing.Protocol</code> = structural typing: any class with matching methods satisfies it. No inheritance needed.</p>
+      <p>The booking code depends only on <code>PaymentGateway</code>.</p>
+      <div class="callout ok">This is the single most important design move for testability.</div>
+    </div>
+  </div>
+  <aside class="notes">A Protocol in Python writes an interface down: method names and signatures with no bodies (the ... means body omitted). A fake is a simple stand-in used in tests. Idempotency key = a unique ID so a repeated request is not processed twice (Module 12).</aside>
+</section>
+
+<section>
+  <h2>Polymorphism: same call, different method</h2>
+  <p class="smaller">Python looks up <code>charge</code> on the object's actual class <b>at call time</b> (dynamic dispatch).</p>
+  <div id="trace-dispatch"></div>
+  <aside class="notes">Polymorphism ('many forms') = code written against an interface works with any implementation, like a plug that fits any socket of the same shape.</aside>
+</section>
+
+<section>
+  <h2>Swapping implementations</h2>
+  <div id="graph-swap"></div>
+  <aside class="notes">The service never changes. Production gets the real adapter; tests get the fake. The fake also lets you simulate failures (declined card, timeout) that are hard to trigger with the real provider.</aside>
+</section>
+
+<section>
+  <h2>Replace a conditional with a lookup table</h2>
+  <div id="frames-table"></div>
+</section>
+
+<!-- ============================================================ COMPOSITION -->
+<section class="section-slide">
+  <h2>4 · Composition over inheritance</h2>
+  <p>"has a" usually beats "is a"</p>
+</section>
+
+<section>
+  <h2>Inheritance explodes combinatorially</h2>
+  <div id="graph-explode"></div>
+  <aside class="notes">Inheritance = a subclass is built on a parent class, reusing and overriding its behavior. Composition = building behavior by combining objects ('has a') rather than extending a parent ('is a'). Combinatorially = the class count multiplies with every new option.</aside>
+</section>
+
+<section>
+  <h2>Composition: combine independent pieces</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim>
+@dataclass(frozen=True)
+class Ticket:
+    seat: Seat
+    tier: Tier                 # GENERAL, VIP
+    discounts: tuple[Discount, ...]
+
+def price(t: Ticket) -&gt; Money:
+    p = t.tier.base_price
+    for d in sorted(t.discounts,
+                    key=lambda d: d.order):
+        p = d.apply(p)
+    return max(p, Money(0, p.currency))
+    </code></pre>
+    <div id="cells-compose"></div>
+  </div>
+</section>
+
+<section>
+  <h2>The fragile base class problem</h2>
+  <div class="cols w60">
+    <pre class="fragile"><code class="language-python" data-trim>
+class Collection:                  # a base class you don't own
+    def __init__(self): self.items = []
+    def add(self, x): self.items.append(x)
+    def add_all(self, xs):
+        for x in xs: self.add(x)   # implemented via add()
+
+class CountingCollection(Collection):   # your subclass
+    def __init__(self): super().__init__(); self.count = 0
+    def add(self, x): self.count += 1; super().add(x)
+    def add_all(self, xs): self.count += len(xs); super().add_all(xs)
+
+c = CountingCollection(); c.add_all(["a", "b", "c"])
+print("items:", len(c.items), "count:", c.count)
+    </code></pre>
+    <div>
+      <div id="term-fragile"></div>
+      <p class="smaller">The subclass depends on <b>how</b> the parent implements <code>add_all</code>, not just on what it does. Change the parent's internals and every child can break silently.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Liskov substitution: <code>Square</code> is not a <code>Rectangle</code></h2>
+  <div id="trace-liskov"></div>
+</section>
+
+<section>
+  <h2>Rules of thumb</h2>
+  <ul>
+    <li>Use inheritance for a genuine, <b>stable</b> "is-a", ideally <b>one level deep</b>, mostly to implement an interface.</li>
+    <li>Use composition for everything else.</li>
+    <li>Apply the <b>Liskov test</b>: anywhere the code expects the parent, can you pass the child without surprises?</li>
+    <li class="fragment">Smell: a subclass that throws "not supported" for an inherited method (a <code>ReadOnlyList</code> subclassing <code>list</code> whose <code>append</code> raises).</li>
+  </ul>
+  <div class="callout ai smaller fragment">Ask a small model for "classes for general, VIP, student, and early-bird tickets" and you'll usually get a hierarchy. Then ask for "a student early-bird VIP" (Lab 14.2).</div>
+</section>
+
+<!-- ============================================================ SOLID -->
+<section class="section-slide">
+  <h2>5 · SOLID as review questions</h2>
+  <p>Tools for reducing the cost of expected change</p>
+</section>
+
+<section>
+  <h2>Five questions to ask in review</h2>
+  <table class="smaller">
+    <tr><th>Principle</th><th>Review question</th><th>Smell when violated</th></tr>
+    <tr><td><b>S</b>ingle responsibility</td><td>One reason to change?</td><td><code>BookingService</code> also sends email and renders PDFs</td></tr>
+    <tr><td><b>O</b>pen/closed</td><td>Add a variant without editing tested code?</td><td>New tier → edit a 10-branch <code>if</code> in five places</td></tr>
+    <tr><td><b>L</b>iskov substitution</td><td>Can every subclass stand in for its parent?</td><td>Subclass throws "not supported"</td></tr>
+    <tr><td><b>I</b>nterface segregation</td><td>Do clients depend only on what they use?</td><td>A 30-method <code>Storage</code>; every fake implements all 30</td></tr>
+    <tr><td><b>D</b>ependency inversion</td><td>Does logic depend on abstractions, not infrastructure?</td><td><code>psycopg.connect(...)</code> inside a business method</td></tr>
+  </table>
+  <aside class="notes">SOLID names five object-oriented design principles. Treat each as a review question. Abstraction here means an interface that hides details; infrastructure means real databases, networks, and external services.</aside>
+</section>
+
+<section>
+  <h2>S: one reason to change</h2>
+  <div id="graph-srp"></div>
+</section>
+
+<section>
+  <h2>O: add a variant without editing tested code</h2>
+  <div id="frames-ocp"></div>
+</section>
+
+<section>
+  <h2>I: clients depend only on what they use</h2>
+  <p class="smaller">A <code>Storage</code> interface with many methods. Which does each client actually call?</p>
+  <div id="cells-isp"></div>
+</section>
+
+<section>
+  <h2>D: depend on abstractions</h2>
+  <div class="cols codecmp">
+    <div>
+      <h4 class="bad">Hard to test</h4>
+      <pre><code class="language-python" data-trim>
+class BookingService:
+    def __init__(self):
+        self.db = PostgresRepository(os.environ["DB_URL"])
+        self.payments = StripeGateway(os.environ["STRIPE_KEY"])
+
+    def book(self, user_id, event_id, qty):
+        if datetime.now() &gt; ...:          # hidden input
+            ...
+      </code></pre>
+    </div>
+    <div>
+      <h4 class="good">Testable</h4>
+      <pre><code class="language-python" data-trim>
+class BookingService:
+    def __init__(self, repo: EventRepository,
+                 payments: PaymentGateway,
+                 clock: Clock):
+        self.repo = repo
+        self.payments = payments
+        self.clock = clock
+
+    def book(self, user_id, event_id, qty):
+        if self.clock.now() &gt; ...:
+            ...
+      </code></pre>
+    </div>
+  </div>
+  <div class="callout warn smaller">Over-applying SOLID is its own failure: one-method interfaces and layers of indirection for code with exactly one implementation. Apply a principle when it reduces the cost of a change you <b>actually expect</b>.</div>
+</section>
+
+<!-- ============================================================ DI -->
+<section class="section-slide">
+  <h2>6 · Dependency injection</h2>
+  <p>Pass collaborators in; don't reach for them</p>
+</section>
+
+<section>
+  <h2>Inject anything nondeterministic</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">Time, randomness, UUIDs, the network, configuration.</p>
+      <pre><code class="language-python" data-trim>
+class Clock(Protocol):
+    def now(self) -&gt; datetime: ...
+
+class SystemClock:
+    def now(self): return datetime.now(UTC)
+
+class FakeClock:
+    def __init__(self, t): self.t = t
+    def now(self): return self.t
+    def advance(self, **kw): self.t += timedelta(**kw)
+      </code></pre>
+    </div>
+    <div>
+      <div class="callout bad smaller">"The test fails on the last day of the month" / "…between 11 p.m. and midnight UTC" / "…once in 200 runs": almost always an un-injected clock or random source.</div>
+      <pre><code class="language-python" data-trim>
+def test_hold_expires_exactly_at_10_minutes():
+    clock = FakeClock(T0)
+    holds = HoldManager(capacity=4, clock=clock)
+    h = holds.place_hold("u1", qty=2)
+    clock.advance(minutes=10)
+    holds.release_expired()
+    assert holds.seats_available() == 4
+      </code></pre>
+    </div>
+  </div>
+  <aside class="notes">Dependency injection = pass an object the collaborators it needs instead of letting it create them. Nondeterministic = may give a different result each run (the current time, random numbers, network replies). A UUID is a universally unique random ID.</aside>
+</section>
+
+<section>
+  <h2>The composition root</h2>
+  <p class="smaller">No DI framework needed: constructor parameters, plus <b>one place at startup</b> that wires everything together.</p>
+  <div id="graph-root"></div>
+</section>
+
+<!-- ============================================================ PATTERNS -->
+<section class="section-slide">
+  <h2>7 · Five patterns worth recognizing</h2>
+  <p>Know the purpose, and know when they're overkill</p>
+</section>
+
+<section>
+  <h2>The five</h2>
+  <table class="smaller">
+    <tr><th>Pattern</th><th>Purpose</th><th>Example</th><th>Overkill when…</th></tr>
+    <tr><td><b>Strategy</b></td><td>Swap an algorithm at runtime</td><td>Pricing rules, retry policies</td><td>There's only one strategy</td></tr>
+    <tr><td><b>Adapter</b></td><td>Wrap a third-party API in your interface</td><td><code>StripeGateway</code></td><td>Rarely, at external boundaries</td></tr>
+    <tr><td><b>Factory</b></td><td>Centralize complex construction</td><td>Configured HTTP client</td><td>Construction is one line</td></tr>
+    <tr><td><b>Observer / events</b></td><td>React to changes without coupling</td><td><code>TicketPurchased</code> → email, analytics</td><td>One listener, synchronous, won't grow</td></tr>
+    <tr><td><b>Repository</b></td><td>Hide persistence behind a collection API</td><td><code>EventRepository.get(id)</code></td><td>A script that queries once</td></tr>
+  </table>
+  <p class="smaller muted">Visitor, flyweight, memento, and the rest: look them up when you meet them.</p>
+  <aside class="notes">A design pattern is a named, reusable solution shape. Adapter wraps a third-party interface in your own; repository hides persistence (how data is saved) behind a collection-like interface; observer lets parts react to events without direct coupling.</aside>
+</section>
+
+<section>
+  <h2>Strategy</h2>
+  <p class="smaller">The algorithm is an object you pass in. The caller doesn't change when the strategy does.</p>
+  <div id="graph-strategy"></div>
+</section>
+
+<section>
+  <h2>Adapter</h2>
+  <p class="smaller">Translate a third-party API into <b>your</b> interface, so the vendor's names, errors, and quirks stop at one file.</p>
+  <div id="graph-adapter"></div>
+</section>
+
+<section>
+  <h2>Factory</h2>
+  <p class="smaller">One function knows how to build a correctly configured object. Callers ask for one; they don't assemble it.</p>
+  <div id="graph-factory"></div>
+  <aside class="notes">The value is that timeouts, retries, and auth are decided once. Without it, an AI-generated codebase tends to grow five slightly different HTTP clients, one of them with no timeout.</aside>
+</section>
+
+<section>
+  <h2>Repository</h2>
+  <p class="smaller">Persistence behind a collection-like interface. Business logic never sees SQL.</p>
+  <div id="graph-repo"></div>
+</section>
+
+<section>
+  <h2>Observer (events)</h2>
+  <p class="smaller">The booking code announces what happened. It doesn't know who's listening.</p>
+  <div id="graph-observer"></div>
+</section>
+
+<section>
+  <h2>When the AI over-engineers</h2>
+  <p class="smaller">Asked for "flexible pricing" with two rules, a model produced this. Count the layers between the caller and the arithmetic.</p>
+  <div id="graph-overeng"></div>
+</section>
+
+<!-- ============================================================ FUNCTIONAL -->
+<section class="section-slide">
+  <h2>8 · Functional ideas that pay off</h2>
+  <p>No functional language required</p>
+</section>
+
+<section>
+  <h2>Pure or not?</h2>
+  <p class="smaller">Pure = output depends only on inputs, no side effects. Click through to classify.</p>
+  <table class="smaller">
+    <tr><th>Function</th><th>Pure?</th></tr>
+    <tr><td><code>price(ticket, rules) -&gt; Money</code></td><td class="fragment good">pure</td></tr>
+    <tr><td><code>charge_card(customer, amount)</code></td><td class="fragment bad">network side effect</td></tr>
+    <tr><td><code>is_expired(hold)</code> calling <code>datetime.now()</code></td><td class="fragment bad">hidden input: the clock</td></tr>
+    <tr><td><code>is_expired(hold, now)</code></td><td class="fragment good">pure</td></tr>
+    <tr><td><code>sorted(bookings, key=...)</code></td><td class="fragment good">pure (returns a new list)</td></tr>
+    <tr><td><code>bookings.sort(key=...)</code></td><td class="fragment bad">mutates its argument</td></tr>
+    <tr><td><code>new_booking_id()</code> using <code>uuid4()</code></td><td class="fragment bad">hidden input: randomness</td></tr>
+  </table>
+  <p class="smaller fragment">Pure functions: trivial to test (no setup, no mocks), safe to run concurrently, and easy for an AI to generate correctly from a spec.</p>
+  <aside class="notes">Pure function = output depends only on inputs and it has no side effects, like a math function. Impure = it reads hidden inputs (time, files, network) or changes something outside itself.</aside>
+</section>
+
+<section>
+  <h2>Immutability: "who modified this list?"</h2>
+  <div class="cols">
+    <div id="cells-alias"></div>
+    <div id="term-default"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Functional core, imperative shell</h2>
+  <div id="graph-core"></div>
+</section>
+
+<section>
+  <h2>The core: pure and exhaustively testable</h2>
+  <div class="cols w60 core-code">
+    <pre><code class="language-python" data-trim>
+def decide_booking(ev: Snapshot, qty: int, now: datetime):
+    if qty &lt;= 0:
+        return Reject("qty must be positive")
+    if now &gt;= ev.sales_close_at:
+        return Reject("sales closed")
+    if qty &gt; ev.seats_remaining:
+        return Reject("sold out")
+    return Accept(ev.price_cents * qty, now + HOLD)
+
+@pytest.mark.parametrize("qty, now, expected", [
+    (1, T - 1h, Accept(2500, ...)),
+    (4, T - 1h, Accept(10000, ...)),     # exactly all seats
+    (5, T - 1h, Reject("sold out")),
+    (0, T - 1h, Reject("qty must be positive")),
+    (1, T,      Reject("sales closed")), # boundary: closes AT T
+    (5, T,      Reject("sales closed")), # which check wins?
+    ...
+])
+    </code></pre>
+    <div>
+      <div id="term-core"></div>
+      <p class="smaller">No database, no clock, no mocks. Eight cases including two boundaries and a precedence question, in 10 ms.</p>
+      <div class="callout lab smaller">Lab 14.3 does this to your P2 booking handler.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ INTERFACE FIRST -->
+<section class="section-slide">
+  <h2>9 · Designing interfaces first</h2>
+  <p>The core workflow of AI-assisted engineering</p>
+</section>
+
+<section>
+  <h2>The workflow</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>nouns &amp; verbs from requirements</small></div>
+    <div><b>2</b><small>types, signatures, docstrings</small></div>
+    <div><b>3</b><small>tests against the interfaces</small></div>
+    <div class="on"><b>4</b><small>delegate one interface at a time</small></div>
+    <div><b>5</b><small>review: contract honored?</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <pre><code class="language-python" data-trim>
+class HoldManager:
+    def place_hold(self, user_id: str, qty: int) -&gt; Hold:
+        """Hold qty seats for HOLD_DURATION.
+
+        Pre:  1 &lt;= qty &lt;= seats_available()
+        Post: seats_available() decreases by qty
+        Raises: SoldOut if qty &gt; seats_available()
+        Invariant: held + sold &lt;= capacity, always.
+        """
+    </code></pre>
+    <div class="smaller">
+      <p>Prompt: <i>"Implement the methods in holds.py so that all tests in test_holds.py pass. <b>Do not change any signatures or tests.</b>"</i></p>
+      <p>Steps 1–3 and 5 are yours. Step 4 is the AI's.</p>
+    </div>
+  </div>
+  <aside class="notes">Docstring = explanatory text in triple quotes under a function signature. Precondition = what must be true before a call; postcondition = what is guaranteed after. Pytest is Python's test runner: functions named test_... run automatically. A fake clock is a test object whose time you set by hand.</aside>
+</section>
+
+<section>
+  <h2>Review for interface drift</h2>
+  <p class="smaller">The tests pass. Now diff the implemented signatures against your spec.</p>
+  <div id="frames-drift"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Looks like</th><th>Detect / prevent</th></tr>
+    <tr><td>Anemic models</td><td>Public fields, no behavior; rules scattered in "services"</td><td>"Where is the invariant enforced? Can I bypass it?"</td></tr>
+    <tr><td>Pattern overuse</td><td><code>AbstractPricingStrategyFactoryProvider</code> for two rules</td><td>Count implementations and callers</td></tr>
+    <tr><td>Inheritance by default</td><td>Deep hierarchies; subclasses overriding everything</td><td>Liskov; "what if it's both VIP and student?"</td></tr>
+    <tr><td>Hidden dependencies</td><td><code>datetime.now()</code>, <code>random</code>, <code>os.environ</code> in logic</td><td>Grep for them; require injection</td></tr>
+    <tr><td>Interface drift</td><td>Extra params, changed return types, undocumented exceptions</td><td>Diff signatures against the spec; type checker</td></tr>
+    <tr><td>Mutable shared defaults</td><td><code>def add(item, items=[])</code>; returning internal lists</td><td>Return copies or immutable types</td></tr>
+    <tr><td>Mocks everywhere</td><td>Tests that test the mocks</td><td>Fakes and pure functions; mock only external boundaries</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>What invariants does this type have? Can any path bypass them?</li>
+      <li>Are invalid states representable (free-form statuses, "optional" required fields)?</li>
+      <li>Money, IDs, and time as dedicated types?</li>
+      <li>Inheritance: a genuine, shallow "is-a"? Would composition be simpler?</li>
+      <li>Does any subclass break the parent's contract?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Clock, randomness, config, I/O injected?</li>
+      <li>Each abstraction justified by a real, current need?</li>
+      <li>Decisions separated from side effects, testable without mocks?</li>
+      <li>Implementation matches the interface exactly: signatures, return types, documented errors?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>14.1 Interface first</b><br>Baseline prompt vs. your own <code>holds.py</code> signatures + 8 failing tests with a fake clock. Compare testability, invariants, edge cases.</div>
+    <div class="callout lab smaller"><b>14.2 Composition</b><br>Watch an inheritance hierarchy explode on "student early-bird VIP", redesign with Tier + Discounts, test that order is deterministic and price ≥ 0.</div>
+    <div class="callout lab smaller"><b>14.3 Functional core for P2</b><br>Mark every I/O line in your booking handler, extract a pure <code>decide_booking</code>, and table-test ≥10 cases.</div>
+  </div>
+  <p class="smaller muted">Use a 7B–14B model for 14.1; a small one for 14.2 (it reaches for inheritance more readily).</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>A <code>Hold</code> class has a public <code>expires_at</code> attribute that the service sets after construction. What's the design problem?</li>
+      <li class="fragment" data-fragment-index="1">A test passes locally and fails in CI between 23:00 and 00:00 UTC. Most likely cause?</li>
+      <li class="fragment" data-fragment-index="2">An AI adds <code>PricingStrategyFactory</code> with one strategy and one caller. Approve?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (1) Between construction and assignment, an invalid hold (one with no expiry) exists, and any caller can later change the expiry. Make it a required constructor argument on a frozen type. (2) Business logic calls <code>datetime.now()</code> (or <code>date.today()</code>) directly, and the date differs between local time and UTC. Inject a clock. (3) No. It adds two layers with no current need. Use a plain function, and introduce a strategy when a second rule actually arrives.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Objects exist to <b>protect invariants</b>; make invalid states impossible to construct</li>
+    <li>Depend on <b>interfaces at boundaries</b>; inject collaborators, including the clock</li>
+    <li>Prefer <b>composition</b>; inherit sparingly, shallowly, Liskov-safely</li>
+    <li>SOLID and patterns reduce the cost of <b>expected</b> change; over-applied, they add cost</li>
+    <li>A <b>pure functional core</b> with a thin shell is the easiest code to test and to delegate</li>
+    <li><b>Design the interfaces and tests yourself</b>, then delegate the implementation</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Further reading</h2>
+  <ul class="smaller">
+    <li>Freeman &amp; Robson, <i>Head First Design Patterns</i>, 2nd ed. (2020)</li>
+    <li>Gary Bernhardt, "Boundaries" (2012) and "Functional Core, Imperative Shell"</li>
+    <li>Scott Wlaschin, <i>Domain Modeling Made Functional</i> (2018)</li>
+    <li>Sandi Metz, <i>Practical Object-Oriented Design</i>, 2nd ed. (2018)</li>
+    <li>Python docs: <code>dataclasses</code>, <code>typing.Protocol</code>, <code>enum</code></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c]) => `<span class="${c || ''}">${esc(t) || ' '}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- domain model
+  Viz.graph('#graph-domain', {
+    width: 560, height: 330, directed: true, interval: 1200,
+    nodes: [
+      { id: 'ev', x: 110, y: 70, shape: 'rect', w: 160, h: 60, label: 'Event', sub: 'capacity, starts_at' },
+      { id: 'seat', x: 420, y: 70, shape: 'rect', w: 160, h: 60, label: 'Seat', sub: 'section, row, number' },
+      { id: 'hold', x: 110, y: 250, shape: 'rect', w: 160, h: 60, label: 'Hold', sub: 'expires_at (value)' },
+      { id: 'bk', x: 420, y: 250, shape: 'rect', w: 160, h: 60, label: 'Booking', sub: 'status: enum' },
+    ],
+    edges: [{ from: 'ev', to: 'seat', label: 'has many' }, { from: 'hold', to: 'seat', label: 'reserves' }, { from: 'bk', to: 'hold', label: 'confirms' }, { from: 'hold', to: 'ev', label: 'for' }],
+    frames: [
+      { caption: 'Four concepts. Entities: Event, Booking. Hold is short-lived; Seat is identified by its position.' },
+      { nodes: { ev: 'blue', bk: 'blue' }, caption: '<b>Entities</b> (blue): identity persists while their state changes' },
+      { nodes: { hold: 'purple' }, caption: '<b>Invariant owners</b>: a Hold guarantees held + sold ≤ capacity and expires exactly once' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bag of data
+  Viz.trace('#trace-bag', {
+    code: `
+event = {"capacity": 100, "seats_sold": 0}
+
+# checkout.py
+if event["seats_sold"] + 2 <= event["capacity"]:
+    event["seats_sold"] += 2
+
+# admin_bulk_import.py  (written in another session)
+event["seats_sold"] += 150
+
+# refunds.py
+event["seats_sold"] -= 5`,
+    frames: [
+      { line: 1, vars: { capacity: 100, seats_sold: 0 }, caption: 'A dictionary. Any code can write any value.' },
+      { line: [4, 5], vars: { capacity: 100, seats_sold: 2 }, caption: 'checkout.py remembers the rule' },
+      { line: 8, vars: { capacity: 100, seats_sold: 152 }, error: 'Invariant broken: 152 > capacity 100. No error raised.', caption: 'The bulk import forgot it. Nothing complains.' },
+      { line: 11, vars: { capacity: 100, seats_sold: 147 }, caption: 'Later code builds on the corrupted state. Where did 147 come from? Every writer is a suspect.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Event class
+  Viz.trace('#trace-event', {
+    code: `
+class Event:
+    def __init__(self, event_id, capacity):
+        if capacity <= 0:
+            raise ValueError("capacity must be positive")
+        self._id, self._capacity = event_id, capacity
+        self._seats_sold = 0
+
+    @property
+    def seats_remaining(self):
+        return self._capacity - self._seats_sold
+
+    def sell(self, qty):
+        if qty <= 0:
+            raise ValueError("qty must be positive")
+        if qty > self.seats_remaining:
+            raise SoldOut(self._id, qty, self.seats_remaining)
+        self._seats_sold += qty`,
+    frames: [
+      { line: [2, 3, 5, 6], vars: { _capacity: 100, _seats_sold: 0 }, caption: 'Event("jazz", 100): the constructor validates; an Event with capacity 0 cannot exist' },
+      { line: [12, 13, 15], vars: { qty: 2, seats_remaining: 100 }, caption: 'sell(2): both checks pass' },
+      { line: 17, vars: { _capacity: 100, _seats_sold: 2 }, caption: 'The only line in the codebase that changes _seats_sold' },
+      { line: [12, 13, 15], vars: { qty: 150, seats_remaining: 98 }, caption: 'sell(150) from the bulk import' },
+      { line: 16, vars: { qty: 150, seats_remaining: 98 }, error: "SoldOut('jazz', 150, 98)  # requested, remaining", caption: 'Rejected at the moment of the mistake, with an error that says exactly what happened' },
+      { line: [12, 13, 14], vars: { qty: -5 }, error: 'ValueError: qty must be positive', caption: 'And refunds can\'t sneak a negative sale through. They need their own method with their own rule.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- unrepresentable states
+  (() => {
+    const statuses = ['"held"', '"paid"', '"refunded"'];
+    const combos = [];
+    for (const st of statuses) for (const p of [false, true]) for (const r of [false, true]) combos.push({ st, p, r });
+    const valid = (c) => (c.st === '"held"' && !c.p && !c.r) || (c.st === '"paid"' && c.p && !c.r) || (c.st === '"refunded"' && c.p && c.r);
+    const row = (key, f, showValid) => ({ label: key, cells: combos.map((c) => ({ v: f(c), cls: showValid ? (valid(c) ? 'ok' : 'bad') : '' })) });
+    const rows = (sv) => [row('status', (c) => c.st.replace(/"/g, ''), sv), row('paid_at', (c) => (c.p ? 't' : '—'), sv), row('refunded_at', (c) => (c.r ? 't' : '—'), sv)];
+    Viz.cells('#cells-states', {
+      interval: 1800, cellWidth: 76,
+      frames: [
+        { rows: rows(false), caption: '3 statuses × 2 × 2 = 12 representable combinations (and that\'s before typos like "payed")' },
+        { rows: rows(true), caption: 'Only <b>3</b> are meaningful. The other 9 are bugs waiting for a code path to create them: "refunded but never paid", "held but paid".' },
+        { rows: [{ label: 'type', cells: [{ v: 'Held(expires_at)', cls: 'ok', w: 3 }, { v: 'Paid(paid_at)', cls: 'ok', w: 3 }, { v: 'Refunded(paid_at, refunded_at)', cls: 'ok', w: 4 }] }], html: '<code>Booking = Held | Paid | Refunded</code>: one small frozen dataclass per state, each with exactly the fields that state needs', caption: 'Redesigned: only the 3 valid states can be constructed. The 9 bugs are now impossible, not merely tested against.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- defense in depth
+  Viz.graph('#graph-depth', {
+    height: 330, interval: 1400, directed: true,
+    nodes: [
+      { id: 'a', x: 140, y: 90, shape: 'rect', w: 200, h: 60, label: 'request A', sub: 'Event obj: 99 sold' },
+      { id: 'b', x: 140, y: 250, shape: 'rect', w: 200, h: 60, label: 'request B', sub: 'Event obj: 99 sold' },
+      { id: 'db', x: 680, y: 170, shape: 'db', w: 220, h: 100, label: 'events row', sub: 'seats_sold 99 / 100' },
+    ],
+    edges: [{ from: 'a', to: 'db', id: 'ad' }, { from: 'b', to: 'db', id: 'bd' }],
+    frames: [
+      { caption: 'Two web workers load the same event at the same moment. Each has its own in-memory Event.' },
+      { nodes: { a: { cls: 'ok', sub: 'sell(1) ✓ (99+1 ≤ 100)' }, b: { cls: 'ok', sub: 'sell(1) ✓ (99+1 ≤ 100)' } }, caption: 'Each object correctly checks its invariant, against its own stale copy' },
+      { packets: [{ from: 'a', to: 'db', label: 'save 100' }, { from: 'b', to: 'db', label: 'save 100', delay: 0.3 }], nodes: { db: { cls: 'bad', sub: '2 sold, counted as 1' } }, caption: 'Both save. Two seats sold, one counted: the lost update from Module 11.' },
+      { reset: true, nodes: { db: { cls: 'blue', sub: 'CHECK (seats_sold ≤ capacity)' } }, caption: 'Fix: the database enforces the rule too, with an atomic conditional update or a CHECK constraint (Module 15)' },
+      { packets: [{ from: 'a', to: 'db', label: '+1', cls: 'ok' }, { from: 'b', to: 'db', label: '+1', cls: 'bad', lost: true, delay: 0.3 }], nodes: { a: 'ok', b: { cls: 'bad', sub: 'SoldOut (from DB)' }, db: { cls: 'ok', sub: 'seats_sold 100 / 100' } }, caption: 'The second request is rejected by the database. The object gives friendly errors; the constraint gives a guarantee.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Money terminal (real)
+  Viz.terminal('#term-money', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: "Money(1500, 'USD') + Money(250, 'USD')", out: "Money(cents=1750, currency='USD')", cls: 'ok' },
+      { cmd: "Money(1500, 'USD') + Money(250, 'EUR')", out: 'ValueError: currency mismatch', cls: 'err' },
+      { cmd: "Money(-5, 'USD')", out: 'ValueError: negative money', cls: 'err', caption: 'Validated on construction: an invalid Money never exists' },
+      { cmd: 'm.cents = 1', out: "dataclasses.FrozenInstanceError: cannot assign to field 'cents'", cls: 'err', caption: 'Immutable: once checked, always valid' },
+      { comment: 'what integer cents avoid', cmd: '0.1 + 0.2 == 0.3', out: 'False' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dispatch trace
+  Viz.trace('#trace-dispatch', {
+    code: `
+def checkout(gateway: PaymentGateway, cart):
+    result = gateway.charge(cart.customer, cart.total, cart.key)
+    return result.ok
+
+# in production
+checkout(StripeGateway(api_key), cart)
+
+# in a test
+fake = FakeGateway()
+checkout(fake, cart)
+assert fake.charges == [("u1", Money(5000, "USD"), "k-1")]`,
+    frames: [
+      { line: 6, stack: [{ fn: '<module>', vars: {} }], caption: 'Production passes a StripeGateway' },
+      { line: 2, stack: [{ fn: '<module>', vars: {} }, { fn: 'checkout', vars: { gateway: 'StripeGateway', 'type(gateway).charge': 'StripeGateway.charge' } }], caption: 'gateway.charge looks up charge on type(gateway): the HTTPS call to the provider' },
+      { line: 9, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[])' } }], caption: 'The test passes a FakeGateway' },
+      { line: 2, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[])' } }, { fn: 'checkout', vars: { gateway: 'FakeGateway', 'type(gateway).charge': 'FakeGateway.charge' } }], caption: '<b>Same line of code</b>, different method: the fake records the call instead' },
+      { line: 11, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[(…)])' } }], caption: 'The test checks what was charged, with no network, no API key, and in microseconds' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DI swap graph
+  Viz.graph('#graph-swap', {
+    height: 380, interval: 1400, directed: true,
+    nodes: [
+      { id: 'svc', x: 130, y: 190, shape: 'rect', w: 180, h: 64, label: 'BookingService' },
+      { id: 'pg', x: 450, y: 190, shape: 'rect', w: 200, h: 64, label: 'PaymentGateway', sub: '«interface»', cls: 'blue' },
+      { id: 'stripe', x: 780, y: 90, shape: 'rect', w: 180, h: 56, label: 'StripeGateway' },
+      { id: 'net', x: 780, y: 20, shape: 'pill', w: 170, h: 34, label: 'internet ☁', cls: 'ghost' },
+      { id: 'fake', x: 780, y: 300, shape: 'rect', w: 180, h: 56, label: 'FakeGateway', sub: 'charges = [...]' },
+    ],
+    edges: [{ from: 'svc', to: 'pg', label: 'depends on' }, { from: 'pg', to: 'stripe', id: 'ps', label: 'prod' }, { from: 'pg', to: 'fake', id: 'pf', label: 'test' }, { from: 'stripe', to: 'net', id: 'sn' }],
+    frames: [
+      { edges: { ps: 'dashed', pf: 'dashed' }, caption: 'BookingService knows only the interface' },
+      { edges: { ps: 'ok', pf: 'faint' }, nodes: { stripe: 'ok' }, packets: [{ from: 'svc', to: 'stripe', via: ['pg'], label: 'charge' }], caption: 'Production wiring: the real adapter, which calls the provider over the network' },
+      { edges: { ps: 'faint', pf: 'ok' }, nodes: { stripe: '', fake: 'ok' }, packets: [{ from: 'svc', to: 'fake', via: ['pg'], label: 'charge' }], caption: 'Test wiring: the fake. Same service code, no network, deterministic' },
+      { nodes: { fake: { cls: 'amber', sub: 'decline_next = True' } }, packets: [{ from: 'fake', to: 'svc', via: ['pg'], label: 'declined', cls: 'bad' }], caption: 'Bonus: the fake can simulate a declined card or a timeout on demand, which is hard to do with the real provider' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lookup table frames
+  Viz.frames('#frames-table', {
+    interval: 2400,
+    frames: [
+      { html: codeBlock([['def discount(kind, price):'], ['    if kind == "student":', 'old'], ['        return price * 0.8', 'old'], ['    elif kind == "senior":', 'old'], ['        return price * 0.75', 'old'], ['    elif kind == "staff":', 'old'], ['        return price * 0.5', 'old'], ['    elif kind == "child":', 'old'], ['        return price * 0.6', 'old'], ['    else:'], ['        return price']]), caption: 'A growing if/elif chain. Adding a kind means editing tested code, and the AI often duplicates this chain elsewhere.' },
+      { html: codeBlock([['DISCOUNT_RATE = {', 'new'], ['    Kind.STUDENT: Decimal("0.80"),', 'new'], ['    Kind.SENIOR:  Decimal("0.75"),', 'new'], ['    Kind.STAFF:   Decimal("0.50"),', 'new'], ['    Kind.CHILD:   Decimal("0.60"),', 'new'], ['}', 'new'], [''], ['def discount(kind: Kind, price_cents: int) -> int:'], ['    rate = DISCOUNT_RATE.get(kind, Decimal("1"))'], ['    return int(price_cents * rate)']]), caption: 'Data, not branches: a new kind is one line, and the table can be reviewed by the business side. Often simpler than a class per rule.' },
+      { html: codeBlock([['class PricingRule(Protocol):', 'new'], ['    def apply(self, price_cents: int) -> int: ...', 'new'], [''], ['class StudentDiscount:'], ['    def apply(self, p): return p * 80 // 100'], [''], ['class BuyTwoGetOneFree:'], ['    def apply_to_cart(self, items): ...'], ['', ''], ['# use polymorphism when rules differ in BEHAVIOR,'], ['# a table when they differ only in DATA']]), caption: 'Polymorphism earns its keep when the rules need different <i>logic</i>. Prefer the simplest form that works.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- inheritance explosion
+  (() => {
+    const nodes = [
+      { id: 't', x: 480, y: 40, shape: 'rect', w: 120, h: 40, label: 'Ticket' },
+      { id: 'g', x: 220, y: 130, shape: 'rect', w: 150, h: 40, label: 'GeneralTicket' },
+      { id: 'v', x: 740, y: 130, shape: 'rect', w: 130, h: 40, label: 'VIPTicket' },
+      { id: 'gs', x: 90, y: 230, shape: 'rect', w: 150, h: 40, label: 'StudentGeneral' },
+      { id: 'ge', x: 300, y: 230, shape: 'rect', w: 170, h: 40, label: 'EarlyBirdGeneral' },
+      { id: 'vs', x: 640, y: 230, shape: 'rect', w: 130, h: 40, label: 'StudentVIP' },
+      { id: 've', x: 850, y: 230, shape: 'rect', w: 150, h: 40, label: 'EarlyBirdVIP' },
+      { id: 'gse', x: 200, y: 330, shape: 'rect', w: 230, h: 40, label: 'StudentEarlyBirdGeneral', cls: 'bad' },
+      { id: 'vse', x: 750, y: 330, shape: 'rect', w: 200, h: 40, label: 'StudentEarlyBirdVIP', cls: 'bad' },
+    ];
+    const edges = [['t', 'g'], ['t', 'v'], ['g', 'gs'], ['g', 'ge'], ['v', 'vs'], ['v', 've'], ['gs', 'gse'], ['ge', 'gse'], ['vs', 'vse'], ['ve', 'vse']].map(([a, b]) => ({ from: b, to: a, directed: true }));
+    const hid = (ids) => Object.fromEntries(ids.map((i) => [i, { hidden: true }]));
+    Viz.graph('#graph-explode', {
+      nodes, edges, height: 370, interval: 1600,
+      frames: [
+        { nodes: hid(['gs', 'ge', 'vs', 've', 'gse', 'vse']), caption: 'Two tiers: 3 classes. Reasonable.' },
+        { nodes: { gs: { hidden: false }, ge: { hidden: false }, vs: { hidden: false }, ve: { hidden: false } }, caption: 'Add two discounts (student, early-bird): a subclass for each tier × discount. 7 classes.' },
+        { nodes: { gse: { hidden: false }, vse: { hidden: false } }, caption: '"A student buying an early-bird VIP ticket": multiple inheritance, or yet another class. 9 classes and a diamond.' },
+        { caption: 'In general: T tiers × 2<sup>D</sup> discount combinations. With 3 tiers and 4 discounts, that\'s 48 classes, and every change to Ticket ripples through all of them.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- composition cells
+  (() => {
+    const tiers = [['General', 4000], ['VIP', 12000]];
+    const disc = [['—', (p) => p], ['Student −20%', (p) => Math.floor(p * 0.8)], ['Early −$10', (p) => p - 1000], ['Student + Early', (p) => Math.floor(p * 0.8) - 1000]];
+    const frames = [{ rows: [{ label: 'tiers', cells: tiers.map(([n, p]) => ({ v: n, sub: '$' + p / 100 })) }, { label: 'discounts', cells: disc.slice(1, 3).map(([n]) => ({ v: n, cls: 'purple' })) }], caption: '2 tier objects + 2 discount objects. No new classes for combinations.' }];
+    tiers.forEach(([tn, tp], ti) => {
+      frames.push({
+        rows: [{ label: tn, cells: disc.map(([dn, f]) => ({ v: '$' + (f(tp) / 100).toFixed(2), sub: dn, cls: 'ok' })) }].concat(ti ? [{ label: tiers[0][0], cells: disc.map(([dn, f]) => ({ v: '$' + (f(tiers[0][1]) / 100).toFixed(2), sub: dn, cls: '' })) }] : []),
+        caption: `${tn}: every combination is just a different tuple of discounts, applied in a defined order`,
+      });
+    });
+    frames.push({ rows: [{ label: 'student VIP early', cells: [{ v: '$120.00', sub: 'base' }, { v: '$96.00', sub: '× 0.8', cls: 'purple' }, { v: '$86.00', sub: '− $10', cls: 'purple' }, { v: '$86.00', sub: 'max(p, 0)', cls: 'ok' }] }], caption: 'The awkward case is now ordinary data. Order matters (20% then −$10 ≠ −$10 then 20%), so it is part of the spec.' });
+    Viz.cells('#cells-compose', { frames, interval: 1700, cellWidth: 120 });
+  })();
+
+  // ---------------------------------------------------------------- fragile terminal (real)
+  Viz.terminal('#term-fragile', {
+    title: 'zsh · /tmp/slides-14', prompt: '$', interval: 1500,
+    steps: [
+      { cmd: 'python3 fragile.py', outHtml: 'items: 3 count: <span class="r">6</span>', caption: 'Real output. add_all adds 3, then the parent\'s add_all calls the overridden add 3 more times.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Liskov trace
+  Viz.trace('#trace-liskov', {
+    code: `
+class Rectangle:
+    def set_width(self, w): self.w = w
+    def set_height(self, h): self.h = h
+    def area(self): return self.w * self.h
+
+class Square(Rectangle):
+    def set_width(self, w): self.w = self.h = w
+    def set_height(self, h): self.w = self.h = h
+
+def stretch(r: Rectangle):           # valid for ANY Rectangle
+    r.set_width(5)
+    r.set_height(2)
+    assert r.area() == 10
+
+stretch(Square())`,
+    frames: [
+      { line: 15, vars: {}, caption: 'A function written against the Rectangle contract receives a Square' },
+      { line: 11, vars: { 'r.w': 5, 'r.h': 5 }, caption: 'Square.set_width also sets the height' },
+      { line: 12, vars: { 'r.w': 2, 'r.h': 2 }, caption: '…and set_height also sets the width. The width we just set is gone.' },
+      { line: 13, vars: { 'r.w': 2, 'r.h': 2, 'r.area()': 4 }, error: 'AssertionError: 4 != 10', caption: 'Mathematically a square is a rectangle; behaviorally it breaks the parent\'s contract ("setting height leaves width alone"). Fails Liskov.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- SRP graph
+  Viz.graph('#graph-srp', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'bs', x: 470, y: 190, shape: 'rect', w: 230, h: 80, label: 'BookingService', sub: '1,100 lines', cls: 'bad' },
+      { id: 'r1', x: 120, y: 60, shape: 'pill', w: 200, h: 40, label: 'pricing rules change', cls: 'amber' },
+      { id: 'r2', x: 120, y: 320, shape: 'pill', w: 200, h: 40, label: 'email copy changes', cls: 'amber' },
+      { id: 'r3', x: 820, y: 60, shape: 'pill', w: 200, h: 40, label: 'PDF layout changes', cls: 'amber' },
+      { id: 'r4', x: 820, y: 320, shape: 'pill', w: 200, h: 40, label: 'hold rules change', cls: 'amber' },
+      { id: 'p', x: 120, y: 190, shape: 'rect', w: 150, h: 50, label: 'pricing.py', cls: 'ok' },
+      { id: 'n', x: 470, y: 330, shape: 'rect', w: 150, h: 50, label: 'Notifier', cls: 'ok' },
+      { id: 'd', x: 470, y: 50, shape: 'rect', w: 150, h: 50, label: 'TicketPdf', cls: 'ok' },
+      { id: 'h', x: 820, y: 190, shape: 'rect', w: 150, h: 50, label: 'HoldManager', cls: 'ok' },
+    ],
+    edges: [
+      { from: 'r1', to: 'bs', id: 'a1' }, { from: 'r2', to: 'bs', id: 'a2' }, { from: 'r3', to: 'bs', id: 'a3' }, { from: 'r4', to: 'bs', id: 'a4' },
+      { from: 'r1', to: 'p', id: 'b1' }, { from: 'r2', to: 'n', id: 'b2' }, { from: 'r3', to: 'd', id: 'b3' }, { from: 'r4', to: 'h', id: 'b4' },
+    ],
+    frames: [
+      { nodes: { p: { hidden: true }, n: { hidden: true }, d: { hidden: true }, h: { hidden: true } }, edges: { a1: 'bad', a2: 'bad', a3: 'bad', a4: 'bad' }, caption: 'Four unrelated reasons to change all land on one class. Every change risks the other three (divergent change).' },
+      { nodes: { p: { hidden: false }, n: { hidden: false }, d: { hidden: false }, h: { hidden: false }, bs: { cls: 'blue', sub: 'orchestrates: 80 lines' } }, edges: { a1: { hidden: true }, a2: { hidden: true }, a3: { hidden: true }, a4: { hidden: true } }, caption: 'Split by reason to change. BookingService coordinates the four collaborators.' },
+      { packets: [{ from: 'r2', to: 'n', label: 'new copy' }], nodes: { n: 'current' }, caption: 'An email copy change touches Notifier only. Booking logic is not even in the diff.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OCP frames
+  Viz.frames('#frames-ocp', {
+    interval: 2400,
+    frames: [
+      { html: codeBlock([['# pricing.py, checkout.py, invoice.py, refunds.py, admin.py:'], ['if tier == "general":'], ['    base = 4000'], ['elif tier == "vip":'], ['    base = 12000'], ['elif tier == "balcony":       # NEW: added in 5 places', 'old'], ['    base = 6000', 'old']]), caption: 'Adding "balcony" means editing the same chain in five tested files. Miss one and invoices disagree with checkout.' },
+      { html: codeBlock([['@dataclass(frozen=True)'], ['class Tier:'], ['    name: str'], ['    base_price_cents: int'], [''], ['TIERS = {t.name: t for t in ['], ['    Tier("general", 4000),'], ['    Tier("vip", 12000),'], ['    Tier("balcony", 6000),          # NEW: one line', 'new'], [']}']]), caption: 'Open for extension (add a Tier), closed for modification (no existing branch changes). Every caller uses tier.base_price_cents.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ISP cells
+  (() => {
+    const methods = ['get', 'put', 'delete', 'list', 'scan', 'bulk_import', 'export_csv', 'vacuum', 'replicate', 'set_ttl'];
+    const users = { 'BookingService': ['get', 'put'], 'ReportJob': ['scan', 'export_csv'], 'AdminTool': ['get', 'delete', 'bulk_import', 'vacuum'] };
+    const row = (name, used, show) => ({ label: name, cells: methods.map((m) => ({ v: used.includes(m) ? '●' : '', cls: show ? (used.includes(m) ? 'ok' : 'dim') : (used.includes(m) ? 'ok' : '') })) });
+    Viz.cells('#cells-isp', {
+      interval: 1800, cellWidth: 98,
+      frames: [
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }], caption: 'One fat interface: 10 methods (real ones often have 30)' },
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }].concat(Object.entries(users).map(([n, u]) => row(n, u, false))), caption: 'Each client uses 2–4 of them' },
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }].concat(Object.entries(users).map(([n, u]) => row(n, u, true))), caption: 'Yet a fake for BookingService\'s tests must implement all 10, and a change to vacuum() forces BookingService to recompile and retest' },
+        { rows: [{ label: 'EventReader', cells: [{ v: 'get', cls: 'ok' }, { v: 'put', cls: 'ok' }] }, { label: 'ReportSource', cells: [{ v: 'scan', cls: 'ok' }, { v: 'export_csv', cls: 'ok' }] }, { label: 'AdminStore', cells: ['get', 'delete', 'bulk_import', 'vacuum'].map((v) => ({ v, cls: 'ok' })) }], caption: 'Split into role interfaces. One class can still implement all three; each client depends only on its own.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- composition root
+  Viz.graph('#graph-root', {
+    height: 380, interval: 1300, directed: true,
+    nodes: [
+      { id: 'main', x: 110, y: 190, shape: 'rect', w: 170, h: 70, label: 'main.py', sub: 'composition root', cls: 'purple' },
+      { id: 'cfg', x: 110, y: 50, shape: 'pill', w: 150, h: 40, label: 'env / config' },
+      { id: 'repo', x: 450, y: 60, shape: 'rect', w: 200, h: 50, label: 'PostgresEventRepo' },
+      { id: 'pay', x: 450, y: 150, shape: 'rect', w: 200, h: 50, label: 'StripeGateway' },
+      { id: 'clk', x: 450, y: 240, shape: 'rect', w: 200, h: 50, label: 'SystemClock' },
+      { id: 'svc', x: 800, y: 190, shape: 'rect', w: 200, h: 70, label: 'BookingService', sub: '(repo, pay, clock)', cls: 'blue' },
+      { id: 'api', x: 800, y: 340, shape: 'rect', w: 200, h: 50, label: 'HTTP handlers' },
+    ],
+    edges: [{ from: 'cfg', to: 'main' }, { from: 'main', to: 'repo' }, { from: 'main', to: 'pay' }, { from: 'main', to: 'clk' }, { from: 'repo', to: 'svc' }, { from: 'pay', to: 'svc' }, { from: 'clk', to: 'svc' }, { from: 'svc', to: 'api' }],
+    frames: [
+      { caption: 'The only place that knows concrete classes, env vars, and secrets' },
+      { packets: [{ from: 'cfg', to: 'main', label: 'DB_URL, KEY' }], caption: 'Read configuration once, at startup' },
+      { packets: [{ from: 'main', to: 'repo', label: 'new' }, { from: 'main', to: 'pay', label: 'new', delay: 0.2 }, { from: 'main', to: 'clk', label: 'new', delay: 0.4 }], nodes: { repo: 'ok', pay: 'ok', clk: 'ok' }, caption: 'Construct the infrastructure' },
+      { packets: [{ from: 'repo', to: 'svc', label: '' }, { from: 'pay', to: 'svc', label: '', delay: 0.2 }, { from: 'clk', to: 'svc', label: '', delay: 0.4 }], nodes: { svc: 'ok' }, caption: 'Inject it. Tests build their own little composition root with fakes in three lines.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- strategy
+  Viz.graph('#graph-strategy', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 140, y: 160, shape: 'rect', w: 190, h: 70, label: 'Checkout', sub: 'rule.apply(price)' },
+      { id: 'i', x: 470, y: 160, shape: 'rect', w: 180, h: 60, label: 'PricingRule', sub: '«interface»', cls: 'blue' },
+      { id: 's1', x: 800, y: 60, shape: 'rect', w: 200, h: 46, label: 'StandardPricing' },
+      { id: 's2', x: 800, y: 160, shape: 'rect', w: 200, h: 46, label: 'SurgePricing ×1.5' },
+      { id: 's3', x: 800, y: 260, shape: 'rect', w: 200, h: 46, label: 'StudentDiscount' },
+    ],
+    edges: [{ from: 'c', to: 'i' }, { from: 'i', to: 's1', id: 'e1' }, { from: 'i', to: 's2', id: 'e2' }, { from: 'i', to: 's3', id: 'e3' }],
+    frames: [
+      { edges: { e1: 'ok', e2: 'faint', e3: 'faint' }, nodes: { s1: 'ok' }, packets: [{ from: 'c', to: 's1', via: ['i'], label: '$40' }], caption: 'Normal day: standard pricing' },
+      { edges: { e1: 'faint', e2: 'ok' }, nodes: { s1: '', s2: 'ok' }, packets: [{ from: 'c', to: 's2', via: ['i'], label: '$40' }], caption: 'Sale opens with high demand: a different strategy is passed in. Checkout is unchanged.' },
+      { caption: 'Overkill when there is only ever one strategy. Then it\'s just a function.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- adapter
+  Viz.graph('#graph-adapter', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'svc', x: 120, y: 160, shape: 'rect', w: 170, h: 60, label: 'BookingService' },
+      { id: 'ad', x: 470, y: 160, shape: 'rect', w: 220, h: 80, label: 'StripeGateway', sub: 'adapter: 1 file', cls: 'purple' },
+      { id: 'sdk', x: 820, y: 160, shape: 'rect', w: 200, h: 60, label: 'stripe SDK', sub: 'vendor API' },
+    ],
+    edges: [{ from: 'svc', to: 'ad', label: 'charge(customer, Money, key)' }, { from: 'ad', to: 'sdk', label: 'PaymentIntent.create(...)' }],
+    frames: [
+      { caption: 'Your interface on the left, the vendor\'s on the right' },
+      { packets: [{ from: 'svc', to: 'ad', label: 'Money(5000)' }], caption: 'Your domain types go in: Money in cents, your idempotency key' },
+      { packets: [{ from: 'ad', to: 'sdk', label: 'amount=5000, idempotency_key=…' }], caption: 'The adapter translates to vendor parameters' },
+      { packets: [{ from: 'sdk', to: 'ad', label: 'CardError(code="card_declined")', cls: 'bad' }, { from: 'ad', to: 'svc', label: 'ChargeResult(ok=False, reason=DECLINED)', cls: 'amber', delay: 1 }], caption: 'Vendor errors are translated into <b>your</b> result types. Vendor exceptions never leak past this file.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- factory
+  Viz.graph('#graph-factory', {
+    height: 340, interval: 1500, directed: true,
+    nodes: [
+      { id: 'a', x: 110, y: 60, shape: 'rect', w: 170, h: 46, label: 'payments.py', sub: ' ' },
+      { id: 'b', x: 110, y: 170, shape: 'rect', w: 170, h: 46, label: 'email.py', sub: ' ' },
+      { id: 'c', x: 110, y: 280, shape: 'rect', w: 170, h: 46, label: 'geocode.py', sub: ' ' },
+      { id: 'f', x: 470, y: 170, shape: 'rect', w: 240, h: 80, label: 'make_http_client(cfg)', sub: 'factory', cls: 'purple' },
+      { id: 'o', x: 820, y: 170, shape: 'rect', w: 230, h: 110, label: 'HttpClient', sub: 'timeout=3s · retries=2 · auth', cls: 'ok' },
+    ],
+    edges: [{ from: 'a', to: 'f', id: 'af' }, { from: 'b', to: 'f', id: 'bf' }, { from: 'c', to: 'f', id: 'cf' }, { from: 'f', to: 'o', id: 'fo', label: 'builds' }],
+    frames: [
+      { nodes: { f: { hidden: true }, o: { hidden: true }, a: { sub: 'timeout=10' }, b: { sub: 'retries=5' }, c: { cls: 'bad', sub: 'no timeout!' } }, caption: 'Without a factory: each module builds its own client, each slightly different. One of them hangs forever when the vendor is slow.' },
+      { nodes: { f: { hidden: false }, o: { hidden: false }, a: { sub: ' ' }, b: { sub: ' ' }, c: { cls: '', sub: ' ' } }, caption: 'With a factory: construction rules live in one place' },
+      { packets: [{ from: 'a', to: 'o', via: ['f'], label: 'cfg' }, { from: 'c', to: 'o', via: ['f'], label: 'cfg', delay: 0.4 }], caption: 'Every caller gets the same, correctly configured client. Overkill when construction is one line.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- repository
+  Viz.graph('#graph-repo', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'svc', x: 120, y: 160, shape: 'rect', w: 170, h: 60, label: 'BookingService' },
+      { id: 'r', x: 450, y: 160, shape: 'rect', w: 220, h: 80, label: 'EventRepository', sub: 'get(id) · save(event)', cls: 'blue' },
+      { id: 'pg', x: 810, y: 80, shape: 'db', w: 180, h: 80, label: 'PostgresEventRepo' },
+      { id: 'mem', x: 810, y: 250, shape: 'rect', w: 200, h: 56, label: 'InMemoryEventRepo', sub: 'dict, for tests' },
+    ],
+    edges: [{ from: 'svc', to: 'r' }, { from: 'r', to: 'pg', id: 'rp' }, { from: 'r', to: 'mem', id: 'rm' }],
+    frames: [
+      { packets: [{ from: 'svc', to: 'pg', via: ['r'], label: 'get(7)' }], edges: { rp: 'ok', rm: 'faint' }, caption: 'Production: SQL lives only in PostgresEventRepo' },
+      { packets: [{ from: 'svc', to: 'mem', via: ['r'], label: 'get(7)' }], edges: { rp: 'faint', rm: 'ok' }, caption: 'Unit tests: a dictionary-backed fake. Integration tests still run the real one against a real Postgres (Module 21).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- observer
+  Viz.graph('#graph-observer', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'b', x: 140, y: 160, shape: 'rect', w: 180, h: 60, label: 'BookingService' },
+      { id: 'bus', x: 450, y: 160, shape: 'pill', w: 200, h: 50, label: 'events', cls: 'purple' },
+      { id: 'e', x: 800, y: 60, shape: 'rect', w: 180, h: 46, label: 'EmailReceipt' },
+      { id: 'a', x: 800, y: 160, shape: 'rect', w: 180, h: 46, label: 'Analytics' },
+      { id: 'w', x: 800, y: 260, shape: 'rect', w: 180, h: 46, label: 'WaitlistUpdater' },
+    ],
+    edges: [{ from: 'b', to: 'bus', label: 'publish' }, { from: 'bus', to: 'e' }, { from: 'bus', to: 'a' }, { from: 'bus', to: 'w', id: 'bw' }],
+    frames: [
+      { nodes: { w: { hidden: true } }, packets: [{ from: 'b', to: 'bus', label: 'TicketPurchased' }], caption: 'Booking publishes "TicketPurchased(booking_id, user_id)"' },
+      { packets: [{ from: 'bus', to: 'e', label: '' }, { from: 'bus', to: 'a', label: '' }], nodes: { e: 'ok', a: 'ok' }, caption: 'Listeners react independently' },
+      { nodes: { w: { hidden: false, cls: 'amber' } }, packets: [{ from: 'bus', to: 'w', label: 'new!' }], caption: 'A new listener is added without touching BookingService. (Across processes, this becomes a queue: Module 24.)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- over-engineering
+  (() => {
+    const layers = ['caller', 'PricingFacade', 'PricingStrategyFactoryProvider', 'AbstractPricingStrategyFactory', 'DefaultPricingStrategyFactory', 'PricingStrategyRegistry', 'AbstractPricingStrategy', 'StudentPricingStrategy'];
+    const nodes = layers.map((l, k) => ({ id: 'l' + k, x: 480, y: 25 + k * 52, shape: 'rect', w: Math.max(170, l.length * 10.5), h: 38, label: l, cls: k === 7 ? 'ok' : k ? 'bad' : '' }));
+    nodes.push({ id: 'fn', x: 480, y: 210, shape: 'rect', w: 460, h: 64, label: 'def student_price(cents): return cents * 80 // 100', cls: 'ok' });
+    const edges = layers.slice(1).map((_, k) => ({ from: 'l' + k, to: 'l' + (k + 1), directed: true, id: 'e' + k }));
+    edges.push({ from: 'l0', to: 'fn', id: 'efn', directed: true });
+    const all = (p) => Object.fromEntries(layers.map((_, k) => ['l' + k, p]));
+    Viz.graph('#graph-overeng', {
+      nodes, edges, height: 420, interval: 1700,
+      frames: [
+        { nodes: { fn: { hidden: true } }, edges: { efn: { hidden: true } }, caption: '8 classes and 7 hops for <code>price × 0.8</code>. Two rules exist; one caller exists.' },
+        { packets: [{ from: 'l0', to: 'l7', via: ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'], label: 'price' }], caption: 'Every reader (and every future AI edit) must trace this path to find the arithmetic' },
+        { nodes: Object.assign(all({ hidden: true }), { l0: { hidden: false }, fn: { hidden: false } }), edges: { efn: { hidden: false } }, caption: 'Review comment: "How many implementations and callers does each layer have? Replace with a function; add a strategy when a second varying rule actually exists."' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- aliasing cells
+  (() => {
+    const box = (vals, cls) => vals.map((v) => ({ v, cls }));
+    Viz.cells('#cells-alias', {
+      interval: 1700,
+      frames: [
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'blue') }], html: '<code>held = event.seats</code>', caption: 'No copy: both names point at the <b>same</b> list object' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'blue') }, { label: 'held', cells: [{ v: '↑ same object', cls: 'ghost', w: 2 }] }], html: '<code>held = event.seats</code>', caption: 'Two references, one list' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'", "'B7'"], 'bad') }, { label: 'held', cells: [{ v: '↑ same object', cls: 'ghost', w: 3 }] }], html: "<code>held.append('B7')</code>", caption: 'Appending to held silently changed the event. "Who modified this list?"' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'ok') }, { label: 'held', cells: box(["'A1'", "'A2'", "'B7'"], 'blue') }], html: "<code>event.seats</code> is a <code>tuple</code>; <code>held = list(event.seats)</code>", caption: 'Immutable data (tuples, frozen dataclasses) or explicit copies make this bug impossible' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-default', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: 'def add_item(item, items=[]):\n...     items.append(item); return items', out: '' },
+      { cmd: "add_item('a')", out: "['a']" },
+      { cmd: "add_item('b')", out: "['a', 'b']", cls: 'err', caption: 'Real output. The default list is created once, when the function is defined, and shared by every call. A classic AI-generated bug.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- functional core graph
+  Viz.graph('#graph-core', {
+    height: 400, interval: 1400, directed: true,
+    groups: [{ x: 20, y: 20, w: 920, h: 360, label: 'imperative shell: handle_booking() (thin; a few integration tests)', cls: 'amber' }, { x: 340, y: 120, w: 280, h: 160, label: 'functional core (pure)', cls: 'blue solid' }],
+    nodes: [
+      { id: 'req', x: 110, y: 100, shape: 'pill', w: 150, h: 40, label: 'HTTP request' },
+      { id: 'db', x: 110, y: 300, shape: 'db', w: 140, h: 70, label: 'repo' },
+      { id: 'clk', x: 110, y: 200, shape: 'pill', w: 130, h: 40, label: 'clock' },
+      { id: 'core', x: 480, y: 210, shape: 'rect', w: 220, h: 70, label: 'decide_booking()', sub: '(snapshot, request, now)', cls: 'blue' },
+      { id: 'pay', x: 840, y: 120, shape: 'rect', w: 150, h: 46, label: 'payments' },
+      { id: 'resp', x: 840, y: 300, shape: 'pill', w: 160, h: 40, label: 'HTTP response' },
+    ],
+    edges: [{ from: 'req', to: 'core' }, { from: 'db', to: 'core' }, { from: 'clk', to: 'core' }, { from: 'core', to: 'pay' }, { from: 'core', to: 'resp' }],
+    frames: [
+      { caption: 'Decisions in the middle; every side effect pushed to the edges' },
+      { packets: [{ from: 'req', to: 'core', label: 'qty=2' }, { from: 'db', to: 'core', label: 'snapshot', delay: 0.2 }, { from: 'clk', to: 'core', label: 'now', delay: 0.4 }], caption: 'The shell gathers inputs: parse the request, load a snapshot, read the clock' },
+      { nodes: { core: 'current' }, caption: 'The core decides. No I/O, so it\'s deterministic and testable with a table of cases.' },
+      { nodes: { core: 'ok' }, packets: [{ from: 'core', to: 'pay', label: 'Accept($50)' }, { from: 'core', to: 'resp', label: '201', delay: 0.4 }], caption: 'The shell carries out the decision. Ideal for delegation: specify the core by examples; the shell is short enough to review line by line.' },
+    ],
+  });
+
+  Viz.terminal('#term-core', {
+    title: 'zsh · /tmp/slides-14', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_core.py', outHtml: '........                                     [100%]\n<span class="g">8 passed in 0.01s</span>', caption: 'Real run of the table above' }],
+  });
+
+  // ---------------------------------------------------------------- interface drift frames
+  Viz.frames('#frames-drift', {
+    interval: 2600,
+    frames: [
+      { html: codeBlock([['# your spec'], ['def place_hold(self, user_id: str, qty: int) -> Hold:'], ['def confirm(self, hold_id: str) -> Booking:'], ['def release_expired(self) -> int:'], [''], ['# the AI\'s implementation (all 8 tests pass)'], ['def place_hold(self, user_id: str, qty: int, ttl: int = 600) -> Hold:', 'old'], ['def confirm(self, hold_id: str) -> Booking | None:', 'old'], ['def release_expired(self, now=datetime.now()) -> int:', 'old']]), caption: 'Tests pass, but the contract changed in three places' },
+      { html: '<ul class="smaller"><li><b>Widened interface:</b> <code>ttl</code> parameter. Now callers can choose hold length, which is a business rule. Remove it.</li><li><b>Changed return type:</b> <code>Booking | None</code>. Your spec says confirm raises <code>HoldExpired</code>; returning <code>None</code> pushes a check onto every caller. A type checker flags it.</li><li><b>Hidden clock, evaluated once:</b> <code>now=datetime.now()</code> is computed at import time and never changes. Expiry silently stops working in a long-running server. Use the injected clock.</li></ul>', caption: 'Diff the signatures against the spec, every time. Tests check behavior you thought of; the signature diff checks the contract.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

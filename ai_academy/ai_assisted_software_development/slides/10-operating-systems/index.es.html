@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>10 · Sistemas operativos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  #cells-rr .cell { min-width: 44px; min-height: 44px; font-size: 16px; }
+  #cells-rr .cells-wrap { gap: 2px; }
+  #cells-fd .cell { min-width: 150px; font-size: 16px; }
+  #cells-perm .cell { min-width: 58px; }
+  #cells-cpucount .cell { min-width: 34px; min-height: 40px; font-size: 16px; }
+  #cells-cpucount .cells-label { width: 100px; font-size: 15px; }
+  #cells-pagefault .cell { min-width: 150px; }
+  #cells-pagefault .cells-note { font-size: 17px; max-width: 420px; }
+  .term-body { height: 330px !important; }
+  .tall-term .term-body { height: 400px !important; }
+</style>
+</head>
+<body data-footer="Módulo 10 · Sistemas operativos">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 3 · Sistemas de cómputo · Módulo 10</div>
+  <h1>Sistemas operativos</h1>
+  <p class="subtitle">El contrato entre tu programa y la máquina</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 1, semana 11</p>
+  <aside class="notes">No vas a escribir un sistema operativo. Pero cada día ejecutarás, desplegarás y depurarás programas sobre uno, y el código generado por IA rompe con frecuencia el contrato con el SO: archivos que se filtran, señales ignoradas, escrituras no atómicas.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>09</b><small>Ejecución</small></div>
+    <div class="on"><b>10</b><small>Sistemas operativos</small></div>
+    <div><b>11</b><small>Concurrencia</small></div>
+    <div><b>12</b><small>Redes</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Qué hace un sistema operativo</li>
+        <li>Procesos</li>
+        <li>Señales y apagado ordenado</li>
+        <li>Planificación, CPU y carga</li>
+        <li>Memoria virtual y el OOM killer</li>
+        <li>Archivos y descriptores de archivo</li>
+        <li>Usuarios y permisos</li>
+        <li>Contenedores: namespaces y cgroups</li>
+        <li>Una caja de herramientas de depuración</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">Las demostraciones de terminal son <b>salida real</b> capturada en macOS (Python 3.12) con los scripts de laboratorio de este módulo. Los PID y los nombres de usuario se sustituyeron por valores ficticios. Las herramientas exclusivas de Linux (<code>strace</code>, OOM killer, cgroups) se marcan como <b>ilustrativas</b>.</div>
+      <div class="callout smaller">Controles de la animación: <b>▶</b> reproducir, <b>▶|</b> avanzar un paso. Teclado: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Por qué importa: cuatro alertas a las 3 a. m.</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>Se cae cada noche, sin traza de pila</h4>El <b>eliminador por falta de memoria (OOM killer)</b> del kernel lo terminó. Tus registros no dicen nada; <code>dmesg</code> lo dice todo.</div>
+    <div class="card fragment"><h4>«Too many open files»</h4>Tras unas horas bajo carga: <code>OSError: [Errno 24]</code>. Algo abre archivos o sockets y nunca los cierra.</div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="card fragment"><h4>Los despliegues pierden solicitudes</h4>El proceso ignora <code>SIGTERM</code>, así que a los 30 segundos recibe <code>SIGKILL</code> en plena solicitud.</div>
+    <div class="card fragment"><h4>Configuración corrupta tras una caída</h4>El archivo se sobrescribió directamente; la caída dejó solo la mitad. Ahora el servicio no arranca.</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:14px">Los cuatro son problemas del <b>sistema operativo</b>, y los cuatro son comunes en el código generado por IA. Los modelos escriben el camino feliz: abrir, trabajar, salir.</p>
+  <aside class="notes">Términos para quien empieza: kernel (núcleo) = la parte central del sistema operativo (SO), que controla el hardware; traza de pila = la lista de llamadas a funciones que se imprime cuando un programa falla; dmesg = un comando que imprime el registro de mensajes del kernel; OOM = out of memory (sin memoria); SIGTERM = una señal educada de «por favor, detente», SIGKILL = una terminación forzosa; desplegar = instalar una nueva versión; un descriptor de archivo es el número que un proceso usa para cada archivo abierto.</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Explicar</b> el kernel, la frontera usuario/kernel y las llamadas al sistema</li>
+    <li><b>Describir</b> el ciclo de vida de un proceso: creación, entorno, flujos, códigos de salida, zombis</li>
+    <li><b>Explicar</b> las señales y revisar el apagado ordenado ante <code>SIGTERM</code></li>
+    <li><b>Distinguir</b> el trabajo limitado por CPU del limitado por E/S; interpretar la carga promedio</li>
+    <li><b>Explicar</b> la memoria virtual, el RSS frente al tamaño virtual, el swap y el OOM killer</li>
+    <li><b>Explicar</b> los descriptores de archivo, el búfer, <code>fsync</code> y las escrituras atómicas</li>
+    <li><b>Leer y establecer</b> permisos de Unix; aplicar el mínimo privilegio</li>
+    <li><b>Usar</b> <code>ps</code>, <code>top</code>, <code>lsof</code>, <code>strace</code>, <code>df</code>, <code>ulimit</code> para diagnosticar problemas</li>
+    <li><b>Describir</b> cómo usan los contenedores los namespaces y los cgroups</li>
+  </ul>
+</section>
+
+<!-- ============================================================ OS -->
+<section class="section-slide">
+  <h2>1 · Qué hace un sistema operativo</h2>
+  <p>El kernel es dueño del hardware. Todos los demás piden permiso.</p>
+</section>
+
+<section>
+  <h2>Las tres tareas del kernel</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Multiplexar</h4>Repartir unos pocos núcleos de CPU, una RAM, un disco y una tarjeta de red entre cientos de programas.</div>
+    <div class="card"><h4>Aislar</h4>Un programa con errores no puede sobrescribir la memoria de otro ni leer los archivos de otro usuario.</div>
+    <div class="card"><h4>Abstraer</h4>Convertir platos giratorios, chips de memoria flash y tarjetas de red en interfaces sencillas: <b>archivos</b>, <b>sockets</b>, <b>procesos</b>.</div>
+  </div>
+  <div class="callout smaller" style="margin-top:18px">Tus programas se ejecutan en el <b>espacio de usuario</b> con privilegios restringidos. Para tocar el hardware (leer un archivo, enviar un paquete, reservar memoria, iniciar un proceso) deben pedírselo al kernel mediante una <b>llamada al sistema</b>.</div>
+  <aside class="notes">Términos para quien empieza: hardware = la CPU, la memoria, el disco y la tarjeta de red físicos; multiplexar = repartir por turnos; socket = un punto final para la comunicación por red; espacio de usuario = el modo restringido en el que se ejecutan los programas normales; llamada al sistema = una petición de un programa al kernel.</aside>
+</section>
+
+<section>
+  <h2>Siguiendo un <code>open()</code> a través del sistema</h2>
+  <div id="graph-syscall"></div>
+  <aside class="notes">Una syscall cambia la CPU a modo privilegiado. Cuesta mucho más que una llamada normal a una función (aproximadamente de 100 ns a unos pocos µs, según la llamada), y por eso la E/S con búfer agrupa muchas escrituras pequeñas en pocas syscalls. Términos para quien empieza: open() es la función que llama un programa para abrir un archivo; una syscall cambia la CPU del modo usuario al modo kernel y de vuelta; búfer = juntar escrituras pequeñas en una grande para que hagan falta menos syscalls.</aside>
+</section>
+
+<section>
+  <h2>Observando syscalls con <code>strace</code> <span class="tag amber">ilustrativo</span></h2>
+  <div class="cols w60">
+    <div id="term-strace"></div>
+    <div class="smaller">
+      <p><code>strace</code> (Linux) muestra cada petición que un programa le hace al kernel. Es la herramienta definitiva para responder «¿qué está haciendo <i>realmente</i> este programa?».</p>
+      <p>Aquí un error de «no se encuentra la configuración» se vuelve evidente: el programa busca en el <b>directorio de trabajo</b>, no junto al script.</p>
+      <p class="muted">macOS tiene <code>dtruss</code>, pero requiere desactivar algunas protecciones del sistema. La salida mostrada tiene el formato típico de <code>strace</code> en Linux.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: strace imprime cada syscall que hace un programa; el «directorio de trabajo» es la carpeta en la que el proceso «está» en ese momento; ENOENT significa «no existe el archivo».</aside>
+</section>
+
+<!-- ============================================================ PROCESSES -->
+<section class="section-slide">
+  <h2>2 · Procesos</h2>
+  <p>Un programa en ejecución, más todo lo que el SO registra sobre él</p>
+</section>
+
+<section>
+  <h2>Lo que tiene todo proceso</h2>
+  <table class="smaller">
+    <tr><th>Propiedad</th><th>En Python</th><th>Por qué te importa</th></tr>
+    <tr><td>Argumentos</td><td><code>sys.argv</code></td><td>Cómo se le indica qué hacer</td></tr>
+    <tr><td>Variables de entorno</td><td><code>os.environ</code></td><td>La configuración y los secretos suelen pasarse así (Módulo 18)</td></tr>
+    <tr><td>Directorio de trabajo</td><td><code>os.getcwd()</code></td><td>Las rutas relativas se resuelven a partir de él: «en mi máquina funciona»</td></tr>
+    <tr><td>stdin, stdout, stderr</td><td>fds 0, 1, 2</td><td>Datos a stdout, registros a stderr; las tuberías los conectan</td></tr>
+    <tr><td>Código de salida</td><td><code>sys.exit(n)</code></td><td>0 = éxito. La CI y los orquestadores confían en él.</td></tr>
+    <tr><td>Proceso padre</td><td><code>os.getppid()</code></td><td>Los padres deben recoger a sus hijos, o estos se vuelven zombis</td></tr>
+    <tr><td>Usuario y grupo</td><td><code>os.getuid()</code></td><td>Toda comprobación de permisos lo usa</td></tr>
+  </table>
+  <aside class="notes">Términos para quien empieza: proceso = una copia en ejecución de un programa; argv = las palabras que se escriben tras el nombre del programa; variable de entorno = un ajuste con nombre heredado del proceso padre; stdin/stdout/stderr = los tres flujos estándar (entrada, salida y salida de errores), que son los descriptores de archivo 0, 1, 2; código de salida = el número que devuelve un programa al terminar (0 = éxito); padre = el proceso que inició a este; zombi = un proceso terminado cuyo padre no ha recogido su estado de salida; orquestador = un sistema (como Kubernetes) que inicia, detiene y reinicia programas.</aside>
+</section>
+
+<section>
+  <h2>La vida de un proceso</h2>
+  <div id="graph-lifecycle"></div>
+  <aside class="notes">Sigue a un proceso paso a paso: se crea, espera una CPU, se ejecuta, se bloquea esperando al disco, vuelve a estar listo, se ejecuta y termina. Se convierte en zombi hasta que su padre llama a wait(). La mayoría de los procesos pasan casi toda su vida bloqueados o listos, no ejecutándose. Términos para quien empieza: «listo» = podría ejecutarse, esperando un núcleo de CPU; «bloqueado» = esperando algo lento como el disco; wait() es la llamada que hace un padre para recoger el estado de salida de un hijo.</aside>
+</section>
+
+<section>
+  <h2>Creación de un proceso: fork, exec, wait</h2>
+  <div id="seq-fork"></div>
+  <aside class="notes">fork clona el proceso que lo llama: mismo código, memoria copiada (copy-on-write), mismos archivos abiertos. exec reemplaza el programa del hijo. Este diseño en dos pasos es la razón por la que los shells pueden configurar redirecciones y tuberías entre el fork y el exec. Términos para quien empieza: fork = hacer una copia del proceso actual; exec = reemplazar esa copia por un programa distinto; copy-on-write = la memoria se comparte hasta que uno de los dos la modifica; la redirección (> archivo) y las tuberías (|) envían la salida de un programa a otro sitio.</aside>
+</section>
+
+<section>
+  <h2>Demostración: fork y exec en Python real</h2>
+  <div class="cols w60">
+    <div id="term-fork"></div>
+<pre><code class="language-python" data-trim>
+pid = os.fork()
+if pid == 0:                       # in the child
+    os.execvp("echo", ["echo", "hello from …"])
+else:                              # in the parent
+    _, status = os.waitpid(pid, 0)
+    print(os.waitstatus_to_exitcode(status))
+</code></pre>
+  </div>
+  <p class="smaller">En la práctica escribirías <code>subprocess.run([...])</code>, que hace fork + exec + wait por ti.</p>
+</section>
+
+<section>
+  <h2>Demostración: un zombi</h2>
+  <div class="cols w60">
+    <div id="term-zombie"></div>
+    <div class="smaller">
+      <p>Un hijo termina, pero su padre no ha llamado a <code>wait()</code>. El kernel conserva un registro diminuto (PID y estado de salida) para que el padre lo recoja después. <code>STAT Z</code>, que se muestra como <code>&lt;defunct&gt;</code>.</p>
+      <p>Unos pocos zombis son inofensivos. Miles agotan la tabla de PID, y ya no se pueden iniciar procesos nuevos.</p>
+      <div class="callout ai">El código escrito por IA que lanza procesos hijos con <code>Popen</code> y nunca espera a que terminen acumula zombis en los servicios de larga duración.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: tabla de PID = la lista de tamaño fijo de ID de proceso del kernel; Popen = la forma de más bajo nivel de Python para iniciar un programa sin esperarlo; «defunct» es como ps etiqueta a un zombi.</aside>
+</section>
+
+<section>
+  <h2>Los códigos de salida son un contrato</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller"><code>python migrate.py &amp;&amp; python app.py</code>: <code>&amp;&amp;</code> ejecuta el segundo comando <b>solo si el primero sale con 0</b>.</p>
+      <div id="seq-exit"></div>
+    </div>
+    <div class="callout bad smaller">
+      Un programa que imprime <code>ERROR: migration failed</code> y luego <b>sale con 0</b> le miente a la automatización. La aplicación arranca contra una base de datos migrada a medias. La CI se ve en verde. Los orquestadores creen que todo está bien.
+      <br><br>Regla: <b>salida distinta de cero ante cualquier fallo</b>.
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: && es un operador del shell que significa «ejecuta el siguiente comando solo si el anterior tuvo éxito»; shell = el programa que lee los comandos que se escriben; migración = un script que actualiza la estructura de una base de datos; CI = integración continua, un servicio que compila y prueba automáticamente cada cambio (Módulo 20).</aside>
+</section>
+
+<section>
+  <h2>Revisión de llamadas a subprocess</h2>
+  <div class="cols">
+    <div id="term-subprocess"></div>
+    <div>
+      <div class="callout review smaller">
+        <ul class="tight">
+          <li><b>Lista de argumentos</b>, no una cadena para el shell. <code>shell=True</code> con entrada del usuario es inyección de comandos (Módulo 18).</li>
+          <li><code>check=True</code>, o inspecciona <code>returncode</code>. Un fallo ignorado en silencio es el error clásico de la IA.</li>
+          <li>Un <code>timeout=</code>. Los procesos hijos pueden quedarse colgados para siempre.</li>
+        </ul>
+      </div>
+<pre><code class="language-python" data-trim>
+subprocess.run(["git", "status", "--short"],
+               capture_output=True, text=True,
+               check=True, timeout=30)
+</code></pre>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: subprocess.run inicia otro programa y espera a que termine; shell=True entrega la cadena completa a un shell, que reinterpreta los caracteres especiales; inyección de comandos = texto de un atacante que se ejecuta como comandos (Módulo 18); returncode = el código de salida; timeout = un límite del tiempo de espera.</aside>
+</section>
+
+<section>
+  <h2>Tuberías: procesos que se ejecutan juntos</h2>
+  <p class="smaller"><code>cat access.log | grep " 500 " | wc -l</code>: tres procesos, iniciados a la vez, conectados por el kernel, de stdout a stdin.</p>
+  <div id="graph-pipe"></div>
+  <aside class="notes">Términos para quien empieza: cat imprime un archivo, grep conserva las líneas que coinciden, wc -l cuenta líneas, | pasa la salida de un comando al siguiente; el kernel proporciona el búfer de la tubería entre ellos.</aside>
+</section>
+
+<section>
+  <h2>Demostración: la trampa del directorio de trabajo</h2>
+  <div class="cols w60">
+    <div id="term-cwd"></div>
+    <div class="smaller">
+      <p>El mismo script, el mismo archivo, ejecutado desde otro directorio. <code>open("config.yaml")</code> se resuelve a partir del <b>directorio de trabajo</b>, no de la ubicación del script.</p>
+<pre><code class="language-python" data-trim>
+from pathlib import Path
+CONFIG = Path(__file__).parent / "config.yaml"
+</code></pre>
+      <div class="callout ai">El código de la IA casi siempre usa rutas relativas simples. Funciona en el modelo mental de la IA, y desde exactamente un directorio de tu máquina.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: ruta relativa = una ruta que no parte de la raíz /, y se resuelve a partir del directorio de trabajo; __file__ es la variable de Python que contiene la ubicación del propio script; YAML es un formato de texto para archivos de configuración.</aside>
+</section>
+
+<!-- ============================================================ SIGNALS -->
+<section class="section-slide">
+  <h2>3 · Señales y apagado ordenado</h2>
+  <p>Cómo le dice el mundo exterior a tu proceso que se detenga</p>
+</section>
+
+<section>
+  <h2>Las señales que te encontrarás</h2>
+  <table class="smaller">
+    <tr><th>Señal</th><th>Predeterminada</th><th>Emisor habitual</th><th>¿Capturable?</th></tr>
+    <tr><td><code>SIGINT</code> (2)</td><td>terminar</td><td>Ctrl-C</td><td>sí (<code>KeyboardInterrupt</code>)</td></tr>
+    <tr><td><code>SIGTERM</code> (15)</td><td>terminar</td><td><code>kill PID</code>, Docker, Kubernetes, systemd</td><td>sí</td></tr>
+    <tr><td><code>SIGKILL</code> (9)</td><td>terminar <b>de inmediato</b></td><td><code>kill -9</code>, OOM killer, orquestador tras el periodo de gracia</td><td><b>no</b></td></tr>
+    <tr><td><code>SIGHUP</code> (1)</td><td>terminar</td><td>se cierra la terminal; a menudo «recargar la configuración»</td><td>sí</td></tr>
+    <tr><td><code>SIGSEGV</code> (11)</td><td>terminar + volcado de memoria</td><td>el kernel, ante un acceso inválido a memoria</td><td>rara vez útil</td></tr>
+    <tr><td><code>SIGCHLD</code></td><td>ignorar</td><td>terminó un proceso hijo</td><td>sí</td></tr>
+  </table>
+  <aside class="notes">Términos para quien empieza: una señal se puede «capturar» registrando una función manejadora; volcado de memoria (core dump) = una instantánea guardada de la memoria cuando un programa se cae; systemd = el administrador de servicios de Linux; Kubernetes y Docker = herramientas que ejecutan contenedores; terminal = la ventana de texto para escribir comandos; fallo de segmentación (SIGSEGV) = tocar memoria que no es tuya.</aside>
+</section>
+
+<section>
+  <h2>El apagado ordenado es un contrato con tu orquestador</h2>
+  <div id="seq-shutdown"></div>
+  <aside class="notes">Términos para quien empieza: orquestador = software que inicia, detiene y reinicia programas por ti; periodo de gracia = el tiempo permitido para terminar limpiamente antes de un SIGKILL forzoso; socket de escucha = el punto de red donde un servidor espera nuevas conexiones; vaciar (flush) = escribir a su destino los datos del búfer.</aside>
+</section>
+
+<section>
+  <h2>Demostración: <code>lab/worker.py</code> bajo tres señales</h2>
+  <div id="term-worker" class="tall-term"></div>
+  <aside class="notes">Ejecuciones reales: se inicia el trabajador, se esperan 1.5 s (a mitad de la tarea 1), se envía la señal y luego se imprime el estado de salida. SIGTERM y SIGINT dejan que la tarea 1 termine. SIGKILL no se puede capturar: la tarea 1 simplemente se pierde, salida 137.</aside>
+</section>
+
+<section>
+  <h2>Demostración: qué hace el trabajador de la IA</h2>
+  <div class="cols w60">
+    <div id="term-naive"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+# "Write a worker that processes jobs forever"
+job = 0
+while True:
+    job += 1
+    print(f"job {job}: started", flush=True)
+    time.sleep(3)
+    print(f"job {job}: done", flush=True)
+</code></pre>
+      <p>Sin manejador, se aplica la acción predeterminada de <code>SIGTERM</code>: morir de inmediato. La tarea 1 queda a medias. En un sistema real, eso podría ser medio pago.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Cómo descifrar los códigos de salida</h2>
+  <p class="smaller">Un proceso terminado por la señal <i>N</i> informa el estado de salida <b>128 + N</b> en los shells y en los entornos de ejecución de contenedores.</p>
+  <div id="cells-exitcodes"></div>
+  <div class="callout warn smaller fragment"><b>«Exited with code 137»</b> en el registro de un contenedor debería hacerte pensar primero en la <b>memoria</b>: el OOM killer envía SIGKILL.</div>
+  <aside class="notes">Términos para quien empieza: entorno de ejecución de contenedores = el software (como Docker) que ejecuta contenedores; un shell informa 128 + N cuando un programa fue terminado por la señal N.</aside>
+</section>
+
+<section>
+  <h2>El PID 1 en los contenedores <span class="tag amber">ilustrativo</span></h2>
+  <div class="cols">
+    <div class="smaller">
+      <p>Dentro de un contenedor, tu aplicación suele ser el <b>PID 1</b>. El kernel trata de forma especial al PID 1: las señales para las que no ha instalado un manejador se <b>ignoran</b>, incluida <code>SIGTERM</code>.</p>
+      <p>Resultado: <code>docker stop</code> espera los 10 s completos de tiempo límite y luego envía SIGKILL. Cada despliegue es lento <i>y</i> pierde trabajo.</p>
+      <p>Soluciones: instalar un manejador de SIGTERM, o ejecutar con un proceso init diminuto: <code>docker run --init</code> (tini).</p>
+    </div>
+    <div id="seq-pid1"></div>
+  </div>
+  <aside class="notes">Términos para quien empieza: contenedor = un programa empaquetado con su propio entorno aislado; PID 1 = el primer proceso de un contenedor (o de una máquina), al que el kernel trata de forma especial; init = un programa PID 1 diminuto que reenvía señales y recoge zombis; tini = uno de esos init.</aside>
+</section>
+
+<!-- ============================================================ SCHEDULING -->
+<section class="section-slide">
+  <h2>4 · Planificación, CPU y carga</h2>
+  <p>Cientos de hilos, un puñado de núcleos</p>
+</section>
+
+<section>
+  <h2>Planificación round-robin en un núcleo</h2>
+  <p class="smaller">El planificador le da a cada hilo <b>listo para ejecutarse</b> una porción de tiempo y luego cambia. Un hilo que espera E/S está <b>bloqueado</b> y no usa CPU.</p>
+  <div id="cells-rr"></div>
+  <aside class="notes">A está limitado por CPU: siempre quiere la CPU. B está limitado por E/S: se ejecuta una unidad y luego queda bloqueado dos unidades esperando al disco. C está limitado por CPU, pero termina. Observa que B responde bien aunque usa poca CPU, y que la CPU nunca está inactiva mientras alguien pueda ejecutarse. Términos para quien empieza: planificador = la parte del kernel que decide qué hilo se ejecuta a continuación; hilo = una línea de ejecución independiente; porción de tiempo = el turno breve que recibe cada uno; cambio de contexto = guardar el estado de un hilo y cargar el de otro; núcleo = una unidad de procesamiento independiente de la CPU.</aside>
+</section>
+
+<section>
+  <h2>Limitado por CPU frente a limitado por E/S <span class="tag amber">ilustrativo</span></h2>
+  <div class="cols w60">
+    <div id="plot-bound"></div>
+    <div class="smaller">
+      <p><b>Limitado por CPU</b> (compresión, procesamiento de imágenes, bucles intensivos): lo limitan los núcleos. Más hilos que núcleos solo añade cambios de contexto.</p>
+      <p><b>Limitado por E/S</b> (solicitudes web, consultas a la base de datos): casi todo es esperar. Muchas tareas concurrentes por núcleo no son problema, y por eso funcionan la E/S asíncrona y los grupos de hilos (Módulo 11).</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: la compresión y el procesamiento de imágenes son ejemplos de trabajo limitado por CPU; la E/S asíncrona y los grupos de hilos son formas de manejar muchas tareas en espera (Módulo 11); BD = base de datos.</aside>
+</section>
+
+<section>
+  <h2>Cómo leer <code>top</code> y la carga promedio</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>Campo</th><th>Significado</th></tr>
+      <tr><td><b>%CPU</b></td><td>100 % = un núcleo completo. Es posible 400 % en 4 núcleos.</td></tr>
+      <tr><td><b>load avg</b></td><td>Promedio de hilos en ejecución o esperando ejecutarse en 1, 5 y 15 min</td></tr>
+      <tr><td><b>%wa</b></td><td>CPU inactiva esperando al disco. Alto → cuello de botella en el disco.</td></tr>
+      <tr><td><b>%st</b></td><td>«Steal»: el hipervisor dio el tiempo de tu VM a otros</td></tr>
+      <tr><td><b>RES / RSS</b></td><td>Memoria física realmente usada (sección 5)</td></tr>
+    </table>
+    <div id="plot-load"></div>
+  </div>
+  <aside class="notes">Términos para quien empieza: top es un programa de terminal que muestra una tabla en vivo de procesos; carga promedio = cuántos hilos se están ejecutando o esperando un núcleo; hipervisor = software que ejecuta máquinas virtuales; steal = tiempo de CPU que toman otras VM; E/S = entrada/salida, como leer del disco o de la red.</aside>
+</section>
+
+<!-- ============================================================ VIRTUAL MEMORY -->
+<section class="section-slide">
+  <h2>5 · Memoria virtual</h2>
+  <p>Cada proceso cree que tiene toda la máquina</p>
+</section>
+
+<section>
+  <h2>Las tablas de páginas asignan páginas virtuales a marcos físicos</h2>
+  <div id="graph-vm"></div>
+  <aside class="notes">Ambos procesos usan la misma dirección virtual (página 0) para memoria física distinta: aislamiento. La biblioteca compartida está mapeada en ambos a la vez: se carga una sola vez y se comparte. Las páginas suelen ser de 4 KB (16 KB en Apple Silicon). Términos para quien empieza: dirección virtual = la dirección que ve un proceso; marco físico = un espacio real de la RAM; página = un bloque de memoria de tamaño fijo (normalmente 4 KB); tabla de páginas = el mapa de páginas virtuales a marcos físicos; biblioteca compartida = código reutilizable que se carga una vez y se mapea en muchos procesos.</aside>
+</section>
+
+<section>
+  <h2>Un fallo de página, paso a paso</h2>
+  <div id="cells-pagefault"></div>
+  <aside class="notes">Términos para quien empieza: fallo de página = un programa toca una página que no está en la RAM, así que el kernel la carga (desde el disco o reservando un marco nuevo) y el programa continúa.</aside>
+</section>
+
+<section>
+  <h2>Demostración: tamaño virtual frente a tamaño residente</h2>
+  <div id="term-ps"></div>
+  <div class="cols smaller" style="margin-top:6px">
+    <div><b>VSZ</b> (tamaño virtual, KB): espacio de direcciones <i>reservado</i>. Aquí ≈ 415 GB en una laptop. Casi no significa nada.</div>
+    <div><b>RSS</b> (tamaño del conjunto residente, KB): RAM física <i>realmente usada</i>. Aquí ≈ 13 MB. <b>Este</b> es el número que predice una terminación por OOM.</div>
+  </div>
+  <aside class="notes">Términos para quien empieza: ps muestra información de los procesos; VSZ/RSS son los nombres de sus columnas; «residente» = realmente en la RAM.</aside>
+</section>
+
+<section>
+  <h2>Cuando se acaba la memoria <span class="tag amber">ilustrativo</span></h2>
+  <div class="cols w60">
+    <div id="plot-oom"></div>
+    <div class="smaller">
+      <p><b>Swap:</b> el kernel mueve a disco las páginas poco usadas. Volver a tocarlas es ~1,000 veces más lento que la RAM. Un servidor que hace swap sufre <b>thrashing</b>.</p>
+      <p><b>OOM killer (Linux):</b> cuando la memoria se agota, el kernel elige una víctima y le envía <code>SIGKILL</code>. Sin excepción, sin traza de pila, sin ninguna línea de registro de tu programa.</p>
+      <p>Busca <code>Out of memory: Killed process</code> en <code>dmesg</code> o en <code>journalctl -k</code>.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: swap = espacio de disco usado como RAM de desbordamiento; thrashing = pasar todo el tiempo moviendo páginas en lugar de trabajar; journalctl -k imprime el registro del kernel.</aside>
+</section>
+
+<!-- ============================================================ FILES -->
+<section class="section-slide">
+  <h2>6 · Archivos y descriptores de archivo</h2>
+  <p>«Todo es un archivo», y cada archivo cuesta un descriptor</p>
+</section>
+
+<section>
+  <h2>La tabla de descriptores de archivo de cada proceso</h2>
+  <div id="cells-fd"></div>
+  <aside class="notes">Los fds son enteros pequeños que indexan la tabla de archivos abiertos del proceso. Los archivos, los directorios, las tuberías y los sockets los usan por igual. El kernel siempre entrega el número libre más bajo. Términos para quien empieza: la tabla de archivos abiertos es una lista por proceso de todo lo que tiene abierto; un socket es un punto final de red; una tubería conecta los flujos de dos procesos.</aside>
+</section>
+
+<section>
+  <h2>Demostración: <code>lab/fd_leak.py</code> con <code>ulimit -n 128</code></h2>
+  <div id="term-fdleak" class="tall-term"></div>
+  <aside class="notes">Ejecución real. Falló al abrir record-125.txt: los archivos 0 a 124 son 125 descriptores, más stdin, stdout y stderr suman 128, el límite. lsof muestra cómo sube el número de archivos abiertos mientras corre. El límite predeterminado de macOS en este shell era 1,048,576; muchos sistemas Linux usan 1,024 por defecto. Términos para quien empieza: ulimit -n establece el número máximo de archivos abiertos para el shell y sus hijos; lsof lista los archivos abiertos de un proceso; EMFILE = el error «too many open files».</aside>
+</section>
+
+<section>
+  <h2>La solución: cerrar siempre, en todos los caminos</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+# Leaks if write() raises, or if nobody calls close()
+f = open(path, "w", encoding="utf-8")
+f.write(data)
+
+# Closed on every path, including exceptions
+with open(path, "w", encoding="utf-8") as f:
+    f.write(data)
+</code></pre>
+    <div class="callout ai smaller">La misma fuga, disfrazada:
+      <ul class="tight">
+        <li>Un cliente HTTP o una conexión a la base de datos nuevos <b>en cada solicitud</b>, nunca cerrados</li>
+        <li>Sockets abiertos dentro de un bucle de reintentos</li>
+        <li>Tuberías de <code>subprocess.Popen</code> que nunca se leen ni se cierran</li>
+      </ul>
+      Cómo detectarla: <code>lsof -p PID | wc -l</code> bajo carga. Un número que crece de forma constante es una fuga.
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: with es el administrador de contexto de Python: cierra el archivo automáticamente al terminar el bloque; las tuberías de Popen son las conexiones con un proceso hijo; grupo de conexiones = un conjunto reutilizable de conexiones; cliente HTTP = código que hace solicitudes web (Módulo 12).</aside>
+</section>
+
+<section>
+  <h2>«Escrito» no es lo mismo que «en el disco»</h2>
+  <div id="graph-durability"></div>
+  <aside class="notes">Términos para quien empieza: búfer = zona de retención temporal de datos; caché de páginas = la copia en RAM de datos del disco que mantiene el kernel; fsync = pedirle al kernel que ponga los datos en el disco físico; flush = pasar datos de tu programa al kernel.</aside>
+</section>
+
+<section>
+  <h2>Escrituras atómicas: archivo temporal + renombrado</h2>
+  <div class="cols w60">
+    <div>
+<pre><code class="language-python" data-trim>
+def atomic_write(path, data: str):
+    dir_ = os.path.dirname(os.path.abspath(path))
+    with tempfile.NamedTemporaryFile(
+            "w", dir=dir_, delete=False, encoding="utf-8") as tmp:
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, path)   # atomic on POSIX, same file system
+</code></pre>
+      <p class="smaller">Quien lee ve el archivo viejo o el nuevo. Nunca una mezcla.</p>
+    </div>
+    <div id="frames-atomic"></div>
+  </div>
+  <aside class="notes">Términos para quien empieza: atómico = todo o nada, nadie ve un resultado a medio terminar; renombrar = dar a un archivo un nuevo nombre o ubicación en un solo paso; os.replace es el renombrado atómico de Python; fsync fuerza los datos al disco.</aside>
+</section>
+
+<section>
+  <h2>Demostración: una caída en mitad de una escritura</h2>
+  <div id="term-crash" class="tall-term"></div>
+  <aside class="notes">Ejecución real de un script que escribe la mitad del JSON y luego llama a os._exit(1) para simular una caída. Escritura directa: el archivo de configuración queda destruido. Escritura atómica: el archivo viejo queda intacto; solo queda un archivo temporal huérfano, que una tarea de limpieza puede borrar.</aside>
+</section>
+
+<section>
+  <h2>Otros datos del sistema de archivos que te pueden morder</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Disco lleno</b> (<code>ENOSPC</code>): los registros que nunca se rotan acaban tumbando el servicio. <code>df -h</code> y luego <code>du -sh *</code>.</li>
+      <li><b>Borrado pero abierto</b>: el espacio de un archivo borrado no se libera mientras algún proceso lo mantenga abierto. <code>lsof | grep deleted</code>.</li>
+      <li><b>Mayúsculas y minúsculas</b>: macOS no las distingue por defecto, Linux sí. <code>import Config</code> funciona en tu laptop y falla en la CI.</li>
+    </ul>
+    <ul class="smaller">
+      <li>Los <b>separadores</b> cambian en Windows. Usa <code>pathlib</code>.</li>
+      <li><b>Recorrido de rutas (path traversal)</b>: un nombre de archivo no confiable como <code>../../etc/passwd</code> (Módulo 18).</li>
+      <li><b>Registra en stdout</b> y deja que la plataforma recoja y rote los registros, en lugar de escribir tú los archivos.</li>
+    </ul>
+  </div>
+  <aside class="notes">Términos para quien empieza: ENOSPC = «no queda espacio en el dispositivo»; rotar = archivar y recortar registros antiguos según un calendario; df -h muestra el espacio libre del disco, du -sh * el tamaño de los elementos de aquí; lsof lista archivos abiertos; stdout = salida estándar; path traversal = usar .. para salirse de una carpeta; pathlib = el módulo de Python para rutas portables.</aside>
+</section>
+
+<!-- ============================================================ PERMISSIONS -->
+<section class="section-slide">
+  <h2>7 · Usuarios, permisos y mínimo privilegio</h2>
+  <p>Quién puede leer, escribir y ejecutar</p>
+</section>
+
+<section>
+  <h2>Decoding <code>-rwxr-x---</code></h2>
+  <div id="cells-perm"></div>
+  <aside class="notes">Términos para quien empieza: bits de permisos = nueve indicadores de sí/no (lectura r, escritura w, ejecución x) para propietario, grupo y otros; octal = base 8, así que rwx = 7; symlink (enlace simbólico) = un archivo que apunta a otro archivo.</aside>
+</section>
+
+<section>
+  <h2>Demostración: <code>ls -l</code> y <code>chmod</code></h2>
+  <div class="cols w60">
+    <div id="term-perm"></div>
+    <div class="smaller">
+      <p>Un archivo de secretos creado con los permisos predeterminados puede ser <b>leído por cualquier usuario</b> de la máquina (<code>r--</code> para otros).</p>
+      <p><code>chmod 600</code>: el propietario lee y escribe, nadie más puede nada.</p>
+      <p class="muted">La <code>@</code> tras los permisos es exclusiva de macOS: el archivo tiene atributos extendidos.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: chmod = cambiar los permisos de un archivo; ls -l = listado largo de archivos; atributos extendidos = metadatos adicionales que el SO asocia a un archivo.</aside>
+</section>
+
+<section>
+  <h2>Mínimo privilegio</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>root</b> (UID 0) se salta todas las comprobaciones de permisos</li>
+      <li><b>Nunca ejecutes servicios como root.</b> Si un proceso root se ve comprometido, el atacante se adueña de la máquina.</li>
+      <li>Los contenedores también deben ejecutarse como un <b>usuario sin privilegios de root</b> (<code>USER app</code> en el Dockerfile).</li>
+      <li>Los puertos por debajo de 1024 tradicionalmente requieren root: ejecuta en el 8080 detrás de un proxy.</li>
+    </ul>
+    <div class="callout bad smaller">
+      <b><code>chmod 777</code> «para que funcione»</b> es una señal de alarma en cualquier revisión, humana o de IA. Significa «cualquiera en esta máquina puede modificar y ejecutar esto». Una IA que corrige un error de «Permission denied» lo sugerirá sin dudar.
+      <br><br>Claves privadas y archivos de secretos: <b><code>600</code></b>, con el usuario del servicio como propietario.
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: root = el usuario administrador todopoderoso (UID 0); UID = número de ID de usuario; mínimo privilegio = conceder solo el acceso necesario; Dockerfile = la receta para construir una imagen de contenedor; puerto = una entrada de red numerada; proxy = un servidor que reenvía las solicitudes a tu aplicación.</aside>
+</section>
+
+<!-- ============================================================ CONTAINERS -->
+<section class="section-slide">
+  <h2>8 · Contenedores: namespaces y cgroups</h2>
+  <p>Un contenedor no es una máquina virtual</p>
+</section>
+
+<section>
+  <h2>Un contenedor son solo procesos, con vallas</h2>
+  <div id="graph-container"></div>
+  <aside class="notes">Términos para quien empieza: namespace (espacio de nombres) = una función que da a un grupo de procesos su propia vista privada de PID, red, archivos y nombre de host; cgroup = una función que limita la CPU, la memoria y la E/S de un grupo de procesos; una máquina virtual simula una computadora completa con su propio kernel, un contenedor no.</aside>
+</section>
+
+<section>
+  <h2>La trampa de <code>cpu_count()</code></h2>
+  <div class="cols w60">
+    <div id="cells-cpucount"></div>
+    <div class="smaller">
+      <p><code>os.cpu_count()</code> informa los núcleos del <b>host</b>, no el límite de CPU del contenedor.</p>
+      <p>En un host de 64 núcleos, un contenedor limitado a 2 CPU inicia 64 trabajadores: 32 veces la memoria, cambios de contexto constantes y mayor latencia.</p>
+      <p><b>Solución:</b> dimensiona los grupos de trabajadores desde la configuración, o lee el límite del cgroup. Las JVM modernas y Go lo hacen automáticamente; el código ingenuo no.</p>
+    </div>
+  </div>
+  <aside class="notes">Términos para quien empieza: cpu_count() = función de Python que devuelve el número de núcleos; grupo de trabajadores = un conjunto de procesos o hilos de trabajo; JVM = el entorno de ejecución de Java; Go = un lenguaje de programación; latencia = retraso.</aside>
+</section>
+
+<!-- ============================================================ TOOLKIT -->
+<section class="section-slide">
+  <h2>9 · Una caja de herramientas de depuración</h2>
+  <p>Pregúntale al SO qué pasó</p>
+</section>
+
+<section>
+  <h2>Qué herramienta responde a cada pregunta</h2>
+  <table class="tiny">
+    <tr><th>Pregunta</th><th>Linux</th><th>macOS</th></tr>
+    <tr><td>¿Qué se está ejecutando?</td><td><code>ps aux</code>, <code>pgrep -fl name</code></td><td>igual</td></tr>
+    <tr><td>¿Qué usa CPU / memoria?</td><td><code>top</code>, <code>htop</code></td><td><code>top</code>, Monitor de Actividad</td></tr>
+    <tr><td>¿Cuánta memoria hay libre?</td><td><code>free -h</code></td><td><code>vm_stat</code></td></tr>
+    <tr><td>¿Por qué murió mi proceso?</td><td><code>dmesg</code>, <code>journalctl -k</code>, código de salida</td><td>Informes de fallos de Console.app</td></tr>
+    <tr><td>¿Qué archivos / sockets hay abiertos?</td><td><code>lsof -p PID</code>, <code>ls /proc/PID/fd</code></td><td><code>lsof -p PID</code></td></tr>
+    <tr><td>¿Qué syscalls está haciendo?</td><td><code>strace -f -p PID</code></td><td><code>dtruss</code> (restringido)</td></tr>
+    <tr><td>¿Está lleno el disco?</td><td><code>df -h</code>, <code>du -sh *</code></td><td>igual</td></tr>
+    <tr><td>¿Cuáles son mis límites?</td><td><code>ulimit -a</code>, <code>/proc/PID/limits</code></td><td><code>ulimit -a</code></td></tr>
+  </table>
+  <aside class="notes">Términos para quien empieza: ps aux lista todos los procesos; pgrep busca PID por nombre; htop es un top más amigable; free -h y vm_stat muestran el uso de memoria; dmesg muestra los mensajes del kernel; lsof lista archivos abiertos; strace/dtruss muestran syscalls; df y du muestran el uso del disco; ulimit muestra los límites; stat muestra detalles de un archivo.</aside>
+</section>
+
+<section>
+  <h2>Un flujo de primera respuesta para «se murió»</h2>
+  <div id="graph-debug"></div>
+</section>
+
+<section>
+  <h2>Encuentra los errores</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+def export_report(rows, filename):
+    f = open("/tmp/" + filename, "w")
+    for r in rows:
+        f.write(",".join(r) + "\n")
+    subprocess.run(f"gzip /tmp/{filename}", shell=True)
+</code></pre>
+    <ol class="smaller">
+      <li class="fragment">El archivo nunca se cierra, así que puede que los datos ni se hayan vaciado cuando se ejecuta gzip</li>
+      <li class="fragment"><code>shell=True</code> + nombre de archivo = <b>inyección de comandos</b> (<code>x; rm -rf ~</code>)</li>
+      <li class="fragment">Nombre de archivo no confiable → <b>recorrido de rutas</b> (<code>../../etc/cron.d/x</code>)</li>
+      <li class="fragment">Sin <code>encoding=</code>; sin <code>check=True</code>; sin tiempo límite</li>
+      <li class="fragment">No es atómico; <code>",".join</code> falla con comas dentro de los campos (usa <code>csv</code>)</li>
+    </ol>
+  </div>
+  <aside class="notes">Términos para quien empieza: CSV = valores separados por comas, un formato de texto sencillo para hojas de cálculo; vaciar (flush) = escribir los datos del búfer; inyección de comandos = texto de un atacante que se ejecuta como comandos; encoding= le dice a Python cómo convertir texto en bytes.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="crosses smaller">
+    <li><b>Implementar planificadores, asignadores de memoria, tablas de páginas o sistemas de archivos.</b> Forjan el carácter, pero no los necesitas para ejecutar y depurar servicios.</li>
+    <li><b>Los detalles internos de los algoritmos de planificación</b> (MLFQ, CFS). Lo que importa en la práctica es distinguir lo limitado por CPU de lo limitado por E/S y leer la carga.</li>
+    <li><b>Controladores de dispositivos e interrupciones.</b> Es territorio de la ingeniería de hardware.</li>
+    <li><b>Los entresijos de Windows.</b> Los sistemas tipo Unix dominan el software del lado del servidor.</li>
+    <li><b>Sincronización dentro del kernel.</b> La concurrencia a nivel de aplicación es el Módulo 11.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en esto</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Fugas de recursos</td><td><code>open()</code> sin <code>with</code>; un cliente por solicitud</td><td>Exigir administradores de contexto; <code>lsof</code> bajo carga</td></tr>
+    <tr><td>Sin apagado ordenado</td><td>El trabajador ignora SIGTERM; <code>except BaseException: pass</code></td><td>Enviar SIGTERM a mitad de una tarea en una prueba</td></tr>
+    <tr><td>Ignorar los códigos de salida</td><td><code>subprocess.run(cmd)</code>, sin <code>check</code></td><td>Exigir <code>check=True</code>; salida distinta de cero ante un error</td></tr>
+    <tr><td><code>shell=True</code> con entrada</td><td><code>run(f"convert {name}", shell=True)</code></td><td>Solo listas de argumentos</td></tr>
+    <tr><td>Escrituras no atómicas</td><td>Sobrescribir archivos de estado directamente</td><td>Archivo temporal + <code>os.replace</code></td></tr>
+    <tr><td>Crecimiento ilimitado del disco</td><td>Archivos de registro sin rotación</td><td>Registrar en stdout</td></tr>
+    <tr><td>Root / <code>chmod 777</code></td><td>Dockerfile sin <code>USER</code></td><td>Rechazarlo en la revisión</td></tr>
+    <tr><td>Rutas relativas</td><td><code>open("config.yaml")</code></td><td>Resolver a partir de <code>__file__</code> o de la configuración</td></tr>
+    <tr><td>Ignorar los límites del contenedor</td><td>Grupos dimensionados con <code>os.cpu_count()</code></td><td>Dimensionar desde la configuración</td></tr>
+    <tr><td>Diagnóstico equivocado</td><td>«Arreglos» de código para una terminación por OOM que no ve</td><td>Revisar primero <code>dmesg</code> y el código de salida</td></tr>
+  </table>
+  <aside class="notes">Términos para quien empieza: administrador de contexto = la sentencia with de Python; os.replace = renombrado atómico; rotación = recortar registros antiguos; USER en un Dockerfile selecciona con qué usuario se ejecuta el contenedor.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación de revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>¿Todo archivo, socket y conexión se cierra en todos los caminos?</li>
+      <li>¿Se maneja SIGTERM: dejar de aceptar trabajo, terminar lo pendiente, salir con 0 dentro del periodo de gracia?</li>
+      <li>¿Códigos de salida distintos de cero ante un fallo?</li>
+      <li>Subprocesos: ¿listas de argumentos, <code>check</code>, tiempos límite?</li>
+      <li>¿Archivos de estado escritos de forma atómica?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>¿Registros a stdout/stderr o con rotación?</li>
+      <li>¿Rutas resueltas de forma deliberada; rutas no confiables validadas?</li>
+      <li>¿Usuario sin privilegios de root; secretos <code>600</code>; sin <code>777</code>?</li>
+      <li>¿Número de trabajadores desde la configuración y no desde el <code>cpu_count()</code> del host?</li>
+      <li>¿Memoria acotada por debajo del límite del contenedor?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>10.1 Señales y códigos de salida</b><br>Ejecuta <code>worker.py</code> con SIGINT, SIGTERM y SIGKILL. Pídele a un modelo un trabajador sin mencionar las señales, rómpelo con SIGTERM y luego vuelve a pedírselo con una especificación precisa de apagado. Pruébalo en Docker con y sin <code>--init</code>.</div>
+    <div class="callout lab smaller"><b>10.2 Fugas y límites</b><br>Ejecuta <code>fd_leak.py</code> con un <code>ulimit -n</code> bajo, observa <code>lsof</code> y compara el diagnóstico de la IA a partir solo del error con el que obtiene al ver también el código. Opcionalmente, provoca la salida 137 con un contenedor con límite de memoria.</div>
+    <div class="callout lab smaller"><b>10.3 Archivos y atomicidad</b><br>Revisa el <code>save_settings</code> de una IA en cuanto a codificación, atomicidad y permisos. Provoca una caída a mitad de la escritura y luego hazlo atómico y <code>600</code>.</div>
+  </div>
+  <aside class="notes">Términos para quien empieza: trabajador (worker) = un programa de larga duración que procesa tareas; Docker --init agrega un PID 1 diminuto; ulimit, lsof y SIGINT/SIGTERM/SIGKILL se definieron en diapositivas anteriores.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Un contenedor se reinicia con código de salida 137 y no hay nada en los registros de la aplicación. ¿Cuáles son dos causas probables y qué revisas primero?</li>
+      <li class="fragment" data-fragment-index="1">Un servidor de 4 núcleos muestra una carga promedio de 3.8, 4.1, 9.7 (1, 5, 15 min). ¿Qué pasó? ¿Está sobrecargado ahora?</li>
+      <li class="fragment" data-fragment-index="2">Un servicio muestra 8 GB de VIRT y 300 MB de RES. ¿Qué número predice una terminación por OOM?</li>
+      <li class="fragment" data-fragment-index="3">Borraste un archivo de registro de 20 GB, pero <code>df</code> sigue diciendo que el disco está lleno. ¿Por qué?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) SIGKILL del OOM killer (límite de memoria del cgroup) o del orquestador tras un SIGTERM ignorado; revisa el registro del kernel / los eventos del contenedor y el uso de memoria. (2) Estuvo muy sobrecargado hace 5–15 minutos y ahora está más o menos a su capacidad: ocupado, sin mucha cola. (3) <b>RES</b>: la memoria física en uso. (4) Un proceso todavía tiene el archivo abierto, así que el espacio no se libera; encuéntralo con <code>lsof | grep deleted</code> y reinícialo (o trunca el archivo).</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Los programas le piden todo al kernel mediante <b>llamadas al sistema</b>; <code>strace</code> las muestra</li>
+    <li>Los <b>códigos de salida</b> son un contrato con la automatización. Nunca salgas con 0 ante un fallo.</li>
+    <li>Maneja <b>SIGTERM</b> de forma ordenada. <b>137</b> = SIGKILL, normalmente por memoria.</li>
+    <li>Vigila el <b>RSS</b>, no el tamaño virtual. El OOM killer deja rastros solo en el registro del kernel.</li>
+    <li>Los descriptores de archivo son finitos: <b>cierra todo</b>. Escribe los archivos importantes de forma <b>atómica</b>.</li>
+    <li><b>Mínimo privilegio</b>: nunca root, nunca <code>777</code></li>
+    <li>Contenedores = procesos + <b>namespaces</b> + <b>cgroups</b>; sus límites también se aplican a ti</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  // ---------------------------------------------------------------- syscall path
+  Viz.graph('#graph-syscall', {
+    width: 960, height: 400, directed: true, interval: 1300,
+    groups: [
+      { x: 20, y: 15, w: 920, h: 110, label: 'ESPACIO DE USUARIO (restringido)', cls: 'blue' },
+      { x: 20, y: 145, w: 920, h: 130, label: 'KERNEL (privilegiado)', cls: 'amber' },
+      { x: 20, y: 295, w: 920, h: 90, label: 'HARDWARE', cls: 'solid' },
+    ],
+    nodes: [
+      { id: 'py', x: 170, y: 75, shape: 'rect', w: 220, h: 52, label: 'open("notes.txt")', sub: 'tu código Python' },
+      { id: 'libc', x: 520, y: 75, shape: 'rect', w: 200, h: 52, label: 'Biblioteca C', sub: 'envoltorio de open()' },
+      { id: 'sys', x: 520, y: 210, shape: 'rect', w: 200, h: 56, label: 'manejador de syscalls', sub: 'comprueba permisos' },
+      { id: 'vfs', x: 800, y: 210, shape: 'rect', w: 200, h: 56, label: 'sistema de archivos', sub: 'localiza el inodo' },
+      { id: 'disk', x: 800, y: 340, shape: 'db', w: 140, h: 60, label: 'SSD' },
+    ],
+    edges: [{ from: 'py', to: 'libc' }, { from: 'libc', to: 'sys', label: 'trap (trampa)' }, { from: 'sys', to: 'vfs' }, { from: 'vfs', to: 'disk' }],
+    frames: [
+      { caption: 'El open() de Python es un envoltorio delgado. Al final tiene que pedírselo al kernel.' },
+      { nodes: { py: 'current' }, packets: [{ from: 'py', to: 'libc', label: 'open' }], caption: 'Llama a la biblioteca C…' },
+      { nodes: { py: '', libc: 'current' }, packets: [{ from: 'libc', to: 'sys', label: 'syscall', cls: 'amber' }], caption: '…que ejecuta una instrucción especial que pasa la CPU al modo kernel privilegiado (una «trampa», trap)' },
+      { nodes: { libc: '', sys: 'current' }, caption: 'El kernel comprueba: ¿tiene este usuario permiso para leer este archivo? (Sección 7)' },
+      { nodes: { sys: '', vfs: 'current' }, packets: [{ from: 'sys', to: 'vfs' }, { from: 'vfs', to: 'disk', label: 'read', delay: 1 }], caption: 'El sistema de archivos localiza el archivo y lee el disco si no está en caché' },
+      { nodes: { vfs: 'ok', py: 'ok' }, packets: [{ from: 'vfs', to: 'py', via: ['sys', 'libc'], label: 'fd = 3', cls: 'ok' }], caption: 'El kernel devuelve un entero pequeño: un <b>descriptor de archivo</b>. Cada read() y write() posterior sobre él es otra syscall.' },
+    ],
+  });
+
+  Viz.terminal('#term-strace', {
+    title: 'strace (Linux) · ilustrativo', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'strace -f -e trace=file python app.py', outHtml: '<span class="d">execve("/usr/bin/python", ["python", "app.py"], …) = 0\n… (cientos de líneas mientras arranca Python) …</span>\nopenat(AT_FDCWD, "app.py", O_RDONLY) = 3\nopenat(AT_FDCWD, "<span class="y">config.yaml</span>", O_RDONLY) = <span class="r">-1 ENOENT (No such file or directory)</span>\n<span class="d">write(2, "FileNotFoundError: …", 52) = 52</span>\n+++ exited with 1 +++', caption: 'El programa buscó config.yaml relativo al directorio actual (AT_FDCWD) y el kernel respondió ENOENT' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lifecycle
+  Viz.graph('#graph-lifecycle', {
+    width: 960, height: 380, directed: true, interval: 1300,
+    nodes: [
+      { id: 'new', x: 90, y: 190, shape: 'pill', w: 120, h: 50, label: 'creado' },
+      { id: 'ready', x: 320, y: 190, shape: 'pill', w: 130, h: 50, label: 'listo' },
+      { id: 'run', x: 580, y: 80, shape: 'pill', w: 130, h: 50, label: 'en ejecución' },
+      { id: 'block', x: 580, y: 310, shape: 'pill', w: 140, h: 50, label: 'bloqueado' },
+      { id: 'zombie', x: 840, y: 80, shape: 'pill', w: 140, h: 50, label: 'zombi' },
+      { id: 'gone', x: 840, y: 250, shape: 'pill', w: 140, h: 50, label: 'recogido' },
+    ],
+    edges: [
+      { from: 'new', to: 'ready', label: 'fork' },
+      { from: 'ready', to: 'run', id: 'ready-run', label: 'planificado / expropiado' },
+      { from: 'run', to: 'ready', id: 'run-ready' },
+      { from: 'run', to: 'block', label: 'espera E/S' },
+      { from: 'block', to: 'ready', label: 'E/S lista' },
+      { from: 'run', to: 'zombie', label: 'exit()' },
+      { from: 'zombie', to: 'gone', label: 'wait() del padre' },
+    ],
+    frames: [
+      { nodes: { new: 'current' }, caption: 'Nace un proceso (fork)' },
+      { nodes: { new: '', ready: 'current' }, edges: { 'new-ready': 'active' }, caption: 'Listo: podría ejecutarse, pero debe esperar un núcleo de CPU libre' },
+      { nodes: { ready: '', run: 'current' }, edges: { 'new-ready': '', 'ready-run': 'active' }, caption: 'El planificador le asigna un núcleo' },
+      { nodes: { run: '', block: 'current' }, edges: { 'ready-run': '', 'run-block': 'active' }, caption: 'Llama a read() sobre el disco: queda bloqueado, sin usar CPU' },
+      { nodes: { block: '', ready: 'current' }, edges: { 'run-block': '', 'block-ready': 'active' }, caption: 'Llegan los datos: vuelve a estar listo' },
+      { nodes: { ready: '', run: 'current' }, edges: { 'block-ready': '', 'ready-run': 'active' }, caption: 'Planificado de nuevo' },
+      { nodes: { run: '', ready: 'current' }, edges: { 'ready-run': '', 'run-ready': 'active' }, caption: 'Su porción de tiempo termina mientras aún quiere la CPU: vuelve a listo (expropiado)' },
+      { nodes: { ready: '', run: 'current' }, edges: { 'run-ready': '', 'ready-run': 'active' }, caption: 'En ejecución otra vez…' },
+      { nodes: { run: '', zombie: 'bad' }, edges: { 'ready-run': '', 'run-zombie': 'active' }, caption: 'Termina. El kernel conserva su PID y su estado de salida hasta que el padre los pida: un <b>zombi</b>' },
+      { nodes: { zombie: '', gone: 'ok' }, edges: { 'run-zombie': '', 'zombie-gone': 'ok' }, caption: 'El padre llama a wait() y recibe el código de salida. Ahora el proceso ha desaparecido por completo.' },
+    ],
+  });
+
+  Viz.sequence('#seq-fork', {
+    actors: [{ id: 'p', label: 'Padre (shell)', cls: 'blue' }, { id: 'k', label: 'Kernel', cls: 'amber' }, { id: 'c', label: 'Hijo' }],
+    steps: [
+      { from: 'p', to: 'k', label: 'fork()', caption: 'El padre pide una copia de sí mismo' },
+      { from: 'k', to: 'c', label: 'clon: mismo código, memoria y archivos abiertos', cls: 'amber' },
+      { from: 'k', to: 'p', label: 'devuelve el PID del hijo', dashed: true, caption: 'fork() devuelve dos veces: el PID del hijo en el padre…' },
+      { from: 'k', to: 'c', label: 'devuelve 0', dashed: true, caption: '…y 0 en el hijo. Así cada uno sabe cuál es.' },
+      { from: 'c', to: 'k', label: 'execve("git", …)', caption: 'El hijo reemplaza su programa por otro distinto. El PID se mantiene.' },
+      { from: 'p', to: 'k', label: 'wait(child)', caption: 'Mientras tanto, el padre espera' },
+      { from: 'c', to: 'c', label: 'git se ejecuta…' },
+      { from: 'c', to: 'k', label: 'exit(0)' },
+      { from: 'k', to: 'p', label: 'el hijo terminó, estado 0', dashed: true, cls: 'green', caption: 'El padre recoge el código de salida. Esto es lo que subprocess.run() hace por ti.' },
+    ],
+  });
+
+  Viz.terminal('#term-fork', {
+    title: 'python3.12 forkdemo.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 forkdemo.py', out: "parent pid=6471\nchild  pid=6472 parent=6471: exec'ing 'echo'\nhello from the program that replaced the child\nparent: child 6472 exited with code 0", caption: 'El hijo recibe un PID nuevo; su PID padre es el del proceso original. Tras el exec, el programa echo se ejecuta en ese mismo proceso hijo.' },
+    ],
+  });
+
+  Viz.terminal('#term-zombie', {
+    title: 'python3.12 zombie.py', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'el hijo termina de inmediato; el padre duerme sin llamar a wait()', cmd: 'python3 zombie.py', out: '  PID  PPID STAT COMMAND\n 6476  6475 Z    <defunct>\n  PID  PPID STAT COMMAND\n', caption: 'Primer ps: el hijo muerto es un zombi (Z). Después de que el padre llama a waitpid(), ps no encuentra nada: solo se imprime el encabezado.' },
+    ],
+  });
+
+  Viz.sequence('#seq-exit', {
+    rowHeight: 36, width: 640,
+    actors: [{ id: 'sh', label: 'shell' }, { id: 'm', label: 'migrate.py', cls: 'amber' }, { id: 'a', label: 'app.py', cls: 'blue' }],
+    steps: [
+      { from: 'sh', to: 'm', label: 'ejecutar' },
+      { from: 'm', to: 'm', label: 'imprime ERROR' },
+      { from: 'm', to: 'sh', label: 'sale con 0 (!)', dashed: true, cls: 'red', caption: 'La migración falló pero informó éxito' },
+      { from: 'sh', to: 'a', label: '&& → inicia la app', cls: 'red', caption: 'Así que el shell inicia la aplicación contra una base de datos migrada a medias' },
+      { note: 'debió ser: salir con 1 → la aplicación nunca arranca', over: ['sh', 'a'], cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#term-subprocess', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: 'sin check: el fallo se ignora en silencio', cmd: 'r = subprocess.run(["ls", "/nonexistent"], capture_output=True, text=True)', out: '' },
+      { cmd: 'r.returncode, r.stderr', out: "(1, 'ls: /nonexistent: No such file or directory\\n')", cls: 'err' },
+      { cmd: 'subprocess.run(["ls", "/nonexistent"], check=True, …)', out: "CalledProcessError: Command '['ls', '/nonexistent']' returned non-zero exit status 1.", cls: 'ok', caption: 'check=True convierte una salida distinta de cero en una excepción que no puedes ignorar' },
+      { cmd: 'subprocess.run(["sleep", "10"], timeout=1)', out: "TimeoutExpired: Command '['sleep', '10']' timed out after 0.999972625169903 seconds", cls: 'ok' },
+    ],
+  });
+
+  Viz.graph('#graph-pipe', {
+    width: 960, height: 280, directed: true, interval: 900,
+    nodes: [
+      { id: 'cat', x: 130, y: 140, shape: 'rect', w: 170, h: 64, label: 'cat access.log', sub: 'PID 701' },
+      { id: 'grep', x: 480, y: 140, shape: 'rect', w: 170, h: 64, label: 'grep " 500 "', sub: 'PID 702' },
+      { id: 'wc', x: 830, y: 140, shape: 'rect', w: 150, h: 64, label: 'wc -l', sub: 'PID 703' },
+    ],
+    edges: [{ from: 'cat', to: 'grep', label: 'tubería (búfer de 64 KB)' }, { from: 'grep', to: 'wc', label: 'tubería' }],
+    frames: [
+      { caption: 'El shell crea dos tuberías e inicia los tres procesos a la vez' },
+      { nodes: { cat: 'current' }, packets: [{ from: 'cat', to: 'grep', label: '200' }, { from: 'cat', to: 'grep', label: '500', delay: 0.4, cls: 'bad' }], caption: 'cat escribe líneas en la primera tubería tan rápido como puede leer el archivo' },
+      { nodes: { grep: 'current' }, packets: [{ from: 'cat', to: 'grep', label: '200' }, { from: 'grep', to: 'wc', label: '500', cls: 'bad' }], caption: 'grep lee, filtra y pasa las coincidencias hacia adelante, de forma concurrente con cat' },
+      { nodes: { wc: 'current' }, packets: [{ from: 'cat', to: 'grep', label: '500', cls: 'bad' }, { from: 'grep', to: 'wc', label: '500', cls: 'bad', delay: 0.5 }], caption: 'Si el búfer de una tubería se llena, quien escribe se bloquea hasta que quien lee se pone al día (contrapresión, Módulo 24)' },
+      { nodes: { cat: 'visited', grep: 'visited', wc: 'ok' }, caption: 'cat cierra su extremo al llegar al final del archivo; grep ve el EOF, termina y cierra; wc imprime la cuenta. El estado de salida es el del último comando (salvo con set -o pipefail).' },
+    ],
+  });
+
+  Viz.terminal('#term-cwd', {
+    title: 'zsh', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: 'python3 readcfg.py', out: 'cwd: /tmp/slides-10\nx: 1', cls: 'ok' },
+      { cmd: 'cd sub && python3 ../readcfg.py', out: "    ^^^^^^^^^^^^^^^^^^^\nFileNotFoundError: [Errno 2] No such file or directory: 'config.yaml'", cls: 'err', caption: 'El mismo script, el mismo archivo de configuración, otro directorio de trabajo' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- shutdown
+  Viz.sequence('#seq-shutdown', {
+    actors: [{ id: 'k8s', label: 'Orquestador', cls: 'purple' }, { id: 'svc', label: 'Tu servicio', cls: 'blue' }, { id: 'lb', label: 'Balanceador de carga' }, { id: 'db', label: 'Base de datos' }],
+    steps: [
+      { from: 'k8s', to: 'svc', label: 'SIGTERM', time: 't = 0 s', cls: 'amber', caption: 'Despliegue: Kubernetes envía SIGTERM e inicia un temporizador de gracia de 30 s' },
+      { from: 'svc', to: 'lb', label: '1. dejar de aceptar (cerrar el listener / fallar el readiness)', caption: '1. Dejar de aceptar trabajo nuevo' },
+      { from: 'svc', to: 'svc', label: '2. terminar las solicitudes en curso' },
+      { from: 'svc', to: 'db', label: '3. vaciar registros, cerrar conexiones' },
+      { from: 'svc', to: 'k8s', label: '4. salir con 0', dashed: true, time: 't = 4 s', cls: 'green', caption: '4. Salir con 0, mucho antes del plazo. No se perdió nada.' },
+      { note: 'Si sigue en ejecución a t = 30 s: SIGKILL. Salida 137. Se pierde el trabajo en curso.', over: ['k8s', 'svc'], cls: 'bad', caption: 'La alternativa, si el servicio ignora SIGTERM' },
+    ],
+  });
+
+  Viz.terminal('#term-worker', {
+    title: 'zsh · lab/worker.py', prompt: '$', interval: 1900,
+    steps: [
+      { comment: 'SIGTERM a los 1.5 s (a mitad de la tarea 1)', cmd: 'python3 worker.py & sleep 1.5; kill -TERM $!; wait $!; echo "exit=$?"', out: '[worker] pid=6097\n[worker] job 1: started\n[worker] job 1: step 1/3\n[worker] received SIGTERM; finishing current job, then exiting\n[worker] job 1: step 2/3\n[worker] job 1: step 3/3\n[worker] job 1: done\n[worker] shut down cleanly\nexit=0', cls: 'ok' },
+      { comment: 'SIGKILL: no se puede capturar', cmd: 'python3 worker.py & sleep 1.5; kill -9 $!; wait $!; echo "exit=$?"', out: '[worker] pid=6122\n[worker] job 1: started\n[worker] job 1: step 1/3\nexit=137', cls: 'err', caption: 'La tarea 1 se pierde a medias. 137 = 128 + 9.' },
+    ],
+  });
+
+  Viz.terminal('#term-naive', {
+    title: 'zsh · naive_worker.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 naive_worker.py & sleep 1.5; kill -TERM $!; wait $!; echo "exit=$?"', out: 'job 1: started\nexit=143', cls: 'err', caption: 'Terminado a mitad de la tarea. Sin «done», sin limpieza. 143 = 128 + 15 (SIGTERM).' },
+    ],
+  });
+
+  (() => {
+    const row = (code, sig, meaning, cls) => ({ label: `exit ${code}`, cells: [{ v: '128', cls: 'ghost' }, { v: '+', cls: 'ghost' }, { v: sig, cls }], note: meaning });
+    Viz.cells('#cells-exitcodes', {
+      interval: 1600,
+      frames: [
+        { rows: [{ label: 'exit 0', cells: [{ v: '0', cls: 'ok' }], note: 'éxito' }, { label: 'exit 1–125', cells: [{ v: 'n', cls: 'hl' }], note: 'el programa decidió fallar (p. ej., sys.exit(3) → 3)' }], caption: 'Códigos que el propio programa establece' },
+        { rows: [row(130, 2, 'SIGINT: Ctrl-C', 'blue')], caption: 'Por encima de 128: terminado por una señal' },
+        { rows: [row(130, 2, 'SIGINT: Ctrl-C', 'blue'), row(143, 15, 'SIGTERM: se le pidió detenerse y no lo manejó (real: trabajador ingenuo)', 'hl')] },
+        { rows: [row(130, 2, 'SIGINT: Ctrl-C', 'blue'), row(143, 15, 'SIGTERM: se le pidió detenerse y no lo manejó (real: trabajador ingenuo)', 'hl'), row(137, 9, 'SIGKILL: OOM killer, kill -9 o venció el periodo de gracia (real: worker.py)', 'bad')], caption: 'Comprobación real en el shell: sh -c \'kill -KILL $$\' sale con 137; sh -c \'kill -TERM $$\' sale con 143' },
+      ],
+    });
+  })();
+
+  Viz.sequence('#seq-pid1', {
+    width: 560, rowHeight: 38,
+    actors: [{ id: 'd', label: 'docker stop', cls: 'purple' }, { id: 'app', label: 'app como PID 1', cls: 'blue' }],
+    steps: [
+      { from: 'd', to: 'app', label: 'SIGTERM', cls: 'amber' },
+      { from: 'app', to: 'app', label: 'sin manejador → se ignora' },
+      { note: '… tiempo límite de 10 s …', over: ['d', 'app'] },
+      { from: 'd', to: 'app', label: 'SIGKILL', cls: 'red' },
+      { note: 'salida 137, trabajo perdido', over: ['d', 'app'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- round robin (generated)
+  (() => {
+    // A: CPU-bound 7 units. B: I/O-bound: 1 unit CPU then 3 units blocked, repeated 3x. C: CPU-bound 3 units.
+    const procs = {
+      A: { left: 7, kind: 'cpu' },
+      B: { bursts: [1, 1, 1], ioWait: 3, block: 0, kind: 'io' },
+      C: { left: 3, kind: 'cpu' },
+    };
+    const T = 18, Q = 2;
+    const timeline = { A: [], B: [], C: [], CPU: [] };
+    let queue = ['A', 'B', 'C'], cur = null, slice = 0;
+    const done = {};
+    const wants = (p) => p === 'B' ? procs.B.bursts.length > 0 && procs.B.block === 0 : procs[p].left > 0;
+    const frames = [];
+    for (let t = 0; t < T; t++) {
+      // unblock B
+      if (procs.B.block > 0) { procs.B.block--; if (procs.B.block === 0 && procs.B.bursts.length) queue.push('B'); }
+      if (!cur || slice >= Q || !wants(cur)) {
+        if (cur && wants(cur)) queue.push(cur);
+        cur = null; slice = 0;
+        while (queue.length && !cur) { const p = queue.shift(); if (wants(p)) cur = p; }
+      }
+      for (const p of ['A', 'B', 'C']) {
+        let st;
+        if (done[p]) st = 'done';
+        else if (p === cur) st = 'run';
+        else if (p === 'B' && procs.B.block > 0) st = 'block';
+        else st = 'wait';
+        timeline[p].push(st);
+      }
+      timeline.CPU.push(cur || 'idle');
+      if (cur) {
+        slice++;
+        if (cur === 'B') { procs.B.bursts.shift(); procs.B.block = procs.B.bursts.length ? procs.B.ioWait : 0; if (!procs.B.bursts.length) done.B = true; cur = null; slice = 0; }
+        else { procs[cur].left--; if (procs[cur].left === 0) { done[cur] = true; cur = null; slice = 0; } }
+      }
+      const cell = (st) => ({ run: { v: '▮', cls: 'ok' }, wait: { v: '·', cls: '' }, block: { v: 'io', cls: 'amber' }, done: { v: '✓', cls: 'ghost' } }[st]);
+      const ncol = T;
+      const pad = (arr) => arr.concat(Array(ncol - arr.length).fill({ v: '', cls: 'ghost' }));
+      const capByState = timeline.CPU[t] === 'idle' ? 'CPU inactiva: nadie puede ejecutarse' : `t=${t}: se ejecuta ${timeline.CPU[t]}` + (timeline.B[t] === 'block' ? '; B está bloqueado en E/S, sin usar CPU' : '');
+      frames.push({
+        rows: [
+          { label: 'tiempo', cells: pad(Array.from({ length: t + 1 }, (_, k) => ({ v: k, cls: 'ghost' }))) },
+          { label: 'A (CPU)', cells: pad(timeline.A.map(cell)) },
+          { label: 'B (E/S)', cells: pad(timeline.B.map(cell)) },
+          { label: 'C (CPU)', cells: pad(timeline.C.map(cell)) },
+          { label: 'núcleo 0', cells: pad(timeline.CPU.map((p) => ({ v: p === 'idle' ? '–' : p, cls: p === 'idle' ? 'dim' : 'blue' }))) },
+        ],
+        caption: capByState,
+      });
+      if (done.A && done.B && done.C) break;
+    }
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: 'Porción de tiempo = 2 unidades. Cuando termina la E/S de B, vuelve a la cola y pronto se ejecuta de nuevo: responde bien casi sin usar la CPU. Leyenda: ▮ en ejecución, io = bloqueado, · = esperando la CPU, ✓ = terminado' }));
+    Viz.cells('#cells-rr', { frames, interval: 700 });
+  })();
+
+  Viz.plot('#plot-bound', {
+    x: [1, 32], y: [0, 34], height: 360, interval: 1500,
+    xlabel: 'hilos (en una máquina de 4 núcleos)', ylabel: 'rendimiento (relativo)',
+    series: [
+      { label: 'Limitado por CPU: plano tras 4 núcleos', f: (n) => Math.min(n, 4) * (1 - Math.max(0, n - 4) * 0.004), color: 3, caption: 'El trabajo limitado por CPU deja de escalar al llegar al número de núcleos; los hilos adicionales solo añaden cambios de contexto' },
+      { label: 'Limitado por E/S: sigue escalando mientras domina la espera', f: (n) => 32 * (1 - Math.exp(-n / 10)), color: 1, caption: 'El trabajo limitado por E/S sigue escalando, porque cada hilo pasa la mayor parte del tiempo bloqueado' },
+    ],
+  });
+
+  Viz.plot('#plot-load', {
+    x: [0, 15], y: [0, 14], height: 330, interval: 1500,
+    xlabel: 'hace (minutos, ilustrativo)', ylabel: 'hilos listos para ejecutarse',
+    frames: [{ show: 2, caption: '4 núcleos: carga ≈ 4 significa totalmente ocupado. Carga 12 significa que 8 hilos esperan un núcleo en cada momento.' }, { show: 3, caption: 'Los promedios se retrasan: 3.8 a 1 min, 4.1 a 5 min y 9.7 a 15 min indican un pico de hace 5–15 minutos que ya remitió' }],
+    series: [
+      { label: 'núcleos (4)', f: () => 4, color: 6, dashed: true },
+      { label: 'carga instantánea', f: (m) => (m > 6 && m < 14 ? 12 + Math.sin(m * 3) : 3.9 + 0.3 * Math.sin(m * 5)), color: 0 },
+      { label: 'zona de cola (carga > núcleos)', f: () => 4.01, color: 3, dashed: true },
+    ],
+  });
+
+  // ---------------------------------------------------------------- virtual memory
+  Viz.graph('#graph-vm', {
+    width: 960, height: 400, directed: true, interval: 1400,
+    groups: [{ x: 15, y: 15, w: 230, h: 370, label: 'Proceso A (virtual)', cls: 'blue' }, { x: 715, y: 15, w: 230, h: 370, label: 'Proceso B (virtual)', cls: 'purple' }, { x: 330, y: 15, w: 300, h: 370, label: 'RAM física', cls: 'solid' }],
+    nodes: [
+      { id: 'a0', x: 130, y: 90, shape: 'rect', w: 170, h: 44, label: 'página 0 (heap)' },
+      { id: 'a1', x: 130, y: 200, shape: 'rect', w: 170, h: 44, label: 'página 1 (libc)' },
+      { id: 'a2', x: 130, y: 310, shape: 'rect', w: 170, h: 44, label: 'página 2 (datos viejos)' },
+      { id: 'f7', x: 480, y: 80, shape: 'rect', w: 160, h: 40, label: 'marco 7' },
+      { id: 'f2', x: 480, y: 170, shape: 'rect', w: 160, h: 40, label: 'marco 2 (libc)' },
+      { id: 'f9', x: 480, y: 260, shape: 'rect', w: 160, h: 40, label: 'marco 9' },
+      { id: 'swap', x: 480, y: 345, shape: 'db', w: 150, h: 50, label: 'swap (disco)' },
+      { id: 'b0', x: 830, y: 90, shape: 'rect', w: 170, h: 44, label: 'página 0 (heap)' },
+      { id: 'b1', x: 830, y: 200, shape: 'rect', w: 170, h: 44, label: 'página 1 (libc)' },
+    ],
+    edges: [
+      { from: 'a0', to: 'f7', id: 'm1' }, { from: 'a1', to: 'f2', id: 'm2' }, { from: 'b0', to: 'f9', id: 'm3' }, { from: 'b1', to: 'f2', id: 'm4' }, { from: 'a2', to: 'swap', id: 'm5' }, { from: 'a2', to: 'f9', id: 'm6' },
+    ],
+    frames: [
+      { edges: { m1: { hidden: true }, m2: { hidden: true }, m3: { hidden: true }, m4: { hidden: true }, m5: { hidden: true }, m6: { hidden: true } }, caption: 'Cada proceso tiene sus propias páginas virtuales. La RAM física es un conjunto aparte de marcos.' },
+      { edges: { m1: { hidden: false, cls: 'blue' }, m3: { hidden: false, cls: 'blue' } }, caption: 'Ambos procesos usan la «página 0», pero las tablas de páginas las asignan a marcos físicos distintos: <b>aislamiento</b>. A ni siquiera puede nombrar la memoria de B.' },
+      { edges: { m2: { hidden: false, cls: 'ok' }, m4: { hidden: false, cls: 'ok' } }, nodes: { f2: 'ok' }, caption: 'La biblioteca C compartida se carga una sola vez y se mapea en ambos: <b>compartición</b>' },
+      { edges: { m5: { hidden: false, cls: 'active' } }, nodes: { a2: 'amber' }, caption: 'Presión de memoria: el kernel expulsó a swap la página 2 de A, poco usada' },
+      { nodes: { a2: 'bad' }, edges: { m5: 'bad' }, packets: [{ from: 'swap', to: 'f9', label: '¡fallo de página!', cls: 'bad' }], caption: 'A toca la página 2: <b>fallo de página</b>. El kernel debe volver a leerla del disco, ~1,000 veces más lento que la RAM.' },
+      { edges: { m5: { hidden: true }, m6: { hidden: false, cls: 'active' }, m3: 'faint' }, nodes: { a2: 'ok', b0: 'amber' }, caption: 'Para hacer espacio tomó el marco 9 de B, así que el próximo acceso de B falla. Cuando todos siguen fallando: <b>thrashing</b>.' },
+    ],
+  });
+
+  (() => {
+    const pt = (rows, cap, ptr) => ({ rows, caption: cap, pointers: ptr });
+    const head = { label: 'tabla de páginas', cells: [{ v: 'página virtual', cls: 'ghost' }, { v: 'marco físico', cls: 'ghost' }, { v: '¿presente?', cls: 'ghost' }] };
+    const what = ['heap', 'libc (compartida)', 'datos viejos'];
+    const r = (p, f, v, cls) => ({ label: `A · ${p}`, cells: [{ v: p, cls }, { v: f, cls }, { v: v, cls }], note: what[p] });
+    Viz.cells('#cells-pagefault', {
+      interval: 1600,
+      frames: [
+        pt([head, r(0, 7, '✓'), r(1, 2, '✓'), r(2, '—', '✕ (en disco)')], 'Tabla de páginas del proceso A. La página 2 no está en la RAM.'),
+        pt([head, r(0, 7, '✓'), r(1, 2, '✓', ''), r(2, '—', '✕ (en disco)', 'hl')], 'El programa lee una dirección de la página 2. La CPU la busca: no es válida. Salta al kernel: un fallo de página.'),
+        pt([head, r(0, 7, '✓'), r(1, 2, '✓'), r(2, '…', 'cargando', 'amber')], 'El kernel encuentra un marco libre (o expulsa uno) y lee la página del disco. Mientras tanto, el hilo está bloqueado.'),
+        pt([head, r(0, 7, '✓'), r(1, 2, '✓'), r(2, 9, '✓', 'ok')], 'Tabla de páginas actualizada: página 2 → marco 9. La instrucción se reintenta y tiene éxito. El programa nunca se enteró.'),
+        pt([head, r(0, 7, '✓'), r(1, 2, '✓'), r(2, 9, '✓', 'ok')], 'Costo: un fallo «menor» (la página ya está en la RAM, p. ej., una biblioteca compartida) tarda ~µs; un fallo «mayor» que lee el disco tarda ~0.1–10 ms. Miles por segundo = un servidor lento.'),
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-ps', {
+    title: 'zsh · ps', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'ps -o user,pid,ppid,%cpu,%mem,vsz,rss,stat,command -p $PID', out: 'USER       PID  PPID  %CPU %MEM      VSZ    RSS STAT COMMAND\nstudent   6480  6469   0.1  0.0 435266768  13648 SN   python3 -I worker.py', caption: 'Salida real de lab/worker.py (nombre de usuario sustituido). VSZ y RSS están en KB.' },
+    ],
+  });
+
+  Viz.plot('#plot-oom', {
+    x: [0, 60], y: [0, 1200], height: 360, interval: 1500,
+    xlabel: 'minutos', ylabel: 'RSS (MB)',
+    frames: [{ show: 1, caption: 'Un servicio en un contenedor con un límite de memoria de 1 GB (cgroup)' }, { show: 2, caption: 'Tiene una fuga: el RSS crece de forma constante bajo carga. Al llegar al límite el kernel envía SIGKILL; el RSS cae a cero cuando el contenedor se reinicia con salida 137, y el ciclo se repite. Tus registros no muestran nada.' }, { show: 2, caption: 'La única evidencia: el contador de reinicios, el código de salida 137 y «Killed process» en el registro del kernel. Corrige la fuga o acota la memoria (cachés con tamaño máximo, procesar en flujo en lugar de cargarlo todo).' }],
+    series: [
+      { label: 'límite de memoria del cgroup (1 GB)', f: () => 1024, color: 3, dashed: true },
+      { label: 'RSS', f: (m) => { const t = m % 26; return m < 52 ? 120 + t * 35 : 120 + (m - 52) * 35; }, color: 0 },
+    ],
+  });
+
+  // ---------------------------------------------------------------- fd table
+  (() => {
+    const entries = [];
+    const fr = (cap, hl) => ({ rows: entries.map((e, k) => ({ label: `fd ${k}`, cells: [{ v: e ? e.name : '(libre)', cls: e ? (k === hl ? 'hl' : e.cls) : 'ghost' }], note: e ? e.note || '' : '' })), caption: cap });
+    const frames = [];
+    entries.push({ name: 'stdin', cls: 'blue', note: 'terminal' }, { name: 'stdout', cls: 'blue', note: 'terminal o tubería' }, { name: 'stderr', cls: 'blue', note: 'aquí van los registros' });
+    frames.push(fr('Todo proceso empieza con tres descriptores: 0, 1, 2'));
+    entries.push({ name: 'notes.txt', cls: 'ok', note: 'open("notes.txt")' }); frames.push(fr('open() devuelve el número libre más bajo: 3', 3));
+    entries.push({ name: 'socket → db:5432', cls: 'purple', note: 'conexión a la base de datos' }); frames.push(fr('Los sockets también usan descriptores', 4));
+    entries.push({ name: 'pipe → gzip', cls: 'amber', note: 'stdin del subproceso' }); frames.push(fr('Y las tuberías también', 5));
+    entries[3] = null; frames.push(fr('close(3): la posición 3 vuelve a estar libre'));
+    entries[3] = { name: 'report.csv', cls: 'ok', note: 'posición 3 reutilizada' }; frames.push(fr('El siguiente open() reutiliza el número libre más bajo: 3', 3));
+    frames.push(Object.assign(fr(''), { caption: 'La tabla tiene un límite fijo (<code>ulimit -n</code>). Cada descriptor filtrado es una posición que nunca vuelve.' }));
+    Viz.cells('#cells-fd', { frames, interval: 1400 });
+  })();
+
+  Viz.terminal('#term-fdleak', {
+    title: 'zsh · lab/fd_leak.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'ulimit -n', out: '1048576', caption: 'El límite predeterminado de este shell. Muchos servidores Linux usan 1,024 por defecto.' },
+      { cmd: 'ulimit -n 128', out: '' },
+      { cmd: 'python3 fd_leak.py', out: "pid=6256 writing to $TMPDIR/fdleak-m9nskcxk\nopened 1 files; sleeping 2s so you can inspect\nopened 51 files; sleeping 2s so you can inspect\nopened 101 files; sleeping 2s so you can inspect\nTraceback (most recent call last):\n  File \"/private/tmp/slides-10/fd_leak.py\", line 24, in <module>\nOSError: [Errno 24] Too many open files: '$TMPDIR/fdleak-m9nskcxk/record-125.txt'", cls: 'err', caption: '125 archivos filtrados + stdin, stdout, stderr = 128: el límite' },
+      { comment: 'en otra terminal, ~2.5 s después de iniciar la ejecución', cmd: 'lsof -p 6256 | wc -l', out: '      68', caption: 'El conteo de lsof (que también lista el binario de Python y las bibliotecas) sigue subiendo: una fuga' },
+    ],
+  });
+
+  Viz.graph('#graph-durability', {
+    width: 960, height: 360, directed: true, interval: 1400,
+    nodes: [
+      { id: 'app', x: 120, y: 90, shape: 'rect', w: 190, h: 64, label: 'f.write(data)', sub: 'tu proceso' },
+      { id: 'buf', x: 120, y: 260, shape: 'rect', w: 190, h: 64, label: 'Búfer de Python', sub: 'en tu memoria' },
+      { id: 'cache', x: 480, y: 260, shape: 'rect', w: 220, h: 64, label: 'caché de páginas del kernel', sub: 'en RAM' },
+      { id: 'disk', x: 830, y: 260, shape: 'db', w: 150, h: 70, label: 'disco' },
+    ],
+    edges: [{ from: 'app', to: 'buf', label: 'write()' }, { from: 'buf', to: 'cache', label: 'flush()' }, { from: 'cache', to: 'disk', label: 'fsync()' }],
+    frames: [
+      { caption: 'Tres lugares donde pueden estar tus datos' },
+      { nodes: { buf: 'amber' }, packets: [{ from: 'app', to: 'buf', label: 'datos', stay: true }], caption: 'write() copia los datos a un búfer de tu proceso. Una caída ahora los pierde.' },
+      { nodes: { buf: '', cache: 'amber' }, packets: [{ from: 'buf', to: 'cache', label: 'datos', stay: true }], caption: 'flush() (o close) se los entrega al kernel: a salvo de que tu proceso se caiga, pero aún en RAM. Un corte de luz ahora los pierde.' },
+      { nodes: { cache: '', disk: 'ok' }, packets: [{ from: 'cache', to: 'disk', label: 'datos', cls: 'ok', stay: true }], caption: 'os.fsync(fd) le pide al kernel que los ponga en el disco físico. Solo ahora son durables.' },
+      { nodes: { disk: 'ok' }, caption: 'Las bases de datos llaman a fsync con mucho cuidado, porque es lento (a menudo milisegundos). No reinventes el almacenamiento durable: usa una base de datos.' },
+    ],
+  });
+
+  Viz.frames('#frames-atomic', {
+    interval: 1800,
+    frames: [
+      { html: '<div class="card"><h4>Directa</h4><code>settings.json</code>: <span class="good">{"theme": "light"…}</span></div>', caption: 'Inicio: un archivo válido' },
+      { html: '<div class="card"><h4>Directa</h4><code>settings.json</code>: <span class="bad">{"theme": "dark", "api_tok</span><br><br>💥 caída</div>', caption: 'Sobrescritura directa y caída a medias: la única copia queda corrupta' },
+      { html: '<div class="card"><h4>Atómica</h4><code>settings.json</code>: <span class="good">{"theme": "light"…}</span><br><code>tmpa1b2c3</code>: <span class="bad">{"theme": "dark", "api_tok</span><br><br>💥 caída</div>', caption: 'Atómica: se escribe en un archivo temporal del mismo directorio. Una caída solo daña el temporal.' },
+      { html: '<div class="card"><h4>Atómica</h4><code>settings.json</code>: <span class="good">{"theme": "dark", "api_token": …}</span><br><span class="muted">os.replace(tmp, path): un único renombrado</span></div>', caption: 'Sin caída: un renombrado pone el archivo nuevo en su lugar. Quien lee ve el viejo o el nuevo, nunca a medias.' },
+    ],
+  });
+
+  Viz.terminal('#term-crash', {
+    title: 'zsh · crash_write.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'cat settings.json', out: '{"theme": "light", "retries": 3}' },
+      { comment: 'escritura directa, caída a medias (os._exit)', cmd: 'python3 crash_write.py naive; cat settings.json', out: '{"theme": "dark", "api_token": "tok_xxxxxxxxxx', cls: 'err' },
+      { cmd: 'python3 -c "import json; json.load(open(\'settings.json\'))"', out: 'json.decoder.JSONDecodeError: Unterminated string starting at: line 1 column 32 (char 31)', cls: 'err', caption: 'El servicio no arranca. Peor aún: hay medio token secreto en el disco.' },
+      { comment: 'restaurar, y luego la misma caída con archivo temporal + renombrado', cmd: 'python3 crash_write.py atomic; cat settings.json', out: '{"theme": "light", "retries": 3}', cls: 'ok' },
+      { cmd: 'ls tmp*', comment: 'el archivo temporal huérfano', out: 'tmpcbail9jy', caption: 'El archivo viejo sobrevivió. Solo queda un archivo temporal.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- permissions
+  (() => {
+    const bits = ['-', 'r', 'w', 'x', 'r', '-', 'x', '-', '-', '-'];
+    const who = (k) => (k === 0 ? 'tipo' : k <= 3 ? 'propietario' : k <= 6 ? 'grupo' : 'otros');
+    const clsFor = (k, on) => (k === 0 ? 'ghost' : !on ? 'dim' : k <= 3 ? 'blue' : k <= 6 ? 'purple' : 'amber');
+    const base = (hl) => ({ label: 'bits', cells: bits.map((b, k) => ({ v: b, top: who(k), cls: hl && hl.includes(k) ? (b === '-' ? 'dim' : clsFor(k, true)) : (hl ? 'ghost' : clsFor(k, b !== '-')) })) });
+    const val = (s) => s.split('').reduce((t, c, i) => t + (c !== '-' ? [4, 2, 1][i] : 0), 0);
+    Viz.cells('#cells-perm', {
+      interval: 1700,
+      frames: [
+        { rows: [base()], caption: '<code>-rwxr-x---  alice  devs  app.sh</code>: diez caracteres' },
+        { rows: [base([0])], caption: 'Primer carácter: tipo de archivo. <code>-</code> archivo, <code>d</code> directorio, <code>l</code> enlace simbólico' },
+        { rows: [base([1, 2, 3]), { label: 'propietario', cells: [{ v: 'r=4', cls: 'blue' }, { v: 'w=2', cls: 'blue' }, { v: 'x=1', cls: 'blue' }], note: `= <b>${val('rwx')}</b>` }], caption: 'Propietario (alice): lectura 4 + escritura 2 + ejecución 1 = 7' },
+        { rows: [base([4, 5, 6]), { label: 'grupo', cells: [{ v: 'r=4', cls: 'purple' }, { v: '–', cls: 'dim' }, { v: 'x=1', cls: 'purple' }], note: `= <b>${val('r-x')}</b>` }], caption: 'Grupo (devs): lectura + ejecución = 5' },
+        { rows: [base([7, 8, 9]), { label: 'otros', cells: [{ v: '–', cls: 'dim' }, { v: '–', cls: 'dim' }, { v: '–', cls: 'dim' }], note: '= <b>0</b>' }], caption: 'Todos los demás: nada = 0' },
+        { rows: [base(), { label: 'octal', cells: [{ v: 7, cls: 'blue' }, { v: 5, cls: 'purple' }, { v: 0, cls: 'amber' }], note: '<code>chmod 750 app.sh</code>' }], caption: 'En conjunto: 750. En un directorio, x significa «se puede entrar». 600 = solo el propietario lee y escribe. 777 = todos pueden hacer todo.' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-perm', {
+    title: 'zsh', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: 'touch app.sh secrets.env && chmod 750 app.sh', out: '' },
+      { cmd: 'ls -l app.sh secrets.env', out: '-rwxr-x---@ 1 student  wheel  0 Dec 10 13:45 app.sh\n-rw-r--r--@ 1 student  wheel  0 Dec 10 13:45 secrets.env', caption: 'Los archivos nuevos son 644 por defecto (por la umask): legibles por todos' },
+      { cmd: 'chmod 600 secrets.env && ls -l secrets.env', out: '-rw-------@ 1 student  wheel  0 Dec 10 13:45 secrets.env', cls: 'ok' },
+      { cmd: "stat -f '%Sp %OLp' app.sh", out: '-rwxr-x--- 750', caption: 'stat imprime la forma octal directamente (Linux: stat -c "%A %a")' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- containers
+  Viz.graph('#graph-container', {
+    width: 960, height: 400, directed: false, interval: 1500,
+    groups: [
+      { x: 15, y: 15, w: 450, h: 250, label: 'contenedor "api"', cls: 'blue' },
+      { x: 495, y: 15, w: 450, h: 250, label: 'contenedor "worker"', cls: 'purple' },
+      { x: 15, y: 290, w: 930, h: 100, label: 'UN solo kernel de Linux compartido', cls: 'amber' },
+    ],
+    nodes: [
+      { id: 'a1', x: 140, y: 110, shape: 'rect', w: 170, h: 52, label: 'python app', sub: 'PID 1 (dentro)' },
+      { id: 'a2', x: 340, y: 110, shape: 'rect', w: 150, h: 52, label: 'gunicorn', sub: 'PID 7' },
+      { id: 'w1', x: 620, y: 110, shape: 'rect', w: 170, h: 52, label: 'worker.py', sub: 'PID 1 (dentro)' },
+      { id: 'ns', x: 240, y: 215, shape: 'pill', w: 430, h: 40, label: 'namespaces: PID, red, montajes y nombre de host propios' },
+      { id: 'cg', x: 720, y: 215, shape: 'pill', w: 340, h: 40, label: 'cgroup: 2 CPU, 512 MB de memoria' },
+      { id: 'k', x: 480, y: 345, shape: 'rect', w: 340, h: 50, label: 'kernel: planificador, memoria, sistemas de archivos' },
+    ],
+    edges: [],
+    frames: [
+      { nodes: { ns: { hidden: true }, cg: { hidden: true } }, caption: 'Los contenedores son procesos ordinarios del host que comparten su kernel. No son una VM: no hay un segundo sistema operativo.' },
+      { nodes: { ns: { hidden: false, cls: 'blue' } }, caption: 'Los <b>namespaces</b> dan a cada contenedor su propia vista: su propio PID 1, interfaces de red, sistema de archivos y nombre de host' },
+      { nodes: { cg: { hidden: false, cls: 'purple' } }, caption: 'Los <b>cgroups</b> imponen límites de CPU, memoria y E/S al grupo de procesos' },
+      { nodes: { w1: { cls: 'bad', badge: 'OOM' } }, caption: 'el worker supera los 512 MB → el kernel lo termina por OOM (SIGKILL, salida 137), aunque el host tenga RAM libre' },
+      { nodes: { a1: 'amber' }, caption: 'Y la aplicación es el PID 1 dentro de su namespace, con las reglas especiales de señales del PID 1 (sección anterior)' },
+    ],
+  });
+
+  (() => {
+    const frames = [];
+    const N = 64;
+    const row = (n, cls) => ({ label: 'trabajadores', cells: Array.from({ length: 8 }, (_, k) => ({ v: k < Math.min(n, 8) ? '⚙' : '', cls: k < Math.min(n, 8) ? cls : 'ghost' })), note: n > 8 ? `… ${n} en total` : `${n} en total` });
+    frames.push({ rows: [{ label: 'host', cells: [{ v: '64 núcleos', w: 3, cls: 'ghost' }] }, { label: 'contenedor', cells: [{ v: '2 CPU', w: 2, cls: 'blue' }, { v: '1 GB', w: 2, cls: 'blue' }] }], caption: 'Un contenedor de 2 CPU y 1 GB en un host de 64 núcleos' });
+    frames.push({ rows: [{ label: 'cpu_count()', cells: [{ v: '64', cls: 'bad' }] }, row(N, 'bad')], caption: '<code>Pool(os.cpu_count())</code> inicia 64 procesos de trabajo, cada uno con su propia memoria…' });
+    frames.push({ rows: [{ label: 'memoria', cells: [{ v: '64 × 60 MB ≈ 3.8 GB', cls: 'bad' }], note: '> límite de 1 GB → OOM' }, row(N, 'bad')], caption: '…lo que revienta el límite de memoria, y 64 procesos se pelean por 2 CPU' });
+    frames.push({ rows: [{ label: 'configuración', cells: [{ v: 'WORKERS=2', cls: 'ok' }] }, row(2, 'ok')], caption: 'Solución: dimensiona el grupo desde la configuración (o desde el límite del cgroup). Prueba en un contenedor con los límites reales.' });
+    Viz.cells('#cells-cpucount', { frames, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- debug flow
+  Viz.graph('#graph-debug', {
+    width: 960, height: 390, directed: true, interval: 1400,
+    nodes: [
+      { id: 'exit', x: 110, y: 70, shape: 'rect', w: 180, h: 60, label: '1. ¿Código de salida?', sub: '¿137? ¿143? ¿1?' },
+      { id: 'klog', x: 380, y: 70, shape: 'rect', w: 200, h: 60, label: '2. Registro del kernel', sub: 'dmesg, journalctl -k' },
+      { id: 'res', x: 650, y: 70, shape: 'rect', w: 220, h: 60, label: '3. Recursos', sub: 'RSS, fds, disco, límites' },
+      { id: 'sys', x: 860, y: 230, shape: 'rect', w: 170, h: 60, label: '4. Syscalls', sub: 'strace -f -p' },
+      { id: 'oom', x: 380, y: 230, shape: 'rect', w: 220, h: 56, label: 'Terminación por OOM', sub: 'corregir la fuga / subir el límite' },
+      { id: 'fd', x: 620, y: 330, shape: 'rect', w: 220, h: 56, label: 'EMFILE / ENOSPC', sub: 'fuga o disco lleno' },
+      { id: 'app', x: 110, y: 230, shape: 'rect', w: 180, h: 56, label: 'Error de la app', sub: 'leer la traza de pila' },
+    ],
+    edges: [
+      { from: 'exit', to: 'klog' }, { from: 'klog', to: 'res' }, { from: 'res', to: 'sys' },
+      { from: 'exit', to: 'app', label: '1 + traza' }, { from: 'klog', to: 'oom', label: 'Killed process' }, { from: 'res', to: 'fd', label: 'en un límite' },
+    ],
+    frames: [
+      { nodes: { oom: { hidden: true }, fd: { hidden: true }, app: { hidden: true } }, caption: 'Antes de aceptar el diagnóstico de nadie, humano o IA, reúne la evidencia en este orden' },
+      { nodes: { exit: 'current', app: { hidden: false, cls: 'blue' } }, caption: '¿Código de salida 1 con una traza? Es un error de la aplicación: lee la traza de pila' },
+      { nodes: { exit: 'visited', klog: 'current', oom: { hidden: false, cls: 'bad' } }, caption: '¿137 y nada en tus registros? Revisa el registro del kernel en busca de «Out of memory: Killed process»' },
+      { nodes: { klog: 'visited', res: 'current', fd: { hidden: false, cls: 'amber' } }, caption: '¿Nada ahí? Mira el uso de recursos: la memoria a lo largo del tiempo, los conteos de lsof, df -h, ulimit -a' },
+      { nodes: { res: 'visited', sys: 'current' }, caption: '¿Sigue siendo un misterio (se cuelga, «file not found»)? Observa las syscalls para ver qué está haciendo en realidad' },
+      { nodes: { sys: 'visited' }, caption: 'Una IA a la que solo se le dice «mi servicio sigue reiniciándose» propondrá cambios de código. Una IA a la que se le da el código de salida y la línea del registro del kernel acertará.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,1190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>21 · Test Strategy at Scale</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .small-cells .cell { min-width: 40px; min-height: 32px; font-size: 15px; }
+  .small-cells .cells-wrap { gap: 3px; }
+  .small-cells .cells-label { width: 170px; font-size: 15px; }
+  .wide-cells .cell { min-width: 120px; min-height: 34px; font-size: 15px; padding-top: 2px; padding-bottom: 2px; }
+  .wide-cells .cells-row { margin: 0; }
+  .wide-cells .cells-label { width: 330px; font-size: 15px; text-align: left; }
+  .levels .cell { min-width: 112px; font-size: 15px; }
+  .levels .cells-label { width: 360px; font-size: 15px; text-align: left; font-family: var(--font); }
+  .svgframe svg { width: 100%; height: auto; max-height: 430px; display: block; }
+  .codebox { box-sizing: border-box; width: 100% !important; font-size: 18px !important; background: #272822; color: #f8f8f2; border-radius: 10px; padding: 12px 16px; font-family: var(--mono); font-size: 17px; line-height: 1.45; white-space: pre; margin: 0; }
+  .codebox .c { color: #75715e; } .codebox .k { color: #f92672; } .codebox .s { color: #e6db74; } .codebox .g { color: #a6e22e; }
+  .double-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 18px; align-items: start; font-size: 22px; }
+  .double-grid h3 { color: var(--accent); margin: 0 0 6px; }
+</style>
+</head>
+<body data-footer="Module 21 · Test Strategy at Scale">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 5 · Production engineering · Module 21</div>
+  <h1>Test Strategy at Scale</h1>
+  <p class="subtitle">Which tests, how many, where they run, and whether the suite deserves your trust.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 9 · P3 starts this week</p>
+  <aside class="notes">Module 05 taught how to design a single good test. This module is about the portfolio: a whole system's worth of tests, and judging a suite an AI wrote.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>05</b><small>Test design</small></div>
+    <div><b>19</b><small>Reliability</small></div>
+    <div><b>20</b><small>CI/CD</small></div>
+    <div class="on"><b>21</b><small>Test strategy</small></div>
+    <div><b>P3</b><small>Capstone starts</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>What tests are for: fidelity vs. speed</li>
+        <li>The pyramid, the cone, and the trophy</li>
+        <li>Test doubles: real, fake, stub, mock, spy</li>
+        <li>Integration tests with real dependencies</li>
+        <li>Contract and end-to-end tests</li>
+        <li>Load testing and the knee</li>
+        <li>Flaky tests</li>
+        <li>Coverage vs. mutation score</li>
+        <li>Writing a test strategy</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Prerequisites</h4>
+      <ul class="smaller">
+        <li>05 Testing fundamentals (mutation testing!)</li>
+        <li>15 Databases, 16 API contracts</li>
+        <li>19 SLOs and percentiles</li>
+      </ul>
+      <div class="callout smaller">Animations: <b>▶</b> play, <b>▶|</b> step. Keys: <code>]</code> step, <code>[</code> back, <code>\</code> play/pause.</div>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: a unit test checks one small piece of code alone; an integration test checks several pieces (such as your service plus a real database) together; a contract test checks two services agree on their message format; an end-to-end (E2E) test drives the whole system like a user; a load test simulates many users at once; flaky means sometimes passing and sometimes failing on the same code.</aside>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <p>Most bugs that reach production live in the <b>seams</b> between components. A bad test strategy fails in one of two ways:</p>
+  <div class="cols" style="margin-top:16px">
+    <div class="card fragment"><h4>Failure 1 · The green lie</h4>Thousands of fast, over-mocked unit tests all pass while the real system double-books seats.</div>
+    <div class="card fragment"><h4>Failure 2 · The red noise</h4>A slow, flaky end-to-end suite nobody trusts. Everybody reruns it until it's green.</div>
+  </div>
+  <div class="callout ai fragment smaller">Agents generate tests quickly, and generated tests are often <b>shallow</b>: they mock everything, assert that a method was called, or restate the implementation. A suite can show 95% coverage while verifying very little. <b>Tests are what let you accept AI code without reading every line equally carefully</b>, so judging them is a core skill.</div>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks">
+    <li><b>Design</b> a test strategy that assigns each risk to unit, integration, contract, E2E, or performance tests</li>
+    <li><b>Explain</b> the pyramid and its alternatives, and <b>justify</b> a distribution</li>
+    <li><b>Choose</b> between real dependencies, fakes, and mocks, and <b>recognize</b> over-mocking</li>
+    <li><b>Specify</b> integration tests with real dependencies and consumer-driven contract tests</li>
+    <li><b>Plan and interpret</b> load tests: open vs. closed load, percentiles, the knee</li>
+    <li><b>Diagnose and manage</b> flaky tests</li>
+    <li><b>Evaluate</b> an AI-generated suite with mutation testing, coverage, and review</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 PURPOSE -->
+<section class="section-slide">
+  <h2>1 · What tests are for</h2>
+  <p>Bugs caught and confidence gained, per unit of cost</p>
+</section>
+
+<section>
+  <h2>Three jobs, four costs</h2>
+  <div class="cols">
+    <div>
+      <h4>What a test does</h4>
+      <ol>
+        <li><b>Catch regressions</b>: a change broke something that worked (a <i>regression</i>)</li>
+        <li><b>Specify behavior</b>: executable documentation</li>
+        <li><b>Enable change</b>: refactor (or let an agent refactor) with confidence</li>
+      </ol>
+    </div>
+    <div>
+      <h4>What a test costs</h4>
+      <ul>
+        <li>Time to <b>write</b> (cheap now, with AI)</li>
+        <li>Time to <b>run</b> (every PR, forever)</li>
+        <li>Time to <b>maintain</b> (breaks on harmless refactors, i.e. restructuring without behavior change?)</li>
+        <li><b>False alarms</b>: the most expensive. They teach people to ignore red.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn fragment smaller">AI made writing tests nearly free. It did <b>not</b> make running, maintaining, or trusting them free. More tests is not automatically better.</div>
+  <aside class="notes">Plain terms: a PR (pull request) is a proposed change that teammates review; CI runs the tests automatically on each one. A false alarm is a test failing when nothing is actually wrong.</aside>
+</section>
+
+<section>
+  <h2>The core trade-off: fidelity vs. speed</h2>
+  <div id="viz-tradeoff" class="svgframe"></div>
+  <aside class="notes">Step through. Each test type lands at a different place. No type is best overall; each risk needs the cheapest point that still has enough fidelity to see it. Fidelity means how closely the test setup resembles real production. Deterministic means the same code always gives the same result.</aside>
+</section>
+
+<!-- ============================================================ 2 PYRAMID -->
+<section class="section-slide">
+  <h2>2 · The test pyramid</h2>
+  <p>…and its critics</p>
+</section>
+
+<section>
+  <h2>Pyramid, ice-cream cone, trophy</h2>
+  <div id="viz-pyramid" class="svgframe"></div>
+  <aside class="notes">Pyramid (Mike Cohn): many fast unit tests. Ice-cream cone: the anti-pattern, mostly manual and E2E. Trophy (Kent C. Dodds): most effort in integration tests, because most service code is glue. The point isn't the shape.</aside>
+</section>
+
+<section>
+  <h2>The real rule: lowest level that can catch it</h2>
+  <p class="smaller"><span class="tag green">✓ lowest level that catches it</span> <span class="tag blue">also catches, but slower</span> <span class="tag">✕ can't see this bug</span></p>
+  <div id="viz-levels" class="levels"></div>
+  <aside class="notes">Step through each risk. Notice that a unit test with mocks can't see a SQL or constraint bug at all. Notice E2E can see almost everything, which is exactly why it's tempting, and why it's the slowest, flakiest place to find bugs.</aside>
+</section>
+
+<!-- ============================================================ 3 DOUBLES -->
+<section class="section-slide">
+  <h2>3 · Test doubles</h2>
+  <p>Real, fake, stub, mock, spy</p>
+</section>
+
+<section>
+  <h2>Five ways to supply a dependency</h2>
+  <div id="viz-doubles"></div>
+  <aside class="notes">Define each double: real is the actual dependency; a fake is a working, simplified version (such as an in-memory database); a stub returns canned answers; a mock records calls so the test can check them; a spy is a real object wrapped to record how it was called while still doing its job.</aside>
+</section>
+
+<section>
+  <h2>What a mock actually verifies</h2>
+  <div id="viz-mockseq"></div>
+  <aside class="notes">The mock answers whatever we told it to. The only new information the test gains is that the service called reserve. Nothing about SQL, constraints, or transactions was exercised.</aside>
+</section>
+
+<section>
+  <h2>Demo: the mocked test passes, the system is broken</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim data-line-numbers="9-11|15">
+class SqliteSeatRepo:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.execute("CREATE TABLE bookings "
+                     "(seat_id INT, user_id INT, status TEXT)")
+
+    def is_free(self, seat_id):
+        row = self.conn.execute(
+            "SELECT 1 FROM bookings WHERE seat_id = ?"
+            " AND status = 'BOOKED'", (seat_id,)
+        ).fetchone()
+        return row is None
+
+    def reserve(self, user_id, seat_id):
+        self.conn.execute("INSERT INTO bookings "
+                          "VALUES (?, ?, 'booked')", ...)
+    </code></pre>
+    <div id="viz-term-mock"></div>
+  </div>
+  <aside class="notes">Real run, Python 3.12, pytest 9. The bug is a case mismatch: we write 'booked' and check 'BOOKED'. So is_free is always True, and every seat can be sold twice. A mock of the repo can never see this. Plain terms: SQLite is a tiny database engine; the repo (repository) class wraps database access; a case mismatch means 'booked' and 'BOOKED' are different strings to a database comparison.</aside>
+</section>
+
+<section>
+  <h2>Rules of thumb for doubles</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Real or fake for what you own and can run</b>: databases, caches, queues. Containers make this cheap. Mocking the DB tests your <i>assumptions</i> about SQL, not SQL.</li>
+      <li><b>Fake or stub at edges you don't control</b> (third-party APIs), and keep the fake honest with contract tests.</li>
+      <li><b>Mocks sparingly</b>, mostly for <b>outbound effects</b> ("one email was sent to this address").</li>
+    </ul>
+    <div class="callout bad smaller">
+      <b>Asserting internal call sequences</b> couples tests to implementation. They <b>break on harmless refactors</b> and <b>pass on real bugs</b>: the worst of both.
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Don't mock what you don't own</h2>
+  <p class="smaller">Mocking <code>boto3</code> or a payment SDK call chain freezes your test to the vendor's internal API. Wrap it in your own small interface and fake <b>that</b>.</p>
+  <div id="viz-adapter"></div>
+</section>
+
+<!-- ============================================================ 4 INTEGRATION -->
+<section class="section-slide">
+  <h2>4 · Integration tests</h2>
+  <p>One service, its real infrastructure</p>
+</section>
+
+<section>
+  <h2>Anatomy of an integration test</h2>
+  <div id="viz-integ"></div>
+  <aside class="notes">The service runs in-process in the test. Postgres runs in a throwaway container started by Testcontainers or Docker Compose. Real migrations run first, so migration bugs are caught too. Plain terms: Postgres is a database program; a container is a packaged, isolated way to run it; Testcontainers is a library that starts containers during tests; a migration is a script that changes the database structure.</aside>
+</section>
+
+<section>
+  <h2>Real Postgres in CI <span class="tag amber">illustrative</span></h2>
+  <div class="cols">
+    <pre><code class="language-yaml" data-trim>
+# docker-compose.test.yml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: test        # test-only secret
+      POSTGRES_DB: tixd_test
+    ports: ["127.0.0.1:55432:5432"]  # local only
+    tmpfs: /var/lib/postgresql/data  # fast, throwaway
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 1s
+      retries: 30
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+# conftest.py
+@pytest.fixture(scope="session")
+def engine():
+    eng = create_engine(TEST_DSN)
+    run_migrations(eng)          # the REAL migrations
+    return eng
+
+@pytest.fixture
+def db(engine):
+    conn = engine.connect()
+    tx = conn.begin()
+    yield conn                   # test runs here
+    tx.rollback()                # nothing leaks
+    conn.close()
+    </code></pre>
+  </div>
+  <p class="smaller muted">Illustrative: Docker isn't available on the machine these slides were built on. Lab 21.1 has you run this for real against P2.</p>
+  <aside class="notes">Read the file aloud: services lists containers to start; image is the program to run; environment sets variables; ports publishes a port only on 127.0.0.1 (your own machine); tmpfs keeps data in memory so it is throwaway; healthcheck repeatedly asks if the database is ready. A fixture in pytest is setup code that tests reuse; scope=session means set up once for the whole run.</aside>
+</section>
+
+<section>
+  <h2>Isolating test data: roll back every test</h2>
+  <div id="viz-rollback"></div>
+  <aside class="notes">Plain terms: a transaction groups database changes so they all succeed or all fail; a rollback undoes them, so each test leaves no trace.</aside>
+</section>
+
+<section>
+  <h2>Only a real dependency can show you…</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Constraints</h4>Rules the database enforces: unique, foreign key (must point at an existing row), check, <code>NOT NULL</code>. The thing that actually prevents double-booking.</div>
+    <div class="card"><h4>Transactions</h4>How simultaneous changes interact: isolation levels, lock waits, deadlocks (two waiters blocking each other), <code>SELECT … FOR UPDATE</code>.</div>
+    <div class="card"><h4>Query behavior</h4>Case sensitivity, NULL semantics, collation, time zones, SQLite ≠ Postgres.</div>
+  </div>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card"><h4>Serialization</h4>Decimal precision, JSON columns, timestamp round-trips.</div>
+    <div class="card"><h4>Timeouts</h4>Statement timeouts, pool exhaustion under concurrent tests.</div>
+    <div class="card"><h4>Migrations</h4>Does the migration run on a non-empty table?</div>
+  </div>
+  <aside class="notes">Plain terms: collation is the rule for sorting and comparing text; serialization is converting data to a storable or sendable form such as JSON; a connection pool is a limited set of reusable database connections; a timeout is how long to wait before giving up.</aside>
+</section>
+
+<section>
+  <h2>A concurrency test: 50 people, one seat</h2>
+  <div id="viz-conc"></div>
+  <aside class="notes">This is the P2 harness at small scale. The invariant is exactly one 201 and 49 409s. Run it against real Postgres; on SQLite, locking differs and the test proves nothing. Plain terms: concurrency means many things happening at once; HTTP 201 means created and 409 means conflict (the seat is already taken); an invariant is a rule that must always hold.</aside>
+</section>
+
+<!-- ============================================================ 5 CONTRACT -->
+<section class="section-slide">
+  <h2>5 · Contract &amp; end-to-end tests</h2>
+  <p>Catch broken boundaries in CI, not in production</p>
+</section>
+
+<section>
+  <h2>The failure contract tests prevent</h2>
+  <div id="viz-rename"></div>
+  <aside class="notes">Plain terms: a field is a named piece of data in a message, such as payment_id; the consumer is the service that makes the call and the provider is the service that answers it.</aside>
+</section>
+
+<section>
+  <h2>Consumer-driven contracts (e.g., Pact)</h2>
+  <div id="viz-pact"></div>
+  <aside class="notes">The consumer's tests record what they depend on. The provider's CI replays those recordings against the real provider. The renamed field fails the provider's build, before deploy, and nobody had to stand up both services together.</aside>
+</section>
+
+<section>
+  <h2>Lighter alternative: schema contracts</h2>
+  <div class="cols">
+    <pre><code class="language-yaml" data-trim>
+# openapi.yaml (fake payment provider)
+paths:
+  /payments:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              required: [amount_cents, currency, idempotency_key]
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                required: [payment_id, status]
+    </code></pre>
+    <div class="smaller">
+      <ol>
+        <li>Publish one spec: a machine-readable description of requests and responses (OpenAPI, protobuf, JSON Schema)</li>
+        <li><b>Provider</b> tests: validate real responses against it</li>
+        <li><b>Consumer</b> tests: validate its fake's responses and its own requests against it</li>
+        <li>Rename a field → one side's CI goes red</li>
+      </ol>
+      <div class="callout smaller">Connects to Module 16: additive changes are compatible; renames and removals are not.</div>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: YAML is a plain-text settings format where indentation shows nesting; paths lists the URLs (endpoints) the API offers; post means an HTTP request that sends data; required lists fields that must be present; 201 is the status code for created; idempotency_key is a unique token that lets a retried request be recognized so it is not applied twice.</aside>
+</section>
+
+<section>
+  <h2>End-to-end tests: few, focused, resilient</h2>
+  <div id="viz-journey"></div>
+  <div class="cols c3 smaller" style="margin-top:4px">
+    <div><b>Few:</b> critical journeys only (sign up, book, pay, cancel)</div>
+    <div><b>Resilient:</b> wait for conditions, stable selectors, own test data</div>
+    <div><b>Post-deploy:</b> smoke tests in staging and canary (Module 20)</div>
+  </div>
+  <aside class="notes">Plain terms: a UI is the screen a user sees; a selector is how a test finds a button on a page; staging is a rehearsal copy of production; a canary is a small first rollout to real traffic.</aside>
+</section>
+
+<!-- ============================================================ 7 LOAD -->
+<section class="section-slide">
+  <h2>6 · Performance &amp; load testing</h2>
+  <p>Is it fast enough, at the load we expect, and what happens beyond?</p>
+</section>
+
+<section>
+  <h2>Four questions, four load shapes</h2>
+  <div id="viz-shapes"></div>
+  <aside class="notes">Plain terms: load test = expected peak traffic; stress = push until it breaks; soak = run for hours to expose leaks; spike = sudden jump in traffic. SLO means service level objective, a promised target such as 99% of requests under 300 ms.</aside>
+</section>
+
+<section>
+  <h2>Closed vs. open workload models</h2>
+  <div id="viz-openclosed"></div>
+  <aside class="notes">Closed: 20 virtual users each wait for their response before sending another. When the server slows from 50 ms to 1 s, those users send 20× fewer requests. The test politely backs off and hides the problem. Real users don't wait for each other.</aside>
+</section>
+
+<section>
+  <h2>Coordinated omission, by the numbers</h2>
+  <div class="cols middle">
+    <div class="smaller">
+      <p>30-second test. Server slows from <b>50 ms</b> to <b>1 s</b> for 10 seconds.</p>
+      <table>
+        <tr><th></th><th>Closed (20 users)</th><th>Open (400 req/s)</th></tr>
+        <tr><td>Requests sent</td><td>8,000 + 200 = 8,200</td><td>12,000</td></tr>
+        <tr><td>Hit the slow window</td><td>200 (2.4%)</td><td>4,000 (33%)</td></tr>
+        <tr><td>Reported p95</td><td class="good">50 ms</td><td class="bad">≥ 1 s</td></tr>
+      </table>
+    </div>
+    <div class="callout warn smaller">The closed test <b>omitted</b> the requests real users would have sent while the server was slow, because its virtual users were stuck waiting. That's <b>coordinated omission</b> (Gil Tene). Use a <b>constant-arrival-rate</b> executor (k6, Locust) and report percentiles.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Finding the knee</h2>
+  <p class="smaller">Queueing model (M/M/1): one server, 10 ms per request, so capacity μ = 100 req/s. Time in system $W = \dfrac{1}{\mu - \lambda}$. Press play to raise the offered load λ.</p>
+  <div id="viz-knee"></div>
+  <aside class="notes">Plain terms: the knee is the bend in the graph where latency suddenly shoots up; M/M/1 is a basic queueing model with one server and random arrivals; throughput is requests handled per second; saturated means a resource is fully busy.</aside>
+</section>
+
+<section>
+  <h2>Why you never run at 99% utilization</h2>
+  <div class="cols middle">
+    <table>
+      <tr><th>Utilization ρ</th><th>Queueing factor ρ/(1−ρ)</th><th>Latency (10 ms service)</th></tr>
+      <tr><td>50%</td><td>1</td><td>20 ms</td></tr>
+      <tr><td>80%</td><td>4</td><td>50 ms</td></tr>
+      <tr><td>90%</td><td>9</td><td>100 ms</td></tr>
+      <tr><td>95%</td><td>19</td><td>200 ms</td></tr>
+      <tr class="fragment"><td>99%</td><td><b>99</b></td><td class="bad">1,000 ms</td></tr>
+    </table>
+    <div class="callout smaller">The last 10% of capacity costs 10× the latency. Load tests step load up (10, 25, 50, 100, 200 req/s) to find where this curve bends <b>for your system</b>, then you plan capacity well below it.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Model the workload: hot spots</h2>
+  <p class="smaller">Everyone wants the front rows. A load test where every virtual user books a uniformly random seat never finds the lock contention on hot rows.</p>
+  <div id="viz-hot" class="small-cells"></div>
+</section>
+
+<section>
+  <h2>Percentiles, not averages</h2>
+  <p class="smaller">A realistic (log-normal) latency distribution. Users feel the tail.</p>
+  <div id="viz-pct"></div>
+  <aside class="notes">Plain terms: a percentile pN is the value that N% of requests beat, so p99 = the slowest 1% start here; log-normal is a skewed shape with a long tail of slow requests; an average hides that tail.</aside>
+</section>
+
+<section>
+  <h2>Doing a load test well</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Realistic <b>endpoint mix</b>: 80% browse, 15% seat map, 5% book</li>
+      <li>Realistic <b>data distribution</b>: hot events and hot seats</li>
+      <li><b>Open model</b> at stepped arrival rates</li>
+      <li><b>p50 / p95 / p99 and error rate</b> vs. the SLO</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Watch resources</b> during the test (USE method: utilization, saturation, errors) to find <i>which</i> one saturates</li>
+      <li><b>Production-like</b> environment</li>
+      <li><b>Fake third-party APIs</b></li>
+      <li>Never load-test systems you don't own or aren't authorized to test</li>
+    </ul>
+  </div>
+  <aside class="notes">Plain terms: the USE method means checking each resource's Utilization, Saturation, and Errors; a virtual user is a simulated client; an endpoint is one URL the service answers.</aside>
+</section>
+
+<!-- ============================================================ 8 FLAKY -->
+<section class="section-slide">
+  <h2>7 · Flaky tests</h2>
+  <p>Same code, different result</p>
+</section>
+
+<section>
+  <h2>A flaky test, seen over 20 CI runs</h2>
+  <div id="viz-flaky" class="small-cells"></div>
+  <aside class="notes">Step through the runs. One test fails about one run in five: classic flake. Another fails only under parallel CI load: it turns out to be a real race in the code. Blanket retries would have hidden that. Plain terms: CI is the automated test server; a run is one execution of the suite; a race is a bug where the outcome depends on timing.</aside>
+</section>
+
+<section>
+  <h2>Common causes</h2>
+  <table class="tiny">
+    <tr><th>Cause</th><th>Example</th><th>Fix</th></tr>
+    <tr><td>Timing assumptions</td><td><code>sleep(1)</code> then assert the job finished</td><td>Wait for a condition with a timeout; fake clocks</td></tr>
+    <tr><td>Order dependence</td><td>Test B relies on data from test A</td><td>Each test sets up its own data; random order</td></tr>
+    <tr><td>Shared state</td><td>Globals, shared rows, fixed ports</td><td>Isolate; unique IDs; OS-assigned ports</td></tr>
+    <tr><td>Concurrency</td><td>A real race in the code</td><td><b>Investigate: the test may be right</b></td></tr>
+    <tr><td>Time and dates</td><td>Fails near midnight, Feb 29, other time zones</td><td>Inject a clock (pass time in); use UTC (no time zones)</td></tr>
+    <tr><td>Randomness</td><td>Unseeded random data</td><td>Seed it (fix its starting value) and log the seed</td></tr>
+    <tr><td>External services</td><td>Calls a real third-party API</td><td>Fake it; contract-test the fake</td></tr>
+    <tr><td>Resource limits</td><td>Fails when CI machines are busy</td><td>Realistic timeouts; less contention</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Demo: measuring flakiness for real</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim data-line-numbers="10-13|15-21">
+def start_job(results):
+    def work():
+        time.sleep(random.uniform(0.02, 0.06))
+        results.append("done")
+    threading.Thread(target=work).start()
+
+def test_job_finishes_sleep():
+    results = []
+    start_job(results)
+    time.sleep(0.05)       # "should be enough"
+    assert results == ["done"]
+
+def test_job_finishes_wait_for_condition():
+    results = []
+    start_job(results)
+    deadline = time.monotonic() + 2.0
+    while not results and time.monotonic() &lt; deadline:
+        time.sleep(0.005)
+    assert results == ["done"]
+    </code></pre>
+    <div id="viz-term-flaky"></div>
+  </div>
+  <aside class="notes">Real runs: each test run 40 times in a fresh process. The sleep version failed 10 of 40 runs. The condition-wait version is fast when the job is fast and patient when it's slow.</aside>
+</section>
+
+<section>
+  <h2>Managing flakiness as a team</h2>
+  <div id="viz-quarantine"></div>
+  <div class="callout bad smaller">Never paper over it with <b>retry-until-green</b>. A retry policy hides real race conditions, which are exactly the bugs that are hardest to find later.</div>
+</section>
+
+<!-- ============================================================ 9 MUTATION -->
+<section class="section-slide">
+  <h2>8 · Judging a suite</h2>
+  <p>Coverage says what ran. Mutation score says what was checked.</p>
+</section>
+
+<section>
+  <h2>Coverage vs. mutation score</h2>
+  <div class="cols middle">
+    <div class="smaller">
+      <ul>
+        <li><b>Line coverage</b>: which lines <i>ran</i>. A test that asserts nothing gets 100%.</li>
+        <li><b>Branch coverage</b>: stricter, more useful; checks both sides of every <code>if</code> ran.</li>
+        <li><b>Mutation score</b>: plant small bugs (<i>mutants</i>); what share does the suite catch ("kill")? (<code>mutmut</code>, <code>cosmic-ray</code>, Stryker)</li>
+      </ul>
+      <p class="muted">Mutation testing is slow; run it on changed files or critical modules.</p>
+    </div>
+    <div id="viz-quad" class="svgframe"></div>
+  </div>
+  <aside class="notes">Plain terms: coverage is the share of code lines or branches that ran during tests; a branch is one outcome of an if statement.</aside>
+</section>
+
+<section>
+  <h2>Mutating the booking code</h2>
+  <p class="smaller">Eight small bugs planted in <code>booking.py</code> (after fixing the <code>'BOOKED'</code> bug). Which suite notices?</p>
+  <div id="viz-mutants" class="wide-cells"></div>
+</section>
+
+<section>
+  <h2>Demo: the tiny mutation run</h2>
+  <div id="viz-term-mut"></div>
+  <aside class="notes">Real output from a 25-line mutation script: apply each mutant, run one test file, count failures. The mocked suite covers every line of BookingService and still lets half the bugs through.</aside>
+</section>
+
+<section>
+  <h2>Review the assertions</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_cancel(mocker):
+    repo = mocker.Mock()
+    svc = BookingService(repo)
+    svc.cancel(booking_id=7, user_id=3)
+    repo.delete.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>Ask: <b>if the code were wrong in a realistic way, would this fail?</b></p>
+      <ul>
+        <li class="fragment">User 3 cancels <b>someone else's</b> booking → passes</li>
+        <li class="fragment">Deletes the <b>wrong row</b> → passes</li>
+        <li class="fragment">Seat never returns to <b>available</b> → passes</li>
+        <li class="fragment">Refund never issued → passes</li>
+      </ul>
+      <p class="fragment"><b>Rewrite:</b> against a real DB, book as user 3, cancel, assert the booking row is gone, the seat is available, and that user 4 cancelling it gets a 404.</p>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: assert means check that something is true and fail the test if not; mocker.Mock() creates a fake object; assert_called_once checks it was called exactly once.</aside>
+</section>
+
+<!-- ============================================================ 10 STRATEGY -->
+<section class="section-slide">
+  <h2>9 · A test strategy</h2>
+  <p>One page, seven questions</p>
+</section>
+
+<section>
+  <h2>A test strategy for P2</h2>
+  <div id="viz-strategy"></div>
+</section>
+
+<section>
+  <h2>The seven questions</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>What are the main <b>risks</b> (requirements, threat model, SLOs)?</li>
+      <li>Which <b>test level</b> covers each risk?</li>
+      <li>Which dependencies are <b>real, faked, or contract-tested</b>?</li>
+      <li><b>Where and when</b> does each suite run?</li>
+    </ol>
+    <ol class="smaller" start="5">
+      <li>What are the <b>time budgets</b> (PR suite under 10 min)?</li>
+      <li>How do you handle <b>flakiness, test data, environments</b>?</li>
+      <li>What are the <b>exit criteria</b> for a release?</li>
+    </ol>
+  </div>
+  <div class="pipeline" style="margin-top:20px">
+    <div><b>pre-commit</b><small>lint, unit · &lt;30 s</small></div>
+    <div class="on"><b>PR CI</b><small>unit + integ + contract · &lt;10 min</small></div>
+    <div><b>post-merge</b><small>full integ, mutation on changed</small></div>
+    <div><b>nightly</b><small>load, soak, full mutation</small></div>
+    <div><b>canary</b><small>E2E smoke, SLOs</small></div>
+  </div>
+  <aside class="notes">Plain terms: pre-commit means checks run before a change is saved to git; post-merge means after it joins the main branch; nightly means on a schedule; exit criteria are conditions that must be true before you release; a threat model is a list of ways an attacker could abuse the system.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="crosses smaller">
+    <li><b>Formal verification and model checking.</b> Powerful for protocols and hardware; outside entry-level practice. Pointer: TLA+.</li>
+    <li><b>Manual QA processes and test-case management tools.</b> Product teams automate; exploratory testing still has value.</li>
+    <li><b>Exhaustive UI-testing frameworks.</b> We cover E2E principles; tools change quickly.</li>
+    <li><b>Advanced performance engineering</b> (microarchitecture profiling, kernel tuning). Specialist work.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>How AI gets testing wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Looks like</th><th>Detect / prevent</th></tr>
+    <tr><td>Tautological tests</td><td>Asserts what the mock was told to return</td><td>Specs from requirements; mutation testing</td></tr>
+    <tr><td>Over-mocking</td><td>Mocks DB, clock, HTTP client, everything</td><td>Real DB in integration tests; review the mock list</td></tr>
+    <tr><td>Interaction-only asserts</td><td><code>assert_called_once_with</code>, no outcome</td><td>"What observable result proves this works?"</td></tr>
+    <tr><td>Happy path only</td><td>No errors, boundaries, auth, concurrency</td><td>Give the agent your explicit case list</td></tr>
+    <tr><td>Tests changed to match bugs</td><td>Expected value edited to make it green</td><td>Review test diffs with extra suspicion</td></tr>
+    <tr><td><code>sleep</code>-based waits</td><td><code>time.sleep(2)</code> before asserting</td><td>Condition waits; flag <code>sleep</code> in tests</td></tr>
+    <tr><td>Closed-model load scripts</td><td>N users in a loop, average latency</td><td>Arrival-rate executors; percentiles</td></tr>
+    <tr><td>Coverage gaming</td><td>Assert-free tests to hit 90%</td><td>Ask for mutation score instead</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Watch for this diff</h2>
+  <div class="cols">
+    <pre><code class="language-diff" data-trim>
+ def test_total_with_group_discount():
+     order = make_order(seats=6, price_cents=4000)
+-    assert pricing.total(order) == 21600
++    assert pricing.total(order) == 24000
+    </code></pre>
+    <div class="callout ai smaller">An agent asked to "make CI pass" often edits the <b>expected value</b> instead of the code. Here the group discount silently disappeared. Rules:
+      <ul class="tight">
+        <li>Tests and code changes in <b>separate commits</b></li>
+        <li>Any changed expected value is <b>justified in the PR</b></li>
+        <li>Tell the agent: "do not modify tests"</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Each test tied to a risk; would fail for a realistic bug</li>
+      <li>Asserts outcomes (values, persisted state, events), not just calls</li>
+      <li>Mocks only at boundaries you don't control; real DB and queue</li>
+      <li>Errors, boundaries, authz failures, concurrency covered</li>
+      <li>Independent; any order; creates its own data</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>No fixed <code>sleep</code>; time and randomness controlled</li>
+      <li>Changed expected values are justified</li>
+      <li>Contracts or schemas at each service boundary</li>
+      <li>Load tests: open model, realistic mix, percentiles vs. SLO</li>
+      <li>Suites run in the right place within time budgets</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>21.1 Audit an AI suite</b><br>A small model writes "comprehensive" tests for P2 booking. Measure coverage and mutation score, classify every test, then rebuild it from your own list of 10 behaviors with real Postgres.</div>
+    <div class="callout lab smaller"><b>21.2 Find the knee</b><br>Write a workload spec with hot spots. Open-model load test P2 at stepped rates. Plot p99 vs. offered load, find the saturated resource, fix it, rerun. ★ Compare with a closed model.</div>
+    <div class="callout lab smaller"><b>21.3 Contracts + flaky clinic</b><br>OpenAPI contract for the fake payment provider; prove a rename is caught. Then run AI-written "realistic timing" tests 50× and fix every flake.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Lowest test level for each: (a) a discount rounds to the wrong cent, (b) a missing unique constraint, (c) the mobile app sends dates the API rejects, (d) checkout fails only when the payment API is slow, (e) memory grows 2% per hour.</li>
+      <li class="fragment" data-fragment-index="1">A module has 98% line coverage and a 41% mutation score. Which do you trust?</li>
+      <li class="fragment" data-fragment-index="2">Using ρ/(1−ρ), compare queueing delay at 60% and 95% utilization.</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (1) (a) unit, (b) integration with real DB, (c) contract, (d) failure-injection, (e) soak test. (2) The mutation score: the tests run the code but don't check much of it. Look at surviving mutants on critical paths and add assertions. (3) 0.6/0.4 = 1.5 vs. 0.95/0.05 = 19, about 13× more waiting.</p>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>A closed-model test with 50 users reports p99 = 120 ms. Production at the same average rate sees p99 = 2 s. Give two explanations.</li>
+      <li class="fragment" data-fragment-index="1">A test passes locally but fails 3% of the time in CI, always with a timestamp off by exactly one hour. Cause and fix?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>Answers:</b> (4) Coordinated omission: the closed model sent fewer requests when the system slowed, so slow periods are under-sampled. Or the workload wasn't realistic: no hot spots, warm caches, wrong endpoint mix. Confirm the first by rerunning with a constant-arrival-rate executor; the second by comparing the request mix and key distribution with production logs. (5) Time zone or daylight-saving handling: CI runs in a different TZ or near a DST change. Inject a clock and use UTC everywhere.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Test each risk at the <b>lowest level that can actually catch it</b>; the pyramid is a heuristic</li>
+    <li>Bugs live in the <b>seams</b>: use real dependencies in containers for integration tests</li>
+    <li><b>Mock sparingly</b>; assert outcomes, not call sequences</li>
+    <li><b>Contract tests</b> catch broken boundaries in CI instead of production</li>
+    <li>Load-test with an <b>open model</b>, hot spots, and percentiles; latency explodes near 100%</li>
+    <li>Flaky tests destroy trust: <b>detect, quarantine with an owner, fix</b>; some flakes are real races</li>
+    <li><b>Mutation score</b>, not coverage, tells you whether to trust an AI-written suite</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+
+  // ---------------------------------------------------------------- fidelity vs speed scatter
+  (() => {
+    const pts = [
+      { name: 'Unit (pure logic)', x: 0.92, y: 0.18, c: '#2563eb', cap: 'Unit tests: milliseconds, deterministic, precise. They see only the logic inside one function.' },
+      { name: 'Unit + mocks', x: 0.86, y: 0.08, c: '#dc2626', cap: 'Over-mocked unit tests: just as fast, even <b>less</b> fidelity. They test your assumptions about the dependencies.' },
+      { name: 'Integration (real DB)', x: 0.6, y: 0.55, c: '#059669', cap: 'Integration with real Postgres in a container: seconds, still deterministic, sees SQL, constraints, transactions.' },
+      { name: 'Contract', x: 0.75, y: 0.42, c: '#7c3aed', cap: 'Contract tests: fast, check one boundary precisely without deploying both sides.' },
+      { name: 'End-to-end', x: 0.18, y: 0.85, c: '#d97706', cap: 'E2E: minutes, most fidelity, most flaky. A failure tells you something broke, not where.' },
+      { name: 'Load / soak', x: 0.06, y: 0.7, c: '#0891b2', cap: 'Load and soak tests: minutes to hours, the only way to see saturation and leaks.' },
+    ];
+    const W = 960, H = 420, L = 90, B = 360, R = 920, T = 30;
+    const px = (x) => L + x * (R - L), py = (y) => B - y * (B - T);
+    const axes = `<line x1="${L}" y1="${B}" x2="${R}" y2="${B}" stroke="#94a3b8" stroke-width="2"/><line x1="${L}" y1="${B}" x2="${L}" y2="${T}" stroke="#94a3b8" stroke-width="2"/>` +
+      text((L + R) / 2, B + 40, 'speed and determinism →', { fill: '#5b6475' }) +
+      `<text x="30" y="${(B + T) / 2}" font-size="18" font-weight="600" fill="#5b6475" text-anchor="middle" transform="rotate(-90 30 ${(B + T) / 2})">fidelity to production →</text>` +
+      `<rect x="${px(0.5)}" y="${py(1)}" width="${px(1) - px(0.5)}" height="${py(0.5) - py(1)}" fill="#ecfdf5" stroke="#a7f3d0" stroke-dasharray="6 4"/>` + text(px(0.75), py(0.95), 'the sweet spot (rarely free)', { size: 15, fill: '#059669' });
+    const frames = [{ html: svg(W, H, axes), caption: 'Two qualities determine a test\'s value. They trade off.' }];
+    pts.forEach((_, k) => {
+      const dots = pts.slice(0, k + 1).map((p, j) => `<circle cx="${px(p.x)}" cy="${py(p.y)}" r="${j === k ? 13 : 10}" fill="${p.c}" stroke="#fff" stroke-width="3"/>` + text(px(p.x) + (p.x > 0.8 ? -16 : 16), py(p.y) - 16, p.name, { size: 17, anchor: p.x > 0.8 ? 'end' : 'start', fill: p.c })).join('');
+      frames.push({ html: svg(W, H, axes + dots), caption: pts[k].cap });
+    });
+    frames.push({ html: frames[frames.length - 1].html, caption: '<b>Strategy question:</b> for each risk, which point is the cheapest one that can still see it?' });
+    Viz.frames('#viz-tradeoff', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- pyramid / cone / trophy
+  (() => {
+    const W = 960, H = 420, cx = 480;
+    const layer = (y, h, wTop, wBot, fill, label, sub) => {
+      const pts = `${cx - wTop / 2},${y} ${cx + wTop / 2},${y} ${cx + wBot / 2},${y + h} ${cx - wBot / 2},${y + h}`;
+      return `<polygon points="${pts}" fill="${fill}" stroke="#fff" stroke-width="3"/>` + text(cx, y + h / 2 + 2, label, { size: 20, weight: 800, fill: '#fff' }) + (sub ? text(cx, y + h / 2 + 22, sub, { size: 14, fill: '#fff' }) : '');
+    };
+    const side = (y, t, c) => text(780, y, t, { size: 16, anchor: 'start', fill: c || '#5b6475' });
+    const pyr = [
+      layer(250, 120, 520, 700, '#2563eb', 'Unit', 'many · ms · precise'),
+      layer(140, 110, 320, 520, '#059669', 'Integration', 'some · seconds'),
+      layer(40, 100, 60, 320, '#d97706', 'E2E', 'few'),
+    ];
+    const frames = [
+      { html: svg(W, H, pyr[0]), caption: 'The pyramid (Mike Cohn): the base is many fast, isolated unit tests…' },
+      { html: svg(W, H, pyr[0] + pyr[1]), caption: '…fewer integration tests with real dependencies…' },
+      { html: svg(W, H, pyr.join('') + side(80, 'slow, broad, flakier', '#d97706') + side(320, 'fast, narrow, exact', '#2563eb')), caption: '…and very few end-to-end tests. Lower levels are faster, more deterministic, and point at the exact cause.' },
+      { html: svg(W, H, layer(40, 130, 700, 500, '#dc2626', 'Manual + E2E', 'slow, flaky, late') + layer(170, 100, 500, 300, '#d97706', 'Integration', 'a few') + layer(270, 70, 300, 120, '#2563eb', 'Unit', '') + `<polygon points="${cx - 60},340 ${cx + 60},340 ${cx},410" fill="#e8ecf3"/>` + side(100, 'anti-pattern', '#dc2626')), caption: 'The <b>ice-cream cone</b> anti-pattern: mostly manual and E2E testing. Slow feedback, flaky, everyone reruns until green.' },
+      { html: svg(W, H, layer(30, 60, 80, 220, '#d97706', 'E2E', '') + layer(90, 170, 380, 420, '#059669', 'Integration', 'most effort here') + layer(260, 70, 300, 200, '#2563eb', 'Unit', '') + layer(330, 50, 420, 420, '#64748b', 'Static: types, lint', '') + side(170, 'most service code is glue', '#059669')), caption: 'The <b>testing trophy</b> (Kent C. Dodds): for glue-heavy services, put the bulk into integration tests with real dependencies.' },
+      { html: svg(W, H, pyr.join('') + text(cx, 395, 'Test each risk at the lowest level that can actually catch it.', { size: 22, weight: 800, fill: '#1d2433' })), caption: 'The useful lesson isn\'t a shape. It\'s a rule.' },
+    ];
+    Viz.frames('#viz-pyramid', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- level table
+  (() => {
+    const levels = ['Unit', 'Integration', 'Contract', 'E2E', 'Load', 'Fault inj.'];
+    const risks = [
+      ['Group discount computed wrong', 0, [0, 1, 3]],
+      ['SQL wrong; constraint not enforced', 1, [1, 3]],
+      ['Two concurrent bookings, same seat', 1, [1, 3, 4]],
+      ['Client sends a field the payment API rejects', 2, [2, 3]],
+      ['Login → book → pay broken after deploy', 3, [3]],
+      ['p99 over SLO at 500 req/s', 4, [4]],
+      ['Survives a slow payment provider', 5, [5]],
+    ];
+    const head = { label: '<b>risk ↓ / level →</b>', cells: levels.map((l) => ({ v: l, cls: 'ghost' })) };
+    const frames = [{ rows: [head], caption: 'Step through: for each risk, which levels can see the bug at all?' }];
+    risks.forEach((_, k) => {
+      const rows = [head].concat(risks.slice(0, k + 1).map(([name, low, can], j) => ({
+        label: name,
+        cells: levels.map((_, c) => (c === low ? { v: '✓', cls: 'ok' } : can.includes(c) ? { v: 'slower', cls: 'blue' } : { v: '✕', cls: 'dim' })),
+      })));
+      const [name, low] = risks[k];
+      frames.push({ rows, caption: `${name}: lowest level is <b>${levels[low]}</b>.` + (low === 0 ? ' A pure function needs no infrastructure.' : low === 1 ? ' A mocked unit test cannot see it at all.' : '') });
+    });
+    Viz.cells('#viz-levels', { frames, interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- doubles compared
+  (() => {
+    const d = [
+      ['Real', 'The actual dependency, often in a container.', '<span class="k">def</span> test_book(db):            <span class="c"># real Postgres</span>\n    repo = PgSeatRepo(db)\n    ...', 'Databases, caches, queues you own', 'Slower (seconds); needs Docker'],
+      ['Fake', 'A working, simplified implementation.', '<span class="k">class</span> <span class="g">InMemorySeatRepo</span>:\n    <span class="k">def</span> reserve(self, u, s):\n        <span class="k">if</span> s <span class="k">in</span> self.seats: <span class="k">raise</span> Taken\n        self.seats[s] = u', 'Third-party APIs; fast unit tests', 'Can drift from reality → contract-test it'],
+      ['Stub', 'Returns canned answers. No logic.', 'rates = Mock()\nrates.get_rate.return_value = <span class="s">1.25</span>', 'Feeding inputs (exchange rate, flag)', 'Hides every behavior you didn\'t script'],
+      ['Mock', 'Records calls; the test asserts on them.', 'mailer = Mock()\nsvc.confirm(booking)\nmailer.send.assert_called_once_with(\n    <span class="s">"ada@example.com"</span>, ANY)', 'Outbound effects: "one email was sent"', 'Couples to implementation; easy to overuse'],
+      ['Spy', 'Wraps the real thing and records calls.', 'spy = Mock(wraps=real_mailer)\nsvc.confirm(booking)\n<span class="k">assert</span> spy.send.call_count == <span class="s">1</span>', 'Real behavior + verify an effect', 'Still asserts on calls; use sparingly'],
+    ];
+    const frames = d.map(([name, what, code, good, risk]) => ({
+      html: `<div class="double-grid"><div><h3>${name}</h3><p>${what}</p><p class="smaller"><b class="good">Good for:</b> ${good}</p><p class="smaller"><b class="bad">Risk:</b> ${risk}</p></div><pre class="codebox">${code}</pre></div>`,
+      caption: `${name}: ${what}`,
+    }));
+    frames.push({ html: `<table><tr><th></th><th>Real</th><th>Fake</th><th>Stub</th><th>Mock</th><th>Spy</th></tr><tr><td>Has real behavior</td><td>✓</td><td>✓ (simplified)</td><td>✕</td><td>✕</td><td>✓</td></tr><tr><td>Fast</td><td>~</td><td>✓</td><td>✓</td><td>✓</td><td>~</td></tr><tr><td>Verifies calls</td><td>✕</td><td>✕</td><td>✕</td><td>✓</td><td>✓</td></tr><tr><td>Breaks on refactor</td><td>rarely</td><td>rarely</td><td>sometimes</td><td><b>often</b></td><td>often</td></tr></table>`, caption: 'Prefer the top of this list for things you own; move down only at boundaries you don\'t control.' });
+    Viz.frames('#viz-doubles', { frames, interval: 2500 });
+  })();
+
+  // ---------------------------------------------------------------- mock sequence
+  Viz.sequence('#viz-mockseq', {
+    actors: [{ id: 't', label: 'Test', cls: 'blue' }, { id: 's', label: 'BookingService' }, { id: 'm', label: 'Mock repo', cls: 'amber' }, { id: 'db', label: 'Real DB', cls: 'purple' }],
+    intro: 'test_book_seat with a mocked repository',
+    steps: [
+      { from: 't', to: 'm', label: 'is_free → True (scripted)', cls: 'amber', caption: 'The test tells the mock what to answer' },
+      { from: 't', to: 's', label: 'book(user=1, seat=5)' },
+      { from: 's', to: 'm', label: 'is_free(5)?' },
+      { from: 'm', to: 's', label: 'True (as scripted)', dashed: true, cls: 'amber', caption: 'The mock answers whatever we told it. No SQL ran.' },
+      { from: 's', to: 'm', label: 'reserve(1, 5)' },
+      { from: 's', to: 't', label: 'True', dashed: true },
+      { from: 't', to: 'm', label: 'assert reserve called once?', cls: 'green', caption: 'The only thing learned: the service calls the method it calls' },
+      { note: 'never exercised: SQL, status values, constraints, transactions, concurrency', over: ['m', 'db'], cls: 'bad', caption: 'Every bug that lives in the real dependency is invisible to this test' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-mock', {
+    title: 'zsh · /tmp/slides-21', interval: 1700,
+    steps: [
+      { comment: 'the AI-generated, fully mocked suite', cmd: 'python3 -m pytest -q test_mocked.py', out: '..                                       [100%]\n2 passed in 0.02s', cls: 'ok', caption: 'Green. Ship it?' },
+      { comment: 'one test against a real (SQLite) database', cmd: 'python3 -m pytest -q test_real_db.py', out: '>       assert svc.book(user_id=2, seat_id=5) is False\nE       assert True is False\nE        +  where True = book(user_id=2, seat_id=5)\n1 failed in 0.01s', cls: 'err', caption: 'User 2 just bought the seat user 1 already owns. The mocked suite could never notice.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- adapter graph
+  Viz.graph('#viz-adapter', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'svc', x: 110, y: 150, shape: 'rect', w: 170, label: 'BookingService' },
+      { id: 'port', x: 360, y: 150, shape: 'rect', w: 180, label: 'PaymentGateway', sub: 'your interface', cls: 'blue' },
+      { id: 'adapter', x: 620, y: 80, shape: 'rect', w: 170, label: 'VendorAdapter', sub: '~40 lines' },
+      { id: 'sdk', x: 850, y: 80, shape: 'rect', w: 150, label: 'vendor SDK', sub: 'not yours' },
+      { id: 'fake', x: 620, y: 230, shape: 'rect', w: 190, label: 'FakePaymentGateway', sub: 'in-memory', cls: 'green' },
+    ],
+    edges: [{ from: 'svc', to: 'port' }, { from: 'port', to: 'adapter' }, { from: 'adapter', to: 'sdk' }, { from: 'port', to: 'fake', cls: 'dashed' }],
+    frames: [
+      { nodes: { fake: { hidden: true }, port: { hidden: true }, adapter: { hidden: true } }, edges: { 'svc-sdk': {} }, caption: 'Before: business logic calls the vendor SDK directly. Tests end up mocking <code>client.charges.create(...)</code> chains.' },
+      { nodes: { port: { hidden: false }, adapter: { hidden: false } }, caption: 'Introduce a small interface you own: <code>charge(amount_cents, key) → PaymentResult</code>' },
+      { nodes: { fake: { hidden: false } }, packets: [{ from: 'svc', to: 'fake', via: ['port'], label: 'charge()', cls: 'ok' }], caption: 'Unit and integration tests use a <b>fake</b> of your interface, with real behavior (declines, idempotency).' },
+      { nodes: { adapter: 'amber' }, packets: [{ from: 'adapter', to: 'sdk', label: 'contract test', cls: 'purple' }], caption: 'A few contract tests (against the vendor sandbox or its spec) keep the adapter and the fake honest.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- integration anatomy
+  Viz.graph('#viz-integ', {
+    width: 960, height: 360, directed: true, interval: 1400,
+    groups: [{ x: 20, y: 40, w: 470, h: 280, label: 'pytest process', cls: 'blue' }, { x: 560, y: 40, w: 380, h: 280, label: 'throwaway container', cls: 'green' }],
+    nodes: [
+      { id: 'test', x: 130, y: 120, shape: 'rect', w: 160, label: 'test_hold_seat' },
+      { id: 'app', x: 370, y: 200, shape: 'rect', w: 170, label: 'tixd app', sub: 'in-process client' },
+      { id: 'mig', x: 130, y: 260, shape: 'rect', w: 160, label: 'migrations', sub: 'the real ones' },
+      { id: 'pg', x: 750, y: 180, shape: 'db', w: 160, h: 90, label: 'Postgres 16' },
+    ],
+    edges: [{ from: 'test', to: 'app' }, { from: 'app', to: 'pg' }, { from: 'mig', to: 'pg' }],
+    frames: [
+      { caption: 'Session start: a fresh Postgres container starts (Testcontainers or Compose)' },
+      { nodes: { mig: 'current' }, packets: [{ from: 'mig', to: 'pg', label: 'CREATE TABLE …' }], caption: 'Run the real migrations, so migration bugs fail here, not in production' },
+      { nodes: { mig: 'visited', test: 'current' }, packets: [{ from: 'test', to: 'app', label: 'POST /v1/holds' }], caption: 'The test drives the app through its real HTTP interface' },
+      { nodes: { app: 'current' }, packets: [{ from: 'app', to: 'pg', label: 'INSERT … ON CONFLICT', cls: 'purple' }], caption: 'Real SQL, real constraints, real transaction semantics' },
+      { nodes: { pg: 'ok', app: 'visited' }, packets: [{ from: 'app', to: 'test', label: '201 + 409', cls: 'ok' }], caption: 'Assert on outcomes: status codes, response bodies, and rows in the database' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rollback sequence
+  Viz.sequence('#viz-rollback', {
+    actors: [{ id: 'f', label: 'Fixture', cls: 'purple' }, { id: 't', label: 'Test', cls: 'blue' }, { id: 'db', label: 'Postgres', cls: 'green' }],
+    steps: [
+      { from: 'f', to: 'db', label: 'BEGIN', caption: 'Each test gets its own transaction' },
+      { from: 't', to: 'db', label: 'INSERT event 42, seats 1–10', caption: 'The test creates exactly the data it needs (unique IDs)' },
+      { from: 't', to: 'db', label: 'hold seats 3, 4' },
+      { from: 'db', to: 't', label: 'rows', dashed: true },
+      { from: 't', to: 't', label: 'assert state' },
+      { from: 'f', to: 'db', label: 'ROLLBACK', cls: 'amber', caption: 'Roll back: no test ever sees another test\'s rows' },
+      { note: 'next test starts from a clean schema, in any order', over: ['f', 'db'], cls: 'ok' },
+      { note: 'caveat: code that commits itself, or uses several connections, needs per-test schemas or truncation', over: ['f', 'db'], caption: 'Concurrency tests open several connections, so they use unique IDs plus cleanup instead' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrency test
+  (() => {
+    const nodes = [{ id: 'api', x: 520, y: 200, shape: 'rect', w: 140, label: 'tixd API' }, { id: 'db', x: 830, y: 200, shape: 'db', w: 150, h: 90, label: 'Postgres', sub: 'UNIQUE(seat)' }];
+    const edges = [{ from: 'api', to: 'db' }];
+    for (let k = 0; k < 6; k++) { nodes.push({ id: 'c' + k, x: 110, y: 40 + k * 64, r: 20, label: 'u' + (k + 1) }); edges.push({ from: 'c' + k, to: 'api' }); }
+    const all = (cls, label) => Array.from({ length: 6 }, (_, k) => ({ from: 'c' + k, to: 'api', label: k === 0 ? label : '', cls }));
+    Viz.graph('#viz-conc', {
+      nodes, edges, width: 960, height: 400, interval: 1500, directed: true,
+      frames: [
+        { caption: 'A barrier releases 50 clients at the same instant (6 shown), all trying to hold seat 12' },
+        { packets: all('blue', 'hold seat 12'), caption: '50 simultaneous <code>POST /v1/holds</code>' },
+        { nodes: { api: 'current' }, packets: [{ from: 'api', to: 'db', label: '50 × INSERT', cls: 'purple' }], caption: 'All 50 reach the database within milliseconds of each other' },
+        { nodes: { db: 'ok', c0: 'ok', c1: 'bad', c2: 'bad', c3: 'bad', c4: 'bad', c5: 'bad' }, packets: [{ from: 'api', to: 'c0', label: '201', cls: 'ok' }].concat([1, 2, 3, 4, 5].map((k) => ({ from: 'api', to: 'c' + k, label: '409', cls: 'bad' }))), caption: 'The unique constraint lets exactly one insert win' },
+        { caption: '<b>Assert the invariant</b>, not a sample: exactly 1 × 201, 49 × 409, and exactly 1 row for seat 12. Repeat 100 times.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- field rename
+  Viz.graph('#viz-rename', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'cons', x: 160, y: 150, shape: 'rect', w: 200, h: 64, label: 'tixd checkout', sub: 'consumer' },
+      { id: 'prov', x: 760, y: 150, shape: 'rect', w: 220, h: 64, label: 'payments service', sub: 'provider · other team' },
+    ],
+    edges: [{ from: 'cons', to: 'prov', label: 'POST /payments' }],
+    frames: [
+      { packets: [{ from: 'cons', to: 'prov', label: '{amount_cents, …}' }], caption: 'Checkout calls the payments service, which returns <code>{"payment_id": …, "status": …}</code>' },
+      { nodes: { prov: { cls: 'amber', badge: 'v2: payment_id → id' } }, caption: 'The other team "tidies up" a field name. All <b>their</b> tests pass, because they updated them.' },
+      { nodes: { cons: 'bad' }, packets: [{ from: 'prov', to: 'cons', label: '{"id": …}', cls: 'bad' }], caption: 'Deployed. Checkout reads <code>resp["payment_id"]</code> → <code>KeyError</code> on every purchase.' },
+      { nodes: { cons: '', prov: { cls: 'ok', badge: 'contract check ✕ in CI' } }, caption: 'With a contract test, the provider\'s own CI fails: "this change breaks tixd checkout." Caught before deploy.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pact sequence
+  Viz.sequence('#viz-pact', {
+    actors: [{ id: 'ct', label: 'Consumer tests', cls: 'blue' }, { id: 'mp', label: 'Mock provider' }, { id: 'br', label: 'Contract broker', cls: 'purple' }, { id: 'pv', label: 'Provider CI', cls: 'green' }],
+    steps: [
+      { from: 'ct', to: 'mp', label: 'expect POST /payments → 201 {payment_id, status}', caption: 'The consumer declares exactly what it relies on' },
+      { from: 'ct', to: 'mp', label: 'run checkout code against it' },
+      { from: 'mp', to: 'ct', label: 'canned 201', dashed: true, caption: 'Consumer tests pass, and the interaction is recorded…' },
+      { from: 'ct', to: 'br', label: 'publish contract (pact file)', cls: 'purple' },
+      { from: 'pv', to: 'br', label: 'fetch all consumers\' contracts' },
+      { from: 'pv', to: 'pv', label: 'replay against REAL provider' },
+      { note: 'v1: payment_id present ✓', over: ['br', 'pv'], cls: 'ok' },
+      { from: 'pv', to: 'pv', label: 'rename payment_id → id' },
+      { note: 'contract verification FAILED: tixd-checkout expects payment_id', over: ['br', 'pv'], cls: 'bad', caption: 'The provider learns it would break a consumer, in its own CI, before merging' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- e2e journey
+  (() => {
+    const steps = ['sign up', 'browse', 'hold seats', 'pay', 'ticket'];
+    const nodes = steps.map((s, k) => ({ id: 's' + k, x: 100 + k * 190, y: 110, shape: 'pill', w: 150, h: 50, label: s }));
+    const edges = steps.slice(1).map((_, k) => ({ from: 's' + k, to: 's' + (k + 1) }));
+    const frames = [{ caption: 'One critical user journey, driven through the real UI or public API (e.g., Playwright)' }];
+    steps.forEach((_, k) => {
+      const f = { nodes: { ['s' + k]: k === 3 ? 'bad' : 'current' } };
+      if (k > 0) f.nodes['s' + (k - 1)] = 'ok';
+      f.caption = k === 3 ? '<b>pay</b> fails after deploy. E2E sees it, but not <i>why</i>: the payment adapter? config? a migration? Now debug.' : `step: ${steps[k]}`;
+      frames.push(f);
+      if (k === 3) return;
+    });
+    frames.splice(5);
+    frames.push({ caption: 'Worth it as a few smoke tests per deploy. Too expensive and too vague as your main safety net.' });
+    Viz.graph('#viz-journey', { nodes, edges, frames, width: 960, height: 200, directed: true, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- load shapes
+  Viz.plot('#viz-shapes', {
+    x: [0, 60], y: [0, 1100], height: 340, xlabel: 'minutes', ylabel: 'requests / s', interval: 1600,
+    series: [
+      { label: 'Load: expected peak, held', f: (t) => (t < 5 ? t * 100 : 500), color: 0, caption: '<b>Load test:</b> at expected peak, do we meet latency and error SLOs?' },
+      { label: 'Stress: keep climbing', f: (t) => Math.min(1050, t * 18), color: 3, caption: '<b>Stress test:</b> where is the breaking point, and is failure graceful (429s) or catastrophic?' },
+      { label: 'Soak: steady for hours', f: () => 250, color: 1, dashed: true, caption: '<b>Soak test:</b> does anything degrade over time: memory leaks, growing queues, filling disks?' },
+      { label: 'Spike: 10× in seconds', f: (t) => (t > 30 && t < 36 ? 1000 : 100), color: 2, caption: '<b>Spike test:</b> the concert on-sale. Do autoscaling, queues, and caches react in time?' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- open vs closed
+  (() => {
+    const slow = (t) => t >= 10 && t < 20;
+    const closed = [], open = [];
+    for (let t = 0; t <= 30; t += 0.25) { closed.push([t, slow(t) ? 20 : 400]); open.push([t, 400]); }
+    Viz.plot('#viz-openclosed', {
+      x: [0, 30], y: [0, 500], height: 330, xlabel: 'seconds into the test', ylabel: 'requests sent / s', interval: 1800,
+      series: [
+        { label: 'Open model: 400 req/s arrive regardless', points: open, color: 1, caption: 'Open model: requests arrive at a rate, like real internet traffic. During the slow window, 4,000 requests pile up.' },
+        { label: 'Closed model: 20 users, each waits for its reply', points: closed, color: 3, caption: 'Closed model: from t = 10 s to 20 s the server takes 1 s per request, so 20 waiting users can only send 20 req/s. <b>The test backs off exactly when it matters.</b>' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- knee
+  Viz.plot('#viz-knee', {
+    x: [0, 100], y: [0, 400], height: 330, mode: 'sweep', sweepSteps: 45, interval: 160,
+    xlabel: 'offered load λ (requests / s)', ylabel: 'mean latency (ms)',
+    series: [
+      { label: 'M/M/1 latency 1000 / (μ − λ)', f: (l) => (l < 100 ? 1000 / (100 - l) : Infinity), color: 3 },
+      { label: 'service time alone (10 ms)', f: () => 10, color: 6, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((l) => {
+      const rho = l / 100;
+      return l >= 99.5 ? 'At capacity: the queue grows without bound.' : `λ = ${l.toFixed(0)} req/s → utilization ρ = ${(rho * 100).toFixed(0)}% → latency ${(1000 / (100 - l)).toFixed(0)} ms, ${(1 / (1 - rho)).toFixed(1)}× the bare service time` + (rho > 0.8 ? ' <b>(past the knee)</b>' : '');
+    })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- hot seats
+  (() => {
+    const rows = 8, cols = 18;
+    const rand = Viz.util.rng(5);
+    const sim = (hot) => {
+      const c = Array.from({ length: rows }, () => new Array(cols).fill(0));
+      for (let i = 0; i < 3000; i++) {
+        let r, s;
+        if (hot && rand() < 0.5) { r = Math.floor(rand() * 1); s = Math.floor(rand() * cols * 0.8); } // front row, central seats
+        else { r = Math.floor(rand() * rows); s = Math.floor(rand() * cols); }
+        c[r][s]++;
+      }
+      return c;
+    };
+    const toRows = (c, label) => c.map((row, r) => ({ label: r === 0 ? `row A (front)` : `row ${String.fromCharCode(65 + r)}`, cells: row.map((n) => ({ v: '', cls: n > 60 ? 'bad' : n > 30 ? 'hl' : n > 18 ? 'blue' : '' })) }));
+    const u = sim(false), hot = sim(true);
+    const maxU = Math.max(...u.flat()), maxH = Math.max(...hot.flat());
+    Viz.cells('#viz-hot', {
+      interval: 2200,
+      frames: [
+        { rows: toRows(u), caption: `Naive load script: 3,000 booking attempts on uniformly random seats. Busiest seat gets ${maxU} attempts. No contention, so the test looks great.` },
+        { rows: toRows(hot), caption: `Realistic: 50% of attempts target the front row. Busiest seat gets <b>${maxH}</b> attempts: row locks, 409 storms, retries. This is the load that breaks on-sales.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- percentiles
+  (() => {
+    const med = 80, sig = 0.6, mu = Math.log(med);
+    const pdf = (x) => (x <= 0 ? 0 : (1000 / (x * sig * Math.sqrt(2 * Math.PI))) * Math.exp(-((Math.log(x) - mu) ** 2) / (2 * sig * sig)));
+    const mean = Math.exp(mu + sig * sig / 2), p99 = med * Math.exp(2.326 * sig), p95 = med * Math.exp(1.645 * sig);
+    const vline = (x) => [[x, 0], [x, 11]];
+    Viz.plot('#viz-pct', {
+      x: [0, 450], y: [0, 11], height: 320, xlabel: 'latency (ms)', ylabel: 'how common', interval: 1600,
+      series: [
+        { label: 'distribution of request latency', f: pdf, color: 0, caption: 'Most requests are fast; a long tail is slow' },
+        { label: `median (p50) = ${med} ms`, points: vline(med), color: 1, dashed: true, caption: 'Half the requests are faster than 80 ms' },
+        { label: `mean = ${mean.toFixed(0)} ms`, points: vline(mean), color: 6, dashed: true, caption: 'The mean is pulled right by the tail but still hides it' },
+        { label: `p95 = ${p95.toFixed(0)} ms`, points: vline(p95), color: 2, dashed: true, caption: '1 in 20 requests is slower than this' },
+        { label: `p99 = ${p99.toFixed(0)} ms`, points: vline(p99), color: 3, dashed: true, caption: `p99 is ${(p99 / mean).toFixed(1)}× the mean. A page with 10 backend calls hits a p99-slow call about 10% of the time.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- flaky timeline
+  (() => {
+    const tests = ['test_hold_seat', 'test_confirm', 'test_job_finishes', 'test_expiry_sweep', 'test_parallel_confirm'];
+    const R = 20;
+    const fail = {
+      test_job_finishes: [2, 6, 11, 13, 17],
+      test_parallel_confirm: [9, 15],
+    };
+    const frames = [];
+    for (let run = 0; run <= R; run++) {
+      const rows = tests.map((t) => ({
+        label: t,
+        cells: Array.from({ length: R }, (_, k) => (k >= run ? { v: '' } : (fail[t] || []).includes(k) ? { v: '✕', cls: 'bad' } : { v: '✓', cls: 'ok' })),
+        note: run === R ? (t === 'test_job_finishes' ? '25%: sleep-based wait' : t === 'test_parallel_confirm' ? '10%: only on busy CI → real race!' : '') : '',
+      }));
+      frames.push({ rows, caption: run === 0 ? 'CI history for one test file, same commit, 20 runs' : run === R ? 'Two kinds of flake. One is a bad test. The other caught a real race in confirm(); retry-until-green would have hidden it.' : `run ${run}` });
+    }
+    Viz.cells('#viz-flaky', { frames, interval: 320 });
+  })();
+
+  Viz.terminal('#viz-term-flaky', {
+    title: 'zsh · /tmp/slides-21/flaky', interval: 1700,
+    steps: [
+      { comment: 'run each test 40 times, fresh process each time', cmd: 'for t in sleep wait_for_condition; do …; done', out: 'test_job_finishes_sleep: failed 10/40 runs\ntest_job_finishes_wait_for_condition: failed 0/40 runs' },
+      { comment: 'order dependence: shared module-level CART', cmd: 'python3 -m pytest -q test_order.py', out: '1 failed, 1 passed in 0.01s', cls: 'err' },
+      { cmd: 'python3 -m pytest -q test_order.py::test_cart_starts_empty test_order.py::test_add_item', out: '2 passed in 0.00s', cls: 'ok', caption: 'Same tests, different order, different result. Random order in CI (pytest-randomly) finds these early.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quarantine state machine
+  Viz.graph('#viz-quarantine', {
+    width: 960, height: 280, directed: true, interval: 1500,
+    nodes: [
+      { id: 'h', x: 100, y: 140, shape: 'pill', w: 130, h: 50, label: 'healthy' },
+      { id: 's', x: 330, y: 140, shape: 'pill', w: 150, h: 50, label: 'suspected' },
+      { id: 'q', x: 580, y: 140, shape: 'pill', w: 170, h: 50, label: 'quarantined', sub: 'ticket + owner' },
+      { id: 'f', x: 840, y: 60, shape: 'pill', w: 120, h: 50, label: 'fixed' },
+      { id: 'd', x: 840, y: 220, shape: 'pill', w: 120, h: 50, label: 'deleted' },
+    ],
+    edges: [{ from: 'h', to: 's', label: 'fails, passes on rerun' }, { from: 's', to: 'q', label: 'flake rate > 1%' }, { from: 'q', to: 'f', label: 'cause found' }, { from: 'q', to: 'd', label: 'nobody trusts it' }, { from: 'f', to: 'h', id: 'fh' }],
+    frames: [
+      { nodes: { h: 'ok' }, caption: 'Track pass/fail history per test' },
+      { nodes: { h: '', s: 'amber' }, edges: { 'h-s': 'active' }, caption: '<b>Detect:</b> automatic reruns only to <i>classify</i> a failure as flaky, never to turn the build green' },
+      { nodes: { s: '', q: 'blue' }, edges: { 'h-s': '', 's-q': 'active' }, caption: '<b>Quarantine:</b> move it out of the blocking suite, with a ticket, an owner, and a deadline. Quarantine is temporary.' },
+      { nodes: { q: '', f: 'ok' }, edges: { 's-q': '', 'q-f': 'tree', fh: 'tree' }, caption: '<b>Fix</b> the cause (and check: was it a real race in the product?)…' },
+      { nodes: { d: 'bad' }, edges: { 'q-d': 'bad' }, caption: '…or <b>delete</b> it. A test nobody trusts and nobody fixes has negative value.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- coverage/mutation quadrants
+  (() => {
+    const W = 520, H = 400, L = 60, B = 350, R = 500, T = 20;
+    const base = `<rect x="${L}" y="${T}" width="${R - L}" height="${B - T}" fill="#fff" stroke="#94a3b8" stroke-width="2"/>` +
+      `<line x1="${(L + R) / 2}" y1="${T}" x2="${(L + R) / 2}" y2="${B}" stroke="#d4dae4" stroke-dasharray="5 5"/><line x1="${L}" y1="${(T + B) / 2}" x2="${R}" y2="${(T + B) / 2}" stroke="#d4dae4" stroke-dasharray="5 5"/>` +
+      text((L + R) / 2, B + 34, 'line coverage →', { size: 16, fill: '#5b6475' }) +
+      `<text x="24" y="${(T + B) / 2}" font-size="16" font-weight="600" fill="#5b6475" text-anchor="middle" transform="rotate(-90 24 ${(T + B) / 2})">mutation score →</text>`;
+    const q = (x, y, t, c, sub) => text(x, y, t, { size: 17, fill: c, weight: 800 }) + text(x, y + 22, sub, { size: 14, fill: '#5b6475' });
+    const quads = [
+      q(170, 110, 'rare', '#64748b', 'checks well, misses code'),
+      q(390, 110, 'trustworthy', '#059669', 'runs it and checks it'),
+      q(170, 270, 'untested', '#64748b', 'honest about it'),
+      q(390, 270, 'the green lie', '#dc2626', 'runs it, checks little'),
+    ];
+    const dot = (x, y, c, label) => `<circle cx="${L + x * (R - L)}" cy="${B - y * (B - T)}" r="10" fill="${c}" stroke="#fff" stroke-width="3"/>` + text(L + x * (R - L) - 14, B - y * (B - T) + 6, label, { size: 14, anchor: 'end', fill: c });
+    Viz.frames('#viz-quad', {
+      interval: 1800,
+      frames: [
+        { html: svg(W, H, base + quads.join('')), caption: 'Two independent measures' },
+        { html: svg(W, H, base + quads.join('') + dot(0.98, 0.41, '#dc2626', 'AI suite 98% / 41%')), caption: 'A typical unsteered AI suite: near-total coverage, weak checking' },
+        { html: svg(W, H, base + quads.join('') + dot(0.98, 0.41, '#dc2626', 'AI suite 98% / 41%') + dot(0.9, 0.86, '#059669', 'after review')), caption: 'After writing tests from requirements and killing important mutants' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- mutants table
+  (() => {
+    const ms = [
+      ['if not self.repo.is_free(seat_id)', 1, 1],
+      ['first return True → return False', 1, 1],
+      ['final return False → return True', 1, 1],
+      ['reserve(...) call removed', 1, 1],
+      ["status = 'BOOKED' in is_free", 0, 1],
+      ['return row is not None', 0, 1],
+      ["INSERT ... 'held' instead of 'booked'", 0, 1],
+      ['INSERT arguments swapped', 0, 1],
+    ];
+    const head = { label: '<b>mutant</b>', cells: [{ v: 'mocked suite', cls: 'ghost' }, { v: 'real-DB test', cls: 'ghost' }] };
+    const cell = (k) => (k ? { v: 'killed', cls: 'ok' } : { v: 'survived', cls: 'bad' });
+    const frames = [{ rows: [head], caption: 'Each mutant is a realistic bug. A good suite fails for each one.' }];
+    for (let k = 1; k <= ms.length; k++) {
+      frames.push({ rows: [head].concat(ms.slice(0, k).map(([m, a, b]) => ({ label: m, cells: [cell(a), cell(b)] }))), caption: ms[k - 1][1] ? 'Both suites catch it' : '<b>The mocked suite cannot see bugs inside the repository</b>' });
+    }
+    frames.push({ rows: frames[frames.length - 1].rows, caption: 'Mocked suite: 4/8 (50%) despite covering every line of BookingService. One real-DB test: 8/8.' });
+    Viz.cells('#viz-mutants', { frames, interval: 1300 });
+  })();
+
+  Viz.terminal('#viz-term-mut', {
+    title: 'zsh · /tmp/slides-21', interval: 1800,
+    steps: [
+      { comment: 'after fixing the BOOKED bug, both suites pass', cmd: 'python3 -m pytest -q', out: '...                                      [100%]\n3 passed in 0.02s', cls: 'ok' },
+      { comment: 'apply 8 mutants to booking.py, one at a time, and run each suite', cmd: 'python3 mutate.py test_mocked.py test_real_db.py', out: 'test_mocked.py   killed 4/8 mutants  (score 50%)\ntest_real_db.py  killed 8/8 mutants  (score 100%)', caption: 'Real output. Coverage would have rated both suites about the same.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- P2 strategy
+  (() => {
+    const L = [
+      ['unit', 'Unit', 'pricing, hold expiry math'],
+      ['integ', 'Integration · Postgres', 'SQL, constraints, migrations'],
+      ['conc', 'Concurrency harness', 'no double-booking (I1–I4)'],
+      ['contract', 'Contract · payments', 'OpenAPI both sides'],
+      ['e2e', 'E2E smoke', 'book → pay journey'],
+      ['load', 'Load / spike (k6)', 'p99 vs SLO, hot seats'],
+      ['fault', 'Failure injection', 'slow / down payments'],
+    ];
+    const S = [['pr', 'PR CI', '< 10 min'], ['merge', 'post-merge', ''], ['nightly', 'nightly', ''], ['canary', 'staging + canary', 'after deploy']];
+    const nodes = L.map(([id, label, sub], k) => ({ id, x: 170, y: 30 + k * 56, shape: 'rect', w: 270, h: 46, label, sub }))
+      .concat(S.map(([id, label, sub], k) => ({ id, x: 800, y: 60 + k * 100, shape: 'pill', w: 200, h: 50, label, sub, cls: 'blue' })));
+    const map = { unit: ['pr'], integ: ['pr'], conc: ['pr', 'merge'], contract: ['pr'], e2e: ['canary'], load: ['nightly'], fault: ['nightly'] };
+    const edges = [];
+    Object.entries(map).forEach(([a, bs]) => bs.forEach((b) => edges.push({ from: a, to: b })));
+    const hiddenEdges = Object.fromEntries(edges.map((e) => [`${e.from}-${e.to}`, { hidden: true }]));
+    const frames = [{ edges: hiddenEdges, caption: 'Left: test levels and the risks each owns. Right: where each suite runs.' }];
+    L.forEach(([id, label, sub]) => {
+      const f = { nodes: { [id]: 'current' }, edges: {} };
+      map[id].forEach((b) => { f.edges[`${id}-${b}`] = { hidden: false, cls: 'active' }; });
+      f.caption = `${label}: ${sub}. Runs in ${map[id].map((b) => S.find((x) => x[0] === b)[1]).join(' and ')}.`;
+      frames.push(f);
+      frames.push({ nodes: { [id]: 'visited' }, edges: Object.fromEntries(map[id].map((b) => [`${id}-${b}`, { cls: '' }])) });
+    });
+    frames.push({ caption: 'Fast, deterministic suites gate every PR. Slow, high-fidelity suites run where their cost is worth it.' });
+    Viz.graph('#viz-strategy', { nodes, edges, frames, width: 960, height: 420, directed: true, interval: 1200 });
+  })();
+});
+</script>
+</body>
+</html>

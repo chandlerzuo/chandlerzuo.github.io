@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>25 · 设计文档与估算</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* Design doc anatomy */
+  .anat { display: grid; grid-template-columns: 330px 1fr; gap: 22px; align-items: start; }
+  .anat-list { display: flex; flex-direction: column; gap: 3px; font-size: 16px; }
+  .anat-list div { padding: 4px 10px; border-radius: 6px; background: var(--surface); color: var(--muted); transition: background 200ms; }
+  .anat-list div.on { background: var(--accent); color: #fff; font-weight: 700; }
+  .anat-list div.done { color: var(--ink); }
+  .anat-card { background: var(--surface); border-radius: 12px; padding: 16px 20px; min-height: 300px; }
+  .anat-card .q { font-size: 26px; font-weight: 700; color: var(--accent); margin-bottom: 10px; }
+  .anat-card .ex { font-size: 18px; background: #fff; border-left: 5px solid var(--ok); padding: 10px 14px; border-radius: 0 8px 8px 0; margin-top: 10px; }
+  .anat-card .bad { font-size: 16px; color: var(--bad); margin-top: 10px; font-weight: 600; }
+  /* latency chart */
+  .lat-svg { width: 100%; height: auto; max-height: 420px; display: block; }
+  .lat-svg text { font-size: 14px; fill: var(--ink); }
+  .lat-svg .tick text { fill: var(--muted); font-size: 13px; }
+  .lat-svg .tick line { stroke: #eef1f5; }
+  .lat-row { transition: opacity 250ms; }
+  .lat-row.off { opacity: 0; }
+  .lat-row rect.bar { fill: #93c5fd; }
+  .lat-row.net rect.bar { fill: #fcd34d; }
+  .lat-row.mem rect.bar { fill: #86efac; }
+  .lat-row.llm rect.bar { fill: #c4b5fd; }
+  .lat-row.cur rect.bar { stroke: var(--ink); stroke-width: 2; }
+  .lat-row line.rng { stroke: var(--ink); stroke-width: 2; }
+  /* timeline */
+  .tl { display: flex; height: 64px; border-radius: 10px; overflow: hidden; margin: 14px 0 10px; }
+  .tl div { display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; color: #fff; background: #94a3b8; transition: background 200ms, flex 300ms; text-align: center; line-height: 1.1; padding: 0 4px; }
+  .tl div.on { background: var(--accent); }
+  .tl div.done { background: #64748b; }
+  .tl-detail { background: var(--surface); border-radius: 12px; padding: 14px 18px; font-size: 19px; min-height: 190px; }
+  .tl-detail h4 { margin: 0 0 6px; }
+  .tl-detail ul { margin: 4px 0 0 1.1em; }
+  /* estimate formulas in cells */
+  .est .cell { min-width: 0; justify-content: center; }
+  .est .cell-v { font-size: 18px; }
+  .est .cells-label { width: 190px; font-size: 16px; }
+  .est .cells-note { width: 270px; max-width: 270px; font-size: 15px; }
+  .slices .cell { min-width: 120px; }
+  .slices .cells-label { width: 90px; }
+  .before-after { display: grid; grid-template-columns: 1fr 60px 1fr; gap: 10px; align-items: center; font-size: 22px; }
+  .before-after .b { background: var(--bad-soft); border-radius: 10px; padding: 14px 16px; }
+  .before-after .a { background: var(--ok-soft); border-radius: 10px; padding: 14px 16px; }
+  .before-after .arrow { text-align: center; font-size: 34px; color: var(--faint); }
+</style>
+</head>
+<body data-footer="模块 25 · 设计文档与估算">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">单元 6 · 系统设计 · 模块 25</div>
+  <h1>设计文档与估算</h1>
+  <p class="subtitle">先在纸上决定要构建什么,用算术检验它,然后交给智能体。</p>
+  <p class="meta">AI 辅助软件开发 · 第 2 学期,第 13 周(与模块 26 共用)</p>
+  <aside class="notes">这个半周的模块讲两项技能:撰写设计文档和做草稿纸估算。昂贵的错误正是在这两个环节被发现的。学生应该已经在起草他们的 P3 设计文档了。<b>术语:</b>设计文档(design doc)= 在编码之前经过评审的、关于构建什么和如何构建的简短书面提案;草稿纸估算(back-of-envelope estimate)= 得出正确数量级(最接近的 10 的幂)的粗略算术。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>23</b><small>系统设计基础</small></div>
+    <div><b>24</b><small>分布式模式</small></div>
+    <div class="on"><b>25</b><small>设计文档与估算</small></div>
+    <div><b>26</b><small>AI 组件</small></div>
+    <div><b>P3</b><small>毕业设计</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>为什么要写下来</li>
+        <li>设计文档的结构剖析</li>
+        <li>每位工程师都应知道的数字</li>
+        <li>估算方法及示例</li>
+        <li>短网址服务,面试深度</li>
+        <li>从设计文档到 AI 任务</li>
+        <li>备选方案、权衡与评审文档</li>
+      </ol>
+    </div>
+    <div>
+      <h4>先修要求</h4>
+      <ul class="smaller">
+        <li>02 规格说明</li>
+        <li>16 API 设计与契约</li>
+        <li>23 系统设计 · 24 分布式模式</li>
+      </ul>
+      <div class="callout smaller">动画:<b>▶</b> 播放,<b>▶|</b> 单步。键盘:<code>]</code> 单步,<code>[</code> 后退,<code>\</code> 播放/暂停。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>为什么重要</h2>
+  <p>当 AI 几分钟就能产出代码时,你在编码<b>之前</b>写下的最有价值的东西就是设计。</p>
+  <div class="cols c3" style="margin-top:18px">
+    <div class="card fragment"><h4>廉价的错误</h4>文档上的一条评审意见只花几分钟。同样的错误在上线后才发现,代价是一次迁移、一次故障或一次重写。</div>
+    <div class="card fragment"><h4>你能写出的最好的提示词</h4>一份好的设计文档拆分成任务后,几乎正是 AI 编程智能体所需要的上下文。</div>
+    <div class="card fragment"><h4>数字胜过感觉</h4>“一个 Postgres 能扛住吗?”用算术五分钟就能回答,或者通过做出错误的东西花五周才发现。AI 在数字上会自信地出错。</div>
+  </div>
+  <aside class="notes">应届毕业生层次的期望:为功能和小型服务撰写文档,评审队友的文档,并能完成达到今天短网址服务深度的设计面试。<b>术语:</b>短网址服务(URL shortener)= 把长网址变成短码的服务;应届毕业生(new-grad)= 初级岗位;RPS = 每秒请求数。</aside>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks smaller">
+    <li><b>撰写</b>设计文档:目标、非目标、需求、设计、备选方案、风险、上线</li>
+    <li><b>区分</b>功能性与非功能性需求,并<b>用数字</b>表述后者</li>
+    <li><b>估算</b>请求速率、存储、带宽和服务器数量,精确到一个数量级以内</li>
+    <li><b>记住</b>用于检验设计合理性的延迟和吞吐量数字</li>
+    <li><b>呈现</b>真实备选方案之间的权衡,并为决策辩护</li>
+    <li><b>进行</b>应届毕业生面试深度的系统设计讲解</li>
+    <li><b>把</b>设计文档<b>转换</b>成范围明确的、交给 AI 编程智能体的任务</li>
+    <li><b>评审</b> AI 生成的设计文档,找出没有依据的组件和错误的数字</li>
+  </ul>
+</section>
+
+<!-- ============================================================ WHY WRITE IT DOWN -->
+<section class="section-slide">
+  <h2>1 · 为什么要写下来?</h2>
+  <p>思考、对齐、记忆与 AI 上下文</p>
+</section>
+
+<section>
+  <h2>设计文档承担的四项工作</h2>
+  <div class="cols">
+    <div class="card"><h4>🧠 思考</h4>写作会暴露对话所掩盖的缺口。当你必须写下失效规则时,“我们缓存一下就行”就站不住脚了。</div>
+    <div class="card"><h4>🤝 对齐</h4>评审者能看到你看不到的东西:值班工程师、安全团队、你所依赖的 API 所属的团队。</div>
+    <div class="card"><h4>🗂 记忆</h4>六个月后,会有人(常常是你自己)问<i>为什么</i>要这样构建。文档会回答。</div>
+    <div class="card"><h4>🤖 AI 上下文</h4>每一节都会成为一项智能体任务的规格:API 部分、数据模型、非功能性约束。</div>
+  </div>
+</section>
+
+<section>
+  <h2>这个变更需要文档吗?</h2>
+  <p class="smaller">一条粗略的经验法则。看三个拟议的变更如何通过它。</p>
+  <div id="graph-needdoc"></div>
+  <aside class="notes">这些阈值只是经验判断。难以撤销是最重要的一条:数据模型变更和公共 API 的撤销代价很高。<b>术语:</b>数据模型(data model)= 数据如何组织成表;公共 API(public API)= 其他程序调用的接口;难以撤销 = 发布后撤销代价高昂。</aside>
+</section>
+
+<section>
+  <h2>错误发现得越晚,代价越高</h2>
+  <p class="smaller">按发现时间划分的、修复同一个设计错误的相对成本示意(对数刻度)。</p>
+  <div id="plot-cost"></div>
+  <aside class="notes">具体的倍数因研究和项目而异,重要的是曲线的形状。在评审中发现错误的数据模型,只是一次编辑。上线后才发现,就成了带回填和上线计划的迁移。<b>术语:</b>迁移(migration)= 更改数据库结构并移动现有数据;上线(launch)= 发布给真实用户。</aside>
+</section>
+
+<!-- ============================================================ ANATOMY -->
+<section class="section-slide">
+  <h2>2 · 设计文档的结构剖析</h2>
+  <p>每一节都回答评审者会问的一个问题</p>
+</section>
+
+<section>
+  <h2>十三节,十三个问题</h2>
+  <div id="anatomy"></div>
+  <aside class="notes">逐节演示。绿色框是 P2 票务服务的候补名单功能中的示例。红色那行是该节最常见的失败。模板:resources/design-doc-template.md。<b>术语:</b>非目标(non-goal)= 明确不在范围内的事情;候补名单(waitlist)= 当有名额空出时可以得到名额的用户队列;P2 = 课程的第二个项目。</aside>
+</section>
+
+<section>
+  <h2>目标与非目标</h2>
+  <div class="cols">
+    <div>
+      <h4>目标:可度量</h4>
+      <ul class="checks smaller">
+        <li>用户一键即可加入已售罄活动的候补名单</li>
+        <li>座位空出时,下一位用户在 30 秒内得到 10 分钟的锁定</li>
+        <li>没有用户被两次提供座位;没有座位被同时提供给两位用户</li>
+      </ul>
+    </div>
+    <div>
+      <h4>非目标:我们不做什么</h4>
+      <ul class="crosses smaller">
+        <li>优先级分层(会员优先)。也许 v2 再做</li>
+        <li>短信通知;只做邮件和应用内通知</li>
+        <li>未售罄活动的候补名单</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller fragment">非目标是最常<b>缺失</b>的一节,也是最能防止范围蔓延的一节。它们还能阻止 AI 智能体“热心地”构建你从未要求的优先级分层。</div>
+</section>
+
+<section>
+  <h2>功能性与非功能性需求</h2>
+  <table class="smaller">
+    <tr><th></th><th>功能性:做什么</th><th>非功能性:做得多好</th></tr>
+    <tr><td>形式</td><td>用户故事、API 操作</td><td>负载、延迟百分位、可用性、持久性、一致性、安全、隐私、成本</td></tr>
+    <tr><td>示例</td><td><code>POST /events/{id}/waitlist</code> 添加用户;<code>DELETE</code> 移除用户</td><td>500 RPS 下 p99 &lt; 200 ms;每月可用性 99.9%;零次重复提供</td></tr>
+    <tr><td>测试方式</td><td>单元测试和 API 测试</td><td>负载测试、故障注入、SLO 仪表盘</td></tr>
+    <tr><td>AI 的风险</td><td>凭空添加额外功能</td><td>除非你用数字说明,否则完全忽略它们</td></tr>
+  </table>
+  <aside class="notes"><b>术语:</b>功能性需求说明系统做什么;非功能性需求说明做得多好(速度、正常运行时间、持久性 = 数据不丢失、一致性 = 所有人看到最新数据);p99 = 99% 的请求比这个时间更快。</aside>
+</section>
+
+<section>
+  <h2>让每个论断都可核查</h2>
+  <div id="frames-checkable"></div>
+  <aside class="notes">每一句“之前”的话都是评审者无法反驳的,所以它什么也没说。每一句“之后”的话都可以被测试,也可能是错的。这正是关键所在。</aside>
+</section>
+
+<section>
+  <h2>写作风格:先说结论</h2>
+  <div class="cols">
+    <div class="callout bad smaller"><b>被埋没</b><br>“票务系统自 2023 年起就已存在,并经历了多次迭代。随着时间推移,各方利益相关者对一系列可能的改进表示了兴趣,本文探讨其中一些选项,其中可能包括候补名单……”</div>
+    <div class="callout ok smaller"><b>先说结论</b><br>“<b>我们将增加按活动划分的候补名单,基于一张 Postgres 表和现有的锁定机制。</b>座位释放时,一个 worker 把它提供给下一位用户,并锁定 10 分钟。成本:1 张表、1 个 worker、3 个端点。主要风险:500 个座位同时释放时的提供风暴(§9)。”</div>
+  </div>
+  <ul class="smaller" style="margin-top:14px">
+    <li>大多数功能 2–6 页。多用图和表,少用大段文字。</li>
+    <li>便于速读:忙碌的评审者应该在 30 秒内了解决策和风险。</li>
+  </ul>
+</section>
+
+<!-- ============================================================ NUMBERS -->
+<section class="section-slide">
+  <h2>3 · 每位工程师都应知道的数字</h2>
+  <p>精确到一个数量级以内,这样你就能发现胡说八道</p>
+</section>
+
+<section>
+  <h2>延迟数字(近似值)</h2>
+  <div id="latency"></div>
+  <aside class="notes">近似的取整值;范围用须线表示。它们随硬件缓慢变化。注意其中的跳跃:从内存到 SSD 约 100–1000 倍;从数据中心到跨大洲约 100 倍;一次 LLM 调用则在另一个量级上。<b>术语:</b>ns/us/ms = 纳秒、微秒、毫秒(十亿分之一、百万分之一、千分之一秒);L1 缓存 = CPU 最小、最快的内存;SSD = 固态硬盘;往返(round trip)= 请求发出加上回复返回;数据中心 = 一栋装满服务器的建筑。</aside>
+</section>
+
+<section>
+  <h2>如果一次 L1 缓存命中要花一秒钟……</h2>
+  <p class="smaller">把每个延迟都乘以 10⁹,就能获得人类尺度的直观感受。</p>
+  <table>
+    <tr><th>操作</th><th>实际</th><th>放大后</th></tr>
+    <tr><td>L1 缓存访问</td><td>1 ns</td><td>1 秒</td></tr>
+    <tr class="fragment"><td>主内存访问</td><td>100 ns</td><td>1.7 分钟</td></tr>
+    <tr class="fragment"><td>SSD 随机读取</td><td>100 µs</td><td>28 小时</td></tr>
+    <tr class="fragment"><td>数据中心内的往返</td><td>0.5 ms</td><td>5.8 天</td></tr>
+    <tr class="fragment"><td>往返:美国 ↔ 欧洲</td><td>90 ms</td><td>2.9 年</td></tr>
+    <tr class="fragment"><td>本地 LLM,100 个 token</td><td>5 s</td><td>158 年</td></tr>
+  </table>
+  <aside class="notes">这就是为什么“给每个请求都加一次 LLM 调用”是一项设计决策,而不是实现细节。<b>术语:</b>LLM = 大语言模型,聊天助手背后的那类 AI。</aside>
+</section>
+
+<section>
+  <h2>容量经验值(单节点,数量级)</h2>
+  <table>
+    <tr><th>组件</th><th>大致范围</th><th>备注</th></tr>
+    <tr><td>无状态应用服务器(JSON API)</td><td>1,000–10,000 RPS</td><td>取决于语言和每个请求的工作量</td></tr>
+    <tr><td>Postgres/MySQL 带索引读取</td><td>10,000+ 次查询/秒</td><td>写入:每秒数千次</td></tr>
+    <tr><td>Redis</td><td>约 100,000 次操作/秒</td><td>简单的 GET/SET</td></tr>
+    <tr><td>Kafka 分区</td><td>数十 MB/s</td><td>通过增加分区来扩展</td></tr>
+  </table>
+  <div class="callout warn smaller">它们的用途是发现<b>数量级</b>错误(“Postgres 单节点每秒 100 万次写入”),而不是用来确定生产环境的规模。务必做基准测试(模块 21)。</div>
+</section>
+
+<section>
+  <h2>你每次都会用到的换算</h2>
+  <div id="cells-conv" class="est"></div>
+  <aside class="notes">这里的每个值都是在课件的 JavaScript 中根据取整规则计算的,并与精确值比较。取整规则对估算来说足够好。<b>术语:</b>10^5 表示 1 后面跟五个零;GB/s = 每秒千兆字节。</aside>
+</section>
+
+<section>
+  <h2>几个九:允许多少停机时间?</h2>
+  <div id="cells-nines" class="est"></div>
+  <div class="callout smaller">每多一个九,预算就缩小 10 倍,成本和复杂度大致也成倍增加。要问产品实际需要几个九。</div>
+  <aside class="notes"><b>术语:</b>“几个九”(nines)= 以百分比写出的可用性,例如 99.9% = “三个九”;停机时间(downtime)= 服务不可用的时间。</aside>
+</section>
+
+<!-- ============================================================ METHOD -->
+<section class="section-slide">
+  <h2>4 · 草稿纸估算</h2>
+  <p>假设 → 平均值 → 峰值 → 资源 → 瓶颈</p>
+</section>
+
+<section>
+  <h2>方法</h2>
+  <div class="pipeline" style="font-size:0.62em">
+    <div><b>1</b>写下假设</div>
+    <div><b>2</b>大胆取整</div>
+    <div><b>3</b>先平均,后峰值</div>
+    <div><b>4</b>推导资源</div>
+    <div><b>5</b>合理性检查</div>
+    <div><b>6</b>找出瓶颈</div>
+  </div>
+  <ul class="smaller" style="margin-top:20px">
+    <li><b>RPS → 服务器。</b>峰值 RPS ÷ 单实例容量,再加余量。</li>
+    <li><b>大小 × 数量 × 保留期 → 存储。</b>再乘以副本系数。</li>
+    <li><b>RPS × 响应大小 → 带宽。</b>注意字节与比特(×8)。</li>
+    <li><b>速率 × 持续时间 → 并发。</b>利特尔法则(接下来几页)。</li>
+  </ul>
+  <div class="callout smaller">目标是正确的<b>数量级</b>。问题是“一台机器还是一千台?”,而不是“37 还是 41?”。</div>
+</section>
+
+<section>
+  <h2>估算示例:城市共享单车应用</h2>
+  <p class="smaller">假设:200,000 个用户;每天 20% 活跃;每人每天打开地图 5 次(20 KB)并骑行 1 次(平均 20 分钟);骑行期间单车每 10 秒上报一次 GPS(50 字节);通勤高峰 = 平均值的 10 倍。</p>
+  <div id="cells-bike" class="est"></div>
+  <aside class="notes">逐步演示。有趣的一步是并发:每天的骑行次数乘以骑行时长,就得到任意时刻正在进行的骑行数量(利特尔法则)。主要负载是 GPS 写入,而不是地图,而且它们也能放进一个数据库。<b>术语:</b>GPS 写入 = 保存到数据库的位置更新;并发(concurrency)= 同时有多少事情在进行。</aside>
+</section>
+
+<section>
+  <h2>利特尔法则:速率 × 时间 = 同时有多少个</h2>
+  <div class="cols middle">
+    <div>
+      <p class="center">$$L = \lambda \times W$$</p>
+      <ul class="smaller">
+        <li>$\lambda$:到达率(每秒开始的骑行数)</li>
+        <li>$W$:每个停留的时间(骑行时长)</li>
+        <li>$L$:系统中同时存在的平均数量</li>
+      </ul>
+      <p class="smaller">单车:$\lambda = 40{,}000 / 86{,}400 \approx 0.46$/s,$W = 1{,}200$ s,所以 $L \approx 556$ 次骑行正在进行。</p>
+    </div>
+    <div class="callout smaller">
+      <b>同一条法则,处处适用:</b>
+      <ul class="tight">
+        <li>2,000 RPS × 50 ms 延迟 = <b>100</b> 个在途请求 → 线程/连接池的大小</li>
+        <li>每秒 40 次订票 × 10 分钟锁定 = <b>24,000</b> 个有效锁定</li>
+        <li>一个每秒接收 500 条消息、每条处理 3 秒的队列,需要至少 <b>1,500</b> 个并发 worker 的容量</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>估算示例:校园票务</h2>
+  <p class="smaller">50,000 个用户 · 每个用户每月 20 次页面浏览和 2 次订票 · 50 KB 的页面 · 每月 500 场活动 × 5,000 个座位 · 最大的一次开售:1 分钟内 20,000 个用户,每 5 秒刷新一次。</p>
+  <div id="cells-ticket" class="est"></div>
+</section>
+
+<section>
+  <h2>负载的形状:平均值与尖峰</h2>
+  <p class="smaller">10:00 有一次开售的示意日(对数刻度)。平均值是 0.4 RPS;尖峰是 4,000 RPS。</p>
+  <div id="plot-spike"></div>
+  <aside class="notes">这是这个例子的关键洞见:这是尖峰问题,而不是规模问题。按平均值设计会在第一场大型活动时失败;按全天 4,000 RPS 设计则浪费金钱并增加复杂度。<b>术语:</b>尖峰(spike)= 短暂的负载突发;规模问题 = 负载的稳步增长。</aside>
+</section>
+
+<section>
+  <h2>为开售量身定制的设计</h2>
+  <div id="graph-ticket"></div>
+  <aside class="notes">一个数据库对每年 6 GB 绰绰有余。所有设计工作都投入到尖峰上:缓存活动页面,在订票路径前放一个等候室,并让锁定在争用下保持正确(模块 15,P2)。<b>术语:</b>缓存(cache)= 热门数据的更快副本;等候室(waiting room)= 按受控速率放行用户的队列;锁定(hold)= 暂时预留一个座位。</aside>
+</section>
+
+<section>
+  <h2>过度设计与设计不足</h2>
+  <div class="cols">
+    <div class="callout bad smaller"><b>过度设计</b>(典型的 AI 初稿)
+      <ul class="crosses tight">
+        <li>按用户 ID 给数据库分片</li>
+        <li>每个服务之间都用 Kafka</li>
+        <li>用 Kubernetes 自动扩容到 50 个 pod</li>
+      </ul>
+      <p>……而平均只有 <b>0.4 RPS</b> 和每年 <b>6 GB</b>。</p>
+    </div>
+    <div class="callout bad smaller"><b>设计不足</b>
+      <ul class="crosses tight">
+        <li>一台应用服务器,没有缓存</li>
+        <li>订票 = 先 <code>SELECT</code> 再 <code>INSERT</code></li>
+        <li>没有等候室或限流</li>
+      </ul>
+      <p>……在 <b>4,000 RPS</b> 时垮掉,并且重复预订座位。</p>
+    </div>
+  </div>
+  <div class="callout ok smaller fragment">估算告诉你<b>把</b>复杂度<b>花在哪里</b>:存储上一点不花,全花在尖峰上。</div>
+</section>
+
+<section>
+  <h2>演示:用 Python 检查算术</h2>
+  <div id="term-check"></div>
+  <aside class="notes">在讲师机器上运行 python3 的真实输出。注意每月 10^6 次恰好是 0.386 RPS;幻灯片中按每天 10^5 秒取整得到的是 0.3。对估算来说两者都可以。冲突概率针对的是表已满时的一次随机插入。<b>术语:</b>python3 运行 Python 解释器,它执行脚本并打印结果。</aside>
+</section>
+
+<!-- ============================================================ URL SHORTENER -->
+<section class="section-slide">
+  <h2>5 · 短网址服务,面试深度</h2>
+  <p>一个涵盖大部分基础知识的 45 分钟设计</p>
+</section>
+
+<section>
+  <h2>这 45 分钟</h2>
+  <div id="timeline"></div>
+  <aside class="notes">学生应该出声练习。时间分配很重要:许多候选人在需求上花了 25 分钟,结果根本没进入深入探讨。<b>术语:</b>澄清需求(clarify requirements)= 通过提问确定要构建什么;深入探讨(deep dive)= 对某一部分的详细讨论。</aside>
+</section>
+
+<section>
+  <h2>第 1 步 · 澄清需求</h2>
+  <div class="cols">
+    <div>
+      <h4>功能性</h4>
+      <ul class="smaller">
+        <li>为长 URL 创建短链接</li>
+        <li>把短链接重定向到它的长 URL</li>
+        <li>可选:自定义别名、过期时间</li>
+      </ul>
+      <h4>非目标(要说出口)</h4>
+      <ul class="crosses smaller"><li>分析仪表盘</li><li>用户账户</li></ul>
+    </div>
+    <div>
+      <h4>非功能性</h4>
+      <ul class="smaller">
+        <li>每月 1 亿条新链接</li>
+        <li>读:写 = 100:1</li>
+        <li>重定向 p99 &lt; 50 ms</li>
+        <li>重定向要有很高的可用性</li>
+        <li>链接保留 5 年</li>
+        <li>短码不能被按顺序猜到</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>第 2 步 · 估算</h2>
+  <div id="cells-url" class="est"></div>
+</section>
+
+<section>
+  <h2>第 3 步 · API</h2>
+  <pre><code class="language-plaintext" data-trim>
+POST /links   {long_url, custom_alias?, expires_at?}
+              Idempotency-Key: 7f3c…            → 201 {code, short_url}
+                                                → 409 alias taken · 422 invalid URL
+
+GET  /{code}  → 301 or 302  Location: long_url
+              → 404 unknown · 410 expired
+  </code></pre>
+  <div class="cols smaller">
+    <div class="card"><h4>Idempotency-Key</h4>超时后重试的客户端不能创建两条链接(模块 16)。</div>
+    <div class="card"><h4>301 还是 302?</h4>在负载与控制之间的权衡。见下一页。</div>
+  </div>
+</section>
+
+<section>
+  <h2>301 与 302:谁能看到第二次点击?</h2>
+  <div id="seq-redirect"></div>
+  <aside class="notes">301 Moved Permanently 让浏览器缓存重定向,所以重复点击永远不会到达你:负载更低,但你无法统计它们,也无法更改目的地。302 Found 让每次点击都回到你这里。需要统计点击的产品通常选择 302(或 307)。<b>术语:</b>HTTP 状态码:301 = 永久移动,302 = 临时移动;重定向告诉浏览器接下来加载哪个地址;Location 是存放该地址的头(带标签的额外信息)。</aside>
+</section>
+
+<section>
+  <h2>第 4 步 · 数据模型</h2>
+  <div class="cols w60">
+    <pre><code class="language-sql" data-trim>
+CREATE TABLE links (
+  code        CHAR(7)  PRIMARY KEY,
+  long_url    TEXT     NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at  TIMESTAMPTZ,
+  owner_id    BIGINT
+);
+    </code></pre>
+    <div class="smaller">
+      <p>访问几乎总是<b>按主键</b>进行:进一行,出一行。</p>
+      <p>所以关系型数据库<b>或</b>键值存储都可以。根据团队已经在运维的东西来选择。</p>
+      <p class="muted">每行约 500 字节,包括索引开销,3 TB 就是这么来的。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>第 5 步 · 一个数字一个数字地构建设计</h2>
+  <div id="graph-url"></div>
+  <aside class="notes">每个组件只有在有数字为其提供依据时才会出现。这正是面试官和设计评审者想看到的:不是方框最多,而是每个方框都有理由。<b>术语:</b>CDN = 内容分发网络,遍布全球、在靠近用户处缓存内容的服务器;负载均衡器 = 把请求分散到多个副本;无状态 = 在请求之间不保留任何东西;副本(replica)= 数据库的只读拷贝。</aside>
+</section>
+
+<section>
+  <h2>深入探讨:生成短码</h2>
+  <table class="smaller">
+    <tr><th>方案</th><th>优点</th><th>缺点</th></tr>
+    <tr><td>对 URL 做<b>哈希</b>,取 7 个字符</td><td>相同 URL → 相同短码;无需协调</td><td>需要处理冲突;可能不希望不同所有者得到相同的短码</td></tr>
+    <tr><td><b>计数器</b> → base62</td><td>没有冲突;紧凑</td><td>顺序、可被猜到的短码(枚举);需要共享计数器或 ID 区间</td></tr>
+    <tr><td><b>随机</b> 7 个字符 + 唯一性检查</td><td>无法被猜到;无需协调</td><td>冲突很少 → 插入冲突时重试</td></tr>
+  </table>
+  <p class="smaller">选一种并<b>解释权衡</b>。被评分的正是这个解释。</p>
+</section>
+
+<section>
+  <h2>计数器 → base62,以及它为什么可被猜到</h2>
+  <div id="cells-base62"></div>
+</section>
+
+<section>
+  <h2>随机短码:多久会冲突一次?</h2>
+  <p class="smaller">已存储 $N$ 条链接、短码空间为 $S$ 时,新的随机短码发生冲突的概率约为 $N / S$。比较 6 个和 7 个字符。</p>
+  <div id="plot-collide"></div>
+  <aside class="notes">用 7 个 base62 字符,S = 62^7 ≈ 3.5 × 10^12。即使存满了全部 60 亿条链接,新短码的冲突概率也只有 0.17%,所以重试一次就能解决。用 6 个字符时冲突率达到约 10%,这就是我们选 7 个的原因。<b>术语:</b>base62 = 数字加大小写字母(62 个符号);冲突(collision)= 两项得到相同的短码;S = 短码空间的大小;生日界(birthday bound)= 随机选取何时开始重复的数学。</aside>
+</section>
+
+<section>
+  <h2>深入探讨:用缓存扩展读取</h2>
+  <p class="smaller">峰值 40,000 RPS 的重定向,高度偏向热门链接。缓存命中率为 $h$ 时,数据库每秒看到 $(1-h) \times 40{,}000$ 次读取。</p>
+  <div id="plot-hit"></div>
+</section>
+
+<section>
+  <h2>深入探讨:可用性与滥用</h2>
+  <div class="cols">
+    <div class="card"><h4>可用性</h4>
+      <ul class="tight">
+        <li>重定向是读取:由缓存和副本提供</li>
+        <li>主节点故障只会阻塞<b>链接创建</b></li>
+        <li>监控:重定向 p99、缓存命中率、404 比例</li>
+      </ul>
+    </div>
+    <div class="card"><h4>滥用</h4>
+      <ul class="tight">
+        <li>恶意 URL:创建时扫描</li>
+        <li>垃圾信息:按客户端对创建限流(模块 24)</li>
+        <li>枚举:使用非顺序的短码</li>
+        <li>钓鱼举报:提供下架途径</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>面试官在初级岗位上看重什么</h2>
+  <div class="cols">
+    <ul class="checks">
+      <li>先提出澄清问题</li>
+      <li>合理的估算,展示算术过程</li>
+      <li>一个端到端可行的设计</li>
+      <li>对权衡的意识</li>
+      <li>注意到故障模式</li>
+    </ul>
+    <div>
+      <div class="callout ok smaller">没有人指望完美的答案。他们想看到<b>有结构的思考</b>:澄清、估算、API、数据、设计、深入探讨、收尾。</div>
+      <div class="callout warn smaller"><b>收尾(2 分钟):</b>总结,指出瓶颈,说明你会监控什么,以及如果有更多时间你会做什么。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ DOC TO AI TASKS -->
+<section class="section-slide">
+  <h2>6 · 从设计文档到 AI 任务</h2>
+  <p>垂直切片,每个都可验证</p>
+</section>
+
+<section>
+  <h2>水平分层与垂直切片</h2>
+  <div id="cells-slices" class="slices"></div>
+  <aside class="notes">分层的计划(“先建完整个数据库层,再建完整个 API”)在最后之前不会产出任何可测试的东西,而以这种方式工作的 AI 智能体会偏离需求。每个垂直切片都交付一个端到端的、经过测试的行为。<b>术语:</b>垂直切片(vertical slice)= 贯穿每一层、端到端工作的薄片;水平分层(horizontal layer)= 一次构建一层;智能体(agent)= 能自主采取行动的 AI。</aside>
+</section>
+
+<section>
+  <h2>一个切片,作为一项智能体任务</h2>
+  <pre><code class="language-markdown" data-trim>
+## Task 2 of 6: redirect endpoint with cache-aside
+
+Context (from design doc):
+- API §3: GET /{code} → 302 Location | 404 | 410 if expired
+- Data model §4: links(code PK, long_url, expires_at)
+- Non-functional: redirect p99 < 50 ms; cache TTL 24 h; DB must not be hit on cache hit
+
+Acceptance criteria (tests must pass, do not modify them):
+- tests/test_redirect.py  (unknown → 404, expired → 410, hit → no DB query)
+
+Constraints: no new dependencies; reuse app/cache.py; small diff (< 300 lines)
+  </code></pre>
+  <p class="smaller">排列切片的顺序,使每一个都建立在<b>已验证</b>的工作之上。当实现教会你新东西时,<b>更新文档</b>。</p>
+</section>
+
+<!-- ============================================================ ALTERNATIVES -->
+<section class="section-slide">
+  <h2>7 · 备选方案、权衡、评审</h2>
+  <p>如果没有备选方案,说明你想得还不够深入</p>
+</section>
+
+<section>
+  <h2>考虑过的备选方案:订票路径</h2>
+  <table class="tiny">
+    <tr><th></th><th>A · Postgres 行锁</th><th>B · 所有订票走队列</th><th>C · 把座位分片到多个数据库</th></tr>
+    <tr><td>能应对的峰值</td><td>单场活动约每秒 40 次订票:可以</td><td>任何突发;延迟会相应增长</td><td>远超需求</td></tr>
+    <tr><td>正确性</td><td>强,通过事务</td><td>每场活动一个消费者时较强</td><td>跨分片锁定变得困难</td></tr>
+    <tr><td>复杂度</td><td><b>低</b>:一个数据库,现有代码</td><td>中:队列、worker、异步体验</td><td>高:路由、再平衡</td></tr>
+    <tr><td>用户体验</td><td>即时得到答案</td><td>“你正在排队……”</td><td>即时</td></tr>
+    <tr><td>更适合……</td><td>争用保持在适度水平</td><td>尖峰超过数据库锁的吞吐量</td><td>数据或写入超出单个节点</td></tr>
+    <tr><td>决定</td><td class="good">选用</td><td>如果负载测试显示出锁争用,则作为后备</td><td class="bad">否决:没有数字能为它提供依据</td></tr>
+  </table>
+  <aside class="notes">注意“更适合……”这一行:每个备选方案都如实说明了在什么条件下它会胜出。这就是区分真正的备选方案与稻草人方案的办法。<b>术语:</b>备选方案(alternative)= 解决同一问题的另一种可信方法;权衡(trade-off)= 你得到什么与放弃什么。</aside>
+</section>
+
+<section>
+  <h2>真实与虚假的备选方案</h2>
+  <div class="cols">
+    <div class="callout bad smaller"><b>稻草人</b><br>“备选方案:把票存放在电子表格里。因无法扩展而被否决。”<br><br>没有人会真的这样做。它的存在只是为了让提案显得好。</div>
+    <div class="callout ok smaller"><b>真实</b><br>“备选方案:在订票前面加一个队列。如果单场活动的锁争用超过每秒约 100 次订票,它会更好。暂时否决:估算是每秒 40 次,而且它会引入异步体验。负载测试之后再重新审视。”</div>
+  </div>
+  <p class="smaller" style="margin-top:14px">检验方法:问<b>“在什么条件下这个备选方案会是更好的选择?”</b>如果答案是“永远不会”,它就不是备选方案。</p>
+</section>
+
+<section>
+  <h2>评审设计文档</h2>
+  <div class="callout review smaller">
+    <div class="cols">
+      <ul class="tight">
+        <li>外人能看懂问题吗?</li>
+        <li>有明确的非目标吗?</li>
+        <li>非功能性需求有数字吗?</li>
+        <li>展示了估算,算术正确吗?</li>
+        <li>每个组件都有需求或估算作为依据吗?</li>
+        <li>数据模型和 API 具体到可以实现吗?</li>
+      </ul>
+      <ul class="tight">
+        <li>覆盖了故障路径吗(时序图)?</li>
+        <li>有两个或更多真实的备选方案吗?</li>
+        <li>安全、隐私、滥用是否被具体地处理?</li>
+        <li>测试计划是否包括负载测试和故障注入?</li>
+        <li>有监控、SLO、回滚吗?</li>
+        <li>能拆分成可验证的任务吗?</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>把 AI 当作评审者</h2>
+  <div id="graph-review"></div>
+  <aside class="notes">lab/review-prompt.md 中的提示词要求做需求检查、算术检查、找出没有依据的组件、缺失的故障模式、主要风险和问题。把每一项都当作需要调查的线索。本地模型擅长列出故障模式,不擅长算术和反驳。<b>术语:</b>AI 评审者(AI reviewer)= 被要求对文档提出批评的模型;把它的发现当作线索,而不是事实。</aside>
+</section>
+
+<section>
+  <h2>评审提示词(lab/review-prompt.md)</h2>
+  <pre><code class="language-plaintext" data-trim>
+You are a skeptical senior software engineer reviewing a design document.
+Review ONLY what is written; do not assume unstated features exist.
+
+1. Requirements check: for each non-functional requirement, does the design
+   meet it? Quote the part that does, or say "not addressed".
+2. Arithmetic check: recompute every estimate. List any errors.
+3. Unjustified components: components not required by any stated requirement.
+4. Missing failure modes: for each external dependency, what happens when it
+   is slow, down, or returns duplicates?
+5. Top 5 risks, ranked, each with a concrete mitigation.
+6. Questions you would ask the author.
+
+Be specific. Do not give generic advice like "consider security".
+  </code></pre>
+  <p class="smaller muted">为什么有效:它强制要求引用和重新计算,而不是含糊的夸奖,并且禁止泛泛的建议。</p>
+</section>
+
+<section>
+  <h2>AI 如何写错设计文档</h2>
+  <div class="callout ai">
+    <table class="tiny" style="margin:0">
+      <tr><th>失败</th><th>示例</th><th>检测</th></tr>
+      <tr><td>过度设计</td><td>为 0.3 RPS 使用微服务 + Kafka + Kubernetes</td><td>先估算;删掉每个没有依据的组件</td></tr>
+      <tr><td>算术错误</td><td>数错每天的秒数;混淆比特和字节</td><td>用取整后的数字重算每一项估算</td></tr>
+      <tr><td>编造的基准</td><td>“Postgres 单节点每秒处理 100 万次写入”</td><td>要求给出来源;与经验值比对;做基准测试</td></tr>
+      <tr><td>只写正常路径</td><td>没有故障模式,没有非目标</td><td>对每个依赖问“X 失败时会怎样?”</td></tr>
+      <tr><td>虚假的备选方案</td><td>没人会选的稻草人方案</td><td>“备选方案在什么时候会胜出?”</td></tr>
+      <tr><td>通用的套话</td><td>“确保遵循安全最佳实践”</td><td>每一句话都针对这个系统</td></tr>
+      <tr><td>需求漂移</td><td>悄悄假设了无人说明的需求</td><td>把每个元素追溯到一条需求</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>找出问题</h2>
+  <div class="callout ai smaller" style="font-family:var(--mono);font-size:0.62em">
+    “<span class="fragment mark" data-fragment-index="1">为了确保可扩展性,我们将使用微服务架构</span>,<span class="fragment mark" data-fragment-index="2">所有服务间通信都用 Kafka</span>,并且<span class="fragment mark" data-fragment-index="3">按用户 ID 对数据库分片</span>。该系统有 2,000 个用户。<span class="fragment mark" data-fragment-index="4">Postgres 每秒大约能处理 1,000,000 次写入</span>,因此<span class="fragment mark" data-fragment-index="5">我们将遵循安全最佳实践</span>。”
+  </div>
+  <ol class="smaller">
+    <li class="fragment" data-fragment-index="1">哪项需求需要独立部署?说出团队边界。</li>
+    <li class="fragment" data-fragment-index="2">消息速率是多少?2,000 个用户很可能 &lt; 1 RPS。一次函数调用就够了。</li>
+    <li class="fragment" data-fragment-index="3">存储估算呢?2,000 个用户放在一个节点上绰绰有余,还留有 1,000 倍增长的空间。</li>
+    <li class="fragment" data-fragment-index="4">来源?对单节点来说偏差约 2 个数量级。而且结论也不成立。</li>
+    <li class="fragment" data-fragment-index="5">针对哪些威胁?链接到威胁模型(模块 18)。删掉或写具体。</li>
+  </ol>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>25.1 估算对决</b><br>先在纸上估算三个场景,然后问本地模型。找出谁错了以及为什么。把提示词运行 3 次,记录它的数字有多大波动。</div>
+    <div class="callout lab smaller"><b>25.2 P3 设计文档,经过评审</b><br>自己写目标、需求和估算。用评审提示词得到一次 AI 评审,并得到另一个团队的人工评审。记录变更日志。</div>
+    <div class="callout lab smaller"><b>25.3 模拟设计面试</b><br>两人一组,45 分钟:限流器、信息流、通知服务或停车场。注意本地模型多么不擅长反驳。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>换算:(a)每天 5000 万个请求换算成 RPS;(b)持续 2,000 RPS 换算成每月请求数;(c)99.95% 换算成每月停机分钟数。</li>
+      <li class="fragment" data-fragment-index="1">一个图片服务以 500 RPS 提供 300 KB 的图片。出口流量是多少 Gbit/s?需要 CDN 吗?</li>
+      <li class="fragment" data-fragment-index="2">在校园活动页面的每次浏览上都调用一次 LLM(1,500 个输入 + 200 个输出 token,每百万 $0.50 / $1.50),每月成本是多少?在峰值时呢?</li>
+    </ol>
+  </div>
+  <div class="fragment tiny" data-fragment-index="3" id="q-answers"></div>
+  <aside class="notes">答案是在课件的 JavaScript 中计算出来的,所以不会打错。</aside>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>设计文档是<b>发现昂贵错误最便宜的地方</b>,也是给 AI 智能体的最佳上下文</li>
+    <li><b>非目标</b>和<b>带数字的非功能性需求</b>把愿望清单变成设计</li>
+    <li>草稿纸数学告诉你需要<b>一台机器还是一百台</b>。展示你的假设。</li>
+    <li>把延迟和容量数字记到数量级以内,以便<b>发现胡说八道</b></li>
+    <li>每个组件都需要一个<b>为它提供依据的数字</b></li>
+    <li><b>真实的备选方案</b>和<b>故障模式</b>是真正思考的标志</li>
+    <li>面试奖励<b>流程</b>:澄清、估算、API、数据、设计、深入探讨、收尾</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸阅读</h2>
+  <ul class="smaller">
+    <li>Malte Ubl, <a href="https://www.industrialempathy.com/posts/design-docs-at-google/">"Design Docs at Google"</a></li>
+    <li>Jeff Dean,“Numbers Everyone Should Know”;Colin Scott 的<a href="https://colin-scott.github.io/personal_website/research/interactive_latency.html">交互式延迟数字</a></li>
+    <li>Alex Xu,<i>System Design Interview</i>,第 1 卷,第 2–3 章和第 8 章</li>
+    <li>Will Larson,<i>Staff Engineer</i>,关于撰写工程战略</li>
+    <li>Gergely Orosz, <a href="https://blog.pragmaticengineer.com/software-architecture-is-overrated/">"Software Architecture is Overrated, Clear and Simple Design is Underrated"</a></li>
+  </ul>
+  <p class="smaller muted">模板:<code>resources/design-doc-template.md</code> · 模块 README:<code>modules/25-design-documents-and-estimation/</code></p>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { h, s } = Viz.util;
+  // Number formatting for estimates: 3 significant digits, thousands separators.
+  const fmt = (v) => {
+    if (!isFinite(v)) return String(v);
+    const a = Math.abs(v);
+    if (a >= 1e12) return (v / 1e12).toPrecision(3).replace(/\.?0+$/, '') + ' × 10¹²';
+    if (a >= 1e9) return (v / 1e9).toPrecision(3).replace(/\.?0+$/, '') + ' × 10⁹';
+    if (a >= 1e7) return (v / 1e6).toPrecision(3).replace(/\.?0+$/, '') + ' × 10⁶';
+    if (a >= 100) return Math.round(v).toLocaleString('en-US');
+    if (a >= 1) return (+v.toPrecision(3)).toLocaleString('en-US');
+    return (+v.toPrecision(2)).toString();
+  };
+  // Verify a computed number against what a slide claims; any mismatch shows up as a console error (and fails tools/check.mjs).
+  const expect = (label, got, want, tol = 0.02) => {
+    if (Math.abs(got - want) > Math.abs(want) * tol + 1e-12) console.error(`Estimate check failed: ${label}: computed ${got}, slide says ${want}`);
+    return got;
+  };
+  // Build frames that reveal estimate rows one at a time.
+  function estimateFrames(steps, intro) {
+    const frames = [{ rows: [], caption: intro }];
+    steps.forEach((st, k) => {
+      const rows = steps.slice(0, k + 1).map((x, j) => ({
+        label: x.label,
+        cells: [{ v: x.formula, w: 5, cls: j === k ? 'hl' : '' }, { v: x.result, w: 2, cls: j === k ? 'blue' : x.cls || '' }],
+        note: x.note || '',
+      }));
+      frames.push({ rows, caption: st.caption || '' });
+    });
+    return frames;
+  }
+
+  // ---------------------------------------------------------------- does this need a doc?
+  Viz.graph('#graph-needdoc', {
+    width: 960, height: 390, directed: true, interval: 1300,
+    nodes: [
+      { id: 'chg', x: 95, y: 195, shape: 'rect', w: 170, h: 56, label: '拟议的变更' },
+      { id: 'q1', x: 320, y: 60, shape: 'pill', w: 230, h: 46, label: '工作量 > 约 1 周?' },
+      { id: 'q2', x: 320, y: 150, shape: 'pill', w: 230, h: 46, label: '涉及多个团队/服务?' },
+      { id: 'q3', x: 320, y: 240, shape: 'pill', w: 230, h: 46, label: '数据模型 / 公共 API?' },
+      { id: 'q4', x: 320, y: 330, shape: 'pill', w: 230, h: 46, label: '难以撤销?' },
+      { id: 'doc', x: 740, y: 110, shape: 'rect', w: 200, h: 60, label: '设计文档', sub: '2–6 页,经过评审', cls: 'blue' },
+      { id: 'pr', x: 740, y: 290, shape: 'rect', w: 200, h: 60, label: 'PR 中的一段话', sub: '做什么、为什么、如何测试', cls: 'green' },
+    ],
+    edges: [
+      { from: 'chg', to: 'q1' }, { from: 'chg', to: 'q2' }, { from: 'chg', to: 'q3' }, { from: 'chg', to: 'q4' },
+      { from: 'q1', to: 'doc', label: '任一为是' }, { from: 'q2', to: 'doc' }, { from: 'q3', to: 'doc' }, { from: 'q4', to: 'doc' },
+      { from: 'q4', to: 'pr', label: '全部为否' },
+    ],
+    frames: [
+      { caption: '只要这些中<b>任何一条</b>成立,就写文档。否则一段好的 PR 描述就够了。' },
+      { nodes: { q3: 'current' }, packets: [{ from: 'chg', to: 'q3', label: '添加候补名单', cls: 'blue' }], caption: '“为票务添加候补名单”:新表、新端点,所以它改变了数据模型和公共 API……' },
+      { nodes: { q3: '', doc: 'current' }, edges: { 'q3-doc': 'active' }, packets: [{ from: 'q3', to: 'doc', label: '候补名单', cls: 'blue' }], caption: '……所以它需要一份设计文档。' },
+      { nodes: { doc: '', q4: 'current' }, edges: { 'q3-doc': '' }, packets: [{ from: 'chg', to: 'q4', label: '修正邮件中的错别字', cls: 'green' }], caption: '“修正确认邮件中的一个错别字”:半天、一个服务、可以轻松撤销……' },
+      { nodes: { q4: '', pr: 'current' }, edges: { 'q4-pr': 'ok' }, packets: [{ from: 'q4', to: 'pr', label: '错别字', cls: 'green' }], caption: '……PR 描述里的一句话就足够了。' },
+      { nodes: { pr: '', q4: 'current' }, edges: { 'q4-pr': '' }, packets: [{ from: 'chg', to: 'q4', label: '删除旧列', cls: 'amber' }], caption: '“删除遗留的 <code>seat_code</code> 列”:一小时的工作,但删除数据<b>难以撤销</b>……' },
+      { nodes: { q4: '', doc: 'current' }, edges: { 'q4-doc': 'active' }, packets: [{ from: 'q4', to: 'doc', label: '删除列', cls: 'amber' }], caption: '……所以即使它很小,也值得写一份至少包含迁移和回滚计划的简短文档。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- cost of change (illustrative)
+  Viz.plot('#plot-cost', {
+    x: [0, 5], y: [1, 1000], logY: true, xlabel: '错误被发现的时间', ylabel: '相对成本(示意)',
+    height: 340, interval: 1400,
+    series: [
+      { label: '修复的相对成本', points: [[0, 1], [1, 3], [2, 10], [3, 30], [4, 100], [5, 300]], color: 3, caption: '同一个错误,在每个更晚的阶段,代价大约高出一个数量级' },
+    ],
+    frames: [{ show: 0, caption: '阶段:0 = 设计文档,1 = 设计评审,2 = 实现,3 = 代码评审,4 = 测试/预发布,5 = 生产环境' }, { show: 1, caption: '示意的形状,而不是实测的规律:错误的数据模型在评审中只是一次编辑,上线后则是带回填的迁移。' }],
+  });
+
+  // ---------------------------------------------------------------- anatomy
+  const sections = [
+    ['标题、作者、评审人、状态', '谁负责,以及是否已经决定?', '售罄活动的候补名单 · A. Chen · 评审人:B、C · <b>评审中</b> · 2026-12-10', '没有状态:读者分不清这是提案还是决定。'],
+    ['背景', '现状是什么,问题是什么?', '30% 的开售访客看到“已售罄”;4% 的订单后来被取消,这些座位没有卖出去。(链接:仪表盘。)', '没有数据的历史课。'],
+    ['目标', '成功是什么样子,可度量?', '释放的座位在 30 秒内被重新提供;≥ 80% 的释放座位被再次售出。', '“改善体验”。'],
+    ['非目标', '我们明确不做什么?', '没有优先级分层。没有短信。没有针对未售罄活动的候补名单。', '完全缺失,这是最常见的缺口。'],
+    ['需求', '它必须做什么,做得多好?', '功能性:加入/离开/提供/接受。非功能性:500 RPS 下 p99 < 200 ms;零次重复提供。', '没有数字的非功能性需求。'],
+    ['估算', '规模有多大?', '峰值 1 分钟内 20,000 次加入 ≈ 每秒 333 次写入;每场活动 5,000 行 × 500 场活动 ≈ 每月 250 万行。', '只有数字,没有展示算术过程。'],
+    ['拟议设计', '它如何工作?', '架构图、表 <code>waitlist(event_id, user_id, position)</code>、3 个端点、提供座位的 worker、提供 → 接受/过期的时序图。', '只有方框,没有数据模型或 API。'],
+    ['考虑过的备选方案', '我们还能做什么,为什么不做?', '用抽签代替先进先出(对机器人更公平,但体验更差);队列服务(每秒 333 次时不需要)。', '稻草人方案,或者完全没有。'],
+    ['风险与故障模式', '出故障时会发生什么?', 'worker 在提供中途崩溃 → 带过期时间的幂等提供;活动被取消时的提供风暴 → 对提供限流。', '只写正常路径。'],
+    ['测试与验证', '我们如何知道它能正常工作?', '把 P2 的并发测试工具扩展到提供座位;以 2 倍峰值做负载测试;对 worker 做故障注入。', '“我们会写单元测试。”'],
+    ['运维', '我们如何运行它?', '指标:提供延迟 p99;队列年龄 > 60 秒时告警;针对卡住的提供的运行手册。', '没有告警或运行手册。'],
+    ['上线计划', '我们如何发布和撤销?', '按活动设置功能开关;迁移是增量式的;先在小活动上做金丝雀发布;回滚 = 关闭开关。', '一次性全量上线,没有回滚。'],
+    ['待解决的问题', '我们还需要决定什么?', '提供座位是按整个团体的人数还是按单个座位?(负责人:产品经理,周五之前。)', '假装一切都已确定。'],
+  ];
+  Viz.custom('#anatomy', {
+    interval: 1800,
+    frames: sections.map((sec, k) => ({ k, caption: `第 ${k + 1} 节,共 13 节` })),
+    init(stage) {
+      const wrap = h('div', { class: 'anat' });
+      this.listEls = sections.map((sec, k) => h('div', { text: `${k + 1}. ${sec[0]}` }));
+      const list = h('div', { class: 'anat-list' }, ...this.listEls);
+      this.card = h('div', { class: 'anat-card' });
+      wrap.append(list, this.card);
+      stage.append(wrap);
+    },
+    render(f) {
+      this.listEls.forEach((e, k) => { e.className = k === f.k ? 'on' : k < f.k ? 'done' : ''; });
+      const [name, q, ex, bad] = sections[f.k];
+      this.card.innerHTML = `<div class="q">${q}</div><div><b>${name}</b></div><div class="ex">${ex}</div><div class="bad">✕ 常见失败:${bad}</div>`;
+    },
+  });
+
+  // ---------------------------------------------------------------- checkable claims
+  const pairs = [
+    ['服务会很快。', '40,000 RPS 下重定向 p99 &lt; 50 ms,在负载均衡器处测量。'],
+    ['高可用。', '重定向每月可用性 99.95%(每月约 22 分钟的预算)。链接创建:99.9%。'],
+    ['可扩展到许多用户。', '无需重新设计架构即可处理每月 1 亿条新链接和 10 倍于当前的峰值。'],
+    ['数据是安全的。', '一个节点故障时,不会丢失任何已确认的写入(同步副本)。每日备份,每月测试恢复。'],
+    ['安全。', '短码不可枚举;创建按每个 API 密钥限流为每分钟 10 次;URL 会对照拒绝列表扫描。'],
+  ];
+  Viz.frames('#frames-checkable', {
+    interval: 2200,
+    frames: pairs.map(([b, a]) => ({ html: `<div class="before-after"><div class="b">✕ ${b}</div><div class="arrow">➜</div><div class="a">✓ ${a}</div></div>`, caption: '评审者可以测试右边的版本,而且它可能是错的。这正是它有用的原因。' })),
+  });
+
+  // ---------------------------------------------------------------- latency chart
+  const lat = [
+    ['L1 缓存访问', 1e-9, null, null, 'mem'],
+    ['主内存访问', 1e-7, null, null, 'mem'],
+    ['从内存顺序读取 1 MB', 1e-5, null, null, 'mem'],
+    ['SSD 随机读取', 3e-5, 1e-5, 1e-4, ''],
+    ['从 SSD 顺序读取 1 MB', 5e-4, 2e-4, 1e-3, ''],
+    ['数据中心内的往返', 5e-4, null, null, 'net'],
+    ['Redis/Memcached GET(网络)', 7e-4, 5e-4, 1e-3, 'net'],
+    ['简单的带索引数据库查询', 2e-3, 1e-3, 5e-3, 'net'],
+    ['往返:美国东部 ↔ 美国西部', 6.5e-2, 6e-2, 7e-2, 'net'],
+    ['往返:美国 ↔ 欧洲', 9e-2, 8e-2, 1e-1, 'net'],
+    ['往返:美国 ↔ 亚洲', 1.75e-1, 1.5e-1, 2e-1, 'net'],
+    ['本地 7B LLM:100 个 token', 5, 2, 10, 'llm'],
+  ];
+  const latLabel = (v) => v < 1e-6 ? `${+(v * 1e9).toPrecision(2)} ns` : v < 1e-3 ? `${+(v * 1e6).toPrecision(2)} µs` : v < 1 ? `${+(v * 1e3).toPrecision(2)} ms` : `${v} 秒`;
+  Viz.custom('#latency', {
+    interval: 900,
+    frames: lat.map((r, k) => ({ k, caption: r[4] === 'llm' ? '一次 LLM 调用约是一次数据库查询的 10,000 倍。把它当作远程批处理任务,而不是函数调用。' : k === 5 ? '跨越网络,即使在同一个数据中心内,花费也与从 SSD 读取 1 MB 差不多。' : k === 8 ? '跨越一个大洲:约是数据中心内往返的 100 倍。这是物理,不是软件。' : '' })).concat([{ k: lat.length, caption: '近似值;须线表示典型范围。绿色:内存 · 蓝色:存储 · 琥珀色:网络 · 紫色:LLM。' }]),
+    init(stage) {
+      const W = 960, H = 410, L = 300, R = 30, T = 10, B = 34, rh = (H - T - B) / lat.length;
+      const x = (v) => L + ((Math.log10(v) + 9) / 10) * (W - L - R);
+      const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'lat-svg' });
+      ['1 ns', '10 ns', '100 ns', '1 µs', '10 µs', '100 µs', '1 ms', '10 ms', '100 ms', '1 s', '10 s'].forEach((t, k) => {
+        const g = s('g', { class: 'tick' });
+        const xx = x(Math.pow(10, k - 9));
+        g.append(s('line', { x1: xx, y1: T, x2: xx, y2: H - B }));
+        const tx = s('text', { x: xx, y: H - 12, 'text-anchor': 'middle' }); tx.textContent = t; g.append(tx);
+        svg.append(g);
+      });
+      this.rows = lat.map(([name, v, lo, hi, cls], k) => {
+        const y = T + k * rh;
+        const g = s('g', { class: 'lat-row ' + cls });
+        const t = s('text', { x: L - 10, y: y + rh / 2 + 5, 'text-anchor': 'end' }); t.textContent = name; g.append(t);
+        g.append(s('rect', { class: 'bar', x: L, y: y + 4, width: Math.max(2, x(v) - L), height: rh - 8, rx: 3 }));
+        if (lo) g.append(s('line', { class: 'rng', x1: x(lo), y1: y + rh / 2, x2: x(hi), y2: y + rh / 2 }));
+        const vt = s('text', { x: x(hi || v) + 8, y: y + rh / 2 + 5, style: 'font-weight:700' }); vt.textContent = '~' + latLabel(v); g.append(vt);
+        svg.append(g);
+        return g;
+      });
+      stage.append(svg);
+    },
+    render(f) { this.rows.forEach((g, k) => { g.classList.toggle('off', k > f.k); g.classList.toggle('cur', k === f.k); }); },
+  });
+
+  // ---------------------------------------------------------------- conversions
+  (() => {
+    const day = 86400, month = 30 * day;
+    const r1 = expect('1M/day', 1e6 / day, 11.6);
+    const r2 = expect('1B/month', 1e9 / month, 386);
+    const steps = [
+      { label: '每天的秒数', formula: '24 × 60 × 60 = 86,400 ≈ 10⁵', result: '≈ 10⁵ s', note: '向上取整:计算方便,略有低估' },
+      { label: '每天 100 万请求', formula: `10⁶ ÷ 86,400 = ${fmt(r1)}`, result: '≈ 12 RPS', note: '用 10⁵ 算:10 RPS' },
+      { label: '每月 10 亿请求', formula: `10⁹ ÷ (30 × 86,400) = ${fmt(r2)}`, result: '≈ 400 RPS' },
+      { label: '峰值(消费级)', formula: '平均值 × 2 到 10', result: '2–10×', note: '日周期、午餐、晚间' },
+      { label: '峰值(突发事件)', formula: '平均值 × 100 或更多', result: '100×+', note: '门票开售、产品发布', cls: 'bad' },
+      { label: '1 Gbit/s', formula: '10⁹ 比特 ÷ 8 = 1.25 × 10⁸ 字节', result: '125 MB/s', note: '比特与字节:经典的 ×8 错误' },
+    ];
+    Viz.cells('#cells-conv', { frames: estimateFrames(steps, '五种换算涵盖了大多数估算'), interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- nines
+  (() => {
+    const yearMin = 365 * 24 * 60, monthMin = 30 * 24 * 60;
+    const nines = [0.99, 0.999, 0.9995, 0.9999, 0.99999];
+    const dur = (m) => m >= 1440 ? `${(m / 1440).toFixed(1)} 天` : m >= 60 ? `${(m / 60).toFixed(1)} 小时` : m >= 1 ? `${m.toFixed(1)} 分钟` : `${(m * 60).toFixed(0)} 秒`;
+    expect('99.9% year hours', (1 - 0.999) * yearMin / 60, 8.76);
+    expect('99.99% year minutes', (1 - 0.9999) * yearMin, 52.6);
+    const steps = nines.map((a) => ({
+      label: `${(a * 100).toFixed(a === 0.9995 ? 2 : (String(a).length - 4))}%`,
+      formula: `(1 − ${a}) × 时间`,
+      result: `${dur((1 - a) * yearMin)} / 年`,
+      note: `每月 ${dur((1 - a) * monthMin)}`,
+      caption: a === 0.99999 ? '五个九:每年约 5 分钟。一次糟糕的部署就会用光全部预算。' : '',
+    }));
+    Viz.cells('#cells-nines', { frames: estimateFrames(steps, '停机预算 = (1 − 可用性) × 时间'), interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- bike share
+  (() => {
+    const users = 200000, dau = users * 0.2, mapViews = dau * 5, day = 86400;
+    const mapRps = mapViews / day, mapPeak = mapRps * 10;
+    const rideRate = dau / day, rideW = 20 * 60, concurrent = rideRate * rideW;
+    const gpsAvg = concurrent / 10, gpsPeak = gpsAvg * 10;
+    const storageDay = dau * (rideW / 10) * 50, storageYear = storageDay * 365;
+    const bw = mapPeak * 20e3;
+    expect('bike concurrent', concurrent, 556, 0.01);
+    expect('bike gps peak', gpsPeak, 556, 0.01);
+    expect('bike storage year GB', storageYear / 1e9, 87.6, 0.01);
+    const steps = [
+      { label: '日活跃用户', formula: '200,000 × 20%', result: fmt(dau) },
+      { label: '地图 RPS(平均)', formula: `${fmt(dau)} × 5 ÷ 86,400`, result: `${fmt(mapRps)} RPS` },
+      { label: '地图 RPS(峰值)', formula: `${fmt(mapRps)} × 10`, result: `${fmt(mapPeak)} RPS`, note: '对一台应用服务器来说微不足道' },
+      { label: '进行中的骑行', formula: `(${fmt(dau)} ÷ 86,400) × 1,200 s`, result: fmt(concurrent), note: '利特尔法则:速率 × 持续时间' },
+      { label: 'GPS 写入(峰值)', formula: `${fmt(concurrent)} ÷ 10 s × 10`, result: `${fmt(gpsPeak)}/s`, note: '真正的负载:批量写入', cls: 'hl' },
+      { label: '存储 / 年', formula: `${fmt(dau)} × 120 个点 × 50 B × 365`, result: `${fmt(storageYear / 1e9)} GB`, note: '一个节点装得下' },
+      { label: '带宽(峰值)', formula: `${fmt(mapPeak)} × 20 KB`, result: `${fmt(bw / 1e3)} KB/s`, note: '可以忽略' },
+    ];
+    const fr = estimateFrames(steps, '每一行:左边是公式,右边是结果。在课件的 JavaScript 中计算并核对。');
+    fr.push({ rows: fr[fr.length - 1].rows, caption: '<b>瓶颈:</b>峰值约每秒 560 次 GPS 写入,批量写入的话一个 Postgres 绰绰有余。不分片,不用 Kafka。一个数据库加一个写缓冲。' });
+    Viz.cells('#cells-bike', { frames: fr, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- campus ticketing
+  (() => {
+    const users = 5e4, views = users * 20, month = 30 * 86400;
+    const viewRps = views / month, bookRps = users * 2 / month;
+    const peak = 20000 / 5, bookPeak = 5000 / 120;
+    const rows = 500 * 5000, storMonth = rows * 200, storYear = storMonth * 12;
+    const egress = peak * 50e3;
+    expect('ticket view rps', viewRps, 0.386);
+    expect('ticket peak', peak, 4000);
+    expect('ticket storage MB', storMonth / 1e6, 500);
+    expect('ticket egress MB/s', egress / 1e6, 200);
+    const steps = [
+      { label: '页面浏览(平均)', formula: '50,000 × 20 ÷ 2.6 × 10⁶ s', result: `${fmt(viewRps)} RPS`, note: '微不足道' },
+      { label: '订票(平均)', formula: '10⁵ ÷ 2.6 × 10⁶ s', result: `${fmt(bookRps)}/s`, note: '微不足道' },
+      { label: '开售时的读取', formula: '20,000 个用户 ÷ 5 秒刷新', result: `${fmt(peak)} RPS`, note: '是平均值的 10,000 倍', cls: 'hl' },
+      { label: '开售时的订票', formula: '5,000 个座位 ÷ 约 120 秒', result: `${fmt(bookPeak)}/s`, note: '全都在同一场活动上:争用' },
+      { label: '存储', formula: '2.5 × 10⁶ 个座位行 × 200 B × 12', result: `${fmt(storYear / 1e9)} GB/年`, note: '一个数据库,轻松应对' },
+      { label: '峰值出口流量', formula: '4,000 × 50 KB', result: `${fmt(egress / 1e6)} MB/s`, note: '= 1.6 Gbit/s:缓存它 / 用 CDN', cls: 'bad' },
+    ];
+    const fr = estimateFrames(steps, '校园票务,逐步演示');
+    fr.push({ rows: fr[fr.length - 1].rows, caption: '<b>结论:</b>这是尖峰问题,而不是规模问题。缓存页面,让订票排队,保留一个数据库。' });
+    Viz.cells('#cells-ticket', { frames: fr, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- spike plot
+  (() => {
+    const pts = [];
+    for (let t = 0; t <= 24; t += 0.25) {
+      if (t > 9.8 && t < 10.3) continue;
+      pts.push([t, 0.15 + 0.5 * Math.max(0, Math.sin(((t - 6) / 16) * Math.PI))]);
+    }
+    const spike = [[9.9, 0.6], [9.98, 50], [10.0, 4000], [10.02, 3000], [10.05, 400], [10.1, 20], [10.2, 0.6]];
+    const all = pts.concat(spike).sort((a, b) => a[0] - b[0]);
+    Viz.plot('#plot-spike', {
+      x: [0, 24], y: [0.1, 10000], logY: true, xlabel: '一天中的小时', ylabel: '请求数/秒', height: 340, interval: 1500,
+      series: [
+        { label: '普通的一天(示意)', points: pts, color: 0, caption: '普通的一天:远低于 1 RPS。一台笔记本电脑就能应付。' },
+        { label: '加上 10:00 的开售', points: all, color: 3, caption: '开售:持续几分钟的 4,000 RPS。为此而设计,也只为此而设计。' },
+        { label: '一台小型应用服务器,无缓存(约 1,000 RPS)', points: [[0, 1000], [24, 1000]], color: 6, dashed: true, caption: '容量线:尖峰约是一台无缓存服务器所能处理的 4 倍,所以要缓存页面并让订票排队。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- right-sized ticketing design
+  Viz.graph('#graph-ticket', {
+    width: 960, height: 400, directed: true, interval: 1400,
+    nodes: [
+      { id: 'u', x: 70, y: 200, label: '用户', sub: '20,000', r: 36 },
+      { id: 'cdn', x: 250, y: 90, shape: 'rect', w: 150, h: 54, label: 'CDN', sub: '活动页面,10 秒 TTL' },
+      { id: 'app', x: 450, y: 200, shape: 'rect', w: 150, h: 54, label: '应用服务器', sub: '×2–3' },
+      { id: 'wr', x: 250, y: 310, shape: 'rect', w: 160, h: 54, label: '等候室', sub: '每秒放行约 50 个' },
+      { id: 'db', x: 700, y: 200, shape: 'db', w: 140, h: 70, label: 'Postgres', sub: '一个主节点' },
+      { id: 'rep', x: 880, y: 320, shape: 'db', w: 110, h: 60, label: '副本', sub: '故障切换' },
+    ],
+    edges: [
+      { from: 'u', to: 'cdn', label: '4,000 RPS' }, { from: 'cdn', to: 'app', label: '约 1 RPS(未命中)' },
+      { from: 'u', to: 'wr', label: '订票' }, { from: 'wr', to: 'app', label: '≤ 50/s' },
+      { from: 'app', to: 'db', label: '行锁' }, { from: 'db', to: 'rep', dashed: true, cls: 'dashed' },
+    ],
+    frames: [
+      { caption: '一个数据库,两三台应用服务器。所有复杂度都瞄准尖峰。' },
+      { nodes: { cdn: 'current' }, edges: { 'u-cdn': 'active' }, packets: [{ from: 'u', to: 'cdn', label: 'GET /event', cls: 'blue' }, { from: 'u', to: 'cdn', label: 'GET', cls: 'blue', delay: 0.3 }, { from: 'u', to: 'cdn', label: 'GET', cls: 'blue', delay: 0.6 }], caption: '读取:4,000 RPS 的相同活动页面由带短 TTL 的 CDN 提供……' },
+      { nodes: { cdn: 'ok', app: 'current' }, edges: { 'u-cdn': '', 'cdn-app': 'active' }, packets: [{ from: 'cdn', to: 'app', label: '未命中', cls: 'amber' }], caption: '……所以源站只会看到缓存未命中:每个页面每个 TTL 大约一个请求。' },
+      { nodes: { app: '', wr: 'current' }, edges: { 'cdn-app': '', 'u-wr': 'active' }, packets: [{ from: 'u', to: 'wr', label: '订票', cls: 'purple' }, { from: 'u', to: 'wr', label: '订票', cls: 'purple', delay: 0.3 }], caption: '订票进入一个等候室,它以稳定的每秒约 50 个的速率放行……' },
+      { nodes: { wr: 'ok', app: 'current', db: 'current' }, edges: { 'u-wr': '', 'wr-app': 'active', 'app-db': 'active' }, packets: [{ from: 'wr', to: 'db', via: ['app'], label: '锁定座位', cls: 'ok' }], caption: '……锁定使用行锁或条件更新,因此没有座位会被卖两次(模块 15,P2)。' },
+      { nodes: { app: '', db: 'ok', rep: 'blue' }, edges: { 'wr-app': '', 'app-db': '' }, caption: '一个用于故障切换的副本。不分片:每年 6 GB 不值得这样做。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- python check terminal (real output)
+  Viz.terminal('#term-check', {
+    title: 'python3.12', prompt: '>>>', interval: 1500,
+    steps: [
+      { comment: '每月页面浏览量 → RPS', cmd: '10**6 / (30 * 86_400)', out: '0.38580246913580246' },
+      { comment: '开售时的刷新速率', cmd: '20_000 / 5', out: '4000.0' },
+      { comment: '峰值出口流量(MB/s)', cmd: '4_000 * 50e3 / 1e6', out: '200.0' },
+      { comment: '短网址服务的每秒写入数', cmd: '1e8 / (30 * 86_400)', out: '38.58024691358025' },
+      { comment: '5 年的链接,每条 500 B,单位 TB', cmd: '1e8 * 12 * 5 * 500 / 1e12', out: '3.0' },
+      { comment: '7 个字符的 base62 空间大小', cmd: '62**7', out: '3521614606208' },
+      { comment: '表满时随机短码冲突的概率', cmd: 'round(6e9 / 62**7, 4)', out: '0.0017', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- interview timeline
+  const steps45 = [
+    ['澄清', 5, ['功能性:创建、重定向、别名、过期', '把非目标说出口:分析、账户', '用数字表述非功能性需求']],
+    ['估算', 5, ['每秒写入、每秒读取(平均和峰值)', '保留期内的存储', '根据键空间确定短码长度']],
+    ['API', 3, ['带 Idempotency-Key 的 POST /links', 'GET /{code}:301 与 302', '错误码:404、410、409']],
+    ['数据', 3, ['links(code PK, long_url, …)', '访问模式:按键访问', 'SQL 或 KV:都可以']],
+    ['高层设计', 10, ['客户端 → CDN → LB → 应用服务器', '数据库前面的旁路缓存', 'ID 生成']],
+    ['深入探讨', 15, ['短码生成的权衡', '用缓存 + CDN 扩展读取', '可用性、滥用']],
+    ['收尾', 2, ['总结设计', '指出瓶颈', '接下来要监控什么']],
+  ];
+  Viz.custom('#timeline', {
+    interval: 1700,
+    frames: steps45.map((st, k) => ({ k, caption: `${st[1]} 分钟` })),
+    init(stage) {
+      this.segs = steps45.map(([name, min]) => { const d = h('div', { html: `${name}<br>${min}′` }); d.style.flex = `${min} 0 0`; return d; });
+      this.detail = h('div', { class: 'tl-detail' });
+      stage.append(h('div', { class: 'tl' }, ...this.segs), this.detail);
+    },
+    render(f) {
+      this.segs.forEach((d, k) => { d.className = k === f.k ? 'on' : k < f.k ? 'done' : ''; });
+      const [name, min, items] = steps45[f.k];
+      this.detail.innerHTML = `<h4>第 ${f.k + 1} 步:${name}(${min} 分钟)</h4><ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+    },
+  });
+
+  // ---------------------------------------------------------------- url estimate
+  (() => {
+    const month = 30 * 86400;
+    const w = 1e8 / month, r = w * 100, links = 1e8 * 12 * 5, stor = links * 500, space = Math.pow(62, 7);
+    expect('url writes', w, 38.6, 0.01);
+    expect('url storage TB', stor / 1e12, 3);
+    expect('62^7', space, 3.52e12, 0.01);
+    const steps = [
+      { label: '写入(平均)', formula: '10⁸ ÷ (30 × 86,400)', result: `≈ ${fmt(w)}/s`, note: '峰值约 10 倍 ≈ 400/s' },
+      { label: '读取(平均)', formula: `${fmt(w)} × 100`, result: `≈ ${fmt(r)} RPS`, note: '峰值约 10 倍 ≈ 40,000 RPS', cls: 'hl' },
+      { label: '存储的链接数', formula: '10⁸ × 12 个月 × 5 年', result: fmt(links) },
+      { label: '存储', formula: `${fmt(links)} × 约 500 B`, result: `≈ ${fmt(stor / 1e12)} TB`, note: '一个大节点 + 副本' },
+      { label: '短码空间', formula: '62 个符号(a–z、A–Z、0–9)的 7 次方', result: fmt(space), note: `短码数量是链接数的 ${Math.round(space / links)} 倍` },
+    ];
+    Viz.cells('#cells-url', { frames: estimateFrames(steps, '每月 1 亿条新链接,读写比 100:1,保留 5 年'), interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- 301 vs 302
+  Viz.sequence('#seq-redirect', {
+    actors: [{ id: 'b', label: '浏览器', cls: 'blue' }, { id: 's', label: '短网址服务' }, { id: 'd', label: '目的地', cls: 'green' }],
+    rowHeight: 34,
+    intro: '第一次点击,使用 301 Moved Permanently',
+    steps: [
+      { from: 'b', to: 's', label: 'GET /aZ3kQ9x' },
+      { from: 's', to: 'b', label: '301 Location: https://…', dashed: true, cls: 'amber', caption: '浏览器可能会无限期地缓存 301' },
+      { from: 'b', to: 'd', label: 'GET /long/path', cls: 'green' },
+      { note: '第二次点击:浏览器使用它缓存的 301', over: ['b', 's'] },
+      { from: 'b', to: 'd', label: 'GET /long/path', cls: 'green', caption: '短网址服务根本看不到它:负载更低,但无法统计点击,也无法更改目的地' },
+      { note: '现在换成 302 Found', over: ['b', 'd'], cls: 'ok' },
+      { from: 'b', to: 's', label: 'GET /aZ3kQ9x', cls: 'blue' },
+      { from: 's', to: 'b', label: '302 Location: https://…', dashed: true, cls: 'blue' },
+      { from: 'b', to: 'd', label: 'GET /long/path', cls: 'green', caption: '每次点击都会回到你这里:可统计、可更改,代价是更多流量' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- URL design, built up
+  (() => {
+    const peak = 40000, perApp = 5000, apps = Math.ceil(peak / perApp);
+    const hit = 0.95, dbReads = Math.round(peak * (1 - hit));
+    expect('apps', apps, 8);
+    expect('db reads at 95%', dbReads, 2000);
+    const hidden = (ids) => Object.fromEntries(ids.map((id) => [id, { hidden: true }]));
+    Viz.graph('#graph-url', {
+      width: 960, height: 410, directed: true, interval: 1700,
+      nodes: [
+        { id: 'c', x: 60, y: 200, label: '客户端', r: 30 },
+        { id: 'cdn', x: 190, y: 90, shape: 'rect', w: 120, h: 50, label: 'CDN / 边缘' },
+        { id: 'lb', x: 230, y: 250, shape: 'rect', w: 120, h: 50, label: '负载均衡' },
+        { id: 'app', x: 420, y: 200, shape: 'rect', w: 180, h: 56, label: '应用服务器', sub: '无状态' },
+        { id: 'cache', x: 640, y: 70, shape: 'rect', w: 130, h: 50, label: 'Redis 缓存', sub: 'code → url' },
+        { id: 'db', x: 650, y: 230, shape: 'db', w: 130, h: 70, label: '数据库主节点' },
+        { id: 'rep', x: 870, y: 330, shape: 'db', w: 120, h: 66, label: '副本' },
+        { id: 'id', x: 420, y: 360, shape: 'rect', w: 160, h: 50, label: '短码生成器', sub: '随机 7 个字符' },
+        { id: 'q', x: 870, y: 140, shape: 'rect', w: 130, h: 50, label: '点击队列', sub: '→ worker' },
+      ],
+      edges: [
+        { from: 'c', to: 'app' }, { from: 'c', to: 'lb' }, { from: 'c', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'app' },
+        { from: 'app', to: 'db' }, { from: 'app', to: 'cache' }, { from: 'app', to: 'id' }, { from: 'app', to: 'q' },
+        { from: 'db', to: 'rep', cls: 'dashed' }, { from: 'app', to: 'rep', label: '读取' },
+      ],
+      frames: [
+        { nodes: hidden(['cdn', 'lb', 'cache', 'rep', 'id', 'q']), edges: { 'c-app': { hidden: false } }, packets: [{ from: 'c', to: 'db', via: ['app'], label: 'POST /links', cls: 'blue' }], caption: '从最简单的做起:一台应用服务器,一个数据库。每秒约 40 次写入很轻松。' },
+        { packets: [{ from: 'c', to: 'db', via: ['app'], label: 'GET /aZ3', cls: 'amber' }], nodes: { app: 'bad' }, caption: `读取:平均约 4,000 RPS,峰值约 ${fmt(peak)}。一台应用服务器能处理约 1,000–10,000 RPS,所以扛不住峰值。` },
+        { nodes: { lb: { hidden: false }, app: { cls: '', label: `应用服务器 ×${apps}+` } }, edges: { 'c-app': { hidden: true } }, packets: [{ from: 'c', to: 'app', via: ['lb'], label: 'GET', cls: 'amber' }], caption: `负载均衡器后面的无状态应用服务器:${fmt(peak)} ÷ 每实例约 ${fmt(perApp)} = ${apps},再加余量。` },
+        { nodes: { cache: { hidden: false, cls: 'ok', badge: '命中 95%' } }, packets: [{ from: 'app', to: 'cache', label: '命中', cls: 'ok' }], caption: `重定向偏向热门链接:95% 命中率的旁路缓存让数据库只剩每秒 ${fmt(dbReads)} 次读取。` },
+        { nodes: { cdn: { hidden: false, cls: 'ok' } }, packets: [{ from: 'c', to: 'cdn', label: '热门链接', cls: 'ok' }], caption: '最热门的链接可以在边缘直接应答(使用 302 和较短的 TTL,这样点击仍大致可以统计)。' },
+        { nodes: { id: { hidden: false, cls: 'current' } }, packets: [{ from: 'app', to: 'id', label: '新短码', cls: 'purple' }], caption: '不可猜测的短码:随机 7 个字符。最多 0.17% 的插入会冲突,所以遇到唯一键冲突时重试一次即可。' },
+        { nodes: { id: '', q: { hidden: false, cls: 'current' } }, packets: [{ from: 'app', to: 'q', label: '点击事件', cls: 'purple' }], caption: '点击统计放在请求路径之外:入队一个事件并返回重定向。保持 p99 < 50 ms(模块 24)。' },
+        { nodes: { q: '', rep: { hidden: false, cls: 'blue' } }, packets: [{ from: 'app', to: 'rep', label: '未命中', cls: 'blue' }], caption: '缓存未命中时从副本读取。3 TB 放得进一个大节点;只有增长需要时才按 hash(code) 分区。' },
+        { nodes: { db: 'down' }, packets: [{ from: 'app', to: 'db', label: 'POST', lost: true, cls: 'bad' }, { from: 'app', to: 'cache', label: 'GET 成功', cls: 'ok', delay: 0.4 }], caption: '如果主节点故障,只有链接<b>创建</b>会停止。重定向仍可由缓存和副本继续工作。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- base62
+  (() => {
+    const alpha = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const enc = (n) => { let out = ''; do { out = alpha[n % 62] + out; n = Math.floor(n / 62); } while (n > 0); return out; };
+    const n0 = 125000000;
+    const frames = [];
+    let n = n0, digits = [];
+    frames.push({ rows: [{ label: '计数器', cells: [{ v: n0.toLocaleString('en-US') }] }, { label: '短码', cells: [] }], caption: '把计数器值 125,000,000 编码成 base 62:反复除以 62 并保留余数' });
+    while (n > 0) {
+      const r = n % 62, q = Math.floor(n / 62);
+      digits.unshift(alpha[r]);
+      frames.push({ rows: [{ label: '计数器', cells: [{ v: n.toLocaleString('en-US') }] }, { label: '短码', cells: digits.map((d, k) => ({ v: d, cls: k === 0 ? 'hl' : '' })) }], caption: `${n.toLocaleString('en-US')} = 62 × ${q.toLocaleString('en-US')} + <b>${r}</b> → 数位 “${alpha[r]}”` });
+      n = q;
+    }
+    if (digits.join('') !== enc(n0)) console.error('base62 mismatch');
+    const seq = [n0, n0 + 1, n0 + 2, n0 + 3];
+    frames.push({ rows: seq.map((x) => ({ label: x.toLocaleString('en-US'), cells: enc(x).split('').map((d, k, arr) => ({ v: d, cls: k === arr.length - 1 ? 'bad' : '' })) })), caption: `连续的计数器产生连续的短码(${seq.map(enc).join(', ')}):任何人都可以枚举每一条链接。用双射置换打乱,或者使用随机短码。` });
+    Viz.cells('#cells-base62', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- collision plot
+  Viz.plot('#plot-collide', {
+    x: [1e6, 6e9], y: [0, 0.12], logX: true, xlabel: '已存储的链接数(N)', ylabel: 'P(新短码冲突)', height: 330, interval: 1500,
+    series: [
+      { label: '6 个字符:S = 62⁶ ≈ 5.7 × 10¹⁰', f: (n) => n / Math.pow(62, 6), color: 3, caption: '6 个字符:当存在 6 × 10⁹ 条链接时,约 10.6% 的新插入会冲突' },
+      { label: '7 个字符:S = 62⁷ ≈ 3.5 × 10¹²', f: (n) => n / Math.pow(62, 7), color: 1, caption: '7 个字符:最多 0.17%。遇到唯一键冲突时重试一次即可解决。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- cache hit plot
+  Viz.plot('#plot-hit', {
+    x: [50, 99], y: [0, 20000], mode: 'sweep', sweepSteps: 49, interval: 160, height: 330,
+    xlabel: '缓存命中率(%)', ylabel: '数据库每秒读取数',
+    series: [
+      { label: '数据库每秒读取数 = (1 − h) × 40,000', f: (h) => (1 - h / 100) * 40000, color: 0 },
+      { label: '一个主节点 + 副本能轻松应对(约 10,000/秒)', f: () => 10000, color: 6, dashed: true },
+    ],
+    sweepCaption: (x) => `命中率为 ${Math.round(x)}% 时,数据库每秒看到 ${Math.round((1 - Math.round(x) / 100) * 40000).toLocaleString('en-US')} 次读取。在接近顶部时,命中率每多一个百分点,就减少每秒 400 次读取。`,
+  });
+
+  // ---------------------------------------------------------------- vertical slices
+  (() => {
+    const layers = ['API', '逻辑', '数据', '测试', '运维'];
+    const slices = ['创建', '重定向', '缓存', '限流', '点击'];
+    const grid = (fn) => layers.map((l, r) => ({ label: l, cells: slices.map((sl, c) => Object.assign({ w: 1 }, fn(r, c))) }));
+    const frames = [{ rows: [{ label: '', cells: slices.map((x) => ({ v: x, cls: 'ghost', w: 1 })) }].concat(grid(() => ({ v: '' }))), caption: '五个功能 × 五个层次。安排工作的两种顺序。' }];
+    for (let r = 0; r < 3; r++) frames.push({ rows: [{ label: '', cells: slices.map((x) => ({ v: x, cls: 'ghost', w: 1 })) }].concat(grid((rr, c) => ({ v: rr <= r ? '■' : '', cls: rr <= r ? 'bad' : '' }))), caption: r === 2 ? '<b>水平方式:</b>三层都做完了,仍然没有任何用户(或测试)可以端到端运行的东西。' : `水平方式:先把整个${layers[r]}层建完……` });
+    for (let c = 0; c < slices.length; c++) frames.push({ rows: [{ label: '', cells: slices.map((x) => ({ v: x, cls: 'ghost', w: 1 })) }].concat(grid((rr, cc) => ({ v: cc <= c ? '✓' : '', cls: cc < c ? 'ok' : cc === c ? 'blue' : '' }))), caption: c === 0 ? '<b>垂直方式:</b>切片 1 是“创建链接”的 API + 逻辑 + 数据 + 测试 + 运维。可发布,且已验证。' : `切片 ${c + 1}(${slices[c]})建立在已验证的工作之上。每个切片是一项智能体任务。` });
+    Viz.cells('#cells-slices', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- review flow
+  Viz.graph('#graph-review', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    nodes: [
+      { id: 'doc', x: 90, y: 190, shape: 'rect', w: 140, h: 60, label: '你的文档' },
+      { id: 'llm', x: 320, y: 90, shape: 'rect', w: 170, h: 60, label: '本地模型', sub: 'review-prompt.md' },
+      { id: 'hum', x: 320, y: 300, shape: 'rect', w: 170, h: 60, label: '人工评审者', sub: '其他团队' },
+      { id: 'leads', x: 560, y: 90, shape: 'rect', w: 150, h: 60, label: '线索', sub: '论断,而非事实' },
+      { id: 'you', x: 620, y: 230, shape: 'rect', w: 160, h: 60, label: '你来核实', sub: '重算、检查' },
+      { id: 'keep', x: 860, y: 140, shape: 'pill', w: 150, h: 48, label: '接受 → 修订', cls: 'green' },
+      { id: 'drop', x: 860, y: 320, shape: 'pill', w: 150, h: 48, label: '拒绝(记下原因)' },
+    ],
+    edges: [{ from: 'doc', to: 'llm' }, { from: 'doc', to: 'hum' }, { from: 'llm', to: 'leads' }, { from: 'leads', to: 'you' }, { from: 'hum', to: 'you' }, { from: 'you', to: 'keep' }, { from: 'you', to: 'drop' }],
+    frames: [
+      { caption: '两种评审者发现不同类型的问题。实验 25.2 要你记录谁发现了什么。' },
+      { packets: [{ from: 'doc', to: 'llm', label: '文档', cls: 'blue' }], nodes: { llm: 'current' }, caption: '把文档粘贴在评审提示词之后' },
+      { nodes: { llm: '', leads: 'current' }, packets: [{ from: 'llm', to: 'leads', label: '12 项', cls: 'purple' }], caption: '典型情况:擅长列出缺失的故障模式;算术薄弱;很少对整体方案提出反驳' },
+      { nodes: { leads: '', you: 'current' }, packets: [{ from: 'leads', to: 'you', label: '逐项检查', cls: 'purple' }], caption: '核实每一项论断:自己重算它指出的“算术错误”(它自己也会引入一些错误)' },
+      { nodes: { keep: 'ok' }, packets: [{ from: 'you', to: 'keep', label: '7 项有效', cls: 'ok' }, { from: 'you', to: 'drop', label: '5 项错误/泛泛', cls: 'bad', delay: 0.4 }], caption: '保留有效的;记录你为什么拒绝其余的' },
+      { nodes: { you: 'current', hum: 'blue', keep: '' }, packets: [{ from: 'doc', to: 'you', via: ['hum'], label: '8 条意见', cls: 'blue' }], caption: '人能发现模型发现不了的:“我们的值班人员不会运维 Kafka”、“产品经理从没要求过那个”、“这与另一个团队的计划相矛盾”' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- answers, computed
+  (() => {
+    const a = 50e6 / 86400, b = 2000 * 30 * 86400, c = (1 - 0.9995) * 30 * 24 * 60;
+    const gbps = 500 * 300e3 * 8 / 1e9;
+    const perCall = 1500 * 0.5 / 1e6 + 200 * 1.5 / 1e6;
+    const monthly = 1e6 * perCall, perHourPeak = 4000 * 3600 * perCall;
+    expect('q a', a, 579, 0.01); expect('q c', c, 21.6); expect('q gbps', gbps, 1.2); expect('q monthly', monthly, 1050);
+    document.getElementById('q-answers').innerHTML =
+      `<p><b>答案:</b>(1a)50 × 10⁶ ÷ 86,400 ≈ <b>${Math.round(a)} RPS</b>。(1b)2,000 × 2.59 × 10⁶ s ≈ <b>约 ${(b / 1e8).toFixed(0)} 亿/月</b>。(1c)0.0005 × 43,200 分钟 ≈ <b>每月 ${c.toFixed(1)} 分钟</b>。` +
+      `(2)500 × 300 KB = 150 MB/s × 8 = <b>${gbps.toFixed(1)} Gbit/s</b>:是的,把图片放到 CDN 上。` +
+      `(3)每次调用 $${perCall.toFixed(5)} × 10⁶ 次浏览 ≈ <b>$${Math.round(monthly).toLocaleString('en-US')}/月</b>。在 4,000 RPS 的峰值时,这约为 $${Math.round(perHourPeak).toLocaleString('en-US')}/小时,并且会给每个页面增加数秒延迟:不要这样做。每场活动只生成一次并缓存。</p>`;
+  })();
+});
+</script>
+</body>
+</html>

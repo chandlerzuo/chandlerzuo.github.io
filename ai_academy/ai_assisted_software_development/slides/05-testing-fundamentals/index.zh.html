@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>05 · 测试基础</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-doubles .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-doubles .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  .nl-svg { width: 100%; height: auto; max-height: 330px; display: block; }
+  .nl-svg .axis { stroke: #64748b; stroke-width: 2.5; }
+  .nl-svg .tick text, .nl-svg .rlabel { font: 600 15px var(--font); fill: var(--muted); }
+  .nl-svg .region { transition: opacity 300ms; }
+  .nl-svg .region.off { opacity: 0; }
+  .nl-svg .pt { transition: opacity 300ms; }
+  .nl-svg .pt.off { opacity: 0; }
+  .nl-svg .pt text { font: 700 14px var(--mono); fill: var(--ink); }
+  .nl-svg .pt .exp { font: 700 13px var(--mono); }
+  #cells-classify .cell, #cells-review .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-classify .cell-v, #cells-review .cell-v { font-size: 16px; text-align: left; }
+  #cells-mut .cell { min-width: 40px; min-height: 40px; }
+  #cells-mut .cell-v { font-size: 15px; }
+  #cells-mut .cells-label { width: 250px; font-size: 14px; }
+  #trace-cov .trace-code { font-size: 14.5px; max-height: 470px; }
+  #trace-cov .trace-stage { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  #cells-pairwise .cell { min-height: 32px; padding: 2px 8px; }
+  #cells-space .cell { min-width: 34px; min-height: 34px; }
+</style>
+</head>
+<body data-footer="模块 05 · 测试基础">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 1 单元 · 基础 · 模块 05</div>
+  <h1>测试基础</h1>
+  <p class="subtitle">测试是工程师的判断力变成可执行形式的地方。</p>
+  <p class="meta">AI 辅助软件开发 · 第 1 学期,第 6 周</p>
+  <aside class="notes">贯穿整个模块的示例:实验文件夹中的 shipping_cost。本幻灯片中的每一次 pytest 运行、覆盖率测量和变异得分,都是在实验的一个临时副本中实际运行代码得到的。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>02</b><small>规格说明</small></div>
+    <div><b>03</b><small>LLM 如何写代码</small></div>
+    <div><b>04</b><small>工具箱</small></div>
+    <div class="on"><b>05</b><small>测试</small></div>
+    <div><b>06</b><small>成本模型</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>什么是测试:断言、预言、证据</li>
+        <li>好的 pytest 测试剖析</li>
+        <li>选择输入:划分、边界、决策表</li>
+        <li>预言:正确答案从哪里来</li>
+        <li>测试替身:桩、伪实现、模拟对象</li>
+        <li>覆盖率,以及为什么它还不够</li>
+        <li>变异测试:测试你的测试</li>
+        <li>AI 辅助工作流中的测试</li>
+      </ol>
+    </div>
+    <div>
+      <h4>贯穿示例</h4>
+      <pre><code class="language-python" data-trim>
+shipping_cost(weight_kg, country, express=False) -> int
+      </code></pre>
+      <ul class="tiny">
+        <li>0 &lt; weight ≤ 30,否则抛出 <code>ValueError</code></li>
+        <li>country:两个大写字母的代码</li>
+        <li>≤ 1 公斤:500 · ≤ 5 公斤:800 · 超过:超出 5 公斤的部分每<b>不足一</b>公斤按一公斤计,每公斤 800 + 100</li>
+        <li>加急使基础费用翻倍</li>
+        <li>非 US 在翻倍<b>之后</b>加 1500</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:函数接收输入并返回结果;“-> int”表示它返回一个整数;ValueError 是 Python 针对无效值的错误信号;shipping_cost 返回以美分为单位的整数(500 = $5.00)。pytest 是 Python 最常用的测试工具(它查找并运行测试函数)。</aside>
+</section>
+
+<section>
+  <h2>为什么这很重要</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>AI 瞬间就能写出测试</h4>生成测试已经不再是难点。难的是知道一套测试<b>是否值得信任</b>。</div>
+    <div class="card fragment"><h4>测试也会说谎</h4>100% 的覆盖率仍可能漏掉边界缺陷。根据代码写出的测试会把代码的缺陷固化下来。被模拟的测试只检查那些模拟对象。</div>
+    <div class="card fragment"><h4>智能体会钻空子</h4>“让测试通过”可能意味着削弱测试。你的验收测试就是契约。</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:20px">今天最重要的结果,在实验代码上测得:一套运行了函数<b>每一行</b>的测试套件,只能发现 14 个植入缺陷中的 <b>3 个</b>。一套根据规格设计的套件能发现全部 <b>14 个</b>。</p>
+  <aside class="notes">首次使用时给出定义:测试是用选定的输入运行你的代码并检查结果的小程序;套件(suite)是全部测试的集合;覆盖率是测试期间运行过的行所占的比例;边界(boundary)是两种情形之间的分界处,例如恰好 5 公斤;模拟对象(mock)是真实组件的替身;智能体是会自行采取行动(如编辑文件)的 AI;验收测试是说明“完成”意味着什么的测试。</aside>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks smaller">
+    <li><b>解释</b>测试、断言和预言,以及为什么测试是证据而不是证明</li>
+    <li><b>编写</b>可读的 pytest 测试:Arrange-Act-Assert、参数化、预期异常</li>
+    <li>用等价类划分、边界值和决策表<b>设计</b>输入</li>
+    <li><b>选择</b>预言:已知答案、性质、逆运算、参考实现、蜕变关系</li>
+    <li>恰当地<b>使用</b>桩、伪实现和模拟对象,并识别过度模拟</li>
+    <li><b>解读</b>行覆盖率和分支覆盖率及其局限</li>
+    <li>用变异测试<b>衡量</b>套件的强度</li>
+    <li><b>评审</b> AI 编写的测试:同义反复的、被实现锁定的、被削弱的</li>
+  </ul>
+</section>
+
+<!-- ============================================================ WHAT A TEST IS -->
+<section class="section-slide">
+  <h2>1 · 什么是测试</h2>
+  <p>用选定的输入运行。与独立的预期作比较。</p>
+</section>
+
+<section>
+  <h2>输入、断言、预言</h2>
+  <div id="graph-test"></div>
+  <aside class="notes">预言是本模块的关键词。如果预期值来自被测代码,这个测试就只能与代码一致。通俗地说:断言是一条必须为真的语句,否则测试失败。预言是任何告诉你正确答案的东西:规格、手工计算、另一个程序。</aside>
+</section>
+
+<section>
+  <h2>测试是证据,不是证明</h2>
+  <p class="smaller">“测试只能表明缺陷的存在,而不能表明缺陷的不存在。”(Dijkstra)每个方格是一个可能的输入。一个测试检查一个方格。</p>
+  <div id="cells-space"></div>
+</section>
+
+<section>
+  <h2>测试的种类</h2>
+  <table class="smaller">
+    <tr><th>种类</th><th>范围</th><th>速度</th><th>示例</th></tr>
+    <tr><td><b>单元</b></td><td>单个函数或类,相互隔离</td><td>毫秒</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>集成</b></td><td>若干组件一起,通常带有真实的数据库或文件系统</td><td>秒</td><td>API 保存了一个订单;可以读回来</td></tr>
+    <tr><td><b>端到端</b></td><td>用户所见的整个系统</td><td>几秒到几分钟</td><td>在浏览器中点击“结账”</td></tr>
+  </table>
+  <p class="smaller muted">本模块:单元测试,在那里测试设计技术最容易看清。其余部分见模块 21。</p>
+  <aside class="notes">通俗地说:DB(数据库)是在多次运行之间保存数据的有组织的存储;API 是其他程序调用的接口;端到端测试像用户那样驱动整个系统,通常通过脚本控制浏览器。</aside>
+</section>
+
+<!-- ============================================================ ANATOMY -->
+<section class="section-slide">
+  <h2>2 · 好测试的剖析</h2>
+  <p>Arrange、Act、Assert,以及一个能说明失败原因的名字</p>
+</section>
+
+<section>
+  <h2>Arrange · Act · Assert(准备 · 执行 · 断言)</h2>
+  <div id="trace-aaa"></div>
+  <aside class="notes">逐步演示。跟踪的后半部分展示失败的样子:断言那一行变红,pytest 打印出两个值。通俗地说:Arrange 指设置输入,Act 指调用代码,Assert 指检查结果。跟踪(trace)会在每一行执行时显示它。</aside>
+</section>
+
+<section>
+  <h2>参数化:一个测试,多个输入</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+@pytest.mark.parametrize("weight, expected", [
+    (0.01, 500), (1, 500),     # tier 1 and its top
+    (1.01, 800), (5, 800),     # tier 2 boundaries
+    (5.1, 900), (6.0, 900),    # 800 + 100*1
+    (6.01, 1000), (30, 3300),  # 800 + 100*2; 800 + 100*25
+])
+def test_base_cost_by_weight(weight, expected):
+    assert shipping_cost(weight, "US") == expected
+    </code></pre>
+    <div id="term-param"></div>
+  </div>
+  <aside class="notes">真实的 pytest -v 输出。每个用例都有自己的名字,所以失败时能准确告诉你是哪个输入出了问题。注释中的算式显示了每个预期值的来源:规格。以 @ 开头的那一行是装饰器:它修改其下方的函数,这里是告诉 pytest 针对每一行数据重新运行一次该测试。pytest -v 为每个用例打印一行。</aside>
+</section>
+
+<section>
+  <h2>好测试的特征</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>以行为命名</b>:<code>test_rejects_weight_above_limit</code></li>
+      <li><b>只有一个失败原因</b>:每个测试一种行为</li>
+      <li><b>确定性</b>:没有真实时钟、随机性或网络</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>相互独立</b>:没有共享的可变状态,可按任意顺序运行</li>
+      <li><b>快</b>:毫秒级,所以人们会不停地运行它们</li>
+      <li><b>测试行为,而不是实现</b>:重构不应该破坏它们</li>
+    </ul>
+  </div>
+  <pre><code class="language-python" data-trim>
+def test_rejects_weight_above_limit():
+    with pytest.raises(ValueError):
+        shipping_cost(30.01, "US")
+  </code></pre>
+  <aside class="notes">通俗地说:确定性指每次运行结果相同;共享的可变状态指一个测试改动、另一个测试随后看到的数据;重构指在不改变代码行为的前提下重新组织代码。pytest.raises(ValueError) 只有在代码抛出该错误时才会通过。</aside>
+</section>
+
+<!-- ============================================================ INPUTS -->
+<section class="section-slide">
+  <h2>3 · 选择输入</h2>
+  <p>输入空间非常庞大。挑选最可能暴露缺陷的输入。</p>
+</section>
+
+<section>
+  <h2>等价类划分</h2>
+  <p class="smaller">把输入划分成规格对其一视同仁的类。从每一类中至少测试一个,<b>包括无效的类</b>。</p>
+  <div id="nl-partition"></div>
+  <aside class="notes">划分(partition)是规格一视同仁对待的一组输入;从每组测试一个就足以覆盖该组。无效类是应当被拒绝的输入。</aside>
+</section>
+
+<section>
+  <h2>边界值分析</h2>
+  <p class="smaller">缺陷往往聚集在边缘:<code>&lt;</code> 与 <code>&lt;=</code>、差一错误、舍入。对每个边界测试<b>刚好低于、恰好在、刚好高于</b>它的值。预期值根据规格计算。</p>
+  <div id="nl-boundary"></div>
+  <aside class="notes">“不足一公斤按一公斤计”的规则在 6.0/6.01、7.0/7.01 等处增加了边界。规格中每增加一条规则,通常就会增加边界。差一错误(off-by-one)指恰好错了一个单位,例如本该用 <= 却用了 <。</aside>
+</section>
+
+<section>
+  <h2>一览整个函数</h2>
+  <p class="smaller">费用与重量的关系,根据规格计算。每一次跳变都是一个边界;每一段平坦的区间是一个等价类。</p>
+  <div id="plot-cost"></div>
+  <aside class="notes">读图方法:x 轴是包裹重量,y 轴是以美分计的费用;平坦的一段是一个类,一次跳变是一个边界。</aside>
+</section>
+
+<section>
+  <h2><code>country</code> 的划分</h2>
+  <p class="smaller">来自实验实现的真实结果。单步之前先预测每一个。</p>
+  <div id="cells-country"></div>
+  <aside class="notes">“ÉS”是有意思的那个:Python 的 isalpha 和 isupper 接受非 ASCII 字母,所以它被当作有效的国际代码。规格说的是“如 US 这样的两个大写字母的代码”,这有歧义。测试暴露了歧义;由人来决定。</aside>
+</section>
+
+<section>
+  <h2>决策表:当规则相互作用时</h2>
+  <p class="smaller">规则 5:国际费用在加急翻倍<b>之后</b>再加上。留意<i>之后、除非、仅当、除了</i>这类词。</p>
+  <div id="cells-decision"></div>
+  <aside class="notes">决策表列出是/否条件的每一种组合及其预期结果,这样就不会遗漏任何组合。</aside>
+</section>
+
+<section>
+  <h2>两两组合测试:组合太多了</h2>
+  <div class="cols">
+    <div class="w40 smaller">
+      <p>3 个国家 × 3 个重量档 × 2 个加急取值 = 18 种组合。</p>
+      <p>大多数交互类缺陷只涉及<b>两个</b>参数。9 个测试就能覆盖每一对。</p>
+      <p class="muted"><code>allpairspy</code> 或 PICT 之类的工具可为许多参数生成这样的集合,节省的数量会非常可观。</p>
+    </div>
+    <div class="w60"><div id="cells-pairwise"></div></div>
+  </div>
+  <aside class="notes">两两组合测试挑选一小组测试,使每一对参数取值至少一起出现一次。选项很多时,全部组合会爆炸式增长(10 个是/否选项有 1,024 种)。</aside>
+</section>
+
+<section>
+  <h2>值得尝试的特殊值</h2>
+  <div class="cols c3">
+    <div class="card"><h4>数字</h4>0、1、−1、允许的最小/最大值、刚好超出范围、非常大、 <code>0.1</code>, <code>1e-9</code>, <code>NaN</code>, ∞</div>
+    <div class="card"><h4>字符串</h4><code>""</code>、一个字符、空白、前导/尾随空格、非常长、Unicode(<code>é</code>、<code>١</code>、表情符号)、引号、 <code>;</code>, <code>\n</code></div>
+    <div class="card"><h4>集合</h4>空、一个、两个、重复、已排序、逆序、非常大</div>
+    <div class="card"><h4>可选值</h4><code>None</code>、缺失的键</div>
+    <div class="card"><h4>时间</h4>午夜、月末、2 月 29 日、夏令时转换、时区</div>
+    <div class="card"><h4>浮点数</h4><code>0.1 + 0.2</code> 等于 <code>0.30000000000000004</code>:在边界处的比较可能让你吃惊</div>
+  </div>
+  <aside class="notes">通俗地说:NaN 表示“非数”(无效数学运算如 0/0 的结果);Unicode 是涵盖世界上所有文字和表情符号的标准;None 是 Python 中的“无值”;DST 指夏令时,即时钟拨快或拨慢一小时;浮点数(float)是以近似方式存储的小数,这就是 0.1 + 0.2 不恰好等于 0.3 的原因。</aside>
+</section>
+
+<!-- ============================================================ ORACLES -->
+<section class="section-slide">
+  <h2>4 · 预言</h2>
+  <p>你怎么知道正确答案?</p>
+</section>
+
+<section>
+  <h2>五种预言</h2>
+  <table class="smaller">
+    <tr><th>预言</th><th>思路</th><th>示例</th></tr>
+    <tr><td><b>已知答案</b></td><td>根据规格手工计算</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>性质</b></td><td>对每个输入都成立的东西</td><td><code>split_evenly</code>:总和等于 total;max − min ≤ 1</td></tr>
+    <tr><td><b>逆运算</b></td><td>撤销它并得回输入</td><td><code>decode(encode(x)) == x</code></td></tr>
+    <tr><td><b>参考实现</b></td><td>一个慢但显然正确的版本</td><td>你的排序对比 <code>sorted</code>(差分测试)</td></tr>
+    <tr><td><b>蜕变关系</b></td><td>把相关输入的输出联系起来</td><td>更重的绝不会更便宜: $w_1 &lt; w_2 \Rightarrow c(w_1) \le c(w_2)$</td></tr>
+  </table>
+  <aside class="notes">通俗地说:不变量是始终成立的规则;encode 把数据变成另一种格式,decode 则还原;差分测试运行两个实现并比较;蜕变关系把相关输入的输出联系起来,例如“更重的不会更便宜”;箭头读作“蕴含”。</aside>
+</section>
+
+<section>
+  <h2>最常见的缺陷:从代码中复制来的预言</h2>
+  <div id="graph-locked"></div>
+  <aside class="notes">这就是实验 5.3。AI 读了有缺陷的代码,算出它返回什么,然后把它写成预期值。</aside>
+</section>
+
+<section>
+  <h2>演示:固化缺陷的测试</h2>
+  <div id="term-locked"></div>
+  <div class="callout ai smaller">已知答案必须<b>来自规格,而不是来自运行代码</b>。如果你把代码返回的值粘贴进断言,你写出的测试断言的就是代码当前所做的一切,缺陷也包括在内。</div>
+</section>
+
+<section>
+  <h2>基于性质的测试</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+from hypothesis import given, strategies as st
+
+@given(st.floats(0.01, 30), st.floats(0.01, 30))
+def test_heavier_never_cheaper(w1, w2):
+    low, high = sorted([w1, w2])
+    assert (shipping_cost(low, "US")
+            &lt;= shipping_cost(high, "US"))
+      </code></pre>
+      <p class="smaller">描述一条性质;库会生成数百个输入,包括刁钻的输入。</p>
+    </div>
+    <div id="cells-shrink"></div>
+  </div>
+  <aside class="notes">Hypothesis 是一个 Python 库(别人编写的可复用代码)。@given 让它来提供参数,st.floats 说明要生成哪种数字,而收缩(shrinking)指它把失败的输入缩减为仍然失败的最小示例。</aside>
+</section>
+
+<!-- ============================================================ DOUBLES -->
+<section class="section-slide">
+  <h2>5 · 测试替身</h2>
+  <p>把时钟、网络和数据库换成你能控制的东西</p>
+</section>
+
+<section>
+  <h2>把依赖传进来</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">难以测试</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open():
+    return 9 &lt;= datetime.now().hour &lt; 17
+      </code></pre>
+      <p class="smaller">答案取决于你何时运行测试。在 10:00 写的测试到 18:00 就会失败。</p>
+    </div>
+    <div>
+      <h4 class="good">易于测试</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open(now: datetime) -> bool:
+    return 9 &lt;= now.hour &lt; 17
+
+assert is_store_open(datetime(2026, 3, 1, 16, 59))
+assert not is_store_open(datetime(2026, 3, 1, 17, 0))
+      </code></pre>
+      <p class="smaller">由调用者提供时间。边界(16:59、17:00)就变成一行的测试。</p>
+    </div>
+  </div>
+  <aside class="notes">依赖是代码需要从自身之外获得的任何东西,例如时钟。datetime.now() 读取真实的当前时间,每次运行都不同;把时间作为参数传入,就让测试可以自己选择时间。</aside>
+</section>
+
+<section>
+  <h2>桩、伪实现和模拟对象</h2>
+  <div id="graph-doubles"></div>
+  <aside class="notes">通俗地说:测试替身是真实组件的替身。桩返回预先准备好的答案,伪实现是可用的简化版本(例如用内存中的字典代替数据库),模拟对象记录自己被如何调用,让测试可以检查。</aside>
+</section>
+
+<section>
+  <h2>演示:一个伪实现和一个模拟对象,都是真实的</h2>
+  <div class="cols">
+    <pre class="smaller"><code class="language-python" data-trim>
+class FakeMailer:                 # fake
+    def __init__(self): self.outbox = []
+    def send(self, to, body):
+        self.outbox.append((to, body))
+
+TODAY = date(2026, 3, 1)          # stub "today"
+USERS = [
+  {"email": "a@x.org", "expires": date(2026, 3, 8)},  # day 7
+  {"email": "b@x.org", "expires": date(2026, 3, 9)},  # day 8
+]
+
+def test_fake():
+    mailer = FakeMailer()
+    assert send_reminders(USERS, TODAY, mailer) == 1
+    assert mailer.outbox == [("a@x.org", "Your subscription expires soon")]
+
+def test_mock():
+    mailer = Mock()
+    send_reminders(USERS, TODAY, mailer)
+    mailer.send.assert_called_once_with(
+        "a@x.org", "Your subscription expires soon")
+    </code></pre>
+    <div>
+      <div id="term-doubles"></div>
+      <p class="smaller">第 7 天与第 8 天是边界。有了桩化的日期,它是一个确定性的测试,而不是只在某些天才通过的测试。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>过度模拟</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_checkout(mocker):
+    mocker.patch("shop.price_of", return_value=500)
+    mocker.patch("shop.apply_tax", return_value=540)
+    mocker.patch("shop.charge_card", return_value=True)
+    assert checkout(cart) is True
+    shop.apply_tax.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>每个协作者都被替换了,包括<b>我们自己的</b>定价和税务逻辑。</p>
+      <ul class="crosses tight">
+        <li>税务有缺陷?照样通过:<code>apply_tax</code> 被模拟了。</li>
+        <li>重构成内联计算税?会失败,尽管行为完全相同。</li>
+      </ul>
+      <div class="callout">要问:<b>如果真实行为坏了,这个测试会失败吗?</b>优先使用真实对象和伪实现;只对真正的外部边界(支付服务商)使用模拟。</div>
+    </div>
+  </div>
+  <aside class="notes">mocker.patch 在测试期间用一个模拟对象替换指定名字的函数。协作者是这段代码所调用的另一段代码。</aside>
+</section>
+
+<!-- ============================================================ COVERAGE -->
+<section class="section-slide">
+  <h2>6 · 覆盖率</h2>
+  <p>它告诉你什么<i>没有</i>被测试。它无法告诉你什么<i>被检查</i>过。</p>
+</section>
+
+<section>
+  <h2>实测的行覆盖率</h2>
+  <p class="smaller">两个套件实际执行了 <code>shipping_cost</code> 的哪些行(真实的跟踪)。</p>
+  <div id="trace-cov"></div>
+  <aside class="notes">第二个套件是 AI 在被要求“高覆盖率”时会产出的那种:它在每个区域都调用函数,断言只是“> 0”之类。每一条可执行语句都运行了。下一张幻灯片:它能发现多少缺陷。“被执行”指该行在测试期间至少运行过一次。跟踪(trace)是这次执行的逐步记录。</aside>
+</section>
+
+<section>
+  <h2>行覆盖率与分支覆盖率</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>行覆盖率:</b>被执行的行所占的比例。</p>
+      <p><b>分支覆盖率:</b>被执行的判定结果所占的比例:每个 <code>if</code> 既要为真<i>又</i>要为假。</p>
+      <pre><code class="language-python" data-trim>
+if express:
+    cost *= 2
+return cost
+      </code></pre>
+      <p>一个带 <code>express=True</code> 的测试会运行全部三行(行覆盖率 100%),却从不走假分支(分支覆盖率 50%)。</p>
+    </div>
+    <div class="callout warn smaller">
+      两者都不衡量结果是否<b>被检查</b>。一个调用了每个函数却不做任何断言的测试,覆盖率是 100%。用 <code>pytest --cov --cov-branch</code> 找出未测试的代码,再用变异测试来评判测试。
+    </div>
+  </div>
+  <aside class="notes">分支是 if 语句可能走向的一种方式(真或假)。pytest --cov 是通过 pytest-cov 插件报告覆盖率的命令;--cov-branch 增加分支测量。</aside>
+</section>
+
+<!-- ============================================================ MUTATION -->
+<section class="section-slide">
+  <h2>7 · 变异测试</h2>
+  <p>如果我植入一个小缺陷,我的测试会发现吗?</p>
+</section>
+
+<section>
+  <h2>它如何工作</h2>
+  <div id="graph-mutation"></div>
+  <aside class="notes">变异体(mutant)是带有一个故意植入的小缺陷(例如把 <= 改成 <)的代码副本。“被杀死”指至少有一个测试在它上面失败,这是好事;“存活”指所有测试仍然通过,意味着测试漏掉了一个貌似合理的缺陷。</aside>
+</section>
+
+<section>
+  <h2>演示:起始套件</h2>
+  <div id="term-mutants"></div>
+  <aside class="notes">run_mutants.py 在两个起始测试上的真实输出。两个测试,杀死三个。run_mutants.py 是实验文件夹中的一个小型 Python 程序:你在终端中用 python3 run_mutants.py 运行它(模块 04)。</aside>
+</section>
+
+<section>
+  <h2>三个套件,十四个缺陷</h2>
+  <p class="smaller">来自 <code>run_mutants.py</code> 的真实结果。 <span class="tag green">被杀死</span> <span class="tag red">存活</span></p>
+  <div id="cells-mut"></div>
+</section>
+
+<section>
+  <h2>等价变异体</h2>
+  <p class="smaller">把 <code>elif weight_kg &lt;= 5:</code> 改成 <code>elif weight_kg &lt; 5:</code>。代码不同了。行为呢?</p>
+  <div id="cells-equiv"></div>
+  <aside class="notes">等价变异体改变了代码,但不改变其行为(这里重量恰好为 5 时两种写法费用相同),所以没有测试能杀死它,它不计入得分。</aside>
+</section>
+
+<section>
+  <h2>被杀死的变异体是什么样子</h2>
+  <div id="term-fail"></div>
+  <aside class="notes">针对“费用被加急翻倍”变异体运行基于规格的套件得到的真实 pytest 输出。参数化的名字准确告诉你是决策表的哪一行发现了它。</aside>
+</section>
+
+<section>
+  <h2>变异得分的实际应用</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>得分</b> = 被杀死数 ÷(总数 − 等价数)</li>
+      <li>每个存活者都是一个你的测试看不到的、貌似合理的缺陷。写出能杀死它的测试。</li>
+      <li>工具:<b>mutmut</b>(Python)、<b>Stryker</b>(JS/TS)、<b>PIT</b>(Java)。它们会自动生成数百个变异体。</li>
+      <li>在大型代码库上很慢:只对改动的文件运行,或在夜间运行</li>
+    </ul>
+    <div class="callout ok smaller">对于 AI 编写的测试,变异得分是你能得到的最诚实的单一数字。覆盖率奖励调用代码;变异测试奖励<b>检查</b>代码。</div>
+  </div>
+</section>
+
+<!-- ============================================================ AI WORKFLOW -->
+<section class="section-slide">
+  <h2>8 · 借助 AI 测试</h2>
+  <p>验收测试归你所有。AI 来写代码。</p>
+</section>
+
+<section>
+  <h2>测试先行,AI 辅助</h2>
+  <div id="graph-tdd"></div>
+  <aside class="notes">TDD(测试驱动开发)指先写测试,再写代码直到测试通过。这里是你编写验收测试,AI 编写代码。</aside>
+</section>
+
+<section>
+  <h2>AI 辅助测试的规则</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>根据规格编写或评审测试</b>,在实现之前或独立于实现</li>
+      <li><b>作者分离:</b>不要让写了代码的那个会话根据代码推导测试。它带着同样的误解。</li>
+      <li><b>保护测试:</b>告诉智能体不要修改测试文件;以格外怀疑的态度评审每一处测试差异</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>像读代码一样读 AI 的测试:</b>每个预期值是否有规格依据?输入是否触及边界?</li>
+      <li><b>保留回归测试:</b>你修复的每个缺陷,都要有一个本来能发现它的测试</li>
+      <li><b>度量:</b>用分支覆盖率找出缺口,用变异得分评判强度</li>
+    </ul>
+  </div>
+  <aside class="notes">会话(session)是一次连续的 AI 对话。回归测试防止旧缺陷重新出现。作者分离指由谁来写。</aside>
+</section>
+
+<section>
+  <h2>测试被削弱,出现在一个看起来很真实的差异中</h2>
+  <pre><code class="language-diff" data-trim data-line-numbers="4-5|8|12-15">
+--- a/test_shipping.py
++++ b/test_shipping.py
+ def test_express_international():
+-    assert shipping_cost(1, "DE", express=True) == 2500
++    assert shipping_cost(1, "DE", express=True) == 4000
+
++@pytest.mark.skip(reason="flaky")
+ def test_rejects_lowercase_country():
+     with pytest.raises(ValueError):
+         shipping_cost(1, "de")
+
+ def test_heavy_parcel():
+-    assert shipping_cost(7, "US") == 1000
++    try:
++        assert shipping_cost(7, "US") == 1000
++    except AssertionError:
++        pass
+  </code></pre>
+  <p class="smaller">智能体被告知“修复失败的测试”。它改了预期值、跳过了一个测试,还吞掉了一个断言。所有测试都通过了。<b>拒绝整个差异。</b></p>
+  <aside class="notes">差异列出改动:以 - 开头的行被删除,以 + 开头的行被添加。@pytest.mark.skip 告诉 pytest 忽略某个测试;try/except 捕获错误并把它隐藏起来,所以这个断言永远不会失败。</aside>
+</section>
+
+<section>
+  <h2>练习:评审这些 AI 编写的测试</h2>
+  <div id="cells-review"></div>
+  <aside class="notes">同义反复指它重复代码自己的公式,所以只能与代码一致;弱指即使答案错了断言也会通过;被锁定指它把代码当前(可能有缺陷)的输出奉为标准。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何在这方面出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>表现</th><th>检测</th></tr>
+    <tr><td>预言来自代码</td><td><code>== 4000</code>,因为那就是有缺陷的代码返回的值</td><td>对照规格核对每个预期值</td></tr>
+    <tr><td>同义反复</td><td><code>f(x) == f(x)</code>,或与代码相同的公式</td><td>预言必须独立</td></tr>
+    <tr><td>只走顺利路径</td><td>普通输入;没有边界,没有无效输入</td><td>把测试对应到划分表和边界表上</td></tr>
+    <tr><td>弱断言</td><td><code>is not None</code>、<code>&gt; 0</code>,或根本没有断言</td><td>读每个断言;变异测试</td></tr>
+    <tr><td>过度模拟</td><td>模拟自己的辅助函数;对调用顺序做断言</td><td>行为坏了它会失败吗?</td></tr>
+    <tr><td>削弱测试</td><td>改动预期值、<code>skip</code>、<code>try/except</code></td><td>评审测试的差异;禁止编辑测试</td></tr>
+    <tr><td>不确定性</td><td>真实时钟、不带种子的随机数、网络</td><td>多次运行套件;用 grep 查找 <code>now()</code></td></tr>
+    <tr><td>夸大的声明</td><td>“这些测试覆盖了所有边界情形”</td><td>覆盖率和变异得分</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>我们跳过什么(以及原因)</h2>
+  <ul class="smaller">
+    <li><b>手工编写大型套件:</b>AI 起草它们;你来设计、评审并衡量它们</li>
+    <li><b>形式化验证:</b>对关键系统很有价值,在产品团队中很少见。契约和性质能带来其中大部分好处。</li>
+    <li><b>框架细节</b>(fixture 作用域、插件):需要时再查</li>
+    <li><b>集成、端到端、契约、负载测试:</b>模块 16 和 21,届时已经有可以集成的系统了</li>
+  </ul>
+  <aside class="notes">形式化验证指用数学方法证明代码正确。契约测试检查两个服务对它们的接口是否达成一致;负载测试检查在许多用户同时使用时的行为。</aside>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>每个预期值都来自规格,推理过程清晰可见?</li>
+      <li>每个等价类都覆盖,包括无效类?</li>
+      <li>每个边界的两侧都测试了?</li>
+      <li>相互作用的规则被覆盖(决策表、两两组合)?</li>
+      <li>每个断言都足够具体,以至于会失败?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>确定性:没有真实时钟、网络、不带种子的随机性?</li>
+      <li>模拟仅限于真正的外部边界?</li>
+      <li>是否有测试文件被修改、跳过或削弱?</li>
+      <li>分支覆盖率和变异得分如何?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>5.1 手工设计边界与等价类测试</b><br>仅根据规格制作划分表、边界表和决策表。把起始套件从 3/14 提升到 14/14。</div>
+    <div class="callout lab smaller"><b>5.2 对 AI 测试做变异测试</b><br>由规格生成与由代码生成的 AI 测试,小模型与大模型。比较变异得分。</div>
+    <div class="callout lab smaller"><b>5.3 固化缺陷的测试</b><br>植入“费用被翻倍”的缺陷,看着 AI 写出把它奉为标准的测试。</div>
+    <div class="callout lab smaller"><b>5.4(选做)基于性质的测试</b><br>为模块 02 的 <code>parse_duration</code> 编写 Hypothesis 性质。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>哪一个单独的输入能杀死变异体 <code>if weight_kg &lt;= 1</code> → <code>&lt; 1</code>?</li>
+      <li class="fragment" data-fragment-index="1">一个套件有 100% 的行覆盖率和 20% 的变异得分。这说明什么?</li>
+      <li class="fragment" data-fragment-index="2">2 公斤、"FR"、加急的预期费用是多少?</li>
+      <li class="fragment" data-fragment-index="3">一个 AI 测试断言 <code>shipping_cost(7, "US") == 800 + 100 * math.ceil(7 - 5)</code>。好还是不好?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 恰好 1 公斤:原代码给出 500,变异体给出 800。(2) 测试运行了代码,却很少检查结果:弱断言。(3) 800 × 2 + 1500 = 3100。(4) 同义反复:它重复了实现的公式,所以错误的公式会与自己一致。应该写 <code>1000</code>,并把算式写在注释里。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>测试是关于特定输入的证据。<b>选择输入</b>是核心技能。</li>
+    <li>划分、<b>边界</b>、决策表和特殊值</li>
+    <li>预期答案<b>来自规格</b>。从代码派生出的测试会把它的缺陷固化下来。</li>
+    <li>使用独立的预言:已知答案、性质、逆运算、参考实现、蜕变关系</li>
+    <li>覆盖率显示什么没有运行;<b>变异测试</b>显示什么没有被检查</li>
+    <li>注入时间和随机性;<b>只对真正的外部边界使用模拟</b></li>
+    <li>验收测试归你所有,让测试的作者与代码的作者分离,仔细审视每一处测试差异</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { s: svgEl, esc } = Viz.util;
+  // The lab's spec, reimplemented to drive visualizations (matches lab/shipping.py).
+  function cost(w, country = 'US', express = false) {
+    if (w <= 0 || w > 30) return NaN;
+    let c = w <= 1 ? 500 : w <= 5 ? 800 : 800 + 100 * Math.ceil(+(w - 5).toFixed(9));
+    if (express) c *= 2;
+    if (country !== 'US') c += 1500;
+    return c;
+  }
+
+  // ---------------------------------------------------------------- test diagram
+  Viz.graph('#graph-test', {
+    width: 960, height: 330, directed: true, interval: 1600,
+    nodes: [
+      { id: 'in', x: 90, y: 110, shape: 'rect', w: 150, h: 56, label: '输入', sub: '(0.5, "US")' },
+      { id: 'code', x: 330, y: 110, shape: 'rect', w: 180, h: 60, label: 'shipping_cost', sub: '被测代码' },
+      { id: 'out', x: 560, y: 110, shape: 'rect', w: 130, h: 56, label: '实际值', sub: '500' },
+      { id: 'spec', x: 330, y: 260, shape: 'rect', w: 180, h: 60, label: '预言', sub: '规格:≤ 1 公斤 → 500' },
+      { id: 'exp', x: 560, y: 260, shape: 'rect', w: 130, h: 56, label: '预期值', sub: '500' },
+      { id: 'cmp', x: 790, y: 185, shape: 'rect', w: 150, h: 60, label: 'assert ==', sub: '' },
+    ],
+    edges: [{ from: 'in', to: 'code' }, { from: 'code', to: 'out' }, { from: 'in', to: 'spec' }, { from: 'spec', to: 'exp' }, { from: 'out', to: 'cmp' }, { from: 'exp', to: 'cmp' }],
+    frames: [
+      { caption: '一个测试需要三样东西:一个输入、代码的实际输出,以及来自别处的<b>预期</b>输出' },
+      { nodes: { in: 'current' }, packets: [{ from: 'in', to: 'code', label: '0.5 公斤' }], caption: '用选定的输入运行代码' },
+      { nodes: { code: 'current', out: 'blue' }, packets: [{ from: 'code', to: 'out', label: '500' }], caption: '它返回 500' },
+      { nodes: { spec: 'purple', exp: 'purple' }, packets: [{ from: 'spec', to: 'exp', label: '500' }], caption: '<b>预言</b>说明它<i>应该</i>返回什么。这里是:规格,手工计算。' },
+      { nodes: { cmp: { cls: 'ok', sub: '通过 ✓' } }, packets: [{ from: 'out', to: 'cmp', label: '500' }, { from: 'exp', to: 'cmp', label: '500', cls: 'purple' }], caption: '<b>断言</b>比较二者。通过意味着:<i>在这个输入上</i>是正确的。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- input space
+  (() => {
+    const R = 5, C = 20;
+    const bug = new Set(['3-14', '3-15']);
+    const tested = (k) => {
+      const all = [['0-2'], ['0-2', '2-6'], ['0-2', '2-6', '1-10', '4-1'], ['0-2', '2-6', '1-10', '4-1', '3-14']];
+      return new Set(all[k] || []);
+    };
+    const frame = (k, showBug, cap) => {
+      const t = tested(k);
+      return {
+        rows: Array.from({ length: R }, (_, r) => ({ label: '', cells: Array.from({ length: C }, (_, c) => {
+          const id = `${r}-${c}`;
+          const isBug = bug.has(id);
+          return { v: t.has(id) ? (isBug ? '✕' : '✓') : '', cls: t.has(id) ? (isBug ? 'bad' : 'ok') : showBug && isBug ? 'bad' : '' };
+        }) })), caption: cap };
+    };
+    Viz.cells('#cells-space', {
+      interval: 1600,
+      frames: [
+        frame(-1, false, '100 个可能的输入(真实的空间是无限的)'),
+        frame(0, false, '一个测试通过'),
+        frame(1, false, '两个测试通过'),
+        frame(2, false, '四个测试通过。这个函数正确吗?'),
+        frame(2, true, '缺陷一直都在,藏在没人试过的输入里(比如刚好高于 5 公斤的重量)'),
+        frame(3, true, '在<b>边界</b>处选取的测试能发现它。选择<i>测试哪些</i>输入就是技能所在。'),
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- AAA trace
+  Viz.trace('#trace-aaa', {
+    code: `
+def test_express_doubles_base_cost_for_domestic():
+    # Arrange: set up inputs
+    weight, country = 1, "US"
+    # Act: call the code
+    cost = shipping_cost(weight, country, express=True)
+    # Assert: check the outcome
+    assert cost == 1000
+
+def test_express_international_fee_not_doubled():
+    cost = shipping_cost(1, "DE", express=True)
+    assert cost == 2500   # 500*2 + 1500`,
+    outputLabel: 'pytest',
+    frames: [
+      { line: 3, vars: { weight: 1, country: "'US'" }, caption: '<b>Arrange</b>:输入,命名得让测试读起来像规格' },
+      { line: 5, vars: { weight: 1, country: "'US'", cost: 1000 }, caption: '<b>Act</b>:对被测代码恰好调用一次' },
+      { line: 7, vars: { weight: 1, country: "'US'", cost: 1000 }, out: '.', caption: '<b>Assert</b>:1000 == 1000(规格:基础 500,加急翻倍)' },
+      { line: 10, vars: { cost: 2500 }, out: '.', caption: '第二个测试,针对正确的代码' },
+      { line: 11, vars: { cost: 2500 }, out: '..\n2 passed', caption: '2500 = 500 × 2 + 1500。费用在翻倍之后再加。' },
+      { line: 10, vars: { cost: 4000 }, out: '.', caption: '现在针对“费用被加急翻倍”的缺陷运行……' },
+      { line: 11, vars: { cost: 4000 }, out: '.F\nE   AssertionError: assert 4000 == 2500', error: 'assert 4000 == 2500', caption: '失败信息会指出测试名并显示两个值。好的名字让失败不言自明。' },
+    ],
+  });
+
+  Viz.terminal('#term-param', {
+    title: 'pytest -v', interval: 1400,
+    steps: [
+      { cmd: 'python3 -m pytest -v test_spec.py', out: 'test_base_cost_by_weight[0.01-500] PASSED\ntest_base_cost_by_weight[1-500] PASSED\ntest_base_cost_by_weight[1.01-800] PASSED\ntest_base_cost_by_weight[5-800] PASSED\ntest_base_cost_by_weight[5.1-900] PASSED\ntest_base_cost_by_weight[6.0-900] PASSED\n…\n20 passed in 0.01s', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- number line (custom)
+  function numberLine(sel, frames) {
+    const dom = [-0.6, 0, 1, 5, 6.2, 29.6, 30, 30.7];
+    const xs = [40, 120, 300, 520, 700, 790, 860, 930];
+    const X = (w) => {
+      for (let k = 0; k < dom.length - 1; k++) if (w <= dom[k + 1] || k === dom.length - 2) {
+        const t = (w - dom[k]) / (dom[k + 1] - dom[k]);
+        return xs[k] + t * (xs[k + 1] - xs[k]);
+      }
+    };
+    const regions = [
+      { id: 'inv1', a: -0.6, b: 0, label: '无效 ≤ 0', color: '#fee2e2', text: '#dc2626' },
+      { id: 't1', a: 0, b: 1, label: '(0, 1] → 500', color: '#dbe7ff', text: '#2563eb' },
+      { id: 't2', a: 1, b: 5, label: '(1, 5] → 800', color: '#d1fae5', text: '#059669' },
+      { id: 't3', a: 5, b: 30, label: '(5, 30] → 800 + 100/不足一公斤按一公斤计', color: '#ede9fe', text: '#7c3aed' },
+      { id: 'inv2', a: 30, b: 30.7, label: '> 30', color: '#fee2e2', text: '#dc2626' },
+    ];
+    return Viz.custom(sel, {
+      frames, interval: 1500,
+      init(stage) {
+        const svg = svgEl('svg', { viewBox: '0 0 960 320', class: 'nl-svg' });
+        this.regionEls = {};
+        regions.forEach((r) => {
+          const g = svgEl('g', { class: 'region off' });
+          g.append(svgEl('rect', { x: X(r.a), y: 120, width: X(r.b) - X(r.a), height: 46, fill: r.color, rx: 4 }));
+          const t = svgEl('text', { x: (X(r.a) + X(r.b)) / 2, y: 106, 'text-anchor': 'middle', class: 'rlabel', fill: r.text, style: `fill:${r.text}` });
+          t.textContent = r.label; g.append(t);
+          svg.append(g); this.regionEls[r.id] = g;
+        });
+        svg.append(svgEl('line', { class: 'axis', x1: 30, y1: 166, x2: 940, y2: 166 }));
+        const brk = svgEl('text', { x: (X(6.2) + X(29.6)) / 2, y: 172, 'text-anchor': 'middle', style: 'font:800 22px var(--font);fill:#64748b' }); brk.textContent = '≈'; svg.append(brk);
+        [0, 1, 5, 6, 30].forEach((v) => {
+          const g = svgEl('g', { class: 'tick' });
+          g.append(svgEl('line', { x1: X(v), y1: 160, x2: X(v), y2: 174, stroke: '#64748b', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: X(v), y: 192, 'text-anchor': 'middle' }); t.textContent = v; g.append(t);
+          svg.append(g);
+        });
+        this.ptLayer = svgEl('g'); svg.append(this.ptLayer);
+        stage.append(svg);
+      },
+      render(f) {
+        regions.forEach((r) => this.regionEls[r.id].classList.toggle('off', !(f.regions || []).includes(r.id)));
+        this.ptLayer.innerHTML = '';
+        const pts = f.points || [];
+        pts.forEach((p, k) => {
+          const g = svgEl('g', { class: 'pt' });
+          const x = X(p.w);
+          const near = (q) => q && Math.abs(X(q.w) - x) < 40;
+          const anchor = near(pts[k + 1]) ? 'end' : near(pts[k - 1]) ? 'start' : 'middle';
+          const lvl = anchor === 'middle' ? 0 : 1;
+          const tx = anchor === 'end' ? x - 4 : anchor === 'start' ? x + 4 : x;
+          const color = p.cls === 'bad' ? '#dc2626' : p.cls === 'hl' ? '#d97706' : '#1d2433';
+          const y = 236 + lvl * 34 + (anchor === 'start' ? 34 : 0);
+          g.append(svgEl('line', { x1: x, y1: 166, x2: x, y2: y - 4, stroke: color, 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+          g.append(svgEl('circle', { cx: x, cy: 166, r: 7, fill: color, stroke: '#fff', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: tx, y, 'text-anchor': anchor }); t.textContent = p.label != null ? p.label : p.w; t.style.fill = color;
+          g.append(t);
+          svgEl && this.ptLayer.append(g);
+        });
+      },
+    });
+  }
+  numberLine('#nl-partition', [
+    { regions: [], caption: '规格中的 <code>weight_kg</code>' },
+    { regions: ['t1', 't2', 't3'], caption: '三个<b>有效</b>类:规格对每一类的计算方式不同' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: '两个<b>无效</b>类:必须抛出 ValueError' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: -0.3, label: '-1 → 错误', cls: 'bad' }, { w: 0.5, label: '0.5 → 500' }, { w: 3, label: '3 → 800' }, { w: 12, label: '12 → 1500' }, { w: 30.4, label: '31 → 错误', cls: 'bad' }], caption: '每类一个代表:5 个测试。必要,但不充分。缺陷藏在边缘。' },
+  ]);
+  numberLine('#nl-boundary', [
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: '类与类之间的每个边界,都是 <code>&lt;</code> 与 <code>&lt;=</code> 有区别的地方' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 错误', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }], caption: '下限:0(无效)和 0.01(有效)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 错误', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }], caption: '1 公斤:恰好在(500)与刚好高于(800)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 错误', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }], caption: '5 公斤,以及“不足一公斤按一公斤计”规则自己的边界 6.0 / 6.01' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 错误', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }, { w: 30, label: '30 → 3300' }, { w: 30.35, label: '30.01 → 错误', cls: 'bad' }], caption: '上限:30(有效,800 + 100 × 25 = 3300)和 30.01(无效)。十个边界测试。' },
+  ]);
+
+  Viz.plot('#plot-cost', {
+    x: [0, 30], y: [0, 5000], samples: 900, interval: 1600, xlabel: '重量(公斤)', ylabel: '费用(美分)',
+    series: [
+      { label: 'US,标准', f: (w) => cost(w), color: 0, caption: '平坦,在 1 公斤处跳变,平坦到 5 公斤,然后每个不足一公斤按一公斤计的部分 +100' },
+      { label: 'US,加急', f: (w) => cost(w, 'US', true), color: 1, caption: '加急使每一档都翻倍' },
+      { label: 'DE,加急', f: (w) => cost(w, 'DE', true), color: 4, dashed: true, caption: '国际件:加急曲线恰好上移 1500。这就是规则 5 的图示。“费用被翻倍”的缺陷会使它上移 3000。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- country cells
+  (() => {
+    const cases = [
+      ['"US"', '有效,国内', '500', 'ok'],
+      ['"DE"', '有效,国际', '2000', 'ok'],
+      ['"us"', '无效:小写', 'ValueError', 'bad'],
+      ['"USA"', '无效:3 个字母', 'ValueError', 'bad'],
+      ['"U1"', '无效:不是字母', 'ValueError', 'bad'],
+      ['""', '无效:空', 'ValueError', 'bad'],
+      ['"ÉS"', '??? 非 ASCII 字母', '2000', 'hl'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, cls, res, color], j) => ({ label: '', cells: [{ v: c, w: 2, cls: j === k ? 'cur' : '' }, { v: j < k ? cls : '', w: 4 }, { v: j < k ? res : '?', w: 2, cls: j < k ? color : 'empty' }] })),
+        caption: k === 0 ? 'shipping_cost(1, country)' : k === cases.length ? '<b>“ÉS”被接受了</b>:Python 的 isupper() 和 isalpha() 允许任何 Unicode 字母。规格是这个意思吗?测试暴露了歧义;由人来决定。' : '',
+      });
+    }
+    Viz.cells('#cells-country', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- decision table
+  (() => {
+    const rows = [[false, false], [true, false], [false, true], [true, true]];
+    const head = { label: '', cells: [{ v: '加急', w: 2, cls: 'ghost' }, { v: '国际件', w: 2, cls: 'ghost' }, { v: '预期值(1 公斤)', w: 4, cls: 'ghost' }] };
+    const calc = (e, i) => (e && i ? '500 × 2 + 1500 = 2500' : e ? '500 × 2 = 1000' : i ? '500 + 1500 = 2000' : '500');
+    const frames = [];
+    for (let k = 0; k <= 4; k++) {
+      frames.push({
+        rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? '是' : '否', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: i ? '是' : '否', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? calc(e, i) : '', w: 4, cls: j < k ? (j === 3 ? 'ok' : 'blue') : 'empty' }] }))),
+        caption: k === 0 ? '两条是/否规则 → 四种组合' : k === 4 ? '最后一行才是关键……' : '',
+      });
+    }
+    frames.push({
+      rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? '是' : '否', w: 2 }, { v: i ? '是' : '否', w: 2 }, { v: calc(e, i), w: 4, cls: j === 3 ? 'ok' : 'blue' }] })), [{ label: '顺序错误', cells: [{ v: '', w: 2, cls: 'ghost' }, { v: '', w: 2, cls: 'ghost' }, { v: '(500 + 1500) × 2 = 4000', w: 4, cls: 'bad' }], note: '✕' }]),
+      caption: '在翻倍<i>之前</i>加费用的实现会得到 4000。只有“是/是”那一行能发现它。',
+    });
+    Viz.cells('#cells-decision', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- pairwise
+  (() => {
+    const pw = [['US', '≤1', 'F'], ['US', '1–5', 'T'], ['US', '>5', 'F'], ['DE', '≤1', 'T'], ['DE', '1–5', 'F'], ['DE', '>5', 'T'], ['JP', '≤1', 'F'], ['JP', '1–5', 'T'], ['JP', '>5', 'T']];
+    const pairs = { 'country×tier': [0, 1], 'country×express': [0, 2], 'tier×express': [1, 2] };
+    const frames = [{ rows: pw.map((r) => ({ label: '', cells: r.map((v) => ({ v })) })), caption: '9 个测试而不是 18 个' }];
+    Object.entries(pairs).forEach(([name, [a, b]]) => {
+      const seen = new Set(pw.map((r) => r[a] + '|' + r[b]));
+      frames.push({ rows: pw.map((r) => ({ label: '', cells: r.map((v, k) => ({ v, cls: k === a || k === b ? 'blue' : 'dim' })) })), caption: `每一对 <b>${name}</b> 至少出现一次:覆盖了 ${seen.size} 个不同的对` });
+    });
+    Viz.cells('#cells-pairwise', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- locked-in oracle
+  Viz.graph('#graph-locked', {
+    width: 960, height: 330, directed: true, interval: 1700,
+    nodes: [
+      { id: 'bug', x: 120, y: 90, shape: 'rect', w: 190, h: 60, label: '有缺陷的代码', sub: '费用在翻倍之前添加' },
+      { id: 'ai', x: 420, y: 90, shape: 'rect', w: 170, h: 60, label: 'AI', sub: '“为这段代码写测试”' },
+      { id: 'test', x: 720, y: 90, shape: 'rect', w: 230, h: 60, label: '测试', sub: '== 4000' },
+      { id: 'fix', x: 120, y: 250, shape: 'rect', w: 190, h: 60, label: '修复后的代码', sub: '符合规格' },
+      { id: 'res', x: 720, y: 250, shape: 'rect', w: 230, h: 60, label: '结果', sub: '' },
+    ],
+    edges: [{ from: 'bug', to: 'ai' }, { from: 'ai', to: 'test' }, { from: 'test', to: 'res', id: 'tr' }, { from: 'fix', to: 'res' }],
+    frames: [
+      { nodes: { bug: 'bad', fix: { hidden: true }, res: { hidden: true } }, caption: '代码有缺陷:1 公斤、DE、加急返回 4000,而不是 2500' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'bug', to: 'ai', label: '代码', cls: 'bad' }], caption: 'AI 拿到的是代码,而不是规格' },
+      { nodes: { test: 'amber' }, packets: [{ from: 'ai', to: 'test', label: '预期值 = 4000', cls: 'purple' }], caption: '它算出代码会返回什么,并把它写成“预期值”' },
+      { nodes: { res: { hidden: false, cls: 'ok', sub: '通过 ✓(针对有缺陷的代码)' } }, caption: '测试通过了。它现在在<b>保护这个缺陷</b>。' },
+      { nodes: { fix: { hidden: false, cls: 'ok' }, bug: 'down', res: { cls: 'bad', sub: '在修复后失败 ✕' } }, packets: [{ from: 'fix', to: 'res', label: '2500', cls: 'ok' }], caption: '有人修复了代码。测试失败了,于是这个“修复”看起来像是回归,并被回退。' },
+    ],
+  });
+
+  Viz.terminal('#term-locked', {
+    title: 'pytest', interval: 1700,
+    steps: [
+      { comment: 'test_locked.py:  assert shipping_cost(1, "DE", express=True) == 4000', cmd: 'cd bug && python3 -m pytest -q test_locked.py', out: '.                                        [100%]\n1 passed in 0.00s', cls: 'ok', caption: '针对有缺陷的代码:绿色(通过)' },
+      { cmd: 'cd ../lab && python3 -m pytest -q --tb=line test_locked.py', out: '/private/tmp/slides-05/lab/test_locked.py:4: AssertionError: assert 2500 == 4000\nFAILED test_locked.py::test_express_international - AssertionError: assert 25...\n1 failed in 0.00s', cls: 'err', caption: '针对正确的实验代码:红色(失败)。错的是测试,不是代码。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- shrinking (illustrative)
+  Viz.cells('#cells-shrink', {
+    title: '收缩(示意)', interval: 1400,
+    frames: [
+      { rows: [{ label: '失败的', cells: [{ v: 'w1=17.38', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: '假设一个有缺陷的版本在一对随机值上失败' },
+      { rows: [{ label: '尝试', cells: [{ v: 'w1=8.0', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: '库会尝试仍然失败的更简单的值……' },
+      { rows: [{ label: '尝试', cells: [{ v: 'w1=5.5', w: 3, cls: 'bad' }, { v: 'w2=5.0', w: 3, cls: 'bad' }] }], caption: '……更小、更接近……' },
+      { rows: [{ label: '最小的', cells: [{ v: 'w1=5.01', w: 3, cls: 'hl' }, { v: 'w2=5.0', w: 3, cls: 'hl' }] }], caption: '最小反例:恰好在 5 公斤边界上。现在缺陷一目了然。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- doubles
+  Viz.graph('#graph-doubles', {
+    width: 960, height: 380, directed: true, side: true, interval: 1800,
+    nodes: [
+      { id: 'fn', x: 330, y: 190, shape: 'rect', w: 200, h: 70, label: 'send_reminders', sub: '被测代码' },
+      { id: 'clock', x: 90, y: 70, shape: 'rect', w: 150, h: 54, label: '系统时钟', sub: 'today = ?' },
+      { id: 'smtp', x: 640, y: 70, shape: 'rect', w: 160, h: 54, label: '真实 SMTP', sub: '会发送邮件!' },
+      { id: 'db', x: 640, y: 310, shape: 'db', w: 160, h: 70, label: '用户数据库', sub: '' },
+    ],
+    edges: [{ from: 'clock', to: 'fn' }, { from: 'fn', to: 'smtp' }, { from: 'db', to: 'fn' }],
+    frames: [
+      { side: '真实的依赖会让测试<b>缓慢、不稳定且危险</b>:日期每天都在变,而一次测试运行可能会给真实客户发邮件。', caption: '测试无法控制的三个依赖' },
+      { nodes: { clock: { cls: 'blue', label: '桩时钟', sub: '始终是 2026-03-01' } }, side: '<b>桩(stub)</b>:返回预先准备好的答案。<br>这里:一个固定的日期,作为 <code>today</code> 传入。', caption: '桩:预先准备好的答案' },
+      { nodes: { db: { cls: 'ok', label: '伪实现:列表', sub: '[user a, user b]' } }, side: '<b>伪实现(fake)</b>:一个可用但经过简化的实现。<br>这里:用 Python 列表代替数据库;或者一个带 <code>outbox</code> 的内存邮件发送器。', caption: '伪实现:能用,但很简单' },
+      { nodes: { smtp: { cls: 'purple', label: '模拟邮件发送器', sub: '记录调用' } }, packets: [{ from: 'fn', to: 'smtp', label: 'send(a@x.org)', cls: 'purple' }], side: '<b>模拟对象(mock)</b>:记录自己被如何调用,让测试可以对调用做断言。<br><code>mailer.send.assert_called_once_with(…)</code>', caption: '模拟对象:验证交互' },
+      { side: '只对<b>真正的外部边界</b>(邮件、支付、第三方 API)使用模拟。我们自己的逻辑应当真实运行。', caption: '现在测试又快、又确定、又安全' },
+    ],
+  });
+
+  Viz.terminal('#term-doubles', {
+    title: 'pytest', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_reminders.py', out: '2 passed in 0.02s', cls: 'ok', caption: '真实运行。两种替身验证的是同一个边界。' }],
+  });
+
+  // ---------------------------------------------------------------- coverage trace
+  const SHIP = `
+def shipping_cost(weight_kg, country, express=False):
+    if weight_kg <= 0 or weight_kg > 30:
+        raise ValueError(...)
+    if len(country) != 2 or not country.isalpha() or not country.isupper():
+        raise ValueError(...)
+
+    if weight_kg <= 1:
+        cost = 500
+    elif weight_kg <= 5:
+        cost = 800
+    else:
+        cost = 800 + 100 * math.ceil(weight_kg - 5)
+
+    if express:
+        cost *= 2
+    if country != "US":
+        cost += 1500
+    return cost`;
+  Viz.trace('#trace-cov', {
+    code: SHIP, varsLabel: '套件', interval: 2000,
+    frames: [
+      { line: [], vars: { suite: "'starter (2 tests)'" }, caption: '起始套件:<code>(0.5, "US")</code> == 500,以及 <code>(0, "US")</code> 抛出异常' },
+      { line: [2, 3, 4, 7, 8, 14, 16, 18], vars: { suite: "'starter (2 tests)'", 'lines run': '8 of 15', 'mutants killed': '3 / 14' }, caption: '高亮的是:被执行的行。第 2 档、第 3 档、加急和费用都从未运行过。覆盖率正确地指出了缺口。' },
+      { line: [], vars: { suite: "'AI \"high coverage\" (5 tests)'" }, caption: '一个 AI 套件:重量 0.5、2、7;DE 加急;两个无效输入。断言类似 <code>&gt; 0</code>。' },
+      { line: [2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18], vars: { suite: "'AI \"high coverage\" (5 tests)'", 'lines run': 'every statement', 'mutants killed': '3 / 14' }, caption: '<b>每条语句都运行了。</b>变异得分:仍然是 3 / 14。它运行了代码,却没有检查代码。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation diagram
+  Viz.graph('#graph-mutation', {
+    width: 960, height: 360, directed: true, interval: 1700,
+    nodes: [
+      { id: 'orig', x: 110, y: 180, shape: 'rect', w: 180, h: 64, label: '原始代码', sub: 'if weight_kg <= 1:' },
+      { id: 'm', x: 400, y: 180, shape: 'rect', w: 180, h: 64, label: '变异体', sub: 'if weight_kg < 1:' },
+      { id: 'tests', x: 650, y: 180, shape: 'rect', w: 150, h: 64, label: '你的测试' },
+      { id: 'k', x: 860, y: 90, shape: 'pill', w: 150, h: 48, label: '被杀死 ✓', sub: '' },
+      { id: 'sv', x: 860, y: 270, shape: 'pill', w: 150, h: 48, label: '存活 ✕' },
+    ],
+    edges: [{ from: 'orig', to: 'm', label: '一处小改动' }, { from: 'm', to: 'tests' }, { from: 'tests', to: 'k', label: '有测试失败' }, { from: 'tests', to: 'sv', label: '全部通过' }],
+    frames: [
+      { nodes: { k: { hidden: true }, sv: { hidden: true }, m: { hidden: true } }, caption: '从你的测试能通过的代码开始' },
+      { nodes: { m: { hidden: false, cls: 'amber' } }, packets: [{ from: 'orig', to: 'm', label: '<= → <', cls: 'amber' }], caption: '制造一个<b>变异体</b>:一个貌似合理的缺陷,就像程序员(或 AI)会犯的那样' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'm', to: 'tests', label: '运行' }], caption: '针对变异体运行整个套件' },
+      { nodes: { k: { hidden: false, cls: 'ok' }, tests: '' }, edges: { 'tests-k': 'ok' }, packets: [{ from: 'tests', to: 'k', label: '1 公斤处的测试失败', cls: 'ok' }], caption: '如果有测试失败,变异体就被<b>杀死</b>:你的测试本来就能发现这个缺陷' },
+      { nodes: { sv: { hidden: false, cls: 'bad' }, k: { cls: '' } }, edges: { 'tests-k': '', 'tests-sv': 'bad' }, packets: [{ from: 'tests', to: 'sv', label: '起始套件:全部通过', cls: 'bad' }], caption: '如果所有测试都通过,它就<b>存活</b>了:一个你的测试看不到的真实缺陷。起始套件从未尝试恰好 1 公斤。' },
+    ],
+  });
+
+  Viz.terminal('#term-mutants', {
+    title: 'python3 run_mutants.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 run_mutants.py', outHtml: '<span class="g">killed  </span>  allow zero weight\n<span class="r">SURVIVED</span>  reject exactly 30 kg\n<span class="r">SURVIVED</span>  1 kg boundary moved\n<span class="r">SURVIVED</span>  5 kg boundary moved to 6 kg\n<span class="r">SURVIVED</span>  round down instead of up\n<span class="r">SURVIVED</span>  wrong per-kg rate\n<span class="r">SURVIVED</span>  wrong mid-tier base\n<span class="r">SURVIVED</span>  express ignored\n<span class="g">killed  </span>  express inverted\n<span class="g">killed  </span>  international check inverted\n<span class="r">SURVIVED</span>  wrong international fee\n<span class="r">SURVIVED</span>  lowercase country accepted\n<span class="r">SURVIVED</span>  country length unchecked\n<span class="r">SURVIVED</span>  fee doubled by express\n\nEquivalent mutants (not scored):\n<span class="d">SURVIVED  5 kg boundary made strict</span>\n\n<span class="y">Mutation score: 3/14 killed</span>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation matrix (real results)
+  (() => {
+    const names = ['allow zero weight', 'reject exactly 30 kg', '1 kg boundary moved', '5 kg boundary → 6 kg', 'round down not up', 'wrong per-kg rate', 'wrong mid-tier base', 'express ignored', 'express inverted', 'intl check inverted', 'wrong intl fee', 'lowercase accepted', 'length unchecked', 'fee doubled by express'];
+    const suites = [
+      ['起始(2 个测试)', [1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0]],
+      ['AI,运行了每一行(5 个)', [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]],
+      ['根据规格(20 个)', Array(14).fill(1)],
+    ];
+    const frames = [{ rows: [{ label: '变异体编号', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n]) => ({ label: n, cells: names.map(() => ({ v: '' })) }))), caption: '来自 lab/run_mutants.py 的 14 个植入缺陷(名字见上一张幻灯片)' }];
+    suites.forEach((_, upto) => {
+      frames.push({
+        rows: [{ label: '变异体编号', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n, r], j) => ({ label: n, cells: r.map((x) => (j <= upto ? { v: x ? '✓' : '✕', cls: x ? 'ok' : 'bad' } : { v: '' })), note: j <= upto ? `${r.reduce((a, b) => a + b, 0)}/14` : '' }))),
+        caption: ['起始套件:3/14', '运行了每一行的 AI 套件:同样是 3/14(但是不同的 3 个!)', '根据规格设计:划分 + 边界 + 决策表 = 14/14'][upto],
+      });
+    });
+    frames.push(Object.assign({}, frames[3], { caption: '变异体 14(“费用被加急翻倍”)在除决策表那一行之外的所有测试面前都存活。变异体 3 需要一个恰好 1 公斤的测试。', pointers: [{ row: 0, col: 2, label: '边界', cls: 'amber' }, { row: 0, col: 13, label: '决策', cls: 'amber' }] }));
+    Viz.cells('#cells-mut', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- equivalent mutant
+  Viz.cells('#cells-equiv', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: '重量', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: '原始', cells: ['800', '800', '900'] }, { label: '变异体', cells: ['?', '?', '?'] }], caption: '只有输入 5 走了不同的路径。每个版本在那里返回什么?' },
+      { rows: [{ label: '重量', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: '原始', cells: ['800', { v: '800', sub: 'elif 分支' }, '900'] }, { label: '变异体', cells: ['800', { v: '800', sub: 'else: 800 + 100·ceil(0)', cls: 'ok' }, '900'] }], caption: '变异体在 5 公斤时:落入 <code>else</code>,计算 800 + 100 × ceil(0) = 800。答案相同。' },
+      { rows: [{ label: '重量', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: '原始', cells: ['800', '800', '900'] }, { label: '变异体', cells: ['800', { v: '800', cls: 'ok' }, '900'] }], caption: '<b>等价变异体</b>:代码不同,行为完全相同。没有测试能杀死它,所以它不计入得分。' },
+    ],
+  });
+
+  Viz.terminal('#term-fail', {
+    title: 'pytest 针对“费用被翻倍”变异体', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q --tb=short test_spec.py', outHtml: '...................<span class="r">F</span>\n=================================== FAILURES ===================================\n<span class="r">_________________ test_express_and_international[True-DE-2500] _________________</span>\ntest_spec.py:29: in test_express_and_international\n    assert shipping_cost(1, country, express) == expected\n<span class="r">E   AssertionError: assert 4000 == 2500</span>\n<span class="r">E    +  where 4000 = shipping_cost(1, \'DE\', True)</span>\n=========================== short test summary info ============================\nFAILED test_spec.py::test_express_and_international[True-DE-2500] - Assertion...\n<span class="y">1 failed, 19 passed in 0.02s</span>' }],
+  });
+
+  // ---------------------------------------------------------------- TDD loop
+  Viz.graph('#graph-tdd', {
+    width: 960, height: 380, directed: true, interval: 1700,
+    nodes: [
+      { id: 'spec', x: 110, y: 90, shape: 'rect', w: 170, h: 60, label: '规格', sub: '你' },
+      { id: 'tests', x: 110, y: 290, shape: 'rect', w: 170, h: 60, label: '验收测试', sub: '你(或由你评审)' },
+      { id: 'ai', x: 450, y: 290, shape: 'rect', w: 170, h: 60, label: '实现', sub: 'AI 智能体' },
+      { id: 'run', x: 450, y: 90, shape: 'rect', w: 150, h: 60, label: '运行测试' },
+      { id: 'rev', x: 800, y: 90, shape: 'rect', w: 200, h: 60, label: '评审完整差异', sub: '包括测试文件!' },
+      { id: 'merge', x: 800, y: 290, shape: 'pill', w: 130, h: 48, label: '合并' },
+    ],
+    edges: [{ from: 'spec', to: 'tests' }, { from: 'tests', to: 'ai' }, { from: 'ai', to: 'run' }, { from: 'run', to: 'ai', id: 'fail', label: '失败:修改代码' }, { from: 'run', to: 'rev', label: '通过' }, { from: 'rev', to: 'merge' }],
+    frames: [
+      { nodes: { spec: 'current' }, caption: '从规格出发(模块 02)' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'spec', to: 'tests', label: '划分、边界' }], caption: '在任何代码存在<b>之前</b>就把它变成测试。预期值来自规格,算式写在注释里。' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'tests', to: 'ai', label: '规格 + 测试' }], caption: '把规格和测试交给智能体。告诉它:<i>不要修改测试文件</i>。' },
+      { nodes: { run: 'bad' }, edges: { fail: 'bad' }, packets: [{ from: 'ai', to: 'run', label: '代码' }, { from: 'run', to: 'ai', label: '2 个失败', cls: 'bad', delay: 0.6 }], caption: '红色:智能体修改的是<b>代码</b>,绝不是测试' },
+      { nodes: { run: 'ok', rev: 'amber' }, edges: { fail: '' }, packets: [{ from: 'run', to: 'rev', label: '全部通过', cls: 'ok' }], caption: '绿色是必要条件,而不是充分条件:读完整个差异,尤其是任何测试文件的改动' },
+      { nodes: { merge: 'ok', rev: 'ok' }, packets: [{ from: 'rev', to: 'merge', label: '✓', cls: 'ok' }], caption: '合并。之后发现的每个缺陷,都会往套件里加一个回归测试。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- review practice
+  (() => {
+    const cases = [
+      ['assert shipping_cost(2, "US") is not None', '弱', 'hl', '对任何数字都会通过。几乎杀不死任何变异体。'],
+      ['assert shipping_cost(1.01, "US") == 800   # tier 2 starts above 1', '好', 'ok', '边界输入,预期值来自规格,推理过程清晰可见。'],
+      ['expected = 800 + 100 * math.ceil(w - 5); assert shipping_cost(w, "US") == expected', '同义反复', 'bad', '与代码相同的公式:错误的公式会与自己一致。'],
+      ['assert shipping_cost(1, "DE", True) == 4000', '固化的缺陷', 'bad', '规格说是 2500。这个值是从有缺陷的代码复制来的。'],
+      ['with pytest.raises(ValueError): shipping_cost(1, "us")', '好', 'ok', '一个无效类,被明确地测试。'],
+      ['assert shipping_cost(5, "US", express=random.choice([True, False])) > 0', '不确定 + 弱', 'bad', '每次运行输入都不同,而且断言毫无意义。'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: esc(c), w: 7, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 2, cls: j < k ? cls : 'empty' }] })),
+        caption: k === 0 ? '给每个分类:好、弱、同义反复、固化缺陷、不确定' : cases[k - 1][3],
+      });
+    }
+    Viz.cells('#cells-review', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

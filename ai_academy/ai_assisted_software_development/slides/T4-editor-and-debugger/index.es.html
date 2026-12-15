@@ -1,0 +1,887 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>T4 · Editor, servidor de lenguaje y depurador</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* Illustrative editor mock-ups, drawn with HTML/CSS (no screenshots). */
+  .ed { display: grid; grid-template-columns: 44px 240px 1fr; grid-template-rows: 30px 1fr 110px; height: 400px; border-radius: 10px; overflow: hidden; border: 1px solid #334155; font-family: var(--mono); font-size: 14px; color: #cbd5e1; background: #1e1e1e; position: relative; }
+  .ed .edbar { grid-column: 1 / 4; background: #323233; display: flex; align-items: center; padding: 0 12px; gap: 14px; font-size: 13px; color: #94a3b8; }
+  .ed .edbar .pal { margin: 0 auto; background: #1f2937; border: 1px solid #475569; border-radius: 6px; padding: 2px 16px; min-width: 340px; text-align: left; color: #e2e8f0; }
+  .ed .act { background: #2c2c2c; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 12px; font-size: 18px; color: #64748b; }
+  .ed .act .on { color: #e2e8f0; }
+  .ed .side { background: #252526; padding: 8px 10px; font-size: 13px; line-height: 1.7; overflow: hidden; }
+  .ed .side .h { font-size: 11px; letter-spacing: 0.08em; color: #94a3b8; margin-bottom: 4px; }
+  .ed .side .sel { background: #37373d; color: #fff; }
+  .ed .side .m { color: #e2c08d; } .ed .side .u { color: #73c991; } .ed .side .x { color: #f87171; }
+  .ed .code { padding: 8px 0; line-height: 1.6; white-space: pre; overflow: hidden; position: relative; }
+  .ed .code .ln { display: block; padding-left: 8px; }
+  .ed .code .ln i { display: inline-block; width: 28px; color: #6b7280; font-style: normal; text-align: right; margin-right: 14px; }
+  .ed .code .ln.cur { background: rgba(250, 204, 21, 0.18); }
+  .ed .code .ln.add { background: rgba(34, 197, 94, 0.18); }
+  .ed .code .ln.del { background: rgba(239, 68, 68, 0.2); }
+  .ed .k { color: #c586c0; } .ed .f { color: #dcdcaa; } .ed .s { color: #ce9178; } .ed .n { color: #b5cea8; } .ed .c { color: #6a9955; } .ed .v { color: #9cdcfe; }
+  .ed .ghost { color: #6b7280; font-style: italic; }
+  .ed .sq { text-decoration: underline wavy #f87171; text-underline-offset: 3px; }
+  .ed .edhl { background: rgba(56, 189, 248, 0.28); border-radius: 3px; }
+  .ed .edbad { background: rgba(239, 68, 68, 0.35); border-radius: 3px; }
+  .ed .panel { grid-column: 2 / 4; background: #1e1e1e; border-top: 1px solid #3f3f46; padding: 6px 12px; font-size: 13px; line-height: 1.6; overflow: hidden; }
+  .ed .panel .tabs { color: #94a3b8; font-size: 11px; letter-spacing: 0.06em; margin-bottom: 2px; }
+  .ed .panel .tabs b { color: #e2e8f0; border-bottom: 1px solid #e2e8f0; }
+  .ed .pop { position: absolute; background: #252526; border: 1px solid #454545; border-radius: 6px; padding: 6px 10px; font-size: 13px; color: #e2e8f0; box-shadow: 0 6px 20px rgba(0,0,0,0.5); line-height: 1.5; }
+  .ed .edtag { position: absolute; background: #facc15; color: #111; font-family: var(--sans); font-weight: 700; font-size: 13px; padding: 2px 8px; border-radius: 4px; }
+  .ed .edtag.red { background: #f87171; } .ed .edtag.green { background: #4ade80; }
+  .illus { font-size: 0.5em; color: var(--muted); text-align: right; margin-top: 2px; }
+  .reveal kbd { font-family: var(--mono); font-size: 0.82em; background: var(--surface); border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 5px; padding: 0 6px; }
+  .viz .term-body { height: 330px; }
+  .viz.term-tall .term-body { height: 410px; }
+  .viz.term-short .term-body { height: 240px; }
+  #cells-find .cell, #cells-tokens .cell { min-width: 0; font-size: 16px; }
+  #cells-find .cell { align-items: flex-start; padding-left: 16px; }
+  #trace-invoice .trace-stage { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  #trace-invoice .trace-code { font-size: 13.5px; }
+  #trace-invoice .trace-table, #trace-invoice .trace-side { font-size: 15px !important; }
+</style>
+</head>
+<body data-footer="Herramientas T4 · Editor, servidor de lenguaje y depurador">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Ruta de herramientas · T4 · Semestre 1, semana 2</div>
+  <h1>Editor, servidor de lenguaje y depurador</h1>
+  <p class="subtitle">Lee el código por su estructura, no desplazándote. Cuando leer no basta, pausa el programa y mira.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Se imparte junto con el Módulo 01: Lectura de programas</p>
+  <aside class="notes">Cada sesión de terminal de esta presentación es real: python3 -m pdb sobre los archivos del laboratorio, con las rutas acortadas a /home/student/lab. Las maquetas del editor están dibujadas con HTML y CSS y se rotulan como ilustrativas: muestran la disposición y la idea, no una captura de pantalla exacta del producto. Recordatorios para quien no tiene experiencia previa: el código fuente son los archivos de texto que escribe una persona programadora; un programa es un conjunto de instrucciones que sigue la computadora; un depurador ejecuta un programa en cámara lenta y bajo tu control; una terminal es una ventana de texto donde escribes comandos; un editor (VS Code) es el programa para escribir código, y una extensión es un complemento para él. Python es el lenguaje de los laboratorios. Estado = los valores actuales de todas las variables.</aside>
+</section>
+
+<section>
+  <h2>Hoy</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>Navegar por el código sin desplazarse</li>
+      <li>Qué sabe un servidor de lenguaje</li>
+      <li>Renombrar símbolo frente a buscar y reemplazar</li>
+      <li>El depurador: puntos de interrupción, ejecución paso a paso, la pila de llamadas</li>
+      <li>Un registro defectuoso entre 10,000</li>
+      <li>Un error que solo se ve en el estado</li>
+      <li><code>pdb</code> y la depuración post mortem</li>
+      <li>Revisar las sugerencias de la IA en el editor</li>
+    </ol>
+    <div>
+      <div class="callout smaller">Archivos del laboratorio: <code>toolkit/T4-editor-and-debugger/lab/</code>: <code>invoice.py</code>, <code>sales_totals.py</code>, <code>crash.py</code> y un ejercicio de transcripción de pdb.</div>
+      <div class="callout smaller">Animaciones: <b>▶</b> reproducir, <b>▶|</b> avanzar un paso. Teclas: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols c3" style="margin-top:16px">
+    <div class="card fragment"><h4>Leerás más de lo que escribirás</h4>La mayor parte del código que toques vendrá de otra persona o de una IA. «¿Dónde se define esto? ¿Quién lo llama? ¿De qué tipo es?» deberían costar una sola pulsación cada una.</div>
+    <div class="card fragment"><h4>Algunos errores se esconden de la lectura</h4>Un código que parece correcto línea por línea puede seguir estando mal. Una mirada a una variable con el programa en pausa puede mostrar lo que una hora de lectura no ve.</div>
+    <div class="card fragment"><h4>La IA no puede ejecutarlo; tú sí</h4>Un asistente lee tu código igual que tú. Un depurador te da <b>hechos observados</b> con los que actuar, o que pasarle a la IA.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks">
+    <li><b>Navegar</b> con ir a la definición, buscar referencias, búsqueda de símbolos y búsqueda en el proyecto</li>
+    <li><b>Explicar</b> qué hace un servidor de lenguaje; usar diagnósticos, hover y renombrar símbolo</li>
+    <li><b>Predecir</b> qué romperá un buscar y reemplazar de texto</li>
+    <li><b>Depurar</b> con puntos de interrupción, puntos de interrupción condicionales, ejecución paso a paso, inspección, la pila de llamadas y la consola</li>
+    <li><b>Usar</b> <code>pdb</code>, <code>breakpoint()</code> y la depuración post mortem en una terminal</li>
+    <li><b>Revisar</b> mediante el diff las ediciones de la IA en línea, en el chat y en modo agente</li>
+  </ul>
+</section>
+
+<!-- ============================================================ NAVIGATION -->
+<section class="section-slide">
+  <h2>1 · Navegar sin desplazarse</h2>
+  <p>VS Code como ejemplo; todo editor serio tiene las mismas funciones</p>
+</section>
+
+<section>
+  <h2>Anatomía de un editor</h2>
+  <div id="frames-anatomy"></div>
+  <p class="illus">Maqueta ilustrativa (HTML/CSS), basada en la disposición predeterminada de VS Code.</p>
+  <aside class="notes">Un IDE (entorno de desarrollo integrado) es un editor más herramientas incorporadas, como un depurador y una terminal. Paneles: el explorador de archivos a la izquierda, el código en el centro, Problems y Terminal abajo. El panel Source Control enumera los archivos modificados desde la última instantánea de Git (Git se explica en T1).</aside>
+</section>
+
+<section>
+  <h2>Seis atajos que aprender esta semana</h2>
+  <table>
+    <tr><th>Necesidad</th><th>Acción</th><th>macOS</th><th>Windows / Linux</th></tr>
+    <tr><td>Abrir cualquier archivo por su nombre</td><td>Quick Open</td><td><kbd>Cmd</kbd>+<kbd>P</kbd></td><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td></tr>
+    <tr><td>Saltar a una función de este archivo</td><td>Go to Symbol</td><td><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></td></tr>
+    <tr><td>¿Dónde se define esto?</td><td>Go to Definition</td><td><kbd>F12</kbd> / <kbd>Cmd</kbd>+click</td><td><kbd>F12</kbd> / <kbd>Ctrl</kbd>+click</td></tr>
+    <tr><td>¿Quién usa esto?</td><td>Find All References</td><td><kbd>Shift</kbd>+<kbd>F12</kbd></td><td><kbd>Shift</kbd>+<kbd>F12</kbd></td></tr>
+    <tr><td>Volver después de saltar</td><td>Navigate Back</td><td><kbd>Ctrl</kbd>+<kbd>-</kbd></td><td><kbd>Alt</kbd>+<kbd>←</kbd></td></tr>
+    <tr><td>Buscar en todo el proyecto</td><td>Search</td><td><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td></tr>
+  </table>
+  <p class="smaller">También: <kbd>F2</kbd> renombrar símbolo · <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> paleta de comandos · <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal</p>
+</section>
+
+<section>
+  <h2>Leer código saltando</h2>
+  <div id="frames-nav"></div>
+  <p class="illus">Maqueta ilustrativa.</p>
+  <aside class="notes">Es la habilidad de lectura del Módulo 01 con apoyo de herramientas: definición, referencias, volver. Anima al estudiantado a no desplazarse nunca más para encontrar una definición.</aside>
+</section>
+
+<!-- ============================================================ LSP -->
+<section class="section-slide">
+  <h2>2 · El servidor de lenguaje</h2>
+  <p>La parte del editor que entiende el código</p>
+</section>
+
+<section>
+  <h2>Editor ⇄ servidor de lenguaje (LSP)</h2>
+  <div id="seq-lsp"></div>
+  <aside class="notes">Pylance o Pyright para Python, tsserver para TypeScript, gopls para Go. El editor solo dibuja; el servidor analiza y resuelve los nombres. Como el protocolo es estándar, cualquier editor puede usar cualquier servidor. Definiciones para el estudiantado: servidor de lenguaje = un programa aparte que analiza el código (deduce su estructura) para el editor; protocolo = un formato de mensajes acordado entre dos programas; ámbito = donde un nombre es visible; tipo = la clase de valor (número, texto).</aside>
+</section>
+
+<section>
+  <h2>Estructura, no texto</h2>
+  <p class="smaller">Las mismas nueve líneas (<code>cart.py</code>), vistas como texto y como las ve el servidor de lenguaje.</p>
+  <div id="cells-tokens"></div>
+  <aside class="notes">Definir: grep y buscar-reemplazar coinciden con texto sin procesar; el servidor de lenguaje trabaja sobre la estructura. API = los nombres y formatos acordados que otros programas usan para comunicarse con este código (p. ej. el campo total_cents). Una cadena literal es texto entre comillas; una clave de diccionario es un nombre dentro de {}.</aside>
+</section>
+
+<section>
+  <h2>Los diagnósticos detectan alucinaciones antes de ejecutar nada</h2>
+  <div id="frames-diag"></div>
+  <p class="illus">Maqueta ilustrativa. Los mensajes reproducen la redacción típica de Pyright/Pylance.</p>
+  <aside class="notes">Un diagnóstico es una advertencia o un error que el servidor de lenguaje muestra sin ejecutar el programa. Una alucinación aquí significa que la IA inventó una función o un método que no existe. Un argumento es un valor que se entrega a una función.</aside>
+</section>
+
+<!-- ============================================================ RENAME -->
+<section class="section-slide">
+  <h2>3 · Renombrar símbolo frente a buscar y reemplazar</h2>
+  <p>Busca para <i>encontrar</i>. Usa el servidor de lenguaje para <i>cambiar</i>.</p>
+</section>
+
+<section>
+  <h2>Renombrar <code>total</code> → <code>order_total</code></h2>
+  <div id="cells-find"></div>
+</section>
+
+<section>
+  <h2>Salida real: lo que hizo el buscar y reemplazar</h2>
+  <div id="term-sed" class="term-tall"></div>
+  <div class="callout bad smaller">Ni fallo ni error. Pero todo cliente que lee <code>total_cents</code> deja de funcionar. Una prueba de «no se cae» pasaría.</div>
+</section>
+
+<!-- ============================================================ DEBUGGER -->
+<section class="section-slide">
+  <h2>4 · El depurador</h2>
+  <p>Las tablas de seguimiento del Módulo 01, en vivo</p>
+</section>
+
+<section>
+  <h2>Controles del depurador</h2>
+  <table class="smaller">
+    <tr><th>Control</th><th>VS Code</th><th>pdb</th><th>Úsalo cuando…</th></tr>
+    <tr><td><b>Punto de interrupción</b></td><td>clic en el margen / <kbd>F9</kbd></td><td><code>b 20</code></td><td>«¿Qué valores hay aquí?»</td></tr>
+    <tr><td><b>Punto de interrupción condicional</b></td><td>clic derecho en el margen → condición</td><td><code>b 22, expr</code></td><td>Una iteración defectuosa entre miles</td></tr>
+    <tr><td><b>Punto de registro</b></td><td>clic derecho en el margen → mensaje de registro</td><td>(no aplica)</td><td>Hacer seguimiento sin editar el código</td></tr>
+    <tr><td><b>Continuar</b></td><td><kbd>F5</kbd></td><td><code>c</code></td><td>Ejecutar hasta el siguiente punto de interrupción</td></tr>
+    <tr><td><b>Paso por encima</b></td><td><kbd>F10</kbd></td><td><code>n</code></td><td>Ejecutar esta línea, llamadas incluidas</td></tr>
+    <tr><td><b>Paso al interior</b></td><td><kbd>F11</kbd></td><td><code>s</code></td><td>El error puede estar dentro de la llamada</td></tr>
+    <tr><td><b>Paso hacia afuera</b></td><td><kbd>Shift</kbd>+<kbd>F11</kbd></td><td><code>r</code></td><td>Terminar esta función y volver a quien la llamó</td></tr>
+    <tr><td><b>Pila de llamadas</b></td><td>panel CALL STACK</td><td><code>w</code>, <code>u</code>, <code>d</code></td><td>«¿Quién llamó a esto con ese valor?»</td></tr>
+    <tr><td><b>Evaluar</b></td><td>Watch / Debug Console</td><td><code>p</code>, <code>pp</code></td><td>Probar una hipótesis en el marco en pausa</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Una sesión de depuración: <code>invoice.py</code></h2>
+  <div id="trace-invoice"></div>
+  <aside class="notes">Punto de interrupción en la línea 20. El panel de la pila muestra main abajo y build_invoice arriba. La fila de inspección len(items) es la que delata el error: Bo pidió una sola cosa, pero hay tres artículos. Definiciones: punto de interrupción = una línea donde el programa se pausa; pila de llamadas = el montón de llamadas a función activas, la más reciente arriba (cada llamada añade un marco con sus propias variables); inspección (watch) = una expresión que el depurador reevalúa en cada pausa.</aside>
+</section>
+
+<section>
+  <h2>Paso al interior, por encima y hacia afuera</h2>
+  <div id="graph-steps"></div>
+  <aside class="notes">Paso por encima trata una llamada como una sola línea. Paso al interior entra en ella. Paso hacia afuera ejecuta hasta el final de la función actual y pausa en quien la llamó. Usa «por encima» para el código de confianza y «al interior» para el que sospechas. Una llamada a función es la ejecución de una función (un grupo de instrucciones con nombre y reutilizable).</aside>
+</section>
+
+<section>
+  <h2>Los mismos pasos, seguidos en <code>cart.py</code></h2>
+  <div id="trace-cart"></div>
+</section>
+
+<section>
+  <h2>Salida real: <code>s</code>, <code>n</code>, <code>r</code> en pdb</h2>
+  <div id="term-step" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ CONDITIONAL -->
+<section class="section-slide">
+  <h2>5 · Un registro defectuoso entre 10,000</h2>
+  <p>No pulses «paso» diez mil veces</p>
+</section>
+
+<section>
+  <h2>El total es demasiado bajo, sin ningún error</h2>
+  <div class="cols w40">
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="4">
+def total_cents(records):
+    total = 0
+    for rec in records:
+        total += rec["qty"] * rec["price_cents"]
+    return total
+      </code></pre>
+      <p class="smaller">Salida real: <code>Total sales: $779,010.20</code>. Finanzas esperaba cerca de $780,300.</p>
+    </div>
+    <div>
+      <p class="smaller">Un punto de interrupción simple en la línea 22 se detiene <b>10,000 veces</b>. En su lugar:</p>
+      <ul class="smaller">
+        <li><b>Punto de interrupción condicional</b>: <code>rec["price_cents"] &lt; 0</code></li>
+        <li><b>Punto de registro</b>: imprimir <code>{rec['id']}</code> sin pausar</li>
+        <li><b>Contador de impactos</b>: detenerse en el <i>n</i>-ésimo impacto</li>
+      </ul>
+      <div class="callout smaller">La condición se evalúa en cada pasada, y el programa se pausa solo cuando es verdadera.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Lo que ve la condición</h2>
+  <div id="plot-records"></div>
+  <aside class="notes">Datos reales: el importe (cantidad × precio) de los registros 7300 a 7390 del conjunto de datos del laboratorio generado con semilla. El barrido es el bucle en ejecución; la condición se activa exactamente una vez, en el registro 7342.</aside>
+</section>
+
+<section>
+  <h2>Salida real: el punto de interrupción condicional</h2>
+  <div id="term-cond" class="term-short"></div>
+  <div class="callout ok smaller">Una sola parada. El registro 107342 tiene un precio negativo: una fila de reembolso en la exportación de ventas. <code>57503864</code> es el total acumulado en centavos justo antes de sumarlo.</div>
+</section>
+
+<!-- ============================================================ STATE BUG -->
+<section class="section-slide">
+  <h2>6 · Un error que solo se ve en el estado</h2>
+  <p>El argumento predeterminado mutable</p>
+</section>
+
+<section>
+  <h2>Léelo primero. ¿Ves el error?</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim data-line-numbers="16-21|16" data-ln-start-from="11">
+def parse_line(line):
+    name, qty, price_cents = line.split(",")
+    return {"name": name.strip(), "qty": int(qty),
+            "price_cents": int(price_cents)}
+
+
+def build_invoice(customer, lines, items=[]):
+    for line in lines:
+        items.append(parse_line(line))
+    subtotal = sum(item["qty"] * item["price_cents"]
+                   for item in items)
+    tax = round(subtotal * TAX_RATE)
+    return {"customer": customer, "items": items,
+            "total_cents": subtotal + tax}
+    </code></pre>
+    <div class="smaller">
+      <p>Salida real:</p>
+      <pre><code class="language-text" data-trim>
+Ana: total $13.61
+Bo: total $30.88
+Cy: total $69.92
+      </code></pre>
+      <p class="fragment">Esperado: Ana $13.61, Bo <b>$17.27</b>, Cy <b>$39.04</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Salida real: <code>pdb</code> sobre <code>invoice.py</code></h2>
+  <div id="term-pdb1" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>Una lista, compartida por todas las llamadas</h2>
+  <div id="graph-default"></div>
+  <aside class="notes">La expresión predeterminada se evalúa una sola vez, cuando se ejecuta def. Toda llamada que omite items recibe el mismo objeto lista. La prueba items is build_invoice.__defaults__[0] devolvió True en la sesión real. Términos sencillos: un valor predeterminado es el valor que toma un parámetro si quien llama no da ninguno; un objeto es un valor en memoria, e «is» pregunta si dos nombres apuntan exactamente al mismo.</aside>
+</section>
+
+<section>
+  <h2>Corrígelo y fíjalo con una prueba</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def build_invoice(customer, lines, items=None):
+    if items is None:
+        items = []
+    ...
+      </code></pre>
+      <pre><code class="language-python" data-trim>
+def test_second_call_does_not_see_first_calls_items():
+    build_invoice("Ana", ["pen, 3, 120"])
+    bo = build_invoice("Bo", ["stapler, 1, 1599"])
+    assert len(bo["items"]) == 1
+    assert bo["total_cents"] == 1727
+      </code></pre>
+    </div>
+    <div id="term-fix"></div>
+  </div>
+  <div class="callout smaller">Los linters señalan este patrón (regla <code>B006</code> de ruff, «valor predeterminado mutable en un argumento»). Mantén visibles los diagnósticos.</div>
+</section>
+
+<!-- ============================================================ PDB -->
+<section class="section-slide">
+  <h2>7 · <code>pdb</code> y post mortem</h2>
+  <p>Un depurador dondequiera que haya una terminal: servidores, contenedores, CI</p>
+</section>
+
+<section>
+  <h2>pdb en una diapositiva</h2>
+  <div class="cols">
+    <div>
+      <h4>Cómo iniciarlo</h4>
+      <ul class="smaller">
+        <li><code>breakpoint()</code> en cualquier línea y luego ejecuta con normalidad</li>
+        <li><code>python3 -m pdb script.py</code>: arranca en pausa en la línea 1</li>
+        <li><code>python3 -m pdb -c continue script.py</code>: ejecuta y se detiene <b>donde falla</b></li>
+      </ul>
+      <div class="callout warn smaller">Un <code>breakpoint()</code> olvidado en un commit cuelga producción. Los linters lo detectan (ruff <code>T100</code>).</div>
+    </div>
+    <div>
+      <table class="smaller">
+        <tr><th>Comando</th><th>Significado</th></tr>
+        <tr><td><code>b 20</code> · <code>b 20, cond</code></td><td>punto de interrupción (condicional)</td></tr>
+        <tr><td><code>c</code></td><td>continuar</td></tr>
+        <tr><td><code>n</code> · <code>s</code> · <code>r</code></td><td>por encima · al interior · hacia afuera</td></tr>
+        <tr><td><code>p x</code> · <code>pp x</code></td><td>imprimir · imprimir con formato</td></tr>
+        <tr><td><code>l</code> · <code>ll</code></td><td>mostrar el código fuente</td></tr>
+        <tr><td><code>w</code> · <code>u</code> · <code>d</code></td><td>pila · subir · bajar</td></tr>
+        <tr><td><code>q</code></td><td>salir</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Salida real: post mortem sobre <code>crash.py</code></h2>
+  <div id="term-pm" class="term-tall"></div>
+  <aside class="notes">El traceback dice dónde. El post mortem dice por qué: xs está vacío, y al subir un marco se ve que era el grupo batch. Ten en cuenta que la salida del propio programa, «web 98.33…», aparece después del traceback porque stdout estaba redirigida con un pipe cuando se capturó esto. Términos: un traceback es la lista de llamadas que Python imprime cuando ocurre un fallo; una excepción es el error que se genera; post mortem significa inspeccionar después del fallo. pdb es el depurador integrado de Python; python3 es el intérprete (el programa que lee y ejecuta código Python), y -m pdb / -c continue son opciones que ejecutan pdb y continúan automáticamente hasta el fallo.</aside>
+</section>
+
+<!-- ============================================================ AI IN EDITOR -->
+<section class="section-slide">
+  <h2>8 · La IA en el editor</h2>
+  <p>Tres modos; una regla de revisión: el diff es la verdad</p>
+</section>
+
+<section>
+  <h2>Formateadores y linters al guardar</h2>
+  <div class="cols middle">
+    <div>
+      <ul class="smaller">
+        <li><b>Formatear al guardar</b>: ruff format o black (Python), Prettier (JS/TS). El estilo nunca sale en las revisiones.</li>
+        <li><b>Lint mientras escribes</b>: ruff detecta importaciones sin usar, nombres no definidos, valores predeterminados mutables (<code>B006</code>), <code>breakpoint()</code> olvidados (<code>T100</code>) y <code>print</code> (<code>T201</code>).</li>
+        <li><b>Haz commit de la configuración</b> (<code>pyproject.toml</code>, <code>.editorconfig</code>, <code>.vscode/settings.json</code>) para que todas las personas, y todos los agentes, sigan las mismas reglas.</li>
+      </ul>
+    </div>
+    <div class="callout ai">La salida de la IA llega a tu editor de golpe. Los diagnósticos son un primer revisor gratuito: los subrayados en una línea que la IA acaba de escribir merecen una mirada antes que cualquier otra cosa.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Tres modos de ayuda de la IA</h2>
+  <table class="smaller">
+    <tr><th>Modo</th><th>Qué hace</th><th>Cómo revisarlo</th></tr>
+    <tr><td><b>Autocompletado en línea</b> (ghost text)</td><td>Sugiere la siguiente línea o bloque; <kbd>Tab</kbd> acepta</td><td>Léelo todo antes de pulsar <kbd>Tab</kbd>. Acepta palabra por palabra (<kbd>Cmd/Ctrl</kbd>+<kbd>→</kbd>) cuando solo una parte es correcta.</td></tr>
+    <tr><td><b>Chat</b></td><td>Responde y propone código en un panel lateral</td><td>Un borrador. Aplícalo tú mismo; deja que el servidor de lenguaje y las pruebas lo verifiquen.</td></tr>
+    <tr><td><b>Modo agente</b></td><td>Edita muchos archivos y ejecuta comandos</td><td>Abre <b>Source Control</b> y lee el diff de cada archivo. Busca archivos que no esperabas.</td></tr>
+  </table>
+  <p class="smaller">El curso usa <b>Continue</b> (código abierto) con un modelo local de Ollama; consulta <code>setup/</code>.</p>
+</section>
+
+<section>
+  <h2>Revisar el ghost text</h2>
+  <div id="frames-inline"></div>
+  <p class="illus">Maqueta ilustrativa de una sugerencia en línea.</p>
+</section>
+
+<section>
+  <h2>Revisar el modo agente</h2>
+  <div id="frames-agent"></div>
+  <p class="illus">Maqueta ilustrativa de la vista Source Control después de una edición del agente.</p>
+</section>
+
+<section>
+  <h2>Adelanto: edición remota y en contenedores</h2>
+  <div class="cols middle">
+    <div>
+      <p class="smaller">VS Code puede editar archivos <b>por SSH</b> o <b>dentro de un contenedor</b> (Dev Containers). El servidor de lenguaje y el depurador se ejecutan <i>allí</i>, junto al código.</p>
+      <p class="smaller">Así trabajarás en P2 y P3 en un entorno reproducible. Detalles en <b>T6</b>.</p>
+    </div>
+    <div class="pipeline" style="flex-direction:column; gap:8px">
+      <div><b>Tu laptop</b><small>solo la interfaz del editor</small></div>
+      <div style="margin-left:0"><b>Contenedor / servidor</b><small>archivos, servidor de lenguaje, depurador, Python</small></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA en esto</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Renombrados basados en texto</td><td>Un agente «renombra» con una regex: cambian también cadenas literales, claves de la API y <code>subtotal</code></td><td>Usa <kbd>F2</kbd>; revisa el diff en busca de cadenas y claves modificadas</td></tr>
+    <tr><td>Ghost text aceptado sin leer</td><td><code>range(1, len(xs))</code>, una constante errónea, un método que no existe</td><td>Lee antes de pulsar <kbd>Tab</kbd>; diagnósticos activados; ejecuta las pruebas</td></tr>
+    <tr><td>Adivinar en lugar de observar</td><td>Al pedirle que encuentre el error de invoice, «corrige» el redondeo del impuesto y no ve la lista compartida</td><td>Reproduce, pausa, inspecciona; dale a la IA los valores observados</td></tr>
+    <tr><td>El agente edita fuera del alcance</td><td>También reformatea u «ordena» archivos no relacionados, o cambia ajustes del editor</td><td>Lee primero la lista de archivos de Source Control</td></tr>
+    <tr><td>Restos de depuración</td><td><code>breakpoint()</code> o <code>print</code> incluidos en un commit</td><td>ruff <code>T100</code>/<code>T201</code>; busca en el diff</td></tr>
+    <tr><td>Ajustes inventados</td><td>Claves de launch.json o de ajustes que no existen</td><td>El hover del esquema del archivo de ajustes las señala; consulta la documentación</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Lista de comprobación de revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>¿Renombrado con el servidor de lenguaje o con texto? Revisa cadenas, claves, comentarios.</li>
+      <li>¿Subrayados en alguna línea que tocó la IA?</li>
+      <li>¿El modo agente cambió archivos ajenos a la tarea?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>¿Quedó algún <code>breakpoint()</code>, <code>print</code> o ajuste de depuración en el diff?</li>
+      <li>Antes de corregir: ¿<b>observaste</b> el estado defectuoso?</li>
+      <li>¿Se hizo commit de la configuración de formateador y linter del equipo?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T4.1 Navegar sin desplazarse</b><br>Responde preguntas solo con navegación; compara <kbd>F2</kbd>, buscar y reemplazar y el renombrado del modelo.</div>
+    <div class="callout lab smaller"><b>T4.2 El error de invoice</b><br>Pregunta primero al modelo y luego depura. Corrígelo, añade una prueba y compara.</div>
+    <div class="callout lab smaller"><b>T4.3 Un registro defectuoso</b><br>Punto de interrupción condicional, punto de registro y post mortem sobre <code>crash.py</code>.</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="callout lab smaller"><b>T4.4 Transcripción de pdb</b><br>Una sesión real sin los comandos. Complétalos y luego ejecútala.</div>
+    <div class="callout lab smaller"><b>T4.5 Revisar sugerencias en línea</b><br>Antes de cada <kbd>Tab</kbd>, anota una cosa que podría estar mal. Cuenta cuántas veces acertaste.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Estás en pausa en <code>t = total(items)</code>. ¿Qué acción entra en <code>total</code>? ¿Cuál la ejecuta y se detiene en la línea siguiente?</li>
+      <li class="fragment" data-fragment-index="1">Un bucle se ejecuta 50,000 veces y falla solo cuando <code>user_id == 4172</code>. Nombra dos formas de encontrarlo sin avanzar paso a paso 50,000 veces.</li>
+      <li class="fragment" data-fragment-index="2">¿Qué hace <code>sed 's/count/item_count/g'</code> con <code>account</code> y <code>"count": n</code>?</li>
+      <li class="fragment" data-fragment-index="3">¿Por qué es peligroso <code>def f(x, seen=set())</code>, y qué comprobarías en el depurador para demostrarlo?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) Paso al interior (<kbd>F11</kbd> / <code>s</code>) entra en ella; paso por encima (<kbd>F10</kbd> / <code>n</code>) la ejecuta y se detiene en la línea siguiente. (2) Un punto de interrupción condicional <code>user_id == 4172</code>, o un punto de registro; post mortem si falla. (3) <code>acitem_count</code> y <code>"item_count": n</code>: cambia texto dentro de otras palabras y en las claves. (4) El conjunto se crea una sola vez y se comparte entre llamadas. Comprueba <code>seen is f.__defaults__[0]</code> y observa cómo crece entre llamadas.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Seis atajos: Quick Open, Go to Symbol, Definition, References, Back, Search</li>
+    <li>El <b>servidor de lenguaje</b> conoce la estructura; <code>grep</code> conoce el texto. <b>Renombra con <kbd>F2</kbd>.</b></li>
+    <li>Cuando leer no basta, <b>pausa el programa y mira</b></li>
+    <li>Los <b>puntos de interrupción condicionales</b> encuentran una iteración defectuosa entre miles</li>
+    <li><code>pdb</code> y el <b>post mortem</b> funcionan en cualquier lugar donde haya una terminal</li>
+    <li>Con cualquier modo de IA en el editor, <b>el diff es la verdad</b></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  // ------------------------------------------------------------ editor mock helpers (illustrative)
+  const L = (n, html, cls = '') => `<span class="ln ${cls}"><i>${n}</i>${html}</span>`;
+  const cartLines = (hl = {}) => [
+    L(1, `<span class="k">def</span> <span class="f">${hl[1] || 'total'}</span>(<span class="v">items</span>):`, hl.cur === 1 ? 'cur' : ''),
+    L(2, `    <span class="v">subtotal</span> = <span class="f">sum</span>(i[<span class="s">"price_cents"</span>] <span class="k">for</span> i <span class="k">in</span> items)`, hl.cur === 2 ? 'cur' : ''),
+    L(3, `    <span class="k">return</span> <span class="v">subtotal</span>`),
+    L(4, ''),
+    L(5, `<span class="k">def</span> <span class="f">receipt</span>(<span class="v">items</span>):`, hl.cur === 5 ? 'cur' : ''),
+    L(6, `    t = ${hl[6] || '<span class="f">total</span>'}(items)`, hl.cur === 6 ? 'cur' : ''),
+    L(7, `    <span class="k">return</span> {<span class="s">"total_cents"</span>: t, <span class="s">"label"</span>: <span class="s">f"total: {t}"</span>}`),
+    L(8, ''),
+    L(9, `<span class="f">print</span>(receipt([{<span class="s">"price_cents"</span>: <span class="n">250</span>}, {<span class="s">"price_cents"</span>: <span class="n">100</span>}]))`),
+  ].join('');
+  const editor = ({ pal = 'cart.py — lab', side = '', code = '', panel = '', extra = '' }) => `
+    <div class="ed">
+      <div class="edbar"><span>File&nbsp; Edit&nbsp; View&nbsp; Go&nbsp; Run</span><span class="pal">${pal}</span></div>
+      <div class="act"><span class="on">▤</span><span>⌕</span><span>⑂</span><span>▷</span><span>⧉</span></div>
+      <div class="side">${side}</div>
+      <div class="code">${code}</div>
+      <div class="panel">${panel}</div>
+      ${extra}
+    </div>`;
+  const explorer = `<div class="h">EXPLORER</div><div>▾ lab</div><div class="sel">&nbsp;&nbsp;cart.py</div><div>&nbsp;&nbsp;crash.py</div><div>&nbsp;&nbsp;invoice.py</div><div>&nbsp;&nbsp;sales_totals.py</div>`;
+  const problems = (rows) => `<div class="tabs"><b>PROBLEMS</b> &nbsp; OUTPUT &nbsp; DEBUG CONSOLE &nbsp; TERMINAL</div>${rows}`;
+  const terminalTab = (rows) => `<div class="tabs">PROBLEMS &nbsp; OUTPUT &nbsp; DEBUG CONSOLE &nbsp; <b>TERMINAL</b></div>${rows}`;
+
+  Viz.frames('#frames-anatomy', {
+    interval: 2000,
+    frames: [
+      { html: editor({ side: explorer, code: cartLines(), panel: terminalTab('$ python3 cart.py<br>{\'total_cents\': 350, \'label\': \'total: 350\'}') }), caption: 'La ventana completa. El código en el centro, los archivos a la izquierda, la terminal y los problemas abajo.' },
+      { html: editor({ side: explorer, code: cartLines(), panel: terminalTab(''), extra: '<span class="edtag" style="left:330px;top:4px">Command palette · Quick Open</span>' }), caption: 'Arriba: <b>Quick Open</b> (<kbd>Cmd/Ctrl</kbd>+<kbd>P</kbd>) para abrir un archivo por su nombre; escribe <code>&gt;</code> para la <b>Command Palette</b>.' },
+      { html: editor({ side: explorer, code: cartLines(), panel: terminalTab(''), extra: '<span class="edtag" style="left:50px;top:40px">Activity bar: Explorer, Search, Source Control, Run &amp; Debug</span>' }), caption: 'Borde izquierdo: alterna entre <b>Explorer</b>, <b>Search</b>, <b>Source Control</b> (diffs) y <b>Run &amp; Debug</b>.' },
+      { html: editor({ side: explorer, code: cartLines(), panel: problems('<span style="color:#facc15">⚠</span> cart.py: sin problemas'), extra: '<span class="edtag" style="left:260px;top:300px">Panel: Problems · Debug Console · Terminal</span>' }), caption: 'Panel inferior: <b>Problems</b> (diagnósticos), <b>Debug Console</b> y la <b>Terminal</b> integrada.' },
+    ],
+  });
+
+  Viz.frames('#frames-nav', {
+    interval: 2000,
+    frames: [
+      { html: editor({ side: explorer, code: cartLines({ cur: 6, 6: '<span class="f edhl">total</span>' }), panel: terminalTab('') }), caption: 'Al leer <code>receipt</code>, ves una llamada a <code>total</code>. ¿Dónde se define?' },
+      { html: editor({ side: explorer, code: cartLines({ cur: 1, 1: '<span class="edhl">total</span>' }), panel: terminalTab(''), extra: '<span class="edtag" style="left:520px;top:42px">F12: Go to Definition</span>' }), caption: '<kbd>F12</kbd> (o <kbd>Cmd/Ctrl</kbd>+clic) salta a la definición, incluso en otro archivo.' },
+      { html: editor({ side: '<div class="h">REFERENCES (2)</div><div class="sel">cart.py:1 def total(items)</div><div>cart.py:6 t = total(items)</div>', code: cartLines({ cur: 1, 1: '<span class="edhl">total</span>', 6: '<span class="f edhl">total</span>' }), panel: terminalTab(''), extra: '<span class="edtag" style="left:520px;top:42px">Shift+F12: Find All References</span>' }), caption: '<kbd>Shift</kbd>+<kbd>F12</kbd> enumera cada uso <b>real</b>: 2 resultados. No <code>subtotal</code>, no <code>"total_cents"</code>.' },
+      { html: editor({ side: explorer, code: cartLines({ cur: 6 }), panel: terminalTab(''), extra: '<span class="edtag" style="left:520px;top:140px">Ctrl+- / Alt+←: back</span>' }), caption: '<b>Navigate Back</b> te devuelve a donde estabas leyendo. Salta, mira, vuelve.' },
+      { html: editor({ side: explorer, code: cartLines({ cur: 1 }), panel: terminalTab(''), extra: '<div class="pop" style="left:340px;top:58px"><span class="k">def</span> <span class="f">total</span>(items) -&gt; int</div>' }), caption: '<b>Hover</b> muestra el tipo que dedujo el servidor de lenguaje. Sin ejecutar, sin adivinar.' },
+    ],
+  });
+
+  // ------------------------------------------------------------ LSP sequence
+  Viz.sequence('#seq-lsp', {
+    actors: [{ id: 'u', label: 'Tú', cls: 'purple' }, { id: 'e', label: 'Editor' }, { id: 's', label: 'Servidor de lenguaje', cls: 'green' }],
+    intro: 'El editor envía solicitudes JSON-RPC; el servidor analiza tu proyecto y responde.',
+    rowHeight: 36,
+    steps: [
+      { from: 'e', to: 's', label: 'textDocument/didOpen (cart.py)' },
+      { from: 's', to: 'e', label: 'publishDiagnostics: [] (sin problemas)', dashed: true, caption: 'Los diagnósticos se envían mientras escribes' },
+      { from: 'u', to: 'e', label: 'F12 sobre "total" (línea 6)' },
+      { from: 'e', to: 's', label: 'textDocument/definition (6:8)' },
+      { from: 's', to: 'e', label: 'Ubicación: cart.py 1:4', dashed: true, cls: 'green' },
+      { from: 'u', to: 'e', label: 'Shift+F12' },
+      { from: 'e', to: 's', label: 'textDocument/references' },
+      { from: 's', to: 'e', label: '[cart.py:1, cart.py:6]', dashed: true, cls: 'green', caption: 'Dos referencias, resueltas por ámbito, no por ortografía' },
+      { from: 'u', to: 'e', label: 'F2 → "order_total"' },
+      { from: 'e', to: 's', label: 'textDocument/rename (newName)' },
+      { from: 's', to: 'e', label: 'WorkspaceEdit: 2 ediciones exactas', dashed: true, cls: 'green', caption: 'El servidor devuelve las ediciones precisas; el editor las aplica' },
+    ],
+  });
+
+  // ------------------------------------------------------------ structure vs text tokens
+  (() => {
+    const toks = [
+      ['def', ''], ['total', 'fn'], ['subtotal', 'var'], ['"price_cents"', 'str'], ['receipt', 'fn2'], ['t', 'var2'], ['total', 'call'], ['"total_cents"', 'str'], ['f"total: {t}"', 'str'],
+    ];
+    const asText = toks.map(([t]) => ({ v: t.replace(/</g, '&lt;'), cls: '' }));
+    const grepHit = toks.map(([t]) => ({ v: t, cls: /total/.test(t) ? 'hl' : 'dim' }));
+    const lsp = toks.map(([t, k]) => ({ v: t, cls: k === 'fn' || k === 'call' ? 'ok' : /total/.test(t) ? 'bad' : 'dim', sub: { fn: 'def. de función', call: 'llamada → línea 1', var: 'var. local', str: 'cadena', fn2: 'función', var2: 'var. local', '': 'palabra clave' }[k] }));
+    Viz.cells('#cells-tokens', {
+      interval: 2000,
+      frames: [
+        { rows: [{ label: 'tokens', cells: asText }], caption: 'Algunos de los nombres y cadenas de <code>cart.py</code>.' },
+        { rows: [{ label: 'grep total', cells: grepHit }], caption: 'Búsqueda de texto: <b>cinco</b> tokens contienen las letras «total».' },
+        { rows: [{ label: 'grep total', cells: grepHit }, { label: 'servidor de lenguaje', cells: lsp }], caption: 'El servidor de lenguaje sabe qué <i>es</i> cada uno: solo la definición y la llamada (verde) son la función <code>total</code>. Los otros tres (rojo) simplemente contienen las letras.' },
+      ],
+    });
+  })();
+
+  // ------------------------------------------------------------ diagnostics (illustrative)
+  const aiLines = (squig) => [
+    L(1, `<span class="k">import</span> <span class="v">json</span>`, squig >= 3 ? '' : ''),
+    L(2, ''),
+    L(3, `<span class="k">def</span> <span class="f">load_prices</span>(<span class="v">path</span>):`),
+    L(4, `    <span class="k">with</span> <span class="f">open</span>(path) <span class="k">as</span> fh:`),
+    L(5, `        data = json.${squig >= 1 ? '<span class="sq">load_file</span>' : 'load_file'}(fh)`),
+    L(6, `    <span class="k">return</span> {r[<span class="s">"sku"</span>]: r[<span class="s">"price"</span>] <span class="k">for</span> r <span class="k">in</span> data}`),
+    L(7, ''),
+    L(8, `prices = load_prices(<span class="s">"prices.json"</span>, ${squig >= 2 ? '<span class="sq">strict=True</span>' : 'strict=True'})`),
+  ].join('');
+  Viz.frames('#frames-diag', {
+    interval: 2200,
+    frames: [
+      { html: editor({ pal: 'prices.py — lab', side: explorer.replace('cart.py', 'prices.py'), code: aiLines(0), panel: problems('') }), caption: 'Acaba de llegar una sugerencia de la IA. Parece verosímil.' },
+      { html: editor({ pal: 'prices.py — lab', side: explorer.replace('cart.py', 'prices.py'), code: aiLines(1), panel: problems('<span style="color:#f87171">✕</span> "load_file" is not a known attribute of module "json" &nbsp;<span style="color:#6b7280">prices.py 5:21</span>') }), caption: 'Subrayado 1: <code>json.load_file</code> no existe. Una <b>API alucinada</b>, detectada antes de ejecutar.' },
+      { html: editor({ pal: 'prices.py — lab', side: explorer.replace('cart.py', 'prices.py'), code: aiLines(2), panel: problems('<span style="color:#f87171">✕</span> "load_file" is not a known attribute of module "json" &nbsp;<span style="color:#6b7280">5:21</span><br><span style="color:#f87171">✕</span> No parameter named "strict" &nbsp;<span style="color:#6b7280">8:42</span>') }), caption: 'Subrayado 2: un argumento con nombre que la función no acepta. Activa la verificación de tipos (básica o estándar) para Python.' },
+    ],
+  });
+
+  // ------------------------------------------------------------ find/replace cells
+  (() => {
+    const lines = [
+      ['1', 'def <u>total</u>(items):', 'ok', 'la función'],
+      ['2', '    sub<u>total</u> = sum(…)', 'bad', 'variable local → suborder_total'],
+      ['3', '    return sub<u>total</u>', 'bad', 'variable local'],
+      ['6', '    t = <u>total</u>(items)', 'ok', 'la llamada'],
+      ['7', '    {"<u>total</u>_cents": t,', 'bad', '¡campo de la API! Los clientes fallan'],
+      ['7', '     "label": f"<u>total</u>: {t}"}', 'bad', 'texto visible para el usuario'],
+    ];
+    const row = (mode) => lines.map(([n, code, verdict, why]) => ({
+      label: 'línea ' + n,
+      cells: [{ v: `<code style="font-size:16px;white-space:pre">${code}</code>`, w: 1, cls: mode === 0 ? '' : mode === 1 ? 'hl' : mode === 2 ? verdict : verdict === 'ok' ? 'ok' : 'dim' }],
+      note: mode === 2 ? why : mode === 3 ? (verdict === 'ok' ? 'renombrado' : 'intacto') : '',
+    }));
+    Viz.cells('#cells-find', {
+      interval: 2000,
+      frames: [
+        { rows: row(0), caption: 'Cada línea de <code>cart.py</code> que contiene las letras <code>total</code>.' },
+        { rows: row(1), caption: '<b>Buscar y reemplazar</b> (o <code>sed</code>, o la regex de un agente) cambia las seis.' },
+        { rows: row(2), caption: 'Solo dos eran la función. Cuatro cambios erróneos: una variable local, un <b>campo de la API</b> y texto visible para el usuario.' },
+        { rows: row(3), caption: '<b>Rename Symbol</b> (<kbd>F2</kbd>) cambia exactamente las dos referencias reales, en todos los archivos que lo importan.' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-sed', {
+    title: 'zsh: /home/student/lab', interval: 1600,
+    steps: [
+      { cmd: 'python3 cart.py', out: "{'total_cents': 350, 'label': 'total: 350'}" },
+      { cmd: 'grep -n "total" cart.py', out: '1:def total(items):\n2:    subtotal = sum(i["price_cents"] for i in items)\n3:    return subtotal\n6:    t = total(items)\n7:    return {"total_cents": t, "label": f"total: {t}"}', caption: 'Coinciden cinco líneas; solo las líneas 1 y 6 se refieren a la función' },
+      { cmd: "sed -i '' 's/total/order_total/g' cart.py && cat cart.py", outHtml: '1  def <span class="g">order_total</span>(items):\n2      <span class="r">suborder_total</span> = sum(i["price_cents"] for i in items)\n3      return <span class="r">suborder_total</span>\n5  def receipt(items):\n6      t = <span class="g">order_total</span>(items)\n7      return {"<span class="r">order_total_cents</span>": t, "label": f"<span class="r">order_total</span>: {t}"}', caption: 'Números de línea añadidos para facilitar la lectura' },
+      { cmd: 'python3 cart.py', out: "{'order_total_cents': 350, 'label': 'order_total: 350'}", cls: 'err', caption: 'Funciona bien. El contrato de la salida cambió.' },
+    ],
+  });
+
+  // ------------------------------------------------------------ invoice trace (values from the real pdb session)
+  const invoiceCode = `
+"""Print invoices for three customers. (docstring shortened)"""
+
+
+
+
+
+
+TAX_RATE = 0.08
+
+
+def parse_line(line):
+    name, qty, price_cents = line.split(",")
+    return {"name": name.strip(), "qty": int(qty), "price_cents": int(price_cents)}
+
+
+def build_invoice(customer, lines, items=[]):
+    for line in lines:
+        items.append(parse_line(line))
+    subtotal = sum(item["qty"] * item["price_cents"] for item in items)
+    tax = round(subtotal * TAX_RATE)  # breakpoint
+    return {"customer": customer, "items": items, "total_cents": subtotal + tax}
+
+
+def main():
+    orders = {
+        "Ana": ["notebook, 2, 450", "pen, 3, 120"],
+        "Bo": ["stapler, 1, 1599"],
+        "Cy": ["paper, 5, 699", "pen, 1, 120"],
+    }
+    for customer, lines in orders.items():
+        invoice = build_invoice(customer, lines)
+        print(f"{customer}: total \${invoice['total_cents'] / 100:.2f}")`;
+  const mainF = (c) => ({ fn: 'main()  invoice.py:31', vars: { customer: c } });
+  const bi = (c, lines, items, n, sub) => ({ fn: 'build_invoice()  invoice.py:20', vars: { customer: c, lines, items, 'inspección: len(items)': n, subtotal: sub } });
+  Viz.trace('#trace-invoice', {
+    code: invoiceCode, interval: 1800,
+    frames: [
+      { line: 20, stack: [], caption: 'Un punto rojo en el margen: un <b>punto de interrupción</b> en la línea 20. Pulsa <kbd>F5</kbd> para iniciar la depuración.' },
+      { line: 31, stack: [mainF('Ana')], caption: '<code>main</code> recorre los pedidos y llama a <code>build_invoice</code> para Ana.' },
+      { line: 20, stack: [mainF('Ana'), bi('Ana', '[2 líneas]', '[2 artículos]', 2, 1260)], caption: 'En pausa en la línea 20 para Ana. La <b>pila de llamadas</b> muestra main → build_invoice. Dos líneas, dos artículos: correcto.' },
+      { line: 20, stack: [mainF('Bo'), bi('Bo', "['stapler, 1, 1599']", '[3 artículos]', 3, 2859)], out: 'Ana: total $13.61', caption: '<kbd>F5</kbd> continuar. Se imprime el total de Ana y luego nos pausamos en Bo. Bo pidió <b>una</b> grapadora, pero <code>len(items)</code> es <b>3</b>.' },
+      { line: 20, stack: [mainF('Bo'), bi('Bo', "['stapler, 1, 1599']", '[notebook, pen, stapler]', 3, 2859)], out: 'Ana: total $13.61', caption: 'Expande <code>items</code>: el cuaderno y los bolígrafos de Ana siguen ahí. Consola de depuración: <code>items is build_invoice.__defaults__[0]</code> → <b>True</b>.' },
+      { line: 20, stack: [mainF('Cy'), bi('Cy', '[2 líneas]', '[5 artículos]', 5, 6474)], out: 'Ana: total $13.61\nBo: total $30.88', caption: 'Continúa de nuevo: la llamada de Cy ve <b>5</b> artículos. La lista sigue creciendo de una llamada a otra.', error: 'un único objeto lista compartido por todas las llamadas' },
+    ],
+  });
+
+  // ------------------------------------------------------------ step into/over/out call tree
+  Viz.graph('#graph-steps', {
+    width: 960, height: 390, interval: 1700,
+    nodes: [
+      { id: 'mod', x: 140, y: 70, shape: 'rect', w: 200, h: 50, label: '<module>', sub: 'cart.py:9' },
+      { id: 'rec', x: 400, y: 170, shape: 'rect', w: 200, h: 50, label: 'receipt(items)', sub: 'líneas 6–7' },
+      { id: 'tot', x: 660, y: 270, shape: 'rect', w: 200, h: 50, label: 'total(items)', sub: 'líneas 1–3' },
+      { id: 'sum', x: 880, y: 360, shape: 'pill', w: 130, h: 40, label: 'sum(…)', sub: '' },
+      { id: 'prt', x: 140, y: 270, shape: 'pill', w: 130, h: 40, label: 'print(…)' },
+    ],
+    edges: [{ from: 'mod', to: 'rec', directed: true, label: 'llama a' }, { from: 'rec', to: 'tot', directed: true, label: 'línea 6' }, { from: 'tot', to: 'sum', directed: true }, { from: 'mod', to: 'prt', directed: true }],
+    frames: [
+      { nodes: { rec: { cls: 'current', badge: '▶ en pausa en la línea 6' } }, caption: 'En pausa en <code>receipt</code>, en <code>t = total(items)</code>. Tres opciones.' },
+      { nodes: { rec: { cls: 'visited', badge: '' }, tot: { cls: 'current', badge: '▶ línea 1' } }, edges: { 'rec-tot': 'active' }, caption: '<b>Paso al interior</b> (<kbd>F11</kbd> / <code>s</code>): entra en <code>total</code> y pausa en su primera línea. La pila de llamadas crece un marco.' },
+      { nodes: { tot: { cls: 'current', badge: '▶ línea 3' } }, caption: 'Paso por encima dentro de <code>total</code> (<kbd>F10</kbd> / <code>n</code>): la línea 2 ejecuta <b>todo</b> <code>sum(…)</code> como un solo paso; nos pausamos en la línea 3.' },
+      { nodes: { tot: { cls: 'ok', badge: 'devolvió 350' }, rec: { cls: 'current', badge: '▶ línea 7' } }, edges: { 'rec-tot': 'ok' }, caption: '<b>Paso hacia afuera</b> (<kbd>Shift</kbd>+<kbd>F11</kbd> / <code>r</code>): termina <code>total</code>, devuelve 350 y vuelve a pausar en <code>receipt</code>.' },
+      { reset: true, nodes: { rec: { cls: 'current', badge: '▶ en pausa en la línea 6' } }, caption: 'Rebobinamos. De nuevo en pausa en la línea 6…' },
+      { nodes: { rec: { cls: 'current', badge: '▶ línea 7' }, tot: { cls: 'ghost', badge: 'se ejecutó, sin mostrarse' } }, caption: '…<b>paso por encima</b> (<kbd>F10</kbd> / <code>n</code>): <code>total</code> se ejecuta entera y nos pausamos en la línea 7. Úsalo para código de confianza.' },
+    ],
+  });
+
+  Viz.trace('#trace-cart', {
+    code: `
+def total(items):
+    subtotal = sum(i["price_cents"] for i in items)
+    return subtotal
+
+def receipt(items):
+    t = total(items)
+    return {"total_cents": t, "label": f"total: {t}"}
+
+print(receipt([{"price_cents": 250}, {"price_cents": 100}]))`,
+    interval: 1600,
+    frames: [
+      { line: 9, stack: [{ fn: '<module>', vars: {} }], caption: 'Inicio. Punto de interrupción puesto en la línea 6.' },
+      { line: 6, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 dicts]' } }], caption: '<code>c</code>: en pausa en la línea 6, en <code>receipt</code>.' },
+      { line: 1, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 dicts]' } }, { fn: 'total', vars: { items: '[2 dicts]' } }], caption: '<code>s</code>: <code>--Call--</code>, ahora dentro de <code>total</code>. Tres marcos en la pila.' },
+      { line: 2, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 dicts]' } }, { fn: 'total', vars: { items: '[2 dicts]' } }], caption: '<code>n</code>' },
+      { line: 3, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 dicts]' } }, { fn: 'total', vars: { items: '[2 dicts]', subtotal: 350 } }], caption: '<code>n</code>: aparece <code>subtotal</code>: 350.' },
+      { line: 7, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 dicts]', t: 350 } }], caption: '<code>r</code> y luego <code>n</code>: <code>total</code> devolvió 350, su marco desapareció y <code>t</code> = 350 en <code>receipt</code>.' },
+    ],
+  });
+
+  Viz.terminal('#term-step', {
+    title: 'python3 -m pdb cart.py', prompt: '(Pdb)', interval: 1300,
+    intro: '<code>&gt; /home/student/lab/cart.py(1)&lt;module&gt;()</code>',
+    steps: [
+      { cmd: 'b 6', out: 'Breakpoint 1 at /home/student/lab/cart.py:6' },
+      { cmd: 'c', out: '> /home/student/lab/cart.py(6)receipt()\n-> t = total(items)' },
+      { cmd: 's', outHtml: '<span class="y">--Call--</span>\n> /home/student/lab/cart.py(1)total()\n-> def total(items):', caption: 'paso al interior' },
+      { cmd: 'n', out: '> /home/student/lab/cart.py(2)total()\n-> subtotal = sum(i["price_cents"] for i in items)' },
+      { cmd: 'n', out: '> /home/student/lab/cart.py(3)total()\n-> return subtotal' },
+      { cmd: 'p subtotal', out: '350', cls: 'ok' },
+      { cmd: 'r', outHtml: '<span class="y">--Return--</span>\n> /home/student/lab/cart.py(3)total()->350\n-> return subtotal', caption: 'paso hacia afuera: se ejecuta hasta el return y muestra el valor' },
+      { cmd: 'n', out: '> /home/student/lab/cart.py(7)receipt()\n-> return {"total_cents": t, "label": f"total: {t}"}' },
+      { cmd: 'p t', out: '350', cls: 'ok' },
+    ],
+  });
+
+  // ------------------------------------------------------------ per-record plot (real data, records 7300-7390)
+  const recs = [[7300, 103.47], [7301, 67.08], [7302, 26.06], [7303, 243.45], [7304, 28.51], [7305, 76.48], [7306, 22.13], [7307, 73.4], [7308, 12.42], [7309, 81.48], [7310, 44.16], [7311, 76.12], [7312, 27.78], [7313, 26.3], [7314, 7.38], [7315, 207.85], [7316, 143.76], [7317, 235.7], [7318, 88.65], [7319, 68.92], [7320, 247.85], [7321, 196.52], [7322, 93.64], [7323, 70.74], [7324, 129.24], [7325, 63.63], [7326, 138.75], [7327, 24.9], [7328, 56.68], [7329, 92.16], [7330, 62.65], [7331, 43.56], [7332, 183.36], [7333, 31.71], [7334, 103.25], [7335, 142.11], [7336, 80.2], [7337, 147.09], [7338, 39.69], [7339, 189.3], [7340, 150.88], [7341, 16.02], [7342, -1299.0], [7343, 191.12], [7344, 30.46], [7345, 56.4], [7346, 31.02], [7347, 24.6], [7348, 113.15], [7349, 42.19], [7350, 51.64], [7351, 78.44], [7352, 109.48], [7353, 134.7], [7354, 63.12], [7355, 218.0], [7356, 55.2], [7357, 138.75], [7358, 6.32], [7359, 35.37], [7360, 7.2], [7361, 179.4], [7362, 35.86], [7363, 33.36], [7364, 8.8], [7365, 47.08], [7366, 27.84], [7367, 35.04], [7368, 168.6], [7369, 132.88], [7370, 53.32], [7371, 50.94], [7372, 27.48], [7373, 49.56], [7374, 90.52], [7375, 37.68], [7376, 46.66], [7377, 73.68], [7378, 61.52], [7379, 29.81], [7380, 38.76], [7381, 115.5], [7382, 6.97], [7383, 34.15], [7384, 29.43], [7385, 4.26], [7386, 15.1], [7387, 28.76], [7388, 108.28], [7389, 48.52], [7390, 163.45]];
+  Viz.plot('#plot-records', {
+    x: [7300, 7390], y: [-1400, 300], mode: 'sweep', sweepSteps: 45, interval: 260, height: 380,
+    xlabel: 'índice de registro (7,300–7,390 de 10,000)', ylabel: 'cantidad × precio ($)',
+    series: [{ label: 'importe sumado al total', points: recs, color: 0 }],
+    sweepCaption: (x) => {
+      const k = Math.round(x);
+      return k < 7342 ? `Bucle en el registro ${k}: <code>rec["price_cents"] &lt; 0</code> es <b>False</b>, así que no hay pausa.` : `Registro 7342: importe <b>−$1,299.00</b>. Condición <b>True</b>: la única pausa en 10,000 iteraciones.${k > 7342 ? ' (Todos los demás registros son positivos.)' : ''}`;
+    },
+  });
+
+  Viz.terminal('#term-cond', {
+    title: 'python3 -m pdb sales_totals.py', prompt: '(Pdb)', interval: 1500,
+    steps: [
+      { cmd: 'b 22, rec["price_cents"] < 0', out: 'Breakpoint 1 at /home/student/lab/sales_totals.py:22' },
+      { cmd: 'c', out: '> /home/student/lab/sales_totals.py(22)total_cents()\n-> total += rec["qty"] * rec["price_cents"]', caption: 'Una parada, no 10,000' },
+      { cmd: 'p rec', out: "{'id': 107342, 'qty': 1, 'price_cents': -129900}", cls: 'err' },
+      { cmd: 'p total', out: '57503864' },
+      { cmd: 'p rec["id"] - 100_000', out: '7342', cls: 'ok', caption: 'Índice 7342 en la lista' },
+    ],
+  });
+
+  // ------------------------------------------------------------ mutable default object graph
+  Viz.graph('#graph-default', {
+    width: 960, height: 400, interval: 1800,
+    nodes: [
+      { id: 'fn', x: 150, y: 80, shape: 'rect', w: 220, h: 56, label: 'build_invoice', sub: 'objeto función' },
+      { id: 'def', x: 150, y: 230, shape: 'rect', w: 220, h: 56, label: '__defaults__', sub: '( ● ,)' },
+      { id: 'lst', x: 520, y: 230, shape: 'db', w: 220, h: 80, label: 'list @0x…', sub: '[]' },
+      { id: 'ana', x: 800, y: 70, shape: 'pill', w: 200, h: 46, label: "llamada: 'Ana'", sub: 'items →' },
+      { id: 'bo', x: 800, y: 230, shape: 'pill', w: 200, h: 46, label: "llamada: 'Bo'", sub: 'items →' },
+      { id: 'cy', x: 800, y: 370, shape: 'pill', w: 200, h: 46, label: "llamada: 'Cy'", sub: 'items →' },
+    ],
+    edges: [{ from: 'fn', to: 'def', directed: true }, { from: 'def', to: 'lst', directed: true }, { from: 'ana', to: 'lst', directed: true, id: 'a' }, { from: 'bo', to: 'lst', directed: true, id: 'b' }, { from: 'cy', to: 'lst', directed: true, id: 'c' }],
+    frames: [
+      { nodes: { ana: { hidden: true }, bo: { hidden: true }, cy: { hidden: true } }, caption: '<code>def</code> se ejecuta <b>una vez</b>, al importar. Evalúa <code>[]</code> una sola vez y guarda esa única lista en <code>__defaults__</code>.' },
+      { nodes: { ana: { hidden: false, cls: 'blue' }, lst: { sub: '[notebook, pen]', cls: 'blue' } }, edges: { a: 'active' }, caption: 'La llamada de Ana omite <code>items</code>, así que recibe la lista predeterminada y le añade 2 artículos. Total $13.61: correcto.' },
+      { nodes: { ana: { cls: 'ghost' }, bo: { hidden: false, cls: 'bad' }, lst: { sub: '[notebook, pen, stapler]', cls: 'bad' } }, edges: { a: 'faint', b: 'bad' }, caption: 'La llamada de Bo recibe la <b>misma</b> lista, que ya contiene los artículos de Ana. <code>items is build_invoice.__defaults__[0]</code> → <b>True</b>.' },
+      { nodes: { bo: { cls: 'ghost' }, cy: { hidden: false, cls: 'bad' }, lst: { sub: '[5 artículos]' } }, edges: { b: 'faint', c: 'bad' }, caption: 'La llamada de Cy: 5 artículos. La solución es una lista nueva por llamada: <code>items=None</code> y luego <code>if items is None: items = []</code>.' },
+    ],
+  });
+
+  Viz.terminal('#term-pdb1', {
+    title: 'python3 -m pdb invoice.py', prompt: '(Pdb)', interval: 1400,
+    intro: '<code>&gt; /home/student/lab/invoice.py(1)&lt;module&gt;()</code>',
+    steps: [
+      { cmd: 'b 20', out: 'Breakpoint 1 at /home/student/lab/invoice.py:20' },
+      { cmd: 'c', out: '> /home/student/lab/invoice.py(20)build_invoice()\n-> tax = round(subtotal * TAX_RATE)', caption: 'Llamada de Ana' },
+      { cmd: 'c', out: 'Ana: total $13.61\n> /home/student/lab/invoice.py(20)build_invoice()\n-> tax = round(subtotal * TAX_RATE)', caption: 'Llamada de Bo' },
+      { cmd: 'p customer', out: "'Bo'" },
+      { cmd: 'p lines', out: "['stapler, 1, 1599']" },
+      { cmd: 'p len(items)', out: '3', cls: 'err', caption: '¿Una línea de entrada y tres artículos? Ahí está el error.' },
+      { cmd: 'pp items', out: "[{'name': 'notebook', 'price_cents': 450, 'qty': 2},\n {'name': 'pen', 'price_cents': 120, 'qty': 3},\n {'name': 'stapler', 'price_cents': 1599, 'qty': 1}]" },
+      { cmd: 'p items is build_invoice.__defaults__[0]', out: 'True', cls: 'err', caption: 'Prueba: esta es la lista predeterminada compartida' },
+    ],
+  });
+
+  Viz.terminal('#term-fix', {
+    title: 'zsh: copia corregida', interval: 1500,
+    steps: [
+      { comment: 'versión con el error', cmd: 'python3 -m pytest -q', out: '>       assert len(bo["items"]) == 1\nE       AssertionError: assert 2 == 1\n1 failed in 0.01s', cls: 'err', caption: 'La prueba reproduce el error' },
+      { comment: 'después de la corrección', cmd: 'python3 -m pytest -q', out: '1 passed in 0.00s', cls: 'ok' },
+      { cmd: 'python3 invoice.py', out: 'Ana: total $13.61\nBo: total $17.27\nCy: total $39.04', cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#term-pm', {
+    title: 'python3 -m pdb -c continue crash.py', interval: 1500,
+    steps: [
+      { cmd: 'python3 -m pdb -c continue crash.py', outHtml: 'Traceback (most recent call last):\n  <span class="d">… 4 frames inside pdb itself …</span>\n  File "/home/student/lab/crash.py", line 8, in &lt;module&gt;\n    report({"web": [120, 80, 95], "batch": []})\n  File "/home/student/lab/crash.py", line 6, in report\n    print(name, average(xs))\n  File "/home/student/lab/crash.py", line 2, in average\n    return sum(xs) / len(xs)\n<span class="r">ZeroDivisionError: division by zero</span>\nweb 98.33333333333333\n<span class="y">Uncaught exception. Entering post mortem debugging</span>\nRunning \'cont\' or \'step\' will restart the program\n&gt; /home/student/lab/crash.py(2)average()\n-&gt; return sum(xs) / len(xs)', caption: 'En pausa en la línea que falla, con todas las variables intactas' },
+      { prompt: '(Pdb)', cmd: 'p xs', out: '[]', cls: 'err', caption: 'Por qué: la lista está vacía' },
+      { prompt: '(Pdb)', cmd: 'up', out: '> /home/student/lab/crash.py(6)report()\n-> print(name, average(xs))' },
+      { prompt: '(Pdb)', cmd: 'p name, groups', out: "('batch', {'web': [120, 80, 95], 'batch': []})", cls: 'ok', caption: 'Qué entrada: el grupo «batch»' },
+    ],
+  });
+
+  // ------------------------------------------------------------ inline suggestion (illustrative)
+  const inl = (stage) => {
+    const g = (t) => `<span class="ghost">${t}</span>`;
+    const r1 = stage === 2 ? '<span class="edbad">range(1,</span>' : 'range(1,';
+    const body = stage === 0 ? [L(4, '    ', 'cur')]
+      : stage < 3 ? [L(4, '    ' + g(`for i in ${r1} len(items)):`), 'cur'), L(5, '        ' + g('total += items[i]["qty"] * items[i]["price_cents"]')), L(6, '    ' + g('return total'))]
+      : [L(4, '    <span class="k">for</span> item <span class="k">in</span> items:', 'add'), L(5, '        total += item[<span class="s">"qty"</span>] * item[<span class="s">"price_cents"</span>]', 'add'), L(6, '    <span class="k">return</span> total', 'add')];
+    return [
+      L(1, `<span class="k">def</span> <span class="f">order_total</span>(<span class="v">items</span>):`),
+      L(2, `    <span class="s">"""Sum qty × price_cents over all items."""</span>`),
+      L(3, `    total = <span class="n">0</span>`),
+    ].concat(body).join('');
+  };
+  Viz.frames('#frames-inline', {
+    interval: 2200,
+    frames: [
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(0), panel: problems('') }), caption: 'Tú escribes la firma y la docstring: la especificación.' },
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(1), panel: problems(''), extra: '<span class="edtag" style="left:640px;top:250px">Tab para aceptar</span>' }), caption: 'Aparece el ghost text. Parece razonable, y <kbd>Tab</kbd> está a una pulsación.' },
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(2), panel: problems(''), extra: '<span class="edtag red" style="left:640px;top:250px">¡omite items[0]!</span>' }), caption: 'Léelo primero: <code>range(1, …)</code> omite el primer artículo. Ningún diagnóstico lo detecta; solo lo detecta la lectura o una prueba.' },
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(3), panel: problems(''), extra: '<span class="edtag green" style="left:640px;top:250px">revisado</span>' }), caption: 'Recházalo o edítalo: itera directamente sobre los artículos. Luego ejecuta una prueba con una lista de un solo artículo.' },
+    ],
+  });
+
+  // ------------------------------------------------------------ agent mode diff review (illustrative)
+  const scm = (sel) => `<div class="h">SOURCE CONTROL · CHANGES (4)</div>
+    <div class="${sel === 0 ? 'sel' : ''}"><span class="m">M</span> pricing.py</div>
+    <div class="${sel === 1 ? 'sel' : ''}"><span class="u">U</span> test_pricing.py</div>
+    <div class="${sel === 2 ? 'sel' : ''}"><span class="m">M</span> <span class="x">.vscode/settings.json</span></div>
+    <div class="${sel === 3 ? 'sel' : ''}"><span class="m">M</span> <span class="x">README.md</span></div>`;
+  const diff = (which) => which === 0
+    ? [L(12, '<span class="c">-    return cents - cents * percent // 100</span>', 'del'), L(12, '+    <span class="k">if not</span> <span class="n">0</span> &lt;= percent &lt;= <span class="n">100</span>:', 'add'), L(13, '+        <span class="k">raise</span> ValueError(<span class="s">"percent out of range"</span>)', 'add'), L(14, '+    <span class="k">return</span> cents - cents * percent // <span class="n">100</span>', 'add')].join('')
+    : which === 2
+    ? [L(3, '<span class="c">-  "python.analysis.typeCheckingMode": "standard",</span>', 'del'), L(3, '+  "python.analysis.typeCheckingMode": "off",', 'add')].join('')
+    : [L(1, '<span class="c">-  # Shop</span>', 'del'), L(1, '+  # Shop  (archivo entero reajustado, 140 líneas cambiadas)', 'add')].join('');
+  Viz.frames('#frames-agent', {
+    interval: 2300,
+    frames: [
+      { html: editor({ pal: 'Agente: «validar el porcentaje de descuento»', side: scm(-1), code: '<span class="ln"><i></i><span class="c">  Agente: ¡Listo! Añadí la validación y una prueba.</span></span>', panel: problems('') }), caption: 'El agente informa del éxito. <b>No te fíes del resumen.</b> Abre Source Control.' },
+      { html: editor({ pal: 'pricing.py (Working Tree)', side: scm(0), code: diff(0), panel: problems('') }), caption: '<code>pricing.py</code>: el cambio que pediste. Bien. <code>test_pricing.py</code> es nuevo: léelo también.' },
+      { html: editor({ pal: '.vscode/settings.json (Working Tree)', side: scm(2), code: diff(2), panel: problems(''), extra: '<span class="edtag red" style="left:640px;top:100px">no forma parte de la tarea</span>' }), caption: 'Inesperado: <b>desactivó la verificación de tipos</b>, lo que silencia los diagnósticos que señalarían sus errores.' },
+      { html: editor({ pal: 'README.md (Working Tree)', side: scm(3), code: diff(3), panel: problems(''), extra: '<span class="edtag red" style="left:640px;top:100px">fuera del alcance</span>' }), caption: 'Y un README reformateado: ruido que oculta los cambios reales. Descarta ambos y conserva los dos archivos que pediste. <b>El diff es la verdad.</b>' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

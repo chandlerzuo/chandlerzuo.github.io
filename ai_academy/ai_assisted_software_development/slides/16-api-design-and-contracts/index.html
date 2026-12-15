@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>16 · API Design &amp; Contracts</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  .cells-big .cell { min-height: 80px; min-width: 80px; }
+  .cells-big .cells-stage { font-size: 26px; }
+  .reveal pre.md { font-size: 0.62em; }
+  .lines-hl { font-family: var(--mono); font-size: 17px; background:#272822; color:#f8f8f2; border-radius:10px; padding:12px 16px; line-height:1.5; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.28); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.25); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .4; }
+  .lines-hl .tag { float: right; background: #facc15; color: #111; font-family: var(--font); font-weight: 800; font-size: 14px; padding: 0 8px; border-radius: 6px; margin-left: 12px; }
+  .term-tall .term-body { height: 410px; font-size: 14px !important; }
+  .term-mid .term-body { height: 300px; font-size: 14px !important; }
+  .reveal pre.sm { font-size: 0.48em; }
+  #cells-compat .cells-stage { font-size: 15px; }
+  #cells-compat .cell { min-height: 40px; }
+  #cells-compat .cells-label { width: 0; }
+</style>
+</head>
+<body data-footer="Module 16 · API Design &amp; Contracts">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 4 · Software design · Module 16</div>
+  <h1>API Design &amp; Contracts</h1>
+  <p class="subtitle">An API is a promise that outlives the engineer who made it.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 4</p>
+  <aside class="notes">The live demos in this deck ran against a small Python standard-library HTTP server (api2.py) bound to 127.0.0.1:8016, in a scratch directory, and stopped afterwards. All curl and pytest output is real. It's HTTP/1.0 because that's BaseHTTPRequestHandler's default.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>Code quality</small></div>
+    <div><b>14</b><small>OO &amp; functional</small></div>
+    <div><b>15</b><small>Databases</small></div>
+    <div class="on"><b>16</b><small>API design</small></div>
+    <div><b>P2</b><small>Ticketing service</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>What a contract contains · Hyrum's Law</li>
+      <li>Resource-oriented HTTP design</li>
+      <li>Status codes &amp; error contracts</li>
+      <li>Idempotency &amp; retries</li>
+      <li>Pagination</li>
+      <li>Versioning &amp; compatibility</li>
+      <li>OpenAPI &amp; contract tests</li>
+      <li>Beyond REST</li>
+    </ol>
+    <div class="callout smaller">Module 14 designed interfaces <b>inside</b> one process. Today: interfaces <b>between</b> processes, teams, and companies, where you can't refactor the caller.</div>
+  </div>
+  <aside class="notes">Plain-language terms for this week: an API is the set of operations one program offers other programs to call; a client is the program making the calls and the server is the one answering; an endpoint is one URL a client can call; a request body is data the client sends and a response is what comes back; a header is a labeled line of metadata attached to a request or response; JSON is a text format for structured data such as {"qty": 2}.</aside>
+</section>
+
+<section>
+  <h2>Why this matters: you can't change a promise freely</h2>
+  <div id="graph-promise"></div>
+  <aside class="notes">Say it plainly: other people's code (a mobile app, a partner's system) calls your API. If you rename a field, their code breaks and you can't fix it for them.</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>Design</b> resource-oriented HTTP APIs with appropriate methods, status codes, and URLs</li>
+    <li><b>Specify</b> a contract in OpenAPI, including request/response schemas and error formats</li>
+    <li><b>Explain</b> idempotency and <b>design</b> idempotency keys for bookings and payments</li>
+    <li><b>Design</b> pagination, filtering, and rate-limit behavior for collections</li>
+    <li><b>Classify</b> changes as compatible or breaking; <b>choose</b> a versioning and deprecation strategy</li>
+    <li><b>Write</b> contract tests that verify an implementation matches its spec</li>
+    <li><b>Compare</b> REST, gRPC, GraphQL, and events for a given use case</li>
+  </ul>
+</section>
+
+<!-- ============================================================ CONTRACT -->
+<section class="section-slide">
+  <h2>1 · What a contract contains</h2>
+  <p>Design by contract, at the network boundary</p>
+</section>
+
+<section>
+  <h2>Five things every operation must specify</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>Part</th><th>For <code>createBooking</code></th></tr>
+      <tr><td><b>Inputs</b></td><td><code>event_id</code> path; <code>qty</code> 1–10, required; <code>Idempotency-Key</code> header</td></tr>
+      <tr><td><b>Outputs</b></td><td>201, a <code>Booking</code>, a <code>Location</code> header</td></tr>
+      <tr><td><b>Errors</b></td><td>400 validation · 404 no event · 409 sold out · 422 key reused · 429 rate limit. Which are retryable?</td></tr>
+      <tr><td><b>Semantics</b></td><td>Holds seats for 10 min; idempotent per key per user for 24 h</td></tr>
+      <tr><td><b>Non-functional</b></td><td>p99 &lt; 300 ms; 10 req/s per user; body ≤ 1 KB</td></tr>
+    </table>
+    <div class="smaller">
+      <p>Same questions as a function's docstring (Module 14):</p>
+      <ul>
+        <li><b>Preconditions</b>: what the caller must guarantee</li>
+        <li><b>Postconditions</b>: what the server guarantees in return</li>
+        <li><b>Invariants</b>: what is always true (never oversold)</li>
+      </ul>
+      <div class="callout ai">AI-generated endpoints usually nail the happy-path output and omit errors, semantics, and limits.</div>
+    </div>
+  </div>
+  <aside class="notes">Terms: a schema is a description of the allowed shape of data (which fields exist, what type each has). A docstring is the explanatory text at the top of a function. Retryable means trying the same call again might succeed. p99 &lt; 300 ms means 99 of every 100 requests finish within 300 milliseconds. Rate limit means a cap on how many requests a client may send per second.</aside>
+</section>
+
+<section>
+  <h2>Hyrum's Law</h2>
+  <p class="smaller"><i>"With a sufficient number of users of an API, all observable behaviors of your system will be depended on by somebody."</i></p>
+  <div id="graph-hyrum"></div>
+</section>
+
+<!-- ============================================================ REST -->
+<section class="section-slide">
+  <h2>2 · Resource-oriented HTTP design</h2>
+  <p>Nouns for resources, HTTP methods for verbs</p>
+</section>
+
+<section>
+  <h2>Modeling P2 as resources</h2>
+  <div id="graph-resources"></div>
+  <aside class="notes">A resource is a thing the API is about (an event, a booking), named by a noun and given its own URL. The HTTP method is the verb: GET reads, POST creates or triggers an action, PUT replaces, PATCH changes part, DELETE removes (Module 12).</aside>
+</section>
+
+<section>
+  <h2>Methods: safe, idempotent, or neither</h2>
+  <table class="smaller">
+    <tr><th>Operation</th><th>Method &amp; path</th><th>Success</th><th>Safe</th><th>Idempotent</th></tr>
+    <tr><td>List events</td><td><code>GET /v1/events?limit=20</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>Get one event</td><td><code>GET /v1/events/{id}</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>Create a booking</td><td><code>POST /v1/events/{id}/bookings</code></td><td>201 + <code>Location</code></td><td class="bad">✕</td><td class="bad">✕ (unless keyed)</td></tr>
+    <tr><td>Replace preferences</td><td><code>PUT /v1/users/{id}/preferences</code></td><td>200 / 204</td><td class="bad">✕</td><td class="good">✓</td></tr>
+    <tr><td>Partial update</td><td><code>PATCH /v1/bookings/{id}</code></td><td>200</td><td class="bad">✕</td><td>not necessarily</td></tr>
+    <tr><td>Cancel a booking</td><td><code>POST /v1/bookings/{id}/cancel</code></td><td>200</td><td class="bad">✕</td><td class="good">should be</td></tr>
+  </table>
+  <p class="smaller"><b>Safe</b>: no state change. <b>Idempotent</b>: same effect whether called once or five times. "Cancel" doesn't map to CRUD, so it's a sub-resource action.</p>
+  <aside class="notes">CRUD means create, read, update, delete, the four basic data operations. A Location header tells the client the URL of the newly created thing. Idempotent: doing it twice has the same effect as once, like pressing an elevator button twice.</aside>
+</section>
+
+<section>
+  <h2>Never put side effects behind GET</h2>
+  <div id="seq-unsafe-get"></div>
+  <aside class="notes">Link prefetchers, crawlers, link-preview bots in chat apps, and proxies that retry GETs all assume GET is safe. AI generates "GET /bookings/{id}/cancel" because it's convenient to click in a browser.</aside>
+</section>
+
+<section>
+  <h2>Anatomy of a request and response</h2>
+  <div id="frames-anatomy"></div>
+  <aside class="notes">A status code is a three-digit number the server returns (200 means OK). Content-Type names the format of the body. curl, used in the demos, is a terminal command that sends a web request and prints the response.</aside>
+</section>
+
+<section>
+  <h2>Demo: create a booking</h2>
+  <div id="term-create" class="term-mid"></div>
+  <aside class="notes">Real output from curl 8.x against api2.py on 127.0.0.1:8016. The server is ~80 lines of standard-library Python, written for this demo.</aside>
+</section>
+
+<!-- ============================================================ ERRORS -->
+<section class="section-slide">
+  <h2>3 · Status codes &amp; error contracts</h2>
+  <p>Clients' retry logic depends on them</p>
+</section>
+
+<section>
+  <h2>The codes that matter</h2>
+  <div class="cols">
+    <table class="tiny">
+      <tr><th>Code</th><th>Use it when</th></tr>
+      <tr><td>200 / 201 / 204</td><td>Success / created / no content</td></tr>
+      <tr><td>400</td><td>Malformed input, failed validation</td></tr>
+      <tr><td>401</td><td>Missing or invalid credentials</td></tr>
+      <tr><td>403</td><td>Authenticated but not allowed</td></tr>
+      <tr><td>404</td><td>Doesn't exist (or caller can't see it)</td></tr>
+      <tr><td>409</td><td>State conflict: sold out, already cancelled, version mismatch</td></tr>
+      <tr><td>422</td><td>Well-formed but semantically invalid</td></tr>
+      <tr><td>429</td><td>Rate limited; send <code>Retry-After</code></td></tr>
+      <tr><td>500</td><td>Server bug; never intentional</td></tr>
+      <tr><td>503</td><td>Temporarily overloaded or down</td></tr>
+    </table>
+    <div>
+      <div class="callout ok"><b>4xx</b>: the client must change something before retrying.</div>
+      <div class="callout warn"><b>5xx</b>: the server failed; a retry might succeed.</div>
+      <p class="smaller">Getting this wrong breaks every client's retry logic. Next slide.</p>
+    </div>
+  </div>
+  <aside class="notes">Status code families: 2xx success, 4xx the client did something wrong, 5xx the server failed. Validation means checking that input is acceptable. Credentials are whatever proves who you are, such as a password or token.</aside>
+</section>
+
+<section>
+  <h2>A wrong status code becomes a retry storm</h2>
+  <div id="seq-storm"></div>
+  <aside class="notes">A retry storm is many clients automatically repeating a failed call, which adds load to an already struggling server.</aside>
+</section>
+
+<section>
+  <h2>An error contract: RFC 9457 Problem Details</h2>
+  <div class="cols w60">
+    <div id="frames-problem"></div>
+    <ul class="smaller">
+      <li>Clients branch on the stable <b><code>code</code></b>, never on human text</li>
+      <li>Extra machine-readable fields (<code>remaining</code>) let clients recover</li>
+      <li>A <code>request_id</code> correlates with logs (Module 19)</li>
+      <li><b>Never leak internals</b>: no stack traces, SQL, or file paths (Module 18)</li>
+      <li>One shape for <b>every</b> error, on every endpoint</li>
+    </ul>
+  </div>
+  <aside class="notes">An RFC is a numbered public standards document. A stack trace is the printed list of function calls leading to a crash; it reveals internals to attackers. SQL is the language used to talk to a database.</aside>
+</section>
+
+<section>
+  <h2>Demo: errors from the running server</h2>
+  <div id="term-errors" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · Idempotency &amp; retries</h2>
+  <p>Networks fail ambiguously</p>
+</section>
+
+<section>
+  <h2>The ambiguous failure</h2>
+  <div id="seq-ambiguous"></div>
+  <aside class="notes">This is the Two Generals problem in miniature (Module 12). No amount of cleverness on the client side resolves it; the server has to make retries safe. Timeout: the client gives up waiting. Ambiguous means the client cannot tell whether the server did the work before the reply was lost.</aside>
+</section>
+
+<section>
+  <h2>Retry without a key: double booking</h2>
+  <div id="seq-double"></div>
+</section>
+
+<section>
+  <h2>Demo: a timeout, then a retry, without a key</h2>
+  <div id="term-nokey" class="term-tall"></div>
+  <aside class="notes">X-Test-Delay is a test-only fault in the demo server: it sleeps after committing the booking and before responding, so curl's 1-second timeout fires. Exactly the "response lost after commit" case. Real output.</aside>
+</section>
+
+<section>
+  <h2>The fix: an idempotency key</h2>
+  <div id="seq-idem"></div>
+  <aside class="notes">An idempotency key is a unique label (a random ID) that the client attaches to one logical operation and reuses on every retry, so the server can recognize repeats.</aside>
+</section>
+
+<section>
+  <h2>Demo: the same timeout, with a key</h2>
+  <div id="term-idem" class="term-tall"></div>
+  <aside class="notes">Real output. Be upfront: the demo server keeps keys in an in-memory dict, for brevity. That's exactly the shortcut the next slides warn against: lost on restart, not shared across servers. Lab 16.2 does it properly in Postgres.</aside>
+</section>
+
+<section>
+  <h2>Server side: a small state machine</h2>
+  <div class="cols w60">
+    <div id="graph-idem"></div>
+    <pre class="sm"><code class="language-sql" data-trim>
+CREATE TABLE idempotency_keys (
+  user_id       BIGINT NOT NULL,
+  key           TEXT   NOT NULL,
+  request_hash  TEXT   NOT NULL,
+  status        TEXT   NOT NULL,  -- in_progress | completed
+  response_code INTEGER,
+  response_body JSONB,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, key)      -- atomic claim
+);
+    </code></pre>
+  </div>
+  <aside class="notes">A state machine is something that is always in exactly one named state (here in_progress or completed) and moves between states by fixed rules. PRIMARY KEY means the database refuses duplicate values, which makes the claim atomic: it either happens fully or not at all. A transaction groups database changes so they all succeed or all fail together. JSONB is a database column type for JSON.</aside>
+</section>
+
+<section>
+  <h2>Five design details that matter</h2>
+  <ul class="smaller">
+    <li class="fragment"><b>Atomic claim</b>: the primary-key insert decides who goes first (Module 15's unique constraint, again)</li>
+    <li class="fragment"><b>Same transaction</b>: create the booking and store the response in one database transaction</li>
+    <li class="fragment"><b>Scoped per user</b>: <code>(user_id, key)</code>, so one user's key can't collide with, or reveal, another's result</li>
+    <li class="fragment"><b>Request hash</b>: same key + different body → 422; it's a client bug, not a retry</li>
+    <li class="fragment"><b>Expiry</b>: keep keys for a window (e.g., 24 h), then delete</li>
+  </ul>
+  <div class="callout ai smaller fragment">Ask an AI to "make bookings idempotent" and you'll typically get an in-memory dict (lost on restart, not shared across servers), or a check-then-insert race (two concurrent retries both see "no key").</div>
+  <aside class="notes">A race is a bug that depends on the exact timing of two simultaneous operations (Module 11). Check-then-insert means looking for a key and then adding it as two separate steps; another request can slip in between. An in-memory dict is a Python lookup table that lives only in RAM, so it vanishes when the server restarts.</aside>
+</section>
+
+<section>
+  <h2>The crash window</h2>
+  <div id="seq-crash"></div>
+</section>
+
+<section>
+  <h2>Idempotency all the way down</h2>
+  <div id="graph-downstream"></div>
+</section>
+
+<!-- ============================================================ PAGINATION -->
+<section class="section-slide">
+  <h2>5 · Collections &amp; pagination</h2>
+  <p>Never return unbounded lists</p>
+</section>
+
+<section>
+  <h2>Offset pagination: an insert shifts every page</h2>
+  <div id="cells-offset" class="cells-big"></div>
+  <aside class="notes">Pagination means returning a long list in small pages. Offset means skip N items; the cursor approach instead means resume after the last item you saw. Base64 is a way to encode data as plain text characters; it makes the cursor look like gibberish.</aside>
+</section>
+
+<section>
+  <h2>Cursor (keyset) pagination: stable under inserts</h2>
+  <div id="cells-cursor" class="cells-big"></div>
+</section>
+
+<section>
+  <h2>Demo: both styles, with an insert between pages</h2>
+  <div id="term-pages" class="term-tall"></div>
+  <aside class="notes">Real output. Event 8 starts earliest, so it sorts first. Offset page 2 now begins one position earlier and repeats event 3. The cursor page resumes strictly after (2026-01-04, id 3), unaffected.</aside>
+</section>
+
+<section>
+  <h2>Why the cursor needs a tiebreaker</h2>
+  <div id="cells-tie" class="cells-big"></div>
+  <aside class="notes">A tiebreaker is a second sort column (the unique id) that decides the order when two rows have equal values in the first column.</aside>
+</section>
+
+<section>
+  <h2>Offset vs. cursor</h2>
+  <table class="smaller">
+    <tr><th></th><th>Offset <code>?limit=20&amp;offset=40</code></th><th>Cursor <code>?limit=20&amp;cursor=…</code></th></tr>
+    <tr><td>Jump to page N</td><td class="good">✓</td><td class="bad">✕</td></tr>
+    <tr><td>Deep pages</td><td class="bad">Slow: the DB still walks skipped rows</td><td class="good">Fast: index seek (Module 15)</td></tr>
+    <tr><td>Concurrent inserts</td><td class="bad">Duplicates and skips</td><td class="good">Stable</td></tr>
+    <tr><td>SQL</td><td><code>ORDER BY … LIMIT 20 OFFSET 40</code></td><td><code>WHERE (starts_at, id) &gt; (:s, :id) ORDER BY starts_at, id LIMIT 20</code></td></tr>
+  </table>
+  <ul class="smaller">
+    <li>Make the cursor <b>opaque</b> (base64), so clients can't depend on its structure (Hyrum)</li>
+    <li>Specify a <b>default and maximum</b> <code>limit</code>, a <b>documented default sort</b>, and the <b>allowed filters</b> (indexed columns only)</li>
+  </ul>
+  <aside class="notes">An index is a lookup structure that lets the database find rows quickly without scanning the whole table (Module 15). An index seek is a jump straight to a place in that structure.</aside>
+</section>
+
+<!-- ============================================================ VERSIONING -->
+<section class="section-slide">
+  <h2>6 · Versioning &amp; compatibility</h2>
+  <p>Know which changes break clients</p>
+</section>
+
+<section>
+  <h2>Compatible or breaking?</h2>
+  <div id="cells-compat"></div>
+  <aside class="notes">Pause on each and ask the room before advancing. The enum one depends on what you told clients. Tightening validation surprises people: requests that used to work now fail. Backward compatible means existing clients keep working unchanged. Breaking means some existing client will fail. An enum is a field limited to a fixed set of allowed values.</aside>
+</section>
+
+<section>
+  <h2>The robustness principle for clients</h2>
+  <div class="cols">
+    <div>
+      <ul class="smaller">
+        <li><b>Ignore unknown fields</b> in responses</li>
+        <li><b>Handle unknown enum values</b> gracefully (a default branch)</li>
+        <li>Document this expectation, so additive changes really are compatible</li>
+      </ul>
+      <div class="callout warn smaller">A client generated with strict deserialization (fail on unknown property) turns every "compatible" field addition into an outage.</div>
+    </div>
+    <pre class="md"><code class="language-python" data-trim>
+# brittle: crashes on status "waitlisted" (added in v1.4)
+LABEL = {"held": "Held", "paid": "Paid",
+         "cancelled": "Cancelled"}
+label = LABEL[booking["status"]]
+
+# robust
+label = LABEL.get(booking["status"], "Updating…")
+    </code></pre>
+  </div>
+  <aside class="notes">Deserialization means converting received text (JSON) back into program objects. Strict deserialization rejects any field it did not expect.</aside>
+</section>
+
+<section>
+  <h2>Versioning strategies</h2>
+  <div class="cols c3">
+    <div class="card"><h4>URL</h4><code>/v1/…</code>, <code>/v2/…</code><br>Explicit, easy to route and log. The usual choice for public APIs.</div>
+    <div class="card"><h4>Header / media type</h4><code>Accept: application/vnd.example.v2+json</code><br>Cleaner URLs, less visible.</div>
+    <div class="card"><h4>Date-based</h4><code>API-Version: 2025-06-01</code><br>Clients pin a date; the server transforms responses for older pins.</div>
+  </div>
+  <p class="smaller" style="margin-top:16px">Within one version: <b>only compatible changes</b>. Internally: <b>expand/contract</b>, as with Module 15's schema migrations.</p>
+  <aside class="notes">A media type is the format label in a header such as Accept. Expand/contract: first add the new thing alongside the old, move all users over, then remove the old thing.</aside>
+</section>
+
+<section>
+  <h2>Deprecation is the hard part</h2>
+  <div id="plot-deprecate"></div>
+  <aside class="notes">Deprecation means announcing that something is going away. The Sunset header states the date it will stop working.</aside>
+</section>
+
+<!-- ============================================================ OPENAPI + TESTS -->
+<section class="section-slide">
+  <h2>7 · OpenAPI &amp; contract tests</h2>
+  <p>One machine-readable source of truth</p>
+</section>
+
+<section>
+  <h2>The contract, in OpenAPI 3.1</h2>
+  <div id="frames-openapi"></div>
+  <aside class="notes">OpenAPI is a standard file format (written in YAML, a text format that uses indentation) for describing an HTTP API so that tools can generate docs, clients, and tests from it. $ref means reuse a definition written elsewhere in the file.</aside>
+</section>
+
+<section>
+  <h2>Spec-first delegation</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>you write / review the spec</small></div>
+    <div><b>2</b><small>AI reviews it for gaps</small></div>
+    <div class="on"><b>3</b><small>AI implements against it</small></div>
+    <div><b>4</b><small>contract tests verify</small></div>
+    <div><b>5</b><small>spec diff in CI</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">Frameworks like FastAPI generate the spec <b>from</b> code. Useful, but then the generated spec <b>is</b> your promise: review it like one. Every field it exposes, you're committed to.</div>
+    <div class="callout ai smaller">Prompt: <i>"List ambiguities, missing error cases, and inconsistencies in this OpenAPI spec."</i> Then accept or reject each suggestion with a reason (Lab 16.1).</div>
+  </div>
+  <aside class="notes">FastAPI is a Python library for building web APIs. CI (continuous integration) is a server that automatically builds and tests every change. A spec diff compares two versions of the spec and lists what changed.</aside>
+</section>
+
+<section>
+  <h2>Four kinds of contract test</h2>
+  <div class="cols">
+    <div class="card"><h4>Schema validation</h4>Every response matches the spec. Schemathesis generates many requests from the spec and reports violations, including 500s on odd input.</div>
+    <div class="card"><h4>Behavioral</h4>Same key twice → one booking. Walk all pages → every item exactly once. Sold out → 409 <code>SOLD_OUT</code>.</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h4>Consumer-driven (Pact)</h4>Each client records what it relies on; the provider's CI verifies it still holds.</div>
+    <div class="card"><h4>Compatibility diff</h4><code>oasdiff breaking old.yaml new.yaml</code> flags breaking changes before merge.</div>
+  </div>
+  <aside class="notes">A contract test checks that a real service behaves as its spec promises. Schemathesis is a tool that generates many odd requests from a spec and reports any response that breaks it. Pact is a tool where each client records what it depends on.</aside>
+</section>
+
+<section>
+  <h2>Demo: behavioral contract tests against the server</h2>
+  <div class="cols w40">
+    <pre class="sm"><code class="language-python" data-trim>
+def test_same_key_twice_creates_one_booking():
+    k = {"Idempotency-Key": str(uuid.uuid4())}
+    s1, _, b1 = call("POST", BOOK, {"qty": 1}, k)
+    s2, _, b2 = call("POST", BOOK, {"qty": 1}, k)
+    assert (s1, s2) == (201, 201) and b1 == b2
+
+def test_offset_walk_with_insert():
+    seen = []
+    for off in (0, 3, 6, 9):
+        _, _, page = call("GET",
+            f"/v1/events?limit=3&amp;offset={off}")
+        seen += [e["id"] for e in page["data"]]
+        if off == 0:
+            insert_event(starts_at="2025-11-01")
+    assert len(seen) == len(set(seen))
+    </code></pre>
+    <div id="term-contract" class="term-tall"></div>
+  </div>
+  <aside class="notes">Real run: pytest 9.2 with 7 tests against a fresh server (capacity 11 so the sold-out test can trigger). The offset test fails on purpose: it is the pagination bug, caught by a test rather than a customer. The code on the left is condensed from test_contract.py (BOOK and insert_event stand in for the literal path and the admin POST).</aside>
+</section>
+
+<section>
+  <h2>Consumer-driven contracts</h2>
+  <div id="graph-pact"></div>
+  <aside class="notes">Consumer means a client of the API; provider means the service offering it. Each consumer writes down what it relies on, and the provider's tests check that those promises still hold.</aside>
+</section>
+
+<!-- ============================================================ BEYOND REST -->
+<section class="section-slide">
+  <h2>8 · Beyond REST</h2>
+  <p>Pick the interface style by who calls it and how</p>
+</section>
+
+<section>
+  <h2>Four styles</h2>
+  <table class="tiny">
+    <tr><th>Style</th><th>Shape</th><th>Good for</th><th>Watch out for</th></tr>
+    <tr><td><b>REST/JSON</b></td><td>Resources over HTTP</td><td>Public APIs, broad client compatibility</td><td>Over- and under-fetching; loose typing</td></tr>
+    <tr><td><b>gRPC</b></td><td>Typed RPC over HTTP/2, Protobuf</td><td>Internal service-to-service; streaming; strict schemas</td><td>Harder from browsers; binary payloads harder to inspect</td></tr>
+    <tr><td><b>GraphQL</b></td><td>Client chooses the fields</td><td>Many clients with different data needs</td><td>Expensive queries need limits; per-field caching and authz</td></tr>
+    <tr><td><b>Events</b></td><td>Async publish/subscribe</td><td>Decoupled reactions ("purchased → email")</td><td>Ordering, duplicates, schema evolution (Module 24)</td></tr>
+  </table>
+  <div class="callout smaller" style="margin-top:14px">Protobuf has the same compatibility rules, enforced by tooling: <b>never reuse a field number</b>; add new fields as optional.</div>
+  <aside class="notes">REST over JSON is the default web style. gRPC is a way to call functions on another machine using a compact binary format (Protocol Buffers, Protobuf) over HTTP/2, a faster version of HTTP. GraphQL lets the client name exactly the fields it wants in one query. Events are messages published to a topic (publish/subscribe); receivers react asynchronously, meaning the sender does not wait for a reply. Over-fetching is getting more data than needed.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="crosses smaller">
+    <li>REST doctrine debates (HATEOAS, Richardson maturity levels): rarely affect design quality</li>
+    <li>SOAP/WSDL and XML-RPC: legacy; you'll recognize them</li>
+    <li>Hand-writing handlers and serializers: frameworks and AI do this. You own the contract and its tests.</li>
+    <li>Building a GraphQL server or gRPC toolchain in depth: we cover when to choose them</li>
+  </ul>
+</section>
+
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Looks like</th><th>Detect / prevent</th></tr>
+    <tr><td>Non-idempotent creates</td><td><code>POST /bookings</code>, no key; retries duplicate</td><td>Require keys in the spec; test "same request twice"</td></tr>
+    <tr><td>Wrong status codes</td><td>200 with <code>{"error": …}</code>; 500 for validation</td><td>Spec every error; contract tests check codes</td></tr>
+    <tr><td>Unbounded lists</td><td><code>GET /events</code> returns everything</td><td>Required <code>limit</code> with a maximum</td></tr>
+    <tr><td>Unstable pagination</td><td>Offset with no tiebreaker</td><td>Cursor + tiebreaker; page-walk test with inserts</td></tr>
+    <tr><td>Leaking internals</td><td>ORM models serialized (<code>password_hash</code>); stack traces</td><td>Separate response schemas; <code>additionalProperties: false</code></td></tr>
+    <tr><td>Mass assignment</td><td><code>PATCH</code> accepts <code>role</code> or <code>price</code></td><td>Allowlist updatable fields (Module 18)</td></tr>
+    <tr><td>Silent breaking changes</td><td>"Cleanup" renames <code>starts_at</code> → <code>start_time</code></td><td>Spec diff in CI</td></tr>
+    <tr><td>Inconsistent conventions</td><td>camelCase here, snake_case there; mixed error shapes</td><td>Style guide in context; lint the spec (Spectral)</td></tr>
+    <tr><td>Unsafe GETs</td><td><code>GET /bookings/{id}/cancel</code></td><td>Review every GET for side effects</td></tr>
+  </table>
+  <aside class="notes">Mass assignment: a client sends extra fields (like role) that the server blindly saves. ORM: a library that maps database rows to code objects. Serializing means converting objects to JSON. Linting means automatic style checking; Spectral is a linter for API specs. camelCase and snake_case are two naming styles (startsAt versus starts_at).</aside>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="checks tiny">
+        <li>Every operation's inputs, outputs, and errors specified (OpenAPI)</li>
+        <li>Methods match semantics: no side effects on GET; PUT/DELETE idempotent</li>
+        <li>Status codes separate client errors from server errors</li>
+        <li>One machine-readable error format, no internals</li>
+        <li>Creates and payments keyed; downstream calls keyed too</li>
+      </ul>
+      <ul class="checks tiny">
+        <li>Collections paginated, max page size, stable documented sort</li>
+        <li>Strict request validation; updatable fields allowlisted</li>
+        <li>Response schemas decoupled from DB models</li>
+        <li>Backward compatible? If not: version + deprecation plan</li>
+        <li>Contract tests run in CI</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>16.1 Spec first</b><br>Write P2's OpenAPI 3.1 spec, have the model review it, have the agent implement it, then run Schemathesis against <code>127.0.0.1:8000</code>. Fix every violation.</div>
+    <div class="callout lab smaller"><b>16.2 Idempotent bookings</b><br>Tests first: same key twice, key + different body, two <b>concurrent</b> same-key requests, two users with the same key. Then a crash-after-commit fault.</div>
+    <div class="callout lab smaller"><b>16.3 Breaking or not?</b><br>Classify 12 changes yourself, then the model, then <code>oasdiff breaking</code>. Write a migration plan for one breaking change.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>An AI's endpoint returns <code>500</code> with <code>{"error": "sold out"}</code>. What breaks for clients?</li>
+      <li class="fragment" data-fragment-index="1">A mobile client times out on <code>POST /bookings</code> and retries with a <b>new</b> idempotency key each attempt. Is it safe?</li>
+      <li class="fragment" data-fragment-index="2">You add a <code>waitlisted</code> booking status. Compatible?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (1) 5xx tells clients the server failed and a retry might help, so well-behaved clients retry a permanent condition: wasted load and confused users. It also hides real server errors in dashboards. Use 409 with code <code>SOLD_OUT</code>. (2) No. A key must identify the <b>logical operation</b>, generated once and reused on every retry; a new key per attempt is the same as no key. (3) Only if clients were told to tolerate unknown enum values, and do. Otherwise clients with exhaustive matching crash. Hyrum's Law: test with real clients.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>An API is a <b>promise that outlives its author</b>: specify inputs, outputs, errors, semantics</li>
+    <li>Status codes and error formats are contract; <b>retry logic depends on them</b></li>
+    <li>Networks are ambiguous: <b>idempotency keys</b> for non-idempotent operations, all the way down</li>
+    <li>Paginate every collection with a <b>stable sort and a tiebreaker</b>; prefer cursors</li>
+    <li>Know which changes break clients; evolve compatibly, <b>deprecate deliberately</b></li>
+    <li><b>Spec first</b>, AI implements, contract tests verify</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Further reading</h2>
+  <ul class="smaller">
+    <li>JJ Geewax, <i>API Design Patterns</i> (2021)</li>
+    <li>Google, API Improvement Proposals (google.aip.dev)</li>
+    <li>OpenAPI Specification 3.1, and RFC 9457: Problem Details for HTTP APIs</li>
+    <li>Stripe Engineering, "Designing robust and predictable APIs with idempotency"</li>
+    <li>Hyrum's Law (hyrumslaw.com); <i>Software Engineering at Google</i> (2020), chapter 1</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList, sideTable } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c, tag]) => `<span class="${c || ''}">${esc(t) || ' '}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- promise graph
+  Viz.graph('#graph-promise', {
+    height: 380, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'api', x: 380, y: 190, shape: 'rect', w: 210, h: 80, label: 'Ticketing API', sub: 'GET /v1/events', cls: 'blue' },
+      { id: 'web', x: 100, y: 60, shape: 'rect', w: 160, h: 50, label: 'web app', sub: 'deployed hourly' },
+      { id: 'ios', x: 100, y: 190, shape: 'rect', w: 160, h: 50, label: 'iOS app 2.1', sub: '2 years old' },
+      { id: 'and', x: 100, y: 320, shape: 'rect', w: 160, h: 50, label: 'Android 3.0', sub: 'store review' },
+      { id: 'partner', x: 660, y: 90, shape: 'rect', w: 170, h: 50, label: 'partner site', sub: 'another company' },
+      { id: 'script', x: 660, y: 300, shape: 'rect', w: 170, h: 50, label: 'venue\'s script', sub: 'unknown to you' },
+    ],
+    edges: [{ from: 'web', to: 'api', id: 'w' }, { from: 'ios', to: 'api', id: 'i' }, { from: 'and', to: 'api', id: 'a' }, { from: 'partner', to: 'api', id: 'p' }, { from: 'script', to: 'api', id: 's' }],
+    frames: [
+      { caption: 'Five callers. You control the deploy schedule of exactly one of them.', side: sideList('callers', ['web', 'iOS 2.1', 'Android 3.0', 'partner', 'script']) },
+      { nodes: { api: { cls: 'amber', sub: 'starts_at → start_time' } }, caption: 'An AI "cleanup" PR renames a response field for consistency. Tests pass: they were updated in the same PR.', side: sideList('change', ['rename starts_at']) },
+      { nodes: { web: 'ok', ios: 'bad', and: 'bad', partner: 'bad', script: 'bad' }, edges: { w: 'ok', i: 'bad', a: 'bad', p: 'bad', s: 'bad' }, caption: 'The web app is updated in the same deploy. Everyone else reads <code>starts_at</code>, gets nothing, and shows "Invalid date".', side: sideList('broken', ['iOS 2.1', 'Android 3.0', 'partner', 'script']) },
+      { caption: 'Mobile apps can stay installed for years without updating. A field name can outlive the engineer who chose it.', side: sideList('lesson', ['additive changes only', 'within a version']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Hyrum
+  Viz.graph('#graph-hyrum', {
+    height: 340, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'doc', x: 140, y: 70, shape: 'rect', w: 230, h: 56, label: 'documented', sub: 'fields, types, codes', cls: 'blue' },
+      { id: 'undoc', x: 140, y: 230, shape: 'rect', w: 230, h: 90, label: 'observable', sub: 'sort order · page size · timing', cls: 'amber' },
+      { id: 'c1', x: 560, y: 60, shape: 'rect', w: 230, h: 46, label: 'reads first item as "next"' },
+      { id: 'c2', x: 560, y: 160, shape: 'rect', w: 230, h: 46, label: 'parses error message text' },
+      { id: 'c3', x: 560, y: 260, shape: 'rect', w: 230, h: 46, label: 'assumes 20 per page' },
+    ],
+    edges: [{ from: 'c1', to: 'undoc', id: 'e1' }, { from: 'c2', to: 'undoc', id: 'e2' }, { from: 'c3', to: 'undoc', id: 'e3' }],
+    frames: [
+      { caption: 'The spec covers only part of what clients can observe', side: sideList('documented', ['fields', 'types', 'status codes']) },
+      { edges: { e1: 'active', e2: 'active', e3: 'active' }, caption: 'Clients build on everything they can see: the default order (no ORDER BY = arbitrary), error wording, page size', side: sideList('relied on', ['sort order', 'message text', 'page size']) },
+      { nodes: { undoc: { cls: 'bad', sub: 'new index → new row order' }, c1: 'bad' }, edges: { e1: 'bad' }, caption: 'A DB index change alters the unspecified order. The "next event" widget now shows a random event.', side: sideList('broken', ['"next event" widget']) },
+      { nodes: { undoc: { cls: 'ok', sub: 'documented: ORDER BY starts_at, id' }, c1: 'ok' }, edges: { e1: 'ok' }, caption: 'Defense: specify deliberately (document a default sort), and expose as little as you can (opaque cursors, stable codes)', side: sideList('fix', ['specify the default', 'expose less']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- resources
+  (() => {
+    const N = (id, x, y, label, sub, cls) => ({ id, x, y, shape: 'pill', w: Math.max(150, label.length * 9.5), h: 44, label, sub, cls });
+    Viz.graph('#graph-resources', {
+      height: 400, interval: 1500, directed: true, side: true,
+      nodes: [
+        N('root', 340, 30, '/v1', ' ', 'blue'),
+        N('ev', 150, 120, '/events', 'collection'), N('evid', 150, 220, '/events/{id}', 'one event'), N('evb', 150, 330, '/events/{id}/bookings', 'sub-collection'),
+        N('bk', 540, 120, '/bookings', ''), N('bkid', 540, 220, '/bookings/{id}', 'one booking'), N('cancel', 540, 330, '/bookings/{id}/cancel', 'action', 'purple'),
+      ],
+      edges: [{ from: 'root', to: 'ev' }, { from: 'ev', to: 'evid' }, { from: 'evid', to: 'evb' }, { from: 'root', to: 'bk' }, { from: 'bk', to: 'bkid' }, { from: 'bkid', to: 'cancel' }],
+      frames: [
+        { nodes: { bk: { hidden: true }, bkid: { hidden: true }, cancel: { hidden: true }, evb: { hidden: true } }, caption: 'Nouns, not verbs: /events and /events/{id}', side: sideTable(['method', 'path'], [['GET', '/v1/events'], ['GET', '/v1/events/{id}']]) },
+        { nodes: { evb: { hidden: false, cls: 'ok' } }, caption: 'A booking is created <i>for</i> an event: POST to the sub-collection', side: sideTable(['method', 'path'], [['POST', '…/events/{id}/bookings']]) },
+        { nodes: { bk: { hidden: false }, bkid: { hidden: false, cls: 'ok' } }, caption: 'Once created, a booking has its own canonical URL: the Location header points here', side: sideTable(['method', 'path'], [['GET', '/v1/bookings/{id}'], ['PATCH', '/v1/bookings/{id}']]) },
+        { nodes: { cancel: { hidden: false } }, caption: 'Cancel has side effects (refund, release seats) that don\'t fit CRUD: a sub-resource action is clearer than contorting PATCH', side: sideTable(['method', 'path'], [['POST', '…/{id}/cancel']]) },
+        { nodes: { root: { cls: 'amber', sub: 'version in the path' } }, caption: 'Smells to flag in review: /getEvents, /createBooking, /bookings/delete?id=7', side: sideList('avoid', ['verbs in paths', 'GET with side effects']) },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- unsafe GET sequence
+  Viz.sequence('#seq-unsafe-get', {
+    actors: [{ id: 'u', label: 'User', cls: 'blue' }, { id: 'bot', label: 'Chat link preview', cls: 'amber' }, { id: 's', label: 'API' }],
+    rowHeight: 40, interval: 1300,
+    intro: 'The AI generated GET /bookings/101/cancel so the email can have a "Cancel" link',
+    steps: [
+      { from: 'u', to: 'u', label: 'pastes booking link in a group chat', caption: 'The user shares a link to their booking' },
+      { from: 'bot', to: 's', label: 'GET /bookings/101/cancel', cls: 'amber', caption: 'The chat app fetches every link to build a preview. GET is supposed to be safe.' },
+      { from: 's', to: 'bot', label: '200 cancelled, refund issued', dashed: true, cls: 'red' },
+      { note: 'Nobody clicked anything. The booking is gone.', over: ['u', 's'], cls: 'bad' },
+      { from: 'u', to: 's', label: 'POST /bookings/101/cancel  (from a confirm page)', cls: 'green', caption: 'Fix: the link opens a confirmation page; the cancel itself is a POST' },
+      { note: 'Crawlers, prefetchers, and retrying proxies all assume GET is safe', over: ['u', 's'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- anatomy frames
+  const REQ = [
+    ['POST /v1/events/7/bookings HTTP/1.1'], ['Host: api.example.com'], ['Authorization: Bearer eyJhbGciOi…'], ['Content-Type: application/json'], ['Idempotency-Key: 3f6c1e1a-9a4b-4f0e-9d41-2b7e5c0a1d22'], [''], ['{"qty": 2}'],
+  ];
+  const RESP = [
+    ['HTTP/1.1 201 Created'], ['Location: /v1/bookings/101'], ['Content-Type: application/json'], [''], ['{"id": 101, "event_id": 7, "qty": 2, "status": "held"}'],
+  ];
+  const mark = (lines, on, tag) => lines.map(([t], k) => [t, on.includes(k) ? 'on' : 'dim', on[0] === k ? tag : '']);
+  Viz.frames('#frames-anatomy', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(mark(REQ, [0], 'method + path')), caption: '<b>Method</b> (the verb) and <b>path</b> (the resource, including the API version)' },
+      { html: codeBlock(mark(REQ, [2], 'who')), caption: '<b>Authentication</b>: who is calling (Module 18). Missing or invalid → 401.' },
+      { html: codeBlock(mark(REQ, [3, 6], 'body')), caption: '<b>Body</b> and its <b>media type</b>: the input, validated against a schema' },
+      { html: codeBlock(mark(REQ, [4], 'retry-safety')), caption: '<b>Idempotency-Key</b>: one key per logical operation, reused on every retry' },
+      { html: codeBlock(mark(RESP, [0], 'status')), caption: 'Response: the <b>status code</b> is the first thing every client branches on' },
+      { html: codeBlock(mark(RESP, [1], 'where it lives')), caption: '201 Created + <b>Location</b>: the URL of the new resource' },
+      { html: codeBlock(mark(RESP, [4], 'response schema')), caption: 'The response body: a <b>response schema</b>, not the database row. No password hashes, no internal fields.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- create terminal (real)
+  Viz.terminal('#term-create', {
+    title: 'zsh · /tmp/slides-16 · server on 127.0.0.1:8016', prompt: '$', interval: 1700,
+    steps: [{ cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Content-Type: application/json' -d '{\"qty\": 2}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nServer: BaseHTTP/0.6 Python/3.12.13\nDate: Thu, 10 Dec 2026 19:08:16 GMT\nContent-Type: application/json\n<span class="y">Location: /v1/bookings/101</span>\nContent-Length: 54\n\n{"id": 101, "event_id": 7, "qty": 2, "status": "held"}', caption: 'Real output: 201, a Location header, and a response schema with exactly four fields' }],
+  });
+
+  // ---------------------------------------------------------------- retry storm sequence
+  Viz.sequence('#seq-storm', {
+    actors: [{ id: 'c', label: 'Client', cls: 'blue' }, { id: 's', label: 'API' }],
+    rowHeight: 36, interval: 1100, width: 760,
+    intro: 'The client follows the rules: retry 5xx with backoff, never retry 4xx',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}' },
+      { from: 's', to: 'c', label: '500 {"error": "sold out"}', dashed: true, cls: 'red', caption: 'The AI-written handler raises an exception for "sold out", so the framework returns 500' },
+      { from: 'c', to: 's', label: 'retry after 1 s', cls: 'amber', time: 't=1s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { from: 'c', to: 's', label: 'retry after 2 s', cls: 'amber', time: 't=3s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { note: '× every client × every sold-out event; dashboards show a "server error" spike', over: ['c', 's'], cls: 'bad', caption: 'A permanent condition retried as if transient: wasted load, a confused user, and a false alarm' },
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}', cls: 'green' },
+      { from: 's', to: 'c', label: '409 Conflict · code SOLD_OUT · remaining 0', dashed: true, cls: 'green', caption: 'Correct: 409 tells the client to change something. It stops and shows "sold out".' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- problem frames
+  const PROB = [
+    ['HTTP/1.1 409 Conflict'], ['Content-Type: application/problem+json'], [''], ['{'],
+    ['  "type": "https://api.example.com/errors/sold-out",'], ['  "title": "Not enough seats available",'], ['  "status": 409,'],
+    ['  "detail": "Requested 4 seats; 2 remain.",'], ['  "code": "SOLD_OUT",'], ['  "remaining": 2,'], ['  "request_id": "req_8f3a…"'], ['}'],
+  ];
+  Viz.frames('#frames-problem', {
+    interval: 2000,
+    frames: [
+      { html: codeBlock(PROB.map(([t]) => [t])), caption: 'One shape for every error, from RFC 9457' },
+      { html: codeBlock(mark(PROB, [1], 'media type')), caption: '<code>application/problem+json</code> tells clients what shape to expect' },
+      { html: codeBlock(mark(PROB, [4, 5, 6], 'standard')), caption: 'Standard members: a URI identifying the problem type, a short title, the status' },
+      { html: codeBlock(mark(PROB, [7], 'for humans')), caption: '<code>detail</code>: for humans and logs. May change wording any time.' },
+      { html: codeBlock(mark(PROB, [8, 9], 'for code')), caption: 'Extensions for machines: a stable <code>code</code> and recovery data' },
+      { html: codeBlock(mark(PROB, [10], 'for support')), caption: '<code>request_id</code>: the user quotes it, support finds the trace' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- errors terminal (real)
+  Viz.terminal('#term-errors', {
+    title: 'zsh · /tmp/slides-16 · headers trimmed', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 4}'", outHtml: '<span class="r">HTTP/1.0 409 Conflict</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/sold-out", "title": "Not enough seats available", "status": 409, <span class="y">"code": "SOLD_OUT"</span>, "detail": "Requested 4 seats; 0 remain.", "remaining": 0}', caption: 'Sold out: 409 with a stable code' },
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": \"two\"}'", outHtml: '<span class="r">HTTP/1.0 400 Bad Request</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/validation-failed", "title": "qty must be an integer from 1 to 10", "status": 400, <span class="y">"code": "VALIDATION_FAILED"</span>}', caption: 'Validation: 400, not 500. Same shape as every other error.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency sequences
+  const CS = [{ id: 'c', label: 'Client', cls: 'blue' }, { id: 's', label: 'API server' }, { id: 'db', label: 'Database' }];
+  Viz.sequence('#seq-ambiguous', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: 'POST /bookings, and the connection drops. Which of these happened?',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings', lost: true, caption: 'Case A: the request never arrived. Nothing booked.' },
+      { note: 'Case A: nothing happened → the client should retry', over: ['c', 'db'] },
+      { from: 'c', to: 's', label: 'POST /bookings', cls: 'blue', caption: 'Case B: the request arrived…' },
+      { from: 's', to: 'db', label: 'INSERT booking; COMMIT' },
+      { from: 's', to: 'c', label: '201 Created', lost: true, dashed: true, caption: '…the booking committed, and the response was lost' },
+      { note: 'Case B: booked → the client must NOT book again', over: ['c', 'db'], cls: 'bad' },
+      { note: 'From the client\'s side, A and B look identical: a timeout', over: ['c', 'db'], cls: 'bad', caption: 'The client cannot tell. Retrying may double-book; not retrying may lose the booking.' },
+    ],
+  });
+  Viz.sequence('#seq-double', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: 'Case B, and the client retries (as it should, for a timeout)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1}', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT booking 103; COMMIT' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '… client timeout after 1 s …', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1}  (retry)', cls: 'amber', caption: 'To the server, the retry is just another booking request' },
+      { from: 's', to: 'db', label: 'INSERT booking 104; COMMIT', cls: 'red' },
+      { from: 's', to: 'c', label: '201 {id: 104}', dashed: true },
+      { note: 'One click, two bookings, two charges', over: ['c', 'db'], cls: 'bad' },
+    ],
+  });
+  Viz.terminal('#term-nokey', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'test-only fault: server sleeps 2 s after committing, before responding', cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>', caption: 'The client sees a timeout' },
+      { comment: 'retry, no key', cmd: "curl -s -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 1}'", out: '{"id": 104, "event_id": 7, "qty": 1, "status": "held"}', caption: 'The retry "succeeds" with id 104…' },
+      { cmd: 'curl -s http://127.0.0.1:8016/v1/bookings', outHtml: '{"data": [{"id": 101, …, "qty": 2}, {"id": 102, …, "qty": 1}, <span class="r">{"id": 103, "event_id": 7, "qty": 1, "status": "held"}, {"id": 104, "event_id": 7, "qty": 1, "status": "held"}</span>]}', caption: '…but the "timed-out" request had committed as 103. One user action, two bookings. Real output.' },
+    ],
+  });
+  Viz.sequence('#seq-idem', {
+    actors: CS, rowHeight: 38, interval: 1300,
+    intro: 'The client generates one key per logical operation, and reuses it on every retry',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT key (in_progress) + booking 102; COMMIT', caption: 'The key is claimed atomically, in the same transaction as the booking' },
+      { from: 's', to: 'db', label: 'store response for key 3f6c…' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '… client timeout …', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…  (retry)', cls: 'amber' },
+      { from: 's', to: 'db', label: 'key exists, same request hash', cls: 'green', caption: 'The server recognizes the operation' },
+      { from: 's', to: 'c', label: '201 {id: 102} · Idempotent-Replayed: true', dashed: true, cls: 'green', caption: 'It returns the stored response. No second booking.' },
+      { note: 'Retries are now safe: exactly one booking, and the client gets the original answer', over: ['c', 'db'], cls: 'ok' },
+    ],
+  });
+  Viz.terminal('#term-idem', {
+    title: 'zsh · /tmp/slides-16 · headers trimmed', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>' },
+      { comment: 'retry with the SAME key', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 1}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nContent-Type: application/json\n<span class="g">Idempotent-Replayed: true</span>\n\n{"id": 102, "event_id": 7, "qty": 1, "status": "held"}', caption: 'The stored response for the booking that committed during the timeout' },
+      { comment: 'same key, different body: a client bug', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 3}'", outHtml: '<span class="r">HTTP/1.0 422 Unprocessable Entity</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/idempotency-key-reused", "title": "Idempotency-Key reused with a different request", "status": 422, "code": "IDEMPOTENCY_KEY_REUSED"}', caption: 'Real output. Comparing a hash of the request body catches key reuse.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency state machine
+  Viz.graph('#graph-idem', {
+    width: 600, height: 400, interval: 1400, directed: true,
+    nodes: [
+      { id: 'req', x: 300, y: 30, shape: 'pill', w: 220, h: 40, label: 'request (user, key, hash)' },
+      { id: 'ins', x: 300, y: 120, shape: 'rect', w: 260, h: 50, label: 'INSERT … in_progress', cls: 'blue' },
+      { id: 'do', x: 110, y: 230, shape: 'rect', w: 190, h: 56, label: 'book + store response', sub: 'same transaction' },
+      { id: 'ex', x: 470, y: 230, shape: 'rect', w: 190, h: 50, label: 'key already exists' },
+      { id: 'r201', x: 110, y: 360, shape: 'pill', w: 120, h: 40, label: '201', cls: 'ok' },
+      { id: 'replay', x: 300, y: 360, shape: 'pill', w: 140, h: 40, label: 'replay 201', cls: 'ok' },
+      { id: 'r422', x: 440, y: 360, shape: 'pill', w: 90, h: 40, label: '422', cls: 'bad' },
+      { id: 'r409', x: 550, y: 360, shape: 'pill', w: 90, h: 40, label: '409', cls: 'amber' },
+    ],
+    edges: [
+      { from: 'req', to: 'ins' }, { from: 'ins', to: 'do', id: 'ok', label: 'inserted' }, { from: 'ins', to: 'ex', id: 'dup', label: 'PK conflict' },
+      { from: 'do', to: 'r201', id: 'a' }, { from: 'ex', to: 'replay', id: 'b', label: 'done, same hash' }, { from: 'ex', to: 'r422', id: 'c' }, { from: 'ex', to: 'r409', id: 'd' },
+    ],
+    frames: [
+      { caption: 'Every request first tries to claim its key' },
+      { edges: { ok: 'ok', a: 'ok' }, nodes: { do: 'current' }, caption: 'New key: do the work and store the response, atomically' },
+      { edges: { ok: '', a: '', dup: 'active', b: 'ok' }, nodes: { do: '', ex: 'current' }, caption: 'Completed, same request hash → return the stored response' },
+      { edges: { b: '', c: 'bad' }, caption: 'Completed, different hash → 422: the client reused a key for a different operation' },
+      { edges: { c: '', d: 'active' }, caption: 'Still in progress (a concurrent duplicate) → 409: retry later' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- crash window
+  Viz.sequence('#seq-crash', {
+    actors: [{ id: 's', label: 'API server', cls: 'blue' }, { id: 'db', label: 'Database' }],
+    rowHeight: 38, interval: 1300, width: 760,
+    intro: 'An AI implementation: the booking and the stored response in two separate transactions',
+    steps: [
+      { from: 's', to: 'db', label: 'txn 1: INSERT key (in_progress); COMMIT' },
+      { from: 's', to: 'db', label: 'txn 2: INSERT booking 103; COMMIT' },
+      { note: '💥 process crashes here (deploy, OOM kill)', over: ['s', 'db'], cls: 'bad', caption: 'Between the two commits' },
+      { from: 's', to: 'db', label: 'txn 3: store response, mark completed', lost: true },
+      { note: 'Key stuck "in_progress" with no response; booking 103 exists', over: ['s', 'db'], cls: 'bad', caption: 'Retries now get 409 forever, or, if stale keys are cleared, a second booking' },
+      { from: 's', to: 'db', label: 'FIX: one txn: claim key + booking + response; COMMIT', cls: 'green', caption: 'Put all three writes in one transaction: they commit together or not at all (Module 15\'s atomicity)' },
+      { note: 'Crash anywhere → either nothing happened (safe to retry) or everything did (replay)', over: ['s', 'db'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- downstream
+  Viz.graph('#graph-downstream', {
+    height: 360, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 100, y: 180, shape: 'rect', w: 150, h: 56, label: 'client', sub: 'key K' },
+      { id: 's', x: 430, y: 180, shape: 'rect', w: 200, h: 70, label: 'Ticketing API', sub: 'idempotent on K', cls: 'blue' },
+      { id: 'p', x: 800, y: 180, shape: 'rect', w: 200, h: 70, label: 'payment provider', sub: ' ' },
+    ],
+    edges: [{ from: 'c', to: 's', id: 'cs' }, { from: 's', to: 'p', id: 'sp' }],
+    frames: [
+      { packets: [{ from: 'c', to: 's', label: 'K' }], caption: 'Your API dedupes the client\'s retries with K' },
+      { packets: [{ from: 's', to: 'p', label: 'charge', lost: true }], nodes: { p: { sub: 'charged? unknown' } }, caption: 'But your call to the payment provider can time out too: the same ambiguity, one hop down' },
+      { packets: [{ from: 's', to: 'p', label: 'charge (retry)', cls: 'bad' }], nodes: { p: { cls: 'bad', sub: 'charged twice' } }, caption: 'Retrying without a key there charges the card twice, even though your own API was idempotent' },
+      { reset: true, packets: [{ from: 's', to: 'p', label: 'key = hash(K, "charge")', cls: 'ok' }], nodes: { s: 'blue', p: { cls: 'ok', sub: 'dedupes on derived key' } }, caption: 'Pass a key derived from your own to every downstream call, so your retries are safe too' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- offset pagination
+  (() => {
+    const before = [1, 2, 3, 4, 5, 6, 7];
+    const after = [8, 1, 2, 3, 4, 5, 6, 7];
+    const row = (list, lo, hi, label, extra) => ({ label, cells: list.map((id, k) => ({ v: 'E' + id, top: '#' + k, cls: k >= lo && k < hi ? 'blue' : id === 8 ? 'purple' : '', sub: extra && extra[id] })) });
+    Viz.cells('#cells-offset', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, 0, 3, 'events')], html: '<code>GET /v1/events?limit=3&amp;offset=0</code> → E1, E2, E3', caption: 'Page 1: positions 0–2, sorted by starts_at' },
+        { rows: [row(after, -1, -1, 'events', { 8: 'new, earliest' })], html: 'Meanwhile: event E8 is created with the earliest start date', caption: 'An insert before the client\'s position shifts every later row one place right' },
+        { rows: [row(after, 3, 6, 'events', { 3: 'again!' })], html: '<code>GET /v1/events?limit=3&amp;offset=3</code> → <b>E3</b>, E4, E5', caption: 'Page 2 is "positions 3–5", which now starts with E3 again. The client shows E3 twice. (A delete would make it skip one instead.)' },
+        { rows: [row(after, 3, 6, 'events', { 3: 'again!', 8: 'never seen' })], caption: 'And E8 is never shown to this client. Offsets are slow at depth too: the database still walks the skipped rows.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cursor pagination
+  (() => {
+    const after = [[8, '01-01'], [1, '01-02'], [2, '01-03'], [3, '01-04'], [4, '01-05'], [5, '01-06'], [6, '01-07'], [7, '01-08']];
+    const before = after.slice(1);
+    const row = (list, pick, label) => ({ label, cells: list.map(([id, d]) => ({ v: 'E' + id, sub: d, cls: pick(id) ? 'ok' : id === 8 ? 'purple' : '' })) });
+    Viz.cells('#cells-cursor', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, (id) => id <= 3, 'events')], html: '<code>GET /v1/events?limit=3</code> → E1–E3 + <code>next_cursor</code> = base64 of <code>{"s": "2026-01-04", "id": 3}</code>', caption: 'The cursor records the last item\'s sort key, not a position' },
+        { rows: [row(after, (id) => id <= 3 && id !== 8, 'events')], html: 'E8 is inserted, earliest of all', caption: 'Positions shift; sort keys don\'t' },
+        { rows: [row(after, (id) => id >= 4 && id <= 6, 'events')], html: '<code>WHERE (starts_at, id) &gt; (\'2026-01-04\', 3) ORDER BY starts_at, id LIMIT 3</code> → E4, E5, E6', caption: 'Page 2 resumes strictly after E3. No duplicates, no skips, and it\'s an index seek at any depth.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- pagination terminal (real)
+  Viz.terminal('#term-pages', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=0'", out: '{"data": [{"id": 1, …, "starts_at": "2026-01-02"}, {"id": 2, …}, {"id": 3, …, "starts_at": "2026-01-04"}]}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3'", out: '{"data": [{"id": 1, …}, {"id": 2, …}, {"id": 3, …}], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=="}' },
+      { comment: 'another client creates an earlier event', cmd: "curl -s -X POST http://127.0.0.1:8016/admin/events -d '{\"id\": 8, \"name\": \"Event 8\", \"starts_at\": \"2026-01-01\"}'", out: '{"id": 8, "name": "Event 8", "starts_at": "2026-01-01"}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=3'", outHtml: '{"data": [<span class="r">{"id": 3, "name": "Event 3", "starts_at": "2026-01-04"}</span>, {"id": 4, …}, {"id": 5, …}]}', caption: 'Offset page 2 repeats event 3' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&cursor=eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=='", outHtml: '{"data": [<span class="g">{"id": 4, …}, {"id": 5, …}, {"id": 6, "name": "Event 6", "starts_at": "2026-01-07"}</span>], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDciLCAiaWQiOiA2fQ=="}', caption: 'Cursor page 2 continues correctly. Real output (long JSON elided with …).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- tiebreaker
+  (() => {
+    const rows = [['E1', '19:00'], ['E2', '20:00'], ['E3', '20:00'], ['E4', '20:00'], ['E5', '21:00'], ['E6', '21:30']];
+    const r = (cls, label) => ({ label, cells: rows.map(([id, t], k) => ({ v: id, sub: t, cls: cls[k] || '' })) });
+    Viz.cells('#cells-tie', {
+      interval: 2100,
+      frames: [
+        { rows: [r({}, 'sorted')], caption: 'Three events start at 20:00. Sort by starts_at only: their relative order is arbitrary.' },
+        { rows: [r({ 0: 'ok', 1: 'ok' }, 'page 1')], html: '<code>ORDER BY starts_at LIMIT 2</code> → E1, E2; cursor = <code>20:00</code>', caption: 'Page 1 ends in the middle of the tie' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'bad', 3: 'bad', 4: 'ok', 5: 'ok' }, 'page 2')], html: '<code>WHERE starts_at &gt; \'20:00\'</code> → E5, E6', caption: '✕ With <code>&gt;</code>, E3 and E4 are skipped. With <code>&gt;=</code>, E2 repeats. Either way, wrong.' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'ok', 3: 'ok' }, 'page 2')], html: '<code>WHERE (starts_at, id) &gt; (\'20:00\', 2) ORDER BY starts_at, id</code> → E3, E4', caption: '✓ A unique tiebreaker (id) makes the order total, so "after this item" is well defined' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- compatibility cells
+  (() => {
+    const changes = [
+      ['Add an optional request field', 1], ['Add a response field', 1], ['Add a new endpoint', 1], ['Relax a validation (max qty 10 → 20)', 1],
+      ['Add an enum value (status "waitlisted")', 2], ['Rename starts_at → start_time', 0], ['Make an optional field required', 0], ['Change a 404 to a 403', 0],
+      ['Tighten validation (max qty 10 → 6)', 0], ['Change default sort order', 0], ['Change default page size 20 → 50', 0], ['Change a field\'s type (id: int → string)', 0],
+    ];
+    const lab = ['✕ breaking', '✓ compatible', '? only if clients tolerate unknown values'];
+    const cls = ['bad', 'ok', 'hl'];
+    const frames = [{ rows: changes.map(([c]) => ({ label: '', cells: [{ v: c, w: 5 }, { v: '?', cls: 'ghost', w: 3 }] })), caption: 'Twelve proposed changes. Classify each before stepping.' }];
+    const groups = [[0, 1, 2, 3], [4], [5, 6, 7], [8, 9, 10, 11]];
+    const caps = ['Additive changes are compatible: old clients ignore what they don\'t know about', 'Enums: compatible only if you told clients to handle unknown values, and they do', 'Removing, renaming, requiring, re-coding: clients written against the old contract break', 'The surprising ones: tightening validation and changing defaults also break existing clients'];
+    const shown = new Set();
+    groups.forEach((g, k) => {
+      g.forEach((i) => shown.add(i));
+      frames.push({ rows: changes.map(([c, v], i) => ({ label: '', cells: [{ v: c, w: 5, cls: shown.has(i) ? cls[v] : '' }, { v: shown.has(i) ? lab[v] : '?', cls: shown.has(i) ? cls[v] : 'ghost', w: 3 }] })), caption: caps[k] });
+    });
+    Viz.cells('#cells-compat', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- deprecation plot
+  Viz.plot('#plot-deprecate', {
+    x: [0, 52], y: [0, 100], mode: 'reveal', interval: 1600,
+    xlabel: 'weeks since v2 launched', ylabel: '% of traffic on v1 (illustrative)',
+    series: [
+      { label: 'announce + Deprecation header', f: (w) => 100 * Math.exp(-w / 30), color: 6, dashed: true, caption: 'Announce, add Deprecation and Sunset headers. Traffic drifts slowly: some clients never read announcements.' },
+      { label: 'measure who still calls, contact them', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6)), color: 0, caption: 'Per-client metrics on v1 calls, then direct outreach. This is where most traffic actually moves.' },
+      { label: 'Sunset: remove v1 at ~0%', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : w < 40 ? 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6) : 0), color: 1, caption: 'Remove only when the remaining traffic is known and accepted. Illustrative curves, not data.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OpenAPI frames
+  const OA = [
+    ['paths:'], ['  /v1/events/{event_id}/bookings:'], ['    post:'], ['      operationId: createBooking'],
+    ['      parameters:'], ['        - {name: event_id, in: path, required: true, schema: {type: integer}}'],
+    ['        - {name: Idempotency-Key, in: header, required: true,'], ['           schema: {type: string, maxLength: 64}}'],
+    ['      requestBody:'], ['        content: {application/json: {schema:'], ['          {type: object, required: [qty], additionalProperties: false,'], ['           properties: {qty: {type: integer, minimum: 1, maximum: 10}}}}}'],
+    ['      responses:'], ['        "201": {description: Booking created (seats held), …Booking}'], ['        "409": {description: Sold out, or key in progress, …Problem}'], ['        "422": {description: Idempotency key reused with a different request}'], ['        "429": {description: Rate limited}'],
+  ];
+  Viz.frames('#frames-openapi', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(OA.map(([t]) => [t])), caption: 'The same operation we\'ve been calling with curl, as a machine-readable contract' },
+      { html: codeBlock(mark(OA, [6, 7], 'required')), caption: 'The idempotency key is <b>required</b> by the contract, not left to client discipline' },
+      { html: codeBlock(mark(OA, [10, 11], 'strict input')), caption: '<code>additionalProperties: false</code> and ranges: unknown fields (like <code>price</code>) are rejected, not silently stored' },
+      { html: codeBlock(mark(OA, [13, 14, 15, 16], 'every outcome')), caption: 'Every response is listed, errors included. This is what generated clients, docs, and contract tests are built from.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- contract tests (real)
+  Viz.terminal('#term-contract', {
+    title: 'zsh · /tmp/slides-16 · server on 127.0.0.1:8016', prompt: '$', interval: 1800,
+    steps: [{ cmd: 'python3 -m pytest -q test_contract.py', outHtml: '<span class="g">.....</span><span class="r">F</span><span class="g">.</span>                                   [100%]\n=================== FAILURES ===================\n_________ test_offset_walk_with_insert _________\n&gt;   assert len(seen) == len(set(seen)), f"duplicates in {seen}"\n<span class="r">E   AssertionError: duplicates in [99, 1, 2, 2, 3, 4, 5, 6, 7]</span>\n<span class="r">E   assert 9 == 8</span>\n\ntest_contract.py:51: AssertionError\n=========== short test summary info ============\nFAILED test_contract.py::test_offset_walk_with_insert\n<span class="r">1 failed</span>, <span class="g">6 passed</span> in 0.04s', caption: 'Real run. Idempotency, error codes, the cursor walk, and response fields pass. The offset walk fails: the bug from the previous section, caught by a test.' }],
+  });
+
+  // ---------------------------------------------------------------- Pact
+  Viz.graph('#graph-pact', {
+    height: 360, interval: 1600, directed: true,
+    nodes: [
+      { id: 'ios', x: 110, y: 80, shape: 'rect', w: 170, h: 50, label: 'iOS app tests' },
+      { id: 'web', x: 110, y: 280, shape: 'rect', w: 170, h: 50, label: 'web app tests' },
+      { id: 'broker', x: 450, y: 180, shape: 'db', w: 200, h: 90, label: 'contract broker', sub: 'what each client uses' },
+      { id: 'ci', x: 800, y: 180, shape: 'rect', w: 210, h: 70, label: 'provider CI', sub: 'Ticketing API' },
+    ],
+    edges: [{ from: 'ios', to: 'broker', id: 'ib' }, { from: 'web', to: 'broker', id: 'wb' }, { from: 'broker', to: 'ci', id: 'bc' }],
+    frames: [
+      { packets: [{ from: 'ios', to: 'broker', label: 'uses starts_at, code' }, { from: 'web', to: 'broker', label: 'uses next_cursor', delay: 0.4 }], caption: 'Each client\'s test suite records the requests it makes and the response fields it relies on' },
+      { packets: [{ from: 'broker', to: 'ci', label: 'all consumer contracts' }], nodes: { ci: 'current' }, caption: 'The provider\'s CI replays every consumer\'s expectations against the new build' },
+      { nodes: { ci: { cls: 'bad', sub: 'iOS contract fails' }, ios: 'bad' }, edges: { ib: 'bad' }, caption: 'A PR that renames starts_at fails CI, naming the client it would break, before deploy (Module 21)' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

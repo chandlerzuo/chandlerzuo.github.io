@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>25 · Design Documents &amp; Estimation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* Design doc anatomy */
+  .anat { display: grid; grid-template-columns: 330px 1fr; gap: 22px; align-items: start; }
+  .anat-list { display: flex; flex-direction: column; gap: 3px; font-size: 16px; }
+  .anat-list div { padding: 4px 10px; border-radius: 6px; background: var(--surface); color: var(--muted); transition: background 200ms; }
+  .anat-list div.on { background: var(--accent); color: #fff; font-weight: 700; }
+  .anat-list div.done { color: var(--ink); }
+  .anat-card { background: var(--surface); border-radius: 12px; padding: 16px 20px; min-height: 300px; }
+  .anat-card .q { font-size: 26px; font-weight: 700; color: var(--accent); margin-bottom: 10px; }
+  .anat-card .ex { font-size: 18px; background: #fff; border-left: 5px solid var(--ok); padding: 10px 14px; border-radius: 0 8px 8px 0; margin-top: 10px; }
+  .anat-card .bad { font-size: 16px; color: var(--bad); margin-top: 10px; font-weight: 600; }
+  /* latency chart */
+  .lat-svg { width: 100%; height: auto; max-height: 420px; display: block; }
+  .lat-svg text { font-size: 14px; fill: var(--ink); }
+  .lat-svg .tick text { fill: var(--muted); font-size: 13px; }
+  .lat-svg .tick line { stroke: #eef1f5; }
+  .lat-row { transition: opacity 250ms; }
+  .lat-row.off { opacity: 0; }
+  .lat-row rect.bar { fill: #93c5fd; }
+  .lat-row.net rect.bar { fill: #fcd34d; }
+  .lat-row.mem rect.bar { fill: #86efac; }
+  .lat-row.llm rect.bar { fill: #c4b5fd; }
+  .lat-row.cur rect.bar { stroke: var(--ink); stroke-width: 2; }
+  .lat-row line.rng { stroke: var(--ink); stroke-width: 2; }
+  /* timeline */
+  .tl { display: flex; height: 64px; border-radius: 10px; overflow: hidden; margin: 14px 0 10px; }
+  .tl div { display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; color: #fff; background: #94a3b8; transition: background 200ms, flex 300ms; text-align: center; line-height: 1.1; padding: 0 4px; }
+  .tl div.on { background: var(--accent); }
+  .tl div.done { background: #64748b; }
+  .tl-detail { background: var(--surface); border-radius: 12px; padding: 14px 18px; font-size: 19px; min-height: 190px; }
+  .tl-detail h4 { margin: 0 0 6px; }
+  .tl-detail ul { margin: 4px 0 0 1.1em; }
+  /* estimate formulas in cells */
+  .est .cell { min-width: 0; justify-content: center; }
+  .est .cell-v { font-size: 18px; }
+  .est .cells-label { width: 190px; font-size: 16px; }
+  .est .cells-note { width: 270px; max-width: 270px; font-size: 15px; }
+  .slices .cell { min-width: 120px; }
+  .slices .cells-label { width: 90px; }
+  .before-after { display: grid; grid-template-columns: 1fr 60px 1fr; gap: 10px; align-items: center; font-size: 22px; }
+  .before-after .b { background: var(--bad-soft); border-radius: 10px; padding: 14px 16px; }
+  .before-after .a { background: var(--ok-soft); border-radius: 10px; padding: 14px 16px; }
+  .before-after .arrow { text-align: center; font-size: 34px; color: var(--faint); }
+</style>
+</head>
+<body data-footer="Module 25 · Design Documents &amp; Estimation">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 6 · System design · Module 25</div>
+  <h1>Design Documents &amp; Estimation</h1>
+  <p class="subtitle">Decide what to build on paper, check it with arithmetic, then hand it to the agents.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 13 (shared with Module 26)</p>
+  <aside class="notes">This half-week module is about two skills: writing design docs and doing back-of-envelope estimates. Both are where the expensive mistakes get caught. Students should already be drafting their P3 design doc. <b>Terms:</b> design doc = a short written proposal of what to build and how, reviewed before coding; back-of-envelope estimate = rough arithmetic that gets the right order of magnitude (nearest power of 10).</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>23</b><small>System design fundamentals</small></div>
+    <div><b>24</b><small>Distributed patterns</small></div>
+    <div class="on"><b>25</b><small>Design docs &amp; estimation</small></div>
+    <div><b>26</b><small>AI components</small></div>
+    <div><b>P3</b><small>Capstone</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>Why write it down</li>
+        <li>Anatomy of a design doc</li>
+        <li>Numbers every engineer should know</li>
+        <li>The estimation method, with worked examples</li>
+        <li>URL shortener, interview depth</li>
+        <li>From design doc to AI tasks</li>
+        <li>Alternatives, trade-offs, and reviewing docs</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Prerequisites</h4>
+      <ul class="smaller">
+        <li>02 Specifications</li>
+        <li>16 API design &amp; contracts</li>
+        <li>23 System design · 24 Distributed patterns</li>
+      </ul>
+      <div class="callout smaller">Animations: <b>▶</b> play, <b>▶|</b> step. Keyboard: <code>]</code> step, <code>[</code> back, <code>\</code> play/pause.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <p>When AI produces code in minutes, the most valuable thing you write <b>before</b> coding is the design.</p>
+  <div class="cols c3" style="margin-top:18px">
+    <div class="card fragment"><h4>Cheap mistakes</h4>A review comment on a doc costs minutes. The same mistake found after launch costs a migration, an outage, or a rewrite.</div>
+    <div class="card fragment"><h4>The best prompt you'll write</h4>A good design doc, split into tasks, is almost exactly the context an AI coding agent needs.</div>
+    <div class="card fragment"><h4>Numbers beat vibes</h4>"Will one Postgres handle this?" takes five minutes of arithmetic, or five weeks of building the wrong thing. AI is confidently wrong about numbers.</div>
+  </div>
+  <aside class="notes">Expectation at new-grad level: write docs for features and small services, review teammates' docs, and do a design interview at the depth of today's URL shortener. <b>Terms:</b> URL shortener = a service that turns a long web address into a short code; new-grad = entry-level; RPS = requests per second.</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>Write</b> a design doc: goals, non-goals, requirements, design, alternatives, risks, rollout</li>
+    <li><b>Distinguish</b> functional from non-functional requirements, and state the latter <b>with numbers</b></li>
+    <li><b>Estimate</b> request rates, storage, bandwidth, and server counts within an order of magnitude</li>
+    <li><b>Recall</b> the latency and throughput numbers needed to sanity-check a design</li>
+    <li><b>Present</b> trade-offs between real alternatives and justify a decision</li>
+    <li><b>Conduct</b> a system design walkthrough at new-grad interview depth</li>
+    <li><b>Convert</b> a design doc into well-scoped tasks for an AI coding agent</li>
+    <li><b>Review</b> an AI-generated design doc for unjustified components and wrong numbers</li>
+  </ul>
+</section>
+
+<!-- ============================================================ WHY WRITE IT DOWN -->
+<section class="section-slide">
+  <h2>1 · Why write it down?</h2>
+  <p>Thinking, alignment, memory, and AI context</p>
+</section>
+
+<section>
+  <h2>Four jobs a design doc does</h2>
+  <div class="cols">
+    <div class="card"><h4>🧠 Thinking</h4>Writing exposes the gaps that conversations hide. "We'll just cache it" falls apart when you have to write down the invalidation rule.</div>
+    <div class="card"><h4>🤝 Alignment</h4>Reviewers see what you can't: the on-call engineer, the security team, the team whose API you depend on.</div>
+    <div class="card"><h4>🗂 Memory</h4>Six months from now, someone (often you) will ask <i>why</i> it was built this way. The doc answers.</div>
+    <div class="card"><h4>🤖 AI context</h4>Each section becomes the spec for one agent task: the API section, the data model, the non-functional constraints.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Does this change need a doc?</h2>
+  <p class="smaller">A rough rule of thumb. Watch three proposed changes go through it.</p>
+  <div id="graph-needdoc"></div>
+  <aside class="notes">The thresholds are heuristics. Hard-to-reverse is the most important one: data model changes and public APIs are expensive to undo. <b>Terms:</b> data model = how data is organized into tables; public API = the interface other programs call; hard to reverse = costly to undo after release.</aside>
+</section>
+
+<section>
+  <h2>Mistakes get more expensive the later you find them</h2>
+  <p class="smaller">Illustrative relative cost of fixing the same design mistake, by when it's found (log scale).</p>
+  <div id="plot-cost"></div>
+  <aside class="notes">The exact multipliers vary widely by study and project; the shape is what matters. A wrong data model found in review is an edit. Found after launch, it's a migration with a backfill and a rollout plan. <b>Terms:</b> migration = changing the database structure and moving existing data; launch = release to real users.</aside>
+</section>
+
+<!-- ============================================================ ANATOMY -->
+<section class="section-slide">
+  <h2>2 · Anatomy of a design doc</h2>
+  <p>Every section answers a question a reviewer will ask</p>
+</section>
+
+<section>
+  <h2>Thirteen sections, thirteen questions</h2>
+  <div id="anatomy"></div>
+  <aside class="notes">Step through each section. The green box is an example from the waitlist feature for P2's ticketing service. The red line is the most common failure for that section. Template: resources/design-doc-template.md. <b>Terms:</b> non-goal = something explicitly out of scope; waitlist = a queue of users who get a spot if one frees up; P2 = the course's second project.</aside>
+</section>
+
+<section>
+  <h2>Goals and non-goals</h2>
+  <div class="cols">
+    <div>
+      <h4>Goals: measurable</h4>
+      <ul class="checks smaller">
+        <li>Users can join a waitlist for a sold-out event in one tap</li>
+        <li>When a seat frees up, the next user gets a 10-minute hold within 30 s</li>
+        <li>No user is offered a seat twice; no seat is offered to two users</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Non-goals: what we won't do</h4>
+      <ul class="crosses smaller">
+        <li>Priority tiers (members first). Maybe v2</li>
+        <li>SMS notifications; email and in-app only</li>
+        <li>Waitlists for events that aren't sold out</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller fragment">Non-goals are the section most often <b>missing</b>, and the one that prevents the most scope creep. They also stop an AI agent from "helpfully" building priority tiers you never asked for.</div>
+</section>
+
+<section>
+  <h2>Functional vs. non-functional requirements</h2>
+  <table class="smaller">
+    <tr><th></th><th>Functional: what it does</th><th>Non-functional: how well</th></tr>
+    <tr><td>Form</td><td>User stories, API operations</td><td>Load, latency percentiles, availability, durability, consistency, security, privacy, cost</td></tr>
+    <tr><td>Example</td><td><code>POST /events/{id}/waitlist</code> adds the user; <code>DELETE</code> removes them</td><td>p99 &lt; 200 ms at 500 RPS; 99.9% monthly availability; zero double offers</td></tr>
+    <tr><td>Tested by</td><td>Unit and API tests</td><td>Load tests, failure injection, SLO dashboards</td></tr>
+    <tr><td>AI risk</td><td>Invents extra features</td><td>Ignores them entirely unless you state them with numbers</td></tr>
+  </table>
+  <aside class="notes"><b>Terms:</b> functional requirements say what the system does; non-functional ones say how well (speed, uptime, durability = data not lost, consistency = everyone sees current data); p99 = the time 99% of requests beat.</aside>
+</section>
+
+<section>
+  <h2>Make every claim checkable</h2>
+  <div id="frames-checkable"></div>
+  <aside class="notes">Each "before" sentence is something reviewers can't disagree with, so it says nothing. Each "after" can be tested, and can be wrong. That's the point.</aside>
+</section>
+
+<section>
+  <h2>Writing style: lead with the decision</h2>
+  <div class="cols">
+    <div class="callout bad smaller"><b>Buried</b><br>"Ticketing has existed since 2023 and has gone through several iterations. Over time, various stakeholders have expressed interest in a range of possible improvements, and this document explores some of the options, including potentially a waitlist…"</div>
+    <div class="callout ok smaller"><b>Decision first</b><br>"<b>We'll add per-event waitlists backed by a Postgres table and the existing hold mechanism.</b> When a seat is released, a worker offers it to the next user with a 10-minute hold. Cost: 1 table, 1 worker, 3 endpoints. Main risk: offer storms when 500 seats release at once (§9)."</div>
+  </div>
+  <ul class="smaller" style="margin-top:14px">
+    <li>2–6 pages for most features. Diagrams and tables over paragraphs.</li>
+    <li>Skimmable: a busy reviewer should get the decision and the risk in 30 seconds.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ NUMBERS -->
+<section class="section-slide">
+  <h2>3 · Numbers every engineer should know</h2>
+  <p>Within an order of magnitude, so you can catch nonsense</p>
+</section>
+
+<section>
+  <h2>Latency numbers (approximate)</h2>
+  <div id="latency"></div>
+  <aside class="notes">Approximate, rounded values; ranges shown as whiskers. They change slowly with hardware. Note the jumps: memory to SSD is ~100-1000x; data center to cross-continent is ~100x; an LLM call is in a different universe. <b>Terms:</b> ns/us/ms = nanosecond, microsecond, millisecond (one billionth, millionth, thousandth of a second); L1 cache = the CPU's smallest, fastest memory; SSD = solid-state drive; round trip = request out plus reply back; data center = a building of servers.</aside>
+</section>
+
+<section>
+  <h2>If an L1 cache hit took one second…</h2>
+  <p class="smaller">Multiply every latency by 10⁹ to get a human sense of scale.</p>
+  <table>
+    <tr><th>Operation</th><th>Real</th><th>Scaled</th></tr>
+    <tr><td>L1 cache reference</td><td>1 ns</td><td>1 second</td></tr>
+    <tr class="fragment"><td>Main memory reference</td><td>100 ns</td><td>1.7 minutes</td></tr>
+    <tr class="fragment"><td>SSD random read</td><td>100 µs</td><td>28 hours</td></tr>
+    <tr class="fragment"><td>Round trip in a data center</td><td>0.5 ms</td><td>5.8 days</td></tr>
+    <tr class="fragment"><td>Round trip US ↔ Europe</td><td>90 ms</td><td>2.9 years</td></tr>
+    <tr class="fragment"><td>Local LLM, 100 tokens</td><td>5 s</td><td>158 years</td></tr>
+  </table>
+  <aside class="notes">This is why "just add an LLM call to every request" is a design decision, not an implementation detail. <b>Terms:</b> LLM = large language model, the AI behind chat assistants.</aside>
+</section>
+
+<section>
+  <h2>Capacity heuristics (single node, order of magnitude)</h2>
+  <table>
+    <tr><th>Component</th><th>Ballpark</th><th>Notes</th></tr>
+    <tr><td>Stateless app server (JSON API)</td><td>1,000–10,000 RPS</td><td>Depends on language and work per request</td></tr>
+    <tr><td>Postgres/MySQL indexed reads</td><td>10,000+ queries/s</td><td>Writes: thousands per second</td></tr>
+    <tr><td>Redis</td><td>~100,000 ops/s</td><td>Simple GET/SET</td></tr>
+    <tr><td>Kafka partition</td><td>tens of MB/s</td><td>Scale by adding partitions</td></tr>
+  </table>
+  <div class="callout warn smaller">These exist to catch <b>orders-of-magnitude</b> errors ("Postgres does 1M writes/s on one node"), not to size production. Always benchmark (Module 21).</div>
+</section>
+
+<section>
+  <h2>Conversions you'll use every time</h2>
+  <div id="cells-conv" class="est"></div>
+  <aside class="notes">Every value here is computed in the deck's JavaScript from the rounded rule, and compared with the exact value. The rounded rules are good enough for estimates. <b>Terms:</b> 10^5 means 1 followed by five zeros; GB/s = gigabytes per second.</aside>
+</section>
+
+<section>
+  <h2>The nines: how much downtime is allowed?</h2>
+  <div id="cells-nines" class="est"></div>
+  <div class="callout smaller">Each extra nine cuts the budget by 10×, and roughly multiplies cost and complexity. Ask which nine the product actually needs.</div>
+  <aside class="notes"><b>Terms:</b> 'nines' = availability written as a percentage, e.g. 99.9% = 'three nines'; downtime = time the service is unavailable.</aside>
+</section>
+
+<!-- ============================================================ METHOD -->
+<section class="section-slide">
+  <h2>4 · Back-of-the-envelope estimation</h2>
+  <p>Assumptions → averages → peaks → resources → bottleneck</p>
+</section>
+
+<section>
+  <h2>The method</h2>
+  <div class="pipeline" style="font-size:0.62em">
+    <div><b>1</b>Write assumptions</div>
+    <div><b>2</b>Round hard</div>
+    <div><b>3</b>Average, then peak</div>
+    <div><b>4</b>Derive resources</div>
+    <div><b>5</b>Sanity-check</div>
+    <div><b>6</b>Find the bottleneck</div>
+  </div>
+  <ul class="smaller" style="margin-top:20px">
+    <li><b>RPS → servers.</b> Peak RPS ÷ per-instance capacity, plus headroom.</li>
+    <li><b>Size × count × retention → storage.</b> Multiply by replication factor.</li>
+    <li><b>RPS × response size → bandwidth.</b> Watch bytes vs. bits (×8).</li>
+    <li><b>Rate × duration → concurrency.</b> Little's law (next slides).</li>
+  </ul>
+  <div class="callout smaller">Aim for the right <b>order of magnitude</b>. The question is "one machine or a thousand?", not "37 or 41?".</div>
+</section>
+
+<section>
+  <h2>Worked estimate: a city bike-share app</h2>
+  <p class="smaller">Assumptions: 200,000 users; 20% active daily; each opens the map 5×/day (20 KB) and takes 1 ride (avg 20 min); during a ride the bike reports GPS every 10 s (50 bytes); commute peak = 10× average.</p>
+  <div id="cells-bike" class="est"></div>
+  <aside class="notes">Step through. The interesting step is concurrency: rides per day times ride duration gives the number of rides in progress at any moment (Little's law). The GPS writes, not the map, are the main load, and even they fit on one database. <b>Terms:</b> GPS writes = location updates saved to a database; concurrency = how many things are in progress at once.</aside>
+</section>
+
+<section>
+  <h2>Little's law: rate × time = how many at once</h2>
+  <div class="cols middle">
+    <div>
+      <p class="center">$$L = \lambda \times W$$</p>
+      <ul class="smaller">
+        <li>$\lambda$: arrival rate (rides started per second)</li>
+        <li>$W$: time each one stays (ride duration)</li>
+        <li>$L$: average number in the system at once</li>
+      </ul>
+      <p class="smaller">Bikes: $\lambda = 40{,}000 / 86{,}400 \approx 0.46$/s, $W = 1{,}200$ s, so $L \approx 556$ rides in progress.</p>
+    </div>
+    <div class="callout smaller">
+      <b>Same law, everywhere:</b>
+      <ul class="tight">
+        <li>2,000 RPS × 50 ms latency = <b>100</b> requests in flight → thread/connection pool sizing</li>
+        <li>40 bookings/s × 10-minute holds = <b>24,000</b> active holds</li>
+        <li>A queue receiving 500 msg/s with 3 s processing needs ≥ <b>1,500</b> concurrent workers' worth of capacity</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Worked estimate: campus ticketing</h2>
+  <p class="smaller">50,000 users · 20 page views and 2 bookings per user per month · 50 KB pages · 500 events × 5,000 seats/month · biggest on-sale: 20,000 users in one minute, refreshing every 5 s.</p>
+  <div id="cells-ticket" class="est"></div>
+</section>
+
+<section>
+  <h2>The shape of the load: average vs. spike</h2>
+  <p class="smaller">Illustrative day with one on-sale at 10:00 (log scale). The average is 0.4 RPS; the spike is 4,000 RPS.</p>
+  <div id="plot-spike"></div>
+  <aside class="notes">This is the key insight of the example: it's a spike problem, not a scale problem. Designing for the average fails on the first big event; designing for 4,000 RPS all day wastes money and complexity. <b>Terms:</b> spike = a short burst of load; scale problem = steady growth in load.</aside>
+</section>
+
+<section>
+  <h2>Right-sized design for the on-sale</h2>
+  <div id="graph-ticket"></div>
+  <aside class="notes">One database is plenty for 6 GB/year. All the design effort goes into the spike: cache the event page, put a waiting room in front of the booking path, and make holds correct under contention (Module 15, P2). <b>Terms:</b> cache = a faster copy of popular data; waiting room = a queue that admits users at a controlled rate; hold = temporarily reserving a seat.</aside>
+</section>
+
+<section>
+  <h2>Over-engineered vs. under-engineered</h2>
+  <div class="cols">
+    <div class="callout bad smaller"><b>Over-engineered</b> (a typical AI first draft)
+      <ul class="crosses tight">
+        <li>Shard the database by user ID</li>
+        <li>Kafka between every service</li>
+        <li>Kubernetes with autoscaling to 50 pods</li>
+      </ul>
+      <p>…for <b>0.4 RPS</b> average and <b>6 GB/year</b>.</p>
+    </div>
+    <div class="callout bad smaller"><b>Under-engineered</b>
+      <ul class="crosses tight">
+        <li>One app server, no cache</li>
+        <li>Booking = <code>SELECT</code> then <code>INSERT</code></li>
+        <li>No waiting room or rate limit</li>
+      </ul>
+      <p>…falls over at <b>4,000 RPS</b> and double-books seats.</p>
+    </div>
+  </div>
+  <div class="callout ok smaller fragment">The estimate tells you <b>where</b> to spend complexity: none on storage, all of it on the spike.</div>
+</section>
+
+<section>
+  <h2>Demo: check the arithmetic in Python</h2>
+  <div id="term-check"></div>
+  <aside class="notes">Real output from python3 run on the instructor machine. Notice 10^6 per month is 0.386 RPS exactly; the slide's 10^5-seconds-per-day rounding gave 0.3. Either is fine for an estimate. The collision probability is for one random insert when the table is full. <b>Terms:</b> python3 runs the Python interpreter, which executes the script and prints results.</aside>
+</section>
+
+<!-- ============================================================ URL SHORTENER -->
+<section class="section-slide">
+  <h2>5 · URL shortener, interview depth</h2>
+  <p>A 45-minute design covering most fundamentals</p>
+</section>
+
+<section>
+  <h2>The 45 minutes</h2>
+  <div id="timeline"></div>
+  <aside class="notes">Students should practice this out loud. The time boxes matter: many candidates spend 25 minutes on requirements and never get to the deep dive. <b>Terms:</b> clarify requirements = ask questions to pin down what to build; deep dive = detailed discussion of one part.</aside>
+</section>
+
+<section>
+  <h2>Step 1 · Clarify requirements</h2>
+  <div class="cols">
+    <div>
+      <h4>Functional</h4>
+      <ul class="smaller">
+        <li>Create a short link for a long URL</li>
+        <li>Redirect a short link to its long URL</li>
+        <li>Optional: custom alias, expiry</li>
+      </ul>
+      <h4>Non-goals (say them out loud)</h4>
+      <ul class="crosses smaller"><li>Analytics dashboards</li><li>User accounts</li></ul>
+    </div>
+    <div>
+      <h4>Non-functional</h4>
+      <ul class="smaller">
+        <li>100M new links/month</li>
+        <li>Read:write = 100:1</li>
+        <li>Redirect p99 &lt; 50 ms</li>
+        <li>Very high redirect availability</li>
+        <li>Retain links 5 years</li>
+        <li>Codes not guessable in sequence</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Step 2 · Estimate</h2>
+  <div id="cells-url" class="est"></div>
+</section>
+
+<section>
+  <h2>Step 3 · API</h2>
+  <pre><code class="language-plaintext" data-trim>
+POST /links   {long_url, custom_alias?, expires_at?}
+              Idempotency-Key: 7f3c…            → 201 {code, short_url}
+                                                → 409 alias taken · 422 invalid URL
+
+GET  /{code}  → 301 or 302  Location: long_url
+              → 404 unknown · 410 expired
+  </code></pre>
+  <div class="cols smaller">
+    <div class="card"><h4>Idempotency-Key</h4>A client that retries after a timeout must not create two links (Module 16).</div>
+    <div class="card"><h4>301 or 302?</h4>A trade-off between load and control. Next slide.</div>
+  </div>
+</section>
+
+<section>
+  <h2>301 vs. 302: who sees the second click?</h2>
+  <div id="seq-redirect"></div>
+  <aside class="notes">301 Moved Permanently lets the browser cache the redirect, so repeat clicks never reach you: less load, but you can't count them or change the destination. 302 Found makes every click come back. Products that count clicks usually choose 302 (or 307). <b>Terms:</b> HTTP status codes: 301 = moved permanently, 302 = moved temporarily; the redirect tells the browser which address to load next; Location is the header (labeled extra info) holding that address.</aside>
+</section>
+
+<section>
+  <h2>Step 4 · Data model</h2>
+  <div class="cols w60">
+    <pre><code class="language-sql" data-trim>
+CREATE TABLE links (
+  code        CHAR(7)  PRIMARY KEY,
+  long_url    TEXT     NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at  TIMESTAMPTZ,
+  owner_id    BIGINT
+);
+    </code></pre>
+    <div class="smaller">
+      <p>Access is almost always <b>by primary key</b>: one row in, one row out.</p>
+      <p>So a relational DB <b>or</b> a key-value store both work. Choose based on what the team already operates.</p>
+      <p class="muted">~500 bytes per row including index overhead, which is where the 3 TB came from.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Step 5 · Build the design, one number at a time</h2>
+  <div id="graph-url"></div>
+  <aside class="notes">Every component appears only when a number justifies it. That's what interviewers and design reviewers are looking for: not the most boxes, but boxes with reasons. <b>Terms:</b> CDN = content delivery network, servers around the world caching content near users; load balancer = spreads requests over copies; stateless = holds nothing between requests; replica = read-only database copy.</aside>
+</section>
+
+<section>
+  <h2>Deep dive: generating codes</h2>
+  <table class="smaller">
+    <tr><th>Option</th><th>Pros</th><th>Cons</th></tr>
+    <tr><td><b>Hash</b> the URL, take 7 chars</td><td>Same URL → same code; no coordination</td><td>Collisions need handling; may not want identical codes for different owners</td></tr>
+    <tr><td><b>Counter</b> → base62</td><td>No collisions; compact</td><td>Sequential, guessable codes (enumeration); needs a shared counter or ID ranges</td></tr>
+    <tr><td><b>Random</b> 7 chars + uniqueness check</td><td>Unguessable; no coordination</td><td>Rare collisions → retry on insert conflict</td></tr>
+  </table>
+  <p class="smaller">Pick one and <b>explain the trade-off</b>. That explanation is what's being graded.</p>
+</section>
+
+<section>
+  <h2>Counter → base62, and why it's guessable</h2>
+  <div id="cells-base62"></div>
+</section>
+
+<section>
+  <h2>Random codes: how often do they collide?</h2>
+  <p class="smaller">With $N$ links stored and a code space of $S$, a new random code collides with probability about $N / S$. Compare 6 and 7 characters.</p>
+  <div id="plot-collide"></div>
+  <aside class="notes">With 7 base62 characters, S = 62^7 ≈ 3.5 × 10^12. Even with all 6 billion links stored, a new code collides 0.17% of the time, so one retry handles it. With 6 characters the rate reaches ~10%, which is why we pick 7. <b>Terms:</b> base62 = digits plus upper- and lowercase letters (62 symbols); collision = two items getting the same code; S = size of the code space; birthday bound = the math of when random picks start repeating.</aside>
+</section>
+
+<section>
+  <h2>Deep dive: read scaling with a cache</h2>
+  <p class="smaller">40,000 RPS of redirects at peak, heavily skewed toward popular links. With cache hit ratio $h$, the database sees $(1-h) \times 40{,}000$ reads/s.</p>
+  <div id="plot-hit"></div>
+</section>
+
+<section>
+  <h2>Deep dives: availability and abuse</h2>
+  <div class="cols">
+    <div class="card"><h4>Availability</h4>
+      <ul class="tight">
+        <li>Redirects are reads: serve from cache and replicas</li>
+        <li>Primary failure blocks only <b>link creation</b></li>
+        <li>Monitor: redirect p99, cache hit ratio, 404 rate</li>
+      </ul>
+    </div>
+    <div class="card"><h4>Abuse</h4>
+      <ul class="tight">
+        <li>Malicious URLs: scan on creation</li>
+        <li>Spam: rate-limit creation per client (Module 24)</li>
+        <li>Enumeration: non-sequential codes</li>
+        <li>Phishing reports: a takedown path</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>What interviewers look for at entry level</h2>
+  <div class="cols">
+    <ul class="checks">
+      <li>Asks clarifying questions first</li>
+      <li>Reasonable estimates, arithmetic shown</li>
+      <li>A working end-to-end design</li>
+      <li>Awareness of trade-offs</li>
+      <li>Notices failure modes</li>
+    </ul>
+    <div>
+      <div class="callout ok smaller">Nobody expects a perfect answer. They want <b>structured thinking</b>: clarify, estimate, API, data, design, deep dive, wrap up.</div>
+      <div class="callout warn smaller"><b>Wrap-up (2 min):</b> summarize, name the bottleneck, say what you'd monitor and what you'd do with more time.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ DOC TO AI TASKS -->
+<section class="section-slide">
+  <h2>6 · From design doc to AI tasks</h2>
+  <p>Vertical slices, each verifiable</p>
+</section>
+
+<section>
+  <h2>Horizontal layers vs. vertical slices</h2>
+  <div id="cells-slices" class="slices"></div>
+  <aside class="notes">Layered plans ("build the whole DB layer, then the whole API") produce nothing testable until the end, and an AI agent working that way drifts from the requirements. Vertical slices each deliver one end-to-end, tested behavior. <b>Terms:</b> vertical slice = a thin piece working end to end through every layer; horizontal layer = building one layer at a time; agent = an AI that takes actions on its own.</aside>
+</section>
+
+<section>
+  <h2>One slice, as an agent task</h2>
+  <pre><code class="language-markdown" data-trim>
+## Task 2 of 6: redirect endpoint with cache-aside
+
+Context (from design doc):
+- API §3: GET /{code} → 302 Location | 404 | 410 if expired
+- Data model §4: links(code PK, long_url, expires_at)
+- Non-functional: redirect p99 < 50 ms; cache TTL 24 h; DB must not be hit on cache hit
+
+Acceptance criteria (tests must pass, do not modify them):
+- tests/test_redirect.py  (unknown → 404, expired → 410, hit → no DB query)
+
+Constraints: no new dependencies; reuse app/cache.py; small diff (< 300 lines)
+  </code></pre>
+  <p class="smaller">Order slices so each builds on <b>verified</b> work. When the implementation teaches you something, <b>update the doc</b>.</p>
+</section>
+
+<!-- ============================================================ ALTERNATIVES -->
+<section class="section-slide">
+  <h2>7 · Alternatives, trade-offs, review</h2>
+  <p>If there are no alternatives, you haven't thought hard enough</p>
+</section>
+
+<section>
+  <h2>Alternatives considered: the booking path</h2>
+  <table class="tiny">
+    <tr><th></th><th>A · Row locks in Postgres</th><th>B · Queue all bookings</th><th>C · Shard seats across DBs</th></tr>
+    <tr><td>Peak handled</td><td>~40 bookings/s on one event: OK</td><td>Any burst; latency grows instead</td><td>Far beyond need</td></tr>
+    <tr><td>Correctness</td><td>Strong, via transactions</td><td>Strong if one consumer per event</td><td>Cross-shard holds get hard</td></tr>
+    <tr><td>Complexity</td><td><b>Low</b>: one DB, existing code</td><td>Medium: queue, worker, async UX</td><td>High: routing, rebalancing</td></tr>
+    <tr><td>User experience</td><td>Instant answer</td><td>"You're in line…"</td><td>Instant</td></tr>
+    <tr><td>Better when…</td><td>Contention stays modest</td><td>Spikes exceed DB lock throughput</td><td>Data or writes outgrow one node</td></tr>
+    <tr><td>Decision</td><td class="good">Chosen</td><td>Fallback if load tests show lock contention</td><td class="bad">Rejected: no number justifies it</td></tr>
+  </table>
+  <aside class="notes">Note the "better when" row: each alternative is honest about the conditions under which it would win. That's how you tell a real alternative from a strawman. <b>Terms:</b> alternative = another credible way to solve the same problem; trade-off = what you gain versus what you give up.</aside>
+</section>
+
+<section>
+  <h2>Real vs. fake alternatives</h2>
+  <div class="cols">
+    <div class="callout bad smaller"><b>Strawman</b><br>"Alternative: store tickets in a spreadsheet. Rejected because it doesn't scale."<br><br>Nobody would ever have done this. It exists to make the proposal look good.</div>
+    <div class="callout ok smaller"><b>Real</b><br>"Alternative: a queue in front of bookings. Better if lock contention exceeds ~100 bookings/s on one event. Rejected for now: the estimate is 40/s and it adds an async UX. Revisit after the load test."</div>
+  </div>
+  <p class="smaller" style="margin-top:14px">Test: ask <b>"under what conditions would this alternative be the better choice?"</b> If the answer is "never," it isn't an alternative.</p>
+</section>
+
+<section>
+  <h2>Reviewing a design doc</h2>
+  <div class="callout review smaller">
+    <div class="cols">
+      <ul class="tight">
+        <li>Problem clear to an outsider?</li>
+        <li>Explicit non-goals?</li>
+        <li>Non-functional requirements with numbers?</li>
+        <li>Estimates shown, arithmetic right?</li>
+        <li>Every component justified by a requirement or estimate?</li>
+        <li>Data model and API concrete enough to implement?</li>
+      </ul>
+      <ul class="tight">
+        <li>Failure paths covered (sequence diagrams)?</li>
+        <li>Two or more real alternatives?</li>
+        <li>Security, privacy, abuse addressed specifically?</li>
+        <li>Testing plan incl. load and failure injection?</li>
+        <li>Monitoring, SLOs, rollback?</li>
+        <li>Can it be split into verifiable tasks?</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Using AI as a reviewer</h2>
+  <div id="graph-review"></div>
+  <aside class="notes">The prompt in lab/review-prompt.md asks for a requirements check, an arithmetic check, unjustified components, missing failure modes, top risks, and questions. Treat every item as a lead to investigate. Local models are good at listing failure modes and bad at arithmetic and pushback. <b>Terms:</b> AI reviewer = a model asked to critique the doc; treat its findings as leads, not facts.</aside>
+</section>
+
+<section>
+  <h2>The review prompt (lab/review-prompt.md)</h2>
+  <pre><code class="language-plaintext" data-trim>
+You are a skeptical senior software engineer reviewing a design document.
+Review ONLY what is written; do not assume unstated features exist.
+
+1. Requirements check: for each non-functional requirement, does the design
+   meet it? Quote the part that does, or say "not addressed".
+2. Arithmetic check: recompute every estimate. List any errors.
+3. Unjustified components: components not required by any stated requirement.
+4. Missing failure modes: for each external dependency, what happens when it
+   is slow, down, or returns duplicates?
+5. Top 5 risks, ranked, each with a concrete mitigation.
+6. Questions you would ask the author.
+
+Be specific. Do not give generic advice like "consider security".
+  </code></pre>
+  <p class="smaller muted">Why it works: it forces quotes and recomputation instead of vague praise, and it forbids generic advice.</p>
+</section>
+
+<section>
+  <h2>How AI gets design docs wrong</h2>
+  <div class="callout ai">
+    <table class="tiny" style="margin:0">
+      <tr><th>Failure</th><th>Example</th><th>Detection</th></tr>
+      <tr><td>Over-engineering</td><td>Microservices + Kafka + Kubernetes for 0.3 RPS</td><td>Estimate first; strike every unjustified component</td></tr>
+      <tr><td>Arithmetic errors</td><td>Wrong seconds/day; bits vs. bytes</td><td>Redo every estimate with rounded numbers</td></tr>
+      <tr><td>Made-up benchmarks</td><td>"Postgres handles 1M writes/s on one node"</td><td>Ask for a source; compare to heuristics; benchmark</td></tr>
+      <tr><td>Happy path only</td><td>No failure modes, no non-goals</td><td>"What happens when X fails?" per dependency</td></tr>
+      <tr><td>Fake alternatives</td><td>Strawmen nobody would choose</td><td>"When would the alternative win?"</td></tr>
+      <tr><td>Generic boilerplate</td><td>"Ensure security best practices"</td><td>Every sentence specific to this system</td></tr>
+      <tr><td>Requirements drift</td><td>Silently assumes unstated requirements</td><td>Trace each element to a requirement</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>Spot the problems</h2>
+  <div class="callout ai smaller" style="font-family:var(--mono);font-size:0.62em">
+    "<span class="fragment mark" data-fragment-index="1">To ensure scalability, we will use a microservices architecture</span> with <span class="fragment mark" data-fragment-index="2">Kafka for all inter-service communication</span> and <span class="fragment mark" data-fragment-index="3">shard the database by user ID</span>. The system serves 2,000 users. <span class="fragment mark" data-fragment-index="4">Postgres can handle about 1,000,000 writes per second</span>, so <span class="fragment mark" data-fragment-index="5">we will follow security best practices</span>."
+  </div>
+  <ol class="smaller">
+    <li class="fragment" data-fragment-index="1">Which requirement needs independent deployment? Name the team boundaries.</li>
+    <li class="fragment" data-fragment-index="2">What's the message rate? 2,000 users is likely &lt; 1 RPS. A function call is enough.</li>
+    <li class="fragment" data-fragment-index="3">Storage estimate? 2,000 users fit on one node with room for 1,000× growth.</li>
+    <li class="fragment" data-fragment-index="4">Source? Off by ~2 orders of magnitude for one node. And the conclusion doesn't follow.</li>
+    <li class="fragment" data-fragment-index="5">Which threats? Link the threat model (Module 18). Delete or make specific.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>25.1 Estimation duel</b><br>Estimate three scenarios on paper, then ask a local model. Find who's wrong and why. Run the prompt 3× and record how much its numbers vary.</div>
+    <div class="callout lab smaller"><b>25.2 P3 design doc, reviewed</b><br>Write goals, requirements, and estimates yourself. Get an AI review with the review prompt, and a human review from another team. Keep a changelog.</div>
+    <div class="callout lab smaller"><b>25.3 Mock design interview</b><br>In pairs, 45 minutes: rate limiter, news feed, notification service, or parking garage. Notice how bad a local model is at pushing back.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Convert: (a) 50M requests/day to RPS; (b) 2,000 RPS sustained to requests/month; (c) 99.95% to downtime minutes/month.</li>
+      <li class="fragment" data-fragment-index="1">An image service serves 500 RPS of 300 KB images. Egress in Gbit/s? CDN?</li>
+      <li class="fragment" data-fragment-index="2">Cost per month of an LLM call on every campus event-page view (1,500 input + 200 output tokens at $0.50 / $1.50 per million)? At peak?</li>
+    </ol>
+  </div>
+  <div class="fragment tiny" data-fragment-index="3" id="q-answers"></div>
+  <aside class="notes">Answers are computed in the deck's JavaScript so they can't be mistyped.</aside>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>A design doc is the <b>cheapest place to find expensive mistakes</b>, and the best context for an AI agent</li>
+    <li><b>Non-goals</b> and <b>non-functional requirements with numbers</b> turn a wish list into a design</li>
+    <li>Back-of-envelope math tells you <b>one machine or a hundred</b>. Show your assumptions.</li>
+    <li>Know latency and capacity numbers within an order of magnitude to <b>catch nonsense</b></li>
+    <li>Every component needs a <b>number that justifies it</b></li>
+    <li><b>Real alternatives</b> and <b>failure modes</b> are signs of real thinking</li>
+    <li>Interviews reward the <b>process</b>: clarify, estimate, API, data, design, deep dive, wrap up</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Further reading</h2>
+  <ul class="smaller">
+    <li>Malte Ubl, <a href="https://www.industrialempathy.com/posts/design-docs-at-google/">"Design Docs at Google"</a></li>
+    <li>Jeff Dean, "Numbers Everyone Should Know"; Colin Scott's <a href="https://colin-scott.github.io/personal_website/research/interactive_latency.html">interactive latency numbers</a></li>
+    <li>Alex Xu, <i>System Design Interview</i>, Vol. 1, chapters 2–3 and 8</li>
+    <li>Will Larson, <i>Staff Engineer</i>, on writing engineering strategy</li>
+    <li>Gergely Orosz, <a href="https://blog.pragmaticengineer.com/software-architecture-is-overrated/">"Software Architecture is Overrated, Clear and Simple Design is Underrated"</a></li>
+  </ul>
+  <p class="smaller muted">Template: <code>resources/design-doc-template.md</code> · Module README: <code>modules/25-design-documents-and-estimation/</code></p>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { h, s } = Viz.util;
+  // Number formatting for estimates: 3 significant digits, thousands separators.
+  const fmt = (v) => {
+    if (!isFinite(v)) return String(v);
+    const a = Math.abs(v);
+    if (a >= 1e12) return (v / 1e12).toPrecision(3).replace(/\.?0+$/, '') + ' × 10¹²';
+    if (a >= 1e9) return (v / 1e9).toPrecision(3).replace(/\.?0+$/, '') + ' × 10⁹';
+    if (a >= 1e7) return (v / 1e6).toPrecision(3).replace(/\.?0+$/, '') + ' × 10⁶';
+    if (a >= 100) return Math.round(v).toLocaleString('en-US');
+    if (a >= 1) return (+v.toPrecision(3)).toLocaleString('en-US');
+    return (+v.toPrecision(2)).toString();
+  };
+  // Verify a computed number against what a slide claims; any mismatch shows up as a console error (and fails tools/check.mjs).
+  const expect = (label, got, want, tol = 0.02) => {
+    if (Math.abs(got - want) > Math.abs(want) * tol + 1e-12) console.error(`Estimate check failed: ${label}: computed ${got}, slide says ${want}`);
+    return got;
+  };
+  // Build frames that reveal estimate rows one at a time.
+  function estimateFrames(steps, intro) {
+    const frames = [{ rows: [], caption: intro }];
+    steps.forEach((st, k) => {
+      const rows = steps.slice(0, k + 1).map((x, j) => ({
+        label: x.label,
+        cells: [{ v: x.formula, w: 5, cls: j === k ? 'hl' : '' }, { v: x.result, w: 2, cls: j === k ? 'blue' : x.cls || '' }],
+        note: x.note || '',
+      }));
+      frames.push({ rows, caption: st.caption || '' });
+    });
+    return frames;
+  }
+
+  // ---------------------------------------------------------------- does this need a doc?
+  Viz.graph('#graph-needdoc', {
+    width: 960, height: 390, directed: true, interval: 1300,
+    nodes: [
+      { id: 'chg', x: 95, y: 195, shape: 'rect', w: 170, h: 56, label: 'Proposed change' },
+      { id: 'q1', x: 320, y: 60, shape: 'pill', w: 230, h: 46, label: '> ~1 week of work?' },
+      { id: 'q2', x: 320, y: 150, shape: 'pill', w: 230, h: 46, label: 'Multiple teams/services?' },
+      { id: 'q3', x: 320, y: 240, shape: 'pill', w: 230, h: 46, label: 'Data model / public API?' },
+      { id: 'q4', x: 320, y: 330, shape: 'pill', w: 230, h: 46, label: 'Hard to reverse?' },
+      { id: 'doc', x: 740, y: 110, shape: 'rect', w: 200, h: 60, label: 'Design doc', sub: '2–6 pages, reviewed', cls: 'blue' },
+      { id: 'pr', x: 740, y: 290, shape: 'rect', w: 200, h: 60, label: 'Paragraph in the PR', sub: 'what, why, how tested', cls: 'green' },
+    ],
+    edges: [
+      { from: 'chg', to: 'q1' }, { from: 'chg', to: 'q2' }, { from: 'chg', to: 'q3' }, { from: 'chg', to: 'q4' },
+      { from: 'q1', to: 'doc', label: 'any yes' }, { from: 'q2', to: 'doc' }, { from: 'q3', to: 'doc' }, { from: 'q4', to: 'doc' },
+      { from: 'q4', to: 'pr', label: 'all no' },
+    ],
+    frames: [
+      { caption: 'Write a doc if <b>any</b> of these is true. Otherwise a good PR description is enough.' },
+      { nodes: { q3: 'current' }, packets: [{ from: 'chg', to: 'q3', label: 'add waitlists', cls: 'blue' }], caption: '"Add waitlists to ticketing": new table, new endpoints, so it changes the data model and the public API…' },
+      { nodes: { q3: '', doc: 'current' }, edges: { 'q3-doc': 'active' }, packets: [{ from: 'q3', to: 'doc', label: 'waitlists', cls: 'blue' }], caption: '…so it gets a design doc.' },
+      { nodes: { doc: '', q4: 'current' }, edges: { 'q3-doc': '' }, packets: [{ from: 'chg', to: 'q4', label: 'fix typo in email', cls: 'green' }], caption: '"Fix a typo in the confirmation email": half a day, one service, trivially reversible…' },
+      { nodes: { q4: '', pr: 'current' }, edges: { 'q4-pr': 'ok' }, packets: [{ from: 'q4', to: 'pr', label: 'typo', cls: 'green' }], caption: '…a sentence in the PR description is plenty.' },
+      { nodes: { pr: '', q4: 'current' }, edges: { 'q4-pr': '' }, packets: [{ from: 'chg', to: 'q4', label: 'drop old column', cls: 'amber' }], caption: '"Drop the legacy <code>seat_code</code> column": one hour of work, but deleting data is <b>hard to reverse</b>…' },
+      { nodes: { q4: '', doc: 'current' }, edges: { 'q4-doc': 'active' }, packets: [{ from: 'q4', to: 'doc', label: 'drop column', cls: 'amber' }], caption: '…so it deserves at least a short doc with a migration and rollback plan, even though it\'s small.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- cost of change (illustrative)
+  Viz.plot('#plot-cost', {
+    x: [0, 5], y: [1, 1000], logY: true, xlabel: 'when the mistake is found', ylabel: 'relative cost (illustrative)',
+    height: 340, interval: 1400,
+    series: [
+      { label: 'relative cost to fix', points: [[0, 1], [1, 3], [2, 10], [3, 30], [4, 100], [5, 300]], color: 3, caption: 'The same mistake costs roughly an order of magnitude more at each later stage' },
+    ],
+    frames: [{ show: 0, caption: 'Stages: 0 = design doc, 1 = design review, 2 = implementation, 3 = code review, 4 = testing/staging, 5 = production' }, { show: 1, caption: 'Illustrative shape, not a measured law: a wrong data model is an edit in review and a migration with backfill after launch.' }],
+  });
+
+  // ---------------------------------------------------------------- anatomy
+  const sections = [
+    ['Title, author, reviewers, status', 'Who owns this, and is it decided?', 'Waitlists for sold-out events · A. Chen · reviewers: B, C · <b>In review</b> · 2026-12-10', 'No status: readers can\'t tell a proposal from a decision.'],
+    ['Context / background', 'What exists today, and what\'s the problem?', '30% of on-sale visitors see "sold out"; 4% of bookings are later cancelled and those seats go unsold. (Link: dashboard.)', 'History lesson with no data.'],
+    ['Goals', 'What does success look like, measurably?', 'Released seats are re-offered within 30 s; ≥ 80% of released seats re-sold.', '"Improve the experience".'],
+    ['Non-goals', 'What are we explicitly not doing?', 'No priority tiers. No SMS. No waitlists for events that aren\'t sold out.', 'Missing entirely, which is the most common gap.'],
+    ['Requirements', 'What must it do, and how well?', 'Functional: join/leave/offer/accept. Non-functional: p99 < 200 ms at 500 RPS; zero double offers.', 'Non-functional requirements without numbers.'],
+    ['Estimates', 'How big is it?', 'Peak 20,000 joins in 1 min ≈ 333 writes/s; 5,000 rows/event × 500 events ≈ 2.5 M rows/month.', 'Numbers with no arithmetic shown.'],
+    ['Proposed design', 'How does it work?', 'Diagram, table <code>waitlist(event_id, user_id, position)</code>, 3 endpoints, offer worker, sequence diagram for offer → accept/expire.', 'Boxes with no data model or API.'],
+    ['Alternatives considered', 'What else could we do, and why not?', 'Lottery instead of FIFO (fairer for bots, worse UX); queue service (not needed at 333/s).', 'Strawmen, or none at all.'],
+    ['Risks & failure modes', 'What happens when things fail?', 'Worker crash mid-offer → idempotent offers with expiry; offer storm when an event is cancelled → rate-limit offers.', 'Happy path only.'],
+    ['Testing & verification', 'How will we know it works?', 'Concurrency harness from P2 extended to offers; load test at 2× peak; failure injection on the worker.', '"We will write unit tests."'],
+    ['Operations', 'How do we run it?', 'Metric: offer latency p99; alert on queue age > 60 s; runbook for stuck offers.', 'No alerts or runbook.'],
+    ['Rollout plan', 'How do we ship and undo it?', 'Feature flag per event; migration is additive; canary on small events first; rollback = flag off.', 'Big-bang launch, no rollback.'],
+    ['Open questions', 'What do we still need to decide?', 'Do offers go to the whole group size or per seat? (Owner: PM, by Friday.)', 'Pretending everything is settled.'],
+  ];
+  Viz.custom('#anatomy', {
+    interval: 1800,
+    frames: sections.map((sec, k) => ({ k, caption: `§${k + 1} of 13` })),
+    init(stage) {
+      const wrap = h('div', { class: 'anat' });
+      this.listEls = sections.map((sec, k) => h('div', { text: `${k + 1}. ${sec[0]}` }));
+      const list = h('div', { class: 'anat-list' }, ...this.listEls);
+      this.card = h('div', { class: 'anat-card' });
+      wrap.append(list, this.card);
+      stage.append(wrap);
+    },
+    render(f) {
+      this.listEls.forEach((e, k) => { e.className = k === f.k ? 'on' : k < f.k ? 'done' : ''; });
+      const [name, q, ex, bad] = sections[f.k];
+      this.card.innerHTML = `<div class="q">${q}</div><div><b>${name}</b></div><div class="ex">${ex}</div><div class="bad">✕ Common failure: ${bad}</div>`;
+    },
+  });
+
+  // ---------------------------------------------------------------- checkable claims
+  const pairs = [
+    ['The service will be fast.', 'Redirect p99 &lt; 50 ms at 40,000 RPS, measured at the load balancer.'],
+    ['Highly available.', '99.95% monthly availability for redirects (≈ 22 min/month budget). Link creation: 99.9%.'],
+    ['Scalable to many users.', 'Handles 100M new links/month and 10× today\'s peak without re-architecture.'],
+    ['Data is safe.', 'No acknowledged write lost if one node fails (synchronous replica). Daily backups, restore tested monthly.'],
+    ['Secure.', 'Codes are not enumerable; creation rate-limited to 10/min per API key; URLs scanned against a blocklist.'],
+  ];
+  Viz.frames('#frames-checkable', {
+    interval: 2200,
+    frames: pairs.map(([b, a]) => ({ html: `<div class="before-after"><div class="b">✕ ${b}</div><div class="arrow">➜</div><div class="a">✓ ${a}</div></div>`, caption: 'Reviewers can test the right-hand version, and it can be wrong. That\'s what makes it useful.' })),
+  });
+
+  // ---------------------------------------------------------------- latency chart
+  const lat = [
+    ['L1 cache reference', 1e-9, null, null, 'mem'],
+    ['Main memory reference', 1e-7, null, null, 'mem'],
+    ['Read 1 MB sequentially from RAM', 1e-5, null, null, 'mem'],
+    ['SSD random read', 3e-5, 1e-5, 1e-4, ''],
+    ['Read 1 MB sequentially from SSD', 5e-4, 2e-4, 1e-3, ''],
+    ['Round trip within a data center', 5e-4, null, null, 'net'],
+    ['Redis/Memcached GET (network)', 7e-4, 5e-4, 1e-3, 'net'],
+    ['Simple indexed DB query', 2e-3, 1e-3, 5e-3, 'net'],
+    ['Round trip US East ↔ US West', 6.5e-2, 6e-2, 7e-2, 'net'],
+    ['Round trip US ↔ Europe', 9e-2, 8e-2, 1e-1, 'net'],
+    ['Round trip US ↔ Asia', 1.75e-1, 1.5e-1, 2e-1, 'net'],
+    ['Local 7B LLM: 100 tokens', 5, 2, 10, 'llm'],
+  ];
+  const latLabel = (v) => v < 1e-6 ? `${+(v * 1e9).toPrecision(2)} ns` : v < 1e-3 ? `${+(v * 1e6).toPrecision(2)} µs` : v < 1 ? `${+(v * 1e3).toPrecision(2)} ms` : `${v} s`;
+  Viz.custom('#latency', {
+    interval: 900,
+    frames: lat.map((r, k) => ({ k, caption: r[4] === 'llm' ? 'An LLM call is ~10,000× a database query. Treat it like a remote batch job, not a function call.' : k === 5 ? 'Crossing the network, even inside one data center, costs about as much as reading 1 MB from SSD.' : k === 8 ? 'Crossing a continent: ~100× a data-center round trip. Physics, not software.' : '' })).concat([{ k: lat.length, caption: 'Approximate values; whiskers show typical ranges. Green: memory · blue: storage · amber: network · purple: LLM.' }]),
+    init(stage) {
+      const W = 960, H = 410, L = 300, R = 30, T = 10, B = 34, rh = (H - T - B) / lat.length;
+      const x = (v) => L + ((Math.log10(v) + 9) / 10) * (W - L - R);
+      const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'lat-svg' });
+      ['1 ns', '10 ns', '100 ns', '1 µs', '10 µs', '100 µs', '1 ms', '10 ms', '100 ms', '1 s', '10 s'].forEach((t, k) => {
+        const g = s('g', { class: 'tick' });
+        const xx = x(Math.pow(10, k - 9));
+        g.append(s('line', { x1: xx, y1: T, x2: xx, y2: H - B }));
+        const tx = s('text', { x: xx, y: H - 12, 'text-anchor': 'middle' }); tx.textContent = t; g.append(tx);
+        svg.append(g);
+      });
+      this.rows = lat.map(([name, v, lo, hi, cls], k) => {
+        const y = T + k * rh;
+        const g = s('g', { class: 'lat-row ' + cls });
+        const t = s('text', { x: L - 10, y: y + rh / 2 + 5, 'text-anchor': 'end' }); t.textContent = name; g.append(t);
+        g.append(s('rect', { class: 'bar', x: L, y: y + 4, width: Math.max(2, x(v) - L), height: rh - 8, rx: 3 }));
+        if (lo) g.append(s('line', { class: 'rng', x1: x(lo), y1: y + rh / 2, x2: x(hi), y2: y + rh / 2 }));
+        const vt = s('text', { x: x(hi || v) + 8, y: y + rh / 2 + 5, style: 'font-weight:700' }); vt.textContent = '~' + latLabel(v); g.append(vt);
+        svg.append(g);
+        return g;
+      });
+      stage.append(svg);
+    },
+    render(f) { this.rows.forEach((g, k) => { g.classList.toggle('off', k > f.k); g.classList.toggle('cur', k === f.k); }); },
+  });
+
+  // ---------------------------------------------------------------- conversions
+  (() => {
+    const day = 86400, month = 30 * day;
+    const r1 = expect('1M/day', 1e6 / day, 11.6);
+    const r2 = expect('1B/month', 1e9 / month, 386);
+    const steps = [
+      { label: 'seconds per day', formula: '24 × 60 × 60 = 86,400 ≈ 10⁵', result: '≈ 10⁵ s', note: 'round up: easy math, slight underestimate' },
+      { label: '1 M requests/day', formula: `10⁶ ÷ 86,400 = ${fmt(r1)}`, result: '≈ 12 RPS', note: 'with 10⁵: 10 RPS' },
+      { label: '1 B requests/month', formula: `10⁹ ÷ (30 × 86,400) = ${fmt(r2)}`, result: '≈ 400 RPS' },
+      { label: 'peak (consumer)', formula: 'average × 2 to 10', result: '2–10×', note: 'daily cycles, lunch, evenings' },
+      { label: 'peak (flash event)', formula: 'average × 100 or more', result: '100×+', note: 'ticket on-sales, launches', cls: 'bad' },
+      { label: '1 Gbit/s', formula: '10⁹ bits ÷ 8 = 1.25 × 10⁸ bytes', result: '125 MB/s', note: 'bits vs. bytes: the classic ×8 error' },
+    ];
+    Viz.cells('#cells-conv', { frames: estimateFrames(steps, 'Five conversions cover most estimates'), interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- nines
+  (() => {
+    const yearMin = 365 * 24 * 60, monthMin = 30 * 24 * 60;
+    const nines = [0.99, 0.999, 0.9995, 0.9999, 0.99999];
+    const dur = (m) => m >= 1440 ? `${(m / 1440).toFixed(1)} days` : m >= 60 ? `${(m / 60).toFixed(1)} h` : m >= 1 ? `${m.toFixed(1)} min` : `${(m * 60).toFixed(0)} s`;
+    expect('99.9% year hours', (1 - 0.999) * yearMin / 60, 8.76);
+    expect('99.99% year minutes', (1 - 0.9999) * yearMin, 52.6);
+    const steps = nines.map((a) => ({
+      label: `${(a * 100).toFixed(a === 0.9995 ? 2 : (String(a).length - 4))}%`,
+      formula: `(1 − ${a}) × time`,
+      result: `${dur((1 - a) * yearMin)} / yr`,
+      note: `${dur((1 - a) * monthMin)} per month`,
+      caption: a === 0.99999 ? 'Five nines: about 5 minutes a year. One bad deploy uses the whole budget.' : '',
+    }));
+    Viz.cells('#cells-nines', { frames: estimateFrames(steps, 'Downtime budget = (1 − availability) × time'), interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- bike share
+  (() => {
+    const users = 200000, dau = users * 0.2, mapViews = dau * 5, day = 86400;
+    const mapRps = mapViews / day, mapPeak = mapRps * 10;
+    const rideRate = dau / day, rideW = 20 * 60, concurrent = rideRate * rideW;
+    const gpsAvg = concurrent / 10, gpsPeak = gpsAvg * 10;
+    const storageDay = dau * (rideW / 10) * 50, storageYear = storageDay * 365;
+    const bw = mapPeak * 20e3;
+    expect('bike concurrent', concurrent, 556, 0.01);
+    expect('bike gps peak', gpsPeak, 556, 0.01);
+    expect('bike storage year GB', storageYear / 1e9, 87.6, 0.01);
+    const steps = [
+      { label: 'daily active', formula: '200,000 × 20%', result: fmt(dau) },
+      { label: 'map RPS (avg)', formula: `${fmt(dau)} × 5 ÷ 86,400`, result: `${fmt(mapRps)} RPS` },
+      { label: 'map RPS (peak)', formula: `${fmt(mapRps)} × 10`, result: `${fmt(mapPeak)} RPS`, note: 'trivial for one app server' },
+      { label: 'rides in progress', formula: `(${fmt(dau)} ÷ 86,400) × 1,200 s`, result: fmt(concurrent), note: "Little's law: rate × duration" },
+      { label: 'GPS writes (peak)', formula: `${fmt(concurrent)} ÷ 10 s × 10`, result: `${fmt(gpsPeak)}/s`, note: 'the real load: batch them', cls: 'hl' },
+      { label: 'storage / year', formula: `${fmt(dau)} × 120 pts × 50 B × 365`, result: `${fmt(storageYear / 1e9)} GB`, note: 'fits on one node' },
+      { label: 'bandwidth (peak)', formula: `${fmt(mapPeak)} × 20 KB`, result: `${fmt(bw / 1e3)} KB/s`, note: 'negligible' },
+    ];
+    const fr = estimateFrames(steps, 'Each row: formula on the left, result on the right. Computed and checked in the deck\'s JavaScript.');
+    fr.push({ rows: fr[fr.length - 1].rows, caption: '<b>Bottleneck:</b> ~560 GPS writes/s at peak, comfortably within one Postgres if batched. No sharding, no Kafka. One database and a write buffer.' });
+    Viz.cells('#cells-bike', { frames: fr, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- campus ticketing
+  (() => {
+    const users = 5e4, views = users * 20, month = 30 * 86400;
+    const viewRps = views / month, bookRps = users * 2 / month;
+    const peak = 20000 / 5, bookPeak = 5000 / 120;
+    const rows = 500 * 5000, storMonth = rows * 200, storYear = storMonth * 12;
+    const egress = peak * 50e3;
+    expect('ticket view rps', viewRps, 0.386);
+    expect('ticket peak', peak, 4000);
+    expect('ticket storage MB', storMonth / 1e6, 500);
+    expect('ticket egress MB/s', egress / 1e6, 200);
+    const steps = [
+      { label: 'page views (avg)', formula: '50,000 × 20 ÷ 2.6 × 10⁶ s', result: `${fmt(viewRps)} RPS`, note: 'trivial' },
+      { label: 'bookings (avg)', formula: '10⁵ ÷ 2.6 × 10⁶ s', result: `${fmt(bookRps)}/s`, note: 'trivial' },
+      { label: 'on-sale reads', formula: '20,000 users ÷ 5 s refresh', result: `${fmt(peak)} RPS`, note: '10,000× the average', cls: 'hl' },
+      { label: 'on-sale bookings', formula: '5,000 seats ÷ ~120 s', result: `${fmt(bookPeak)}/s`, note: 'all on ONE event: contention' },
+      { label: 'storage', formula: '2.5 × 10⁶ seat rows × 200 B × 12', result: `${fmt(storYear / 1e9)} GB/yr`, note: 'one DB, easily' },
+      { label: 'peak egress', formula: '4,000 × 50 KB', result: `${fmt(egress / 1e6)} MB/s`, note: '= 1.6 Gbit/s: cache it / CDN', cls: 'bad' },
+    ];
+    const fr = estimateFrames(steps, 'Campus ticketing, step by step');
+    fr.push({ rows: fr[fr.length - 1].rows, caption: '<b>Conclusion:</b> a spike problem, not a scale problem. Cache the page, queue the bookings, keep one database.' });
+    Viz.cells('#cells-ticket', { frames: fr, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- spike plot
+  (() => {
+    const pts = [];
+    for (let t = 0; t <= 24; t += 0.25) {
+      if (t > 9.8 && t < 10.3) continue;
+      pts.push([t, 0.15 + 0.5 * Math.max(0, Math.sin(((t - 6) / 16) * Math.PI))]);
+    }
+    const spike = [[9.9, 0.6], [9.98, 50], [10.0, 4000], [10.02, 3000], [10.05, 400], [10.1, 20], [10.2, 0.6]];
+    const all = pts.concat(spike).sort((a, b) => a[0] - b[0]);
+    Viz.plot('#plot-spike', {
+      x: [0, 24], y: [0.1, 10000], logY: true, xlabel: 'hour of day', ylabel: 'requests/s', height: 340, interval: 1500,
+      series: [
+        { label: 'normal day (illustrative)', points: pts, color: 0, caption: 'A normal day: well under 1 RPS. A laptop could serve it.' },
+        { label: 'with the 10:00 on-sale', points: all, color: 3, caption: 'The on-sale: 4,000 RPS for a couple of minutes. Design for this, and only this.' },
+        { label: 'one small app server, uncached (~1,000 RPS)', points: [[0, 1000], [24, 1000]], color: 6, dashed: true, caption: 'Capacity line: the spike is ~4× what one uncached server handles, so cache the page and queue bookings.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- right-sized ticketing design
+  Viz.graph('#graph-ticket', {
+    width: 960, height: 400, directed: true, interval: 1400,
+    nodes: [
+      { id: 'u', x: 70, y: 200, label: 'users', sub: '20,000', r: 36 },
+      { id: 'cdn', x: 250, y: 90, shape: 'rect', w: 150, h: 54, label: 'CDN', sub: 'event page, 10 s TTL' },
+      { id: 'app', x: 450, y: 200, shape: 'rect', w: 150, h: 54, label: 'App servers', sub: '×2–3' },
+      { id: 'wr', x: 250, y: 310, shape: 'rect', w: 160, h: 54, label: 'Waiting room', sub: 'admit ~50/s' },
+      { id: 'db', x: 700, y: 200, shape: 'db', w: 140, h: 70, label: 'Postgres', sub: 'one primary' },
+      { id: 'rep', x: 880, y: 320, shape: 'db', w: 110, h: 60, label: 'Replica', sub: 'failover' },
+    ],
+    edges: [
+      { from: 'u', to: 'cdn', label: '4,000 RPS' }, { from: 'cdn', to: 'app', label: '~1 RPS (misses)' },
+      { from: 'u', to: 'wr', label: 'book' }, { from: 'wr', to: 'app', label: '≤ 50/s' },
+      { from: 'app', to: 'db', label: 'row locks' }, { from: 'db', to: 'rep', dashed: true, cls: 'dashed' },
+    ],
+    frames: [
+      { caption: 'One database, two or three app servers. All the complexity is aimed at the spike.' },
+      { nodes: { cdn: 'current' }, edges: { 'u-cdn': 'active' }, packets: [{ from: 'u', to: 'cdn', label: 'GET /event', cls: 'blue' }, { from: 'u', to: 'cdn', label: 'GET', cls: 'blue', delay: 0.3 }, { from: 'u', to: 'cdn', label: 'GET', cls: 'blue', delay: 0.6 }], caption: 'Reads: 4,000 RPS of identical event pages are served by the CDN with a short TTL…' },
+      { nodes: { cdn: 'ok', app: 'current' }, edges: { 'u-cdn': '', 'cdn-app': 'active' }, packets: [{ from: 'cdn', to: 'app', label: 'miss', cls: 'amber' }], caption: '…so origin sees only cache misses: about one request per TTL per page.' },
+      { nodes: { app: '', wr: 'current' }, edges: { 'cdn-app': '', 'u-wr': 'active' }, packets: [{ from: 'u', to: 'wr', label: 'book', cls: 'purple' }, { from: 'u', to: 'wr', label: 'book', cls: 'purple', delay: 0.3 }], caption: 'Bookings enter a waiting room that admits a steady ~50/s…' },
+      { nodes: { wr: 'ok', app: 'current', db: 'current' }, edges: { 'u-wr': '', 'wr-app': 'active', 'app-db': 'active' }, packets: [{ from: 'wr', to: 'db', via: ['app'], label: 'hold seat', cls: 'ok' }], caption: '…and holds use row locks or conditional updates so no seat is sold twice (Module 15, P2).' },
+      { nodes: { app: '', db: 'ok', rep: 'blue' }, edges: { 'wr-app': '', 'app-db': '' }, caption: 'A replica for failover. No sharding: 6 GB/year doesn\'t justify it.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- python check terminal (real output)
+  Viz.terminal('#term-check', {
+    title: 'python3.12', prompt: '>>>', interval: 1500,
+    steps: [
+      { comment: 'page views/month → RPS', cmd: '10**6 / (30 * 86_400)', out: '0.38580246913580246' },
+      { comment: 'on-sale refresh rate', cmd: '20_000 / 5', out: '4000.0' },
+      { comment: 'peak egress in MB/s', cmd: '4_000 * 50e3 / 1e6', out: '200.0' },
+      { comment: 'URL shortener writes/s', cmd: '1e8 / (30 * 86_400)', out: '38.58024691358025' },
+      { comment: '5 years of links at 500 B, in TB', cmd: '1e8 * 12 * 5 * 500 / 1e12', out: '3.0' },
+      { comment: 'size of the 7-character base62 space', cmd: '62**7', out: '3521614606208' },
+      { comment: 'chance a random code collides when full', cmd: 'round(6e9 / 62**7, 4)', out: '0.0017', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- interview timeline
+  const steps45 = [
+    ['Clarify', 5, ['Functional: create, redirect, alias, expiry', 'Non-goals out loud: analytics, accounts', 'Non-functional with numbers']],
+    ['Estimate', 5, ['Writes/s, reads/s (avg and peak)', 'Storage over retention', 'Code length from the key space']],
+    ['API', 3, ['POST /links with Idempotency-Key', 'GET /{code}: 301 vs 302', 'Error codes: 404, 410, 409']],
+    ['Data', 3, ['links(code PK, long_url, …)', 'Access pattern: by key', 'SQL or KV: both fine']],
+    ['High-level design', 10, ['Client → CDN → LB → app servers', 'Cache-aside in front of the DB', 'ID generation']],
+    ['Deep dives', 15, ['Code generation trade-offs', 'Read scaling with cache + CDN', 'Availability, abuse']],
+    ['Wrap up', 2, ['Summarize the design', 'Name the bottleneck', 'What you\'d monitor next']],
+  ];
+  Viz.custom('#timeline', {
+    interval: 1700,
+    frames: steps45.map((st, k) => ({ k, caption: `${st[1]} minutes` })),
+    init(stage) {
+      this.segs = steps45.map(([name, min]) => { const d = h('div', { html: `${name}<br>${min}′` }); d.style.flex = `${min} 0 0`; return d; });
+      this.detail = h('div', { class: 'tl-detail' });
+      stage.append(h('div', { class: 'tl' }, ...this.segs), this.detail);
+    },
+    render(f) {
+      this.segs.forEach((d, k) => { d.className = k === f.k ? 'on' : k < f.k ? 'done' : ''; });
+      const [name, min, items] = steps45[f.k];
+      this.detail.innerHTML = `<h4>Step ${f.k + 1}: ${name} (${min} min)</h4><ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+    },
+  });
+
+  // ---------------------------------------------------------------- url estimate
+  (() => {
+    const month = 30 * 86400;
+    const w = 1e8 / month, r = w * 100, links = 1e8 * 12 * 5, stor = links * 500, space = Math.pow(62, 7);
+    expect('url writes', w, 38.6, 0.01);
+    expect('url storage TB', stor / 1e12, 3);
+    expect('62^7', space, 3.52e12, 0.01);
+    const steps = [
+      { label: 'writes (avg)', formula: '10⁸ ÷ (30 × 86,400)', result: `≈ ${fmt(w)}/s`, note: 'peak ~10× ≈ 400/s' },
+      { label: 'reads (avg)', formula: `${fmt(w)} × 100`, result: `≈ ${fmt(r)} RPS`, note: 'peak ~10× ≈ 40,000 RPS', cls: 'hl' },
+      { label: 'links stored', formula: '10⁸ × 12 months × 5 years', result: fmt(links) },
+      { label: 'storage', formula: `${fmt(links)} × ~500 B`, result: `≈ ${fmt(stor / 1e12)} TB`, note: 'one big node + replicas' },
+      { label: 'code space', formula: '62 symbols (a–z, A–Z, 0–9) ⁷', result: fmt(space), note: `${Math.round(space / links)}× more codes than links` },
+    ];
+    Viz.cells('#cells-url', { frames: estimateFrames(steps, '100M new links/month, 100:1 read:write, 5-year retention'), interval: 1600 });
+  })();
+
+  // ---------------------------------------------------------------- 301 vs 302
+  Viz.sequence('#seq-redirect', {
+    actors: [{ id: 'b', label: 'Browser', cls: 'blue' }, { id: 's', label: 'Shortener' }, { id: 'd', label: 'Destination', cls: 'green' }],
+    rowHeight: 34,
+    intro: 'First click, with 301 Moved Permanently',
+    steps: [
+      { from: 'b', to: 's', label: 'GET /aZ3kQ9x' },
+      { from: 's', to: 'b', label: '301 Location: https://…', dashed: true, cls: 'amber', caption: 'The browser may cache a 301 indefinitely' },
+      { from: 'b', to: 'd', label: 'GET /long/path', cls: 'green' },
+      { note: 'Second click: browser uses its cached 301', over: ['b', 's'] },
+      { from: 'b', to: 'd', label: 'GET /long/path', cls: 'green', caption: 'The shortener never sees it: less load, but no click count and no way to change the destination' },
+      { note: 'Now the same with 302 Found', over: ['b', 'd'], cls: 'ok' },
+      { from: 'b', to: 's', label: 'GET /aZ3kQ9x', cls: 'blue' },
+      { from: 's', to: 'b', label: '302 Location: https://…', dashed: true, cls: 'blue' },
+      { from: 'b', to: 'd', label: 'GET /long/path', cls: 'green', caption: 'Every click comes back to you: countable and changeable, at the cost of more traffic' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- URL design, built up
+  (() => {
+    const peak = 40000, perApp = 5000, apps = Math.ceil(peak / perApp);
+    const hit = 0.95, dbReads = Math.round(peak * (1 - hit));
+    expect('apps', apps, 8);
+    expect('db reads at 95%', dbReads, 2000);
+    const hidden = (ids) => Object.fromEntries(ids.map((id) => [id, { hidden: true }]));
+    Viz.graph('#graph-url', {
+      width: 960, height: 410, directed: true, interval: 1700,
+      nodes: [
+        { id: 'c', x: 60, y: 200, label: 'client', r: 30 },
+        { id: 'cdn', x: 190, y: 90, shape: 'rect', w: 120, h: 50, label: 'CDN / edge' },
+        { id: 'lb', x: 230, y: 250, shape: 'rect', w: 120, h: 50, label: 'Load bal.' },
+        { id: 'app', x: 420, y: 200, shape: 'rect', w: 180, h: 56, label: 'App server', sub: 'stateless' },
+        { id: 'cache', x: 640, y: 70, shape: 'rect', w: 130, h: 50, label: 'Redis cache', sub: 'code → url' },
+        { id: 'db', x: 650, y: 230, shape: 'db', w: 130, h: 70, label: 'DB primary' },
+        { id: 'rep', x: 870, y: 330, shape: 'db', w: 120, h: 66, label: 'Replicas' },
+        { id: 'id', x: 420, y: 360, shape: 'rect', w: 160, h: 50, label: 'Code generator', sub: 'random 7 chars' },
+        { id: 'q', x: 870, y: 140, shape: 'rect', w: 130, h: 50, label: 'Click queue', sub: '→ workers' },
+      ],
+      edges: [
+        { from: 'c', to: 'app' }, { from: 'c', to: 'lb' }, { from: 'c', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'app' },
+        { from: 'app', to: 'db' }, { from: 'app', to: 'cache' }, { from: 'app', to: 'id' }, { from: 'app', to: 'q' },
+        { from: 'db', to: 'rep', cls: 'dashed' }, { from: 'app', to: 'rep', label: 'reads' },
+      ],
+      frames: [
+        { nodes: hidden(['cdn', 'lb', 'cache', 'rep', 'id', 'q']), edges: { 'c-app': { hidden: false } }, packets: [{ from: 'c', to: 'db', via: ['app'], label: 'POST /links', cls: 'blue' }], caption: 'Start with the simplest thing: one app server, one database. ~40 writes/s is easy.' },
+        { packets: [{ from: 'c', to: 'db', via: ['app'], label: 'GET /aZ3', cls: 'amber' }], nodes: { app: 'bad' }, caption: `Reads: ~4,000 RPS average, ~${fmt(peak)} at peak. One app server handles ~1,000–10,000 RPS, so it can't take the peak.` },
+        { nodes: { lb: { hidden: false }, app: { cls: '', label: `App servers ×${apps}+` } }, edges: { 'c-app': { hidden: true } }, packets: [{ from: 'c', to: 'app', via: ['lb'], label: 'GET', cls: 'amber' }], caption: `Stateless app servers behind a load balancer: ${fmt(peak)} ÷ ~${fmt(perApp)} per instance = ${apps}, plus headroom.` },
+        { nodes: { cache: { hidden: false, cls: 'ok', badge: 'hit 95%' } }, packets: [{ from: 'app', to: 'cache', label: 'hit', cls: 'ok' }], caption: `Redirects are skewed toward popular links: cache-aside at a 95% hit rate leaves the DB ${fmt(dbReads)} reads/s.` },
+        { nodes: { cdn: { hidden: false, cls: 'ok' } }, packets: [{ from: 'c', to: 'cdn', label: 'hot link', cls: 'ok' }], caption: 'The hottest links can be answered at the edge (with 302 and a short TTL, so clicks are still roughly countable).' },
+        { nodes: { id: { hidden: false, cls: 'current' } }, packets: [{ from: 'app', to: 'id', label: 'new code', cls: 'purple' }], caption: 'Non-guessable codes: random 7 characters. At most 0.17% of inserts collide, so retry once on a unique-key conflict.' },
+        { nodes: { id: '', q: { hidden: false, cls: 'current' } }, packets: [{ from: 'app', to: 'q', label: 'click event', cls: 'purple' }], caption: 'Click counting off the request path: enqueue an event and return the redirect. Keeps p99 < 50 ms (Module 24).' },
+        { nodes: { q: '', rep: { hidden: false, cls: 'blue' } }, packets: [{ from: 'app', to: 'rep', label: 'miss', cls: 'blue' }], caption: 'Cache misses read from replicas. 3 TB fits on one large node; partition by hash(code) only if growth demands it.' },
+        { nodes: { db: 'down' }, packets: [{ from: 'app', to: 'db', label: 'POST', lost: true, cls: 'bad' }, { from: 'app', to: 'cache', label: 'GET ok', cls: 'ok', delay: 0.4 }], caption: 'If the primary fails, only link <b>creation</b> stops. Redirects keep working from cache and replicas.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- base62
+  (() => {
+    const alpha = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const enc = (n) => { let out = ''; do { out = alpha[n % 62] + out; n = Math.floor(n / 62); } while (n > 0); return out; };
+    const n0 = 125000000;
+    const frames = [];
+    let n = n0, digits = [];
+    frames.push({ rows: [{ label: 'counter', cells: [{ v: n0.toLocaleString('en-US') }] }, { label: 'code', cells: [] }], caption: 'Encode counter value 125,000,000 in base 62: repeatedly divide by 62 and keep the remainder' });
+    while (n > 0) {
+      const r = n % 62, q = Math.floor(n / 62);
+      digits.unshift(alpha[r]);
+      frames.push({ rows: [{ label: 'counter', cells: [{ v: n.toLocaleString('en-US') }] }, { label: 'code', cells: digits.map((d, k) => ({ v: d, cls: k === 0 ? 'hl' : '' })) }], caption: `${n.toLocaleString('en-US')} = 62 × ${q.toLocaleString('en-US')} + <b>${r}</b> → digit '${alpha[r]}'` });
+      n = q;
+    }
+    if (digits.join('') !== enc(n0)) console.error('base62 mismatch');
+    const seq = [n0, n0 + 1, n0 + 2, n0 + 3];
+    frames.push({ rows: seq.map((x) => ({ label: x.toLocaleString('en-US'), cells: enc(x).split('').map((d, k, arr) => ({ v: d, cls: k === arr.length - 1 ? 'bad' : '' })) })), caption: `Consecutive counters give consecutive codes (${seq.map(enc).join(', ')}): anyone can enumerate every link. Shuffle with a bijective permutation, or use random codes.` });
+    Viz.cells('#cells-base62', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- collision plot
+  Viz.plot('#plot-collide', {
+    x: [1e6, 6e9], y: [0, 0.12], logX: true, xlabel: 'links already stored (N)', ylabel: 'P(new code collides)', height: 330, interval: 1500,
+    series: [
+      { label: '6 characters: S = 62⁶ ≈ 5.7 × 10¹⁰', f: (n) => n / Math.pow(62, 6), color: 3, caption: '6 characters: about 10.6% of new inserts collide by the time 6 × 10⁹ links exist' },
+      { label: '7 characters: S = 62⁷ ≈ 3.5 × 10¹²', f: (n) => n / Math.pow(62, 7), color: 1, caption: '7 characters: at most 0.17%. A single retry on a unique-key conflict handles it.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- cache hit plot
+  Viz.plot('#plot-hit', {
+    x: [50, 99], y: [0, 20000], mode: 'sweep', sweepSteps: 49, interval: 160, height: 330,
+    xlabel: 'cache hit ratio (%)', ylabel: 'DB reads per second',
+    series: [
+      { label: 'DB reads/s = (1 − h) × 40,000', f: (h) => (1 - h / 100) * 40000, color: 0 },
+      { label: 'comfortable for one primary + replicas (~10,000/s)', f: () => 10000, color: 6, dashed: true },
+    ],
+    sweepCaption: (x) => `At ${Math.round(x)}% hits the database sees ${Math.round((1 - Math.round(x) / 100) * 40000).toLocaleString('en-US')} reads/s. Each extra point of hit ratio near the top removes 400 reads/s.`,
+  });
+
+  // ---------------------------------------------------------------- vertical slices
+  (() => {
+    const layers = ['API', 'logic', 'data', 'tests', 'ops'];
+    const slices = ['create', 'redirect', 'cache', 'rate limit', 'clicks'];
+    const grid = (fn) => layers.map((l, r) => ({ label: l, cells: slices.map((sl, c) => Object.assign({ w: 1 }, fn(r, c))) }));
+    const frames = [{ rows: [{ label: '', cells: slices.map((x) => ({ v: x, cls: 'ghost', w: 1 })) }].concat(grid(() => ({ v: '' }))), caption: 'Five features × five layers. Two ways to order the work.' }];
+    for (let r = 0; r < 3; r++) frames.push({ rows: [{ label: '', cells: slices.map((x) => ({ v: x, cls: 'ghost', w: 1 })) }].concat(grid((rr, c) => ({ v: rr <= r ? '■' : '', cls: rr <= r ? 'bad' : '' }))), caption: r === 2 ? '<b>Horizontal:</b> three layers done, and still nothing a user (or a test) can exercise end to end.' : `Horizontal: build the whole ${layers[r]} layer first…` });
+    for (let c = 0; c < slices.length; c++) frames.push({ rows: [{ label: '', cells: slices.map((x) => ({ v: x, cls: 'ghost', w: 1 })) }].concat(grid((rr, cc) => ({ v: cc <= c ? '✓' : '', cls: cc < c ? 'ok' : cc === c ? 'blue' : '' }))), caption: c === 0 ? '<b>Vertical:</b> slice 1 is API + logic + data + tests + ops for "create link". Shippable and verified.' : `Slice ${c + 1} (${slices[c]}) builds on verified work. Each is one agent task.` });
+    Viz.cells('#cells-slices', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- review flow
+  Viz.graph('#graph-review', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    nodes: [
+      { id: 'doc', x: 90, y: 190, shape: 'rect', w: 140, h: 60, label: 'Your doc' },
+      { id: 'llm', x: 320, y: 90, shape: 'rect', w: 170, h: 60, label: 'Local model', sub: 'review-prompt.md' },
+      { id: 'hum', x: 320, y: 300, shape: 'rect', w: 170, h: 60, label: 'Human reviewer', sub: 'other team' },
+      { id: 'leads', x: 560, y: 90, shape: 'rect', w: 150, h: 60, label: 'Leads', sub: 'claims, not facts' },
+      { id: 'you', x: 620, y: 230, shape: 'rect', w: 160, h: 60, label: 'You verify', sub: 'recompute, check' },
+      { id: 'keep', x: 860, y: 140, shape: 'pill', w: 150, h: 48, label: 'Accept → revise', cls: 'green' },
+      { id: 'drop', x: 860, y: 320, shape: 'pill', w: 150, h: 48, label: 'Reject (note why)' },
+    ],
+    edges: [{ from: 'doc', to: 'llm' }, { from: 'doc', to: 'hum' }, { from: 'llm', to: 'leads' }, { from: 'leads', to: 'you' }, { from: 'hum', to: 'you' }, { from: 'you', to: 'keep' }, { from: 'you', to: 'drop' }],
+    frames: [
+      { caption: 'Two kinds of reviewer find different kinds of problems. Lab 25.2 has you track which found what.' },
+      { packets: [{ from: 'doc', to: 'llm', label: 'doc', cls: 'blue' }], nodes: { llm: 'current' }, caption: 'Paste the doc after the review prompt' },
+      { nodes: { llm: '', leads: 'current' }, packets: [{ from: 'llm', to: 'leads', label: '12 items', cls: 'purple' }], caption: 'Typical: good at listing missing failure modes; weak at arithmetic; rarely pushes back on the overall approach' },
+      { nodes: { leads: '', you: 'current' }, packets: [{ from: 'leads', to: 'you', label: 'check each', cls: 'purple' }], caption: 'Verify every claim: recompute its "arithmetic errors" yourself (it introduces some of its own)' },
+      { nodes: { keep: 'ok' }, packets: [{ from: 'you', to: 'keep', label: '7 valid', cls: 'ok' }, { from: 'you', to: 'drop', label: '5 wrong/generic', cls: 'bad', delay: 0.4 }], caption: 'Keep the valid ones; record why you rejected the rest' },
+      { nodes: { you: 'current', hum: 'blue', keep: '' }, packets: [{ from: 'doc', to: 'you', via: ['hum'], label: '8 comments', cls: 'blue' }], caption: 'Humans catch what the model can\'t: "our on-call can\'t operate Kafka", "the PM never asked for that", "this contradicts the other team\'s plan"' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- answers, computed
+  (() => {
+    const a = 50e6 / 86400, b = 2000 * 30 * 86400, c = (1 - 0.9995) * 30 * 24 * 60;
+    const gbps = 500 * 300e3 * 8 / 1e9;
+    const perCall = 1500 * 0.5 / 1e6 + 200 * 1.5 / 1e6;
+    const monthly = 1e6 * perCall, perHourPeak = 4000 * 3600 * perCall;
+    expect('q a', a, 579, 0.01); expect('q c', c, 21.6); expect('q gbps', gbps, 1.2); expect('q monthly', monthly, 1050);
+    document.getElementById('q-answers').innerHTML =
+      `<p><b>Answers:</b> (1a) 50 × 10⁶ ÷ 86,400 ≈ <b>${Math.round(a)} RPS</b>. (1b) 2,000 × 2.59 × 10⁶ s ≈ <b>${(b / 1e9).toFixed(1)} billion/month</b>. (1c) 0.0005 × 43,200 min ≈ <b>${c.toFixed(1)} min/month</b>. ` +
+      `(2) 500 × 300 KB = 150 MB/s × 8 = <b>${gbps.toFixed(1)} Gbit/s</b>: yes, put images on a CDN. ` +
+      `(3) $${perCall.toFixed(5)} per call × 10⁶ views ≈ <b>$${Math.round(monthly).toLocaleString('en-US')}/month</b>. At the 4,000 RPS peak that's ≈ $${Math.round(perHourPeak).toLocaleString('en-US')}/hour and adds seconds of latency to every page: no. Generate once per event and cache.</p>`;
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,1141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>12 · 网络与 Web</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  .term-body { height: 330px !important; }
+  .tall-term .term-body { height: 400px !important; }
+  .tall-term.xl .term-body { height: 430px !important; font-size: 14px !important; line-height: 1.35; }
+  /* nested encapsulation boxes */
+  .layers { display: flex; gap: 28px; align-items: center; justify-content: center; font-family: var(--mono); font-size: 16px; min-height: 300px; }
+  .lyr { border: 3px solid; border-radius: 10px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .lyr > .lh { font-weight: 800; font-size: 14px; }
+  .lyr .hdr { font-size: 13px; color: var(--muted); }
+  .lyr.eth { border-color: #64748b; background: #f8fafc; }
+  .lyr.ip { border-color: #7c3aed; background: #f5f3ff; }
+  .lyr.tcp { border-color: #2563eb; background: #eff6ff; }
+  .lyr.tls { border-color: #d97706; background: #fffbeb; }
+  .lyr.http { border-color: #059669; background: #ecfdf5; }
+  .lyr.enc { background: repeating-linear-gradient(45deg, #fde68a 0 8px, #fef3c7 8px 16px); color: #92400e; font-weight: 700; padding: 18px; text-align: center; }
+  .layer-legend { font-family: var(--font); font-size: 17px; color: var(--muted); max-width: 300px; line-height: 1.4; }
+  #cells-budget .cell { min-width: 38px; min-height: 40px; font-size: 13px; }
+  #cells-jitter .cell { min-width: 42px; min-height: 40px; font-size: 15px; }
+  #cells-status .cell { min-width: 62px; min-height: 44px; font-size: 17px; }
+  #cells-ttl .cell { min-width: 70px; min-height: 44px; font-size: 14px; }
+  .reqbox { font-family: var(--mono); font-size: 16px; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px 16px; white-space: pre; line-height: 1.45; }
+  .reqbox .g { color: #86efac; } .reqbox .y { color: #fde047; } .reqbox .b { color: #93c5fd; } .reqbox .d { color: #64748b; }
+</style>
+</head>
+<body data-footer="模块 12 · 网络与 Web">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 3 单元 · 计算机系统 · 模块 12</div>
+  <h1>网络与 Web</h1>
+  <p class="subtitle">从“发送请求”到“收到响应”之间发生了什么,以及它如何失败</p>
+  <p class="meta">AI 辅助软件开发 · 第 1 学期,第 13 周</p>
+  <aside class="notes">项目 2(一个 Web API)从本周开始。本幻灯片中的每个演示都针对在临时目录中、于 127.0.0.1 上启动并随后停止的服务器运行;没有任何内容会联系外部主机。凡涉及公共互联网的内容(DNS 根服务器、真实 RTT)都标注为示意。</aside>
+</section>
+
+<section>
+  <h2>我们的位置</h2>
+  <div class="pipeline">
+    <div><b>09</b><small>执行</small></div>
+    <div><b>10</b><small>操作系统</small></div>
+    <div><b>11</b><small>并发</small></div>
+    <div class="on"><b>12</b><small>网络</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>分层:谁承诺了什么</li>
+      <li>地址与端口</li>
+      <li>DNS</li>
+      <li>TCP:可靠的流,但有代价</li>
+      <li>延迟计算</li>
+      <li>TLS 与 HTTPS</li>
+      <li>HTTP 与 REST 基础</li>
+      <li>浏览器:源与 CORS</li>
+      <li>故障行为:超时与重试</li>
+      <li>代理,以及调试工具箱</li>
+    </ol>
+    <div class="callout smaller">本幻灯片中的<b>真实输出</b>来自 <code>curl 8.7.1</code> 和 Python 3.12,针对本模块的 <code>lab/tiny_api.py</code> 及其 TLS 变体运行,二者都绑定在讲师笔记本电脑的 <code>127.0.0.1</code> 上。互联网规模的示例(DNS 根服务器、跨洋 RTT)标注为<b>示意</b>。</div>
+  </div>
+  <aside class="notes">给新手的术语表:网络 = 计算机之间交换消息;客户端 = 提出请求的程序,服务器 = 应答的程序;协议 = 两个程序如何交谈的一套约定规则;数据包 = 在网络上发送的一小块数据;往返时间(RTT)= 一条消息发出、回复返回所需的时间;API = 让程序(而不是人)与服务交谈的方式。</aside>
+</section>
+
+<section>
+  <h2>为什么重要:网络以令人困惑的局部方式失败</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>“超时了”</h4>……可服务器已经扣了款。重试,就会扣两次。</div>
+    <div class="card fragment"><h4>“我这儿没问题”</h4>对某些客户端,DNS 仍会返回旧地址,最长可达一天。</div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="card fragment"><h4>周六宕机</h4>证书过期了。没人设置自动续期。</div>
+    <div class="card fragment"><h4>一切都卡住了</h4>某个依赖接受了连接却从不应答,而客户端没有设置超时。</div>
+  </div>
+  <p class="smaller fragment" style="margin-top:14px">AI 生成的网络代码假设网络又快又可靠:<b>没有超时</b>,重试没有上限,为了“消除错误”而 <code>verify=False</code>,服务器绑定到所有接口,CORS 被“修复”成允许一切。</p>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks smaller">
+    <li><b>解释</b>各层(IP、TCP/UDP、TLS、HTTP)及其各自提供的保证</li>
+    <li><b>解释</b>地址、端口、<code>localhost</code> 与 <code>0.0.0.0</code>、私有与公有</li>
+    <li><b>追踪</b>一次 DNS 查询;解释 TTL 与缓存</li>
+    <li><b>解释</b> TCP 建立与可靠性;根据往返次数<b>估算</b>延迟</li>
+    <li><b>解释</b> TLS 提供的保证,以及为什么绝不关闭验证</li>
+    <li><b>阅读和编写</b> HTTP:方法、状态码、头部、cookie、缓存</li>
+    <li><b>区分</b>被拒绝、超时、重置、4xx、5xx;选择超时与安全重试</li>
+    <li><b>使用</b> <code>curl</code>、<code>dig</code>、<code>nc</code>、<code>lsof</code> 和开发者工具进行调试</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 LAYERS -->
+<section class="section-slide">
+  <h2>1 · 分层</h2>
+  <p>每一层依赖下一层,并向上一层作出更简单的承诺</p>
+</section>
+
+<section>
+  <h2>谁承诺了什么</h2>
+  <table class="smaller">
+    <tr><th>层</th><th>示例</th><th>承诺</th></tr>
+    <tr><td>应用层</td><td>HTTP、DNS、Postgres 协议</td><td>有意义的请求与响应</td></tr>
+    <tr><td>安全层</td><td>TLS</td><td>隐私、完整性、服务器真实性</td></tr>
+    <tr><td>传输层</td><td><b>TCP</b>, UDP, QUIC</td><td>TCP:两个<i>程序</i>之间可靠、有序的字节流。UDP:尽力而为的数据报。</td></tr>
+    <tr><td>网络层</td><td><b>IP</b></td><td>在<i>机器</i>之间尽力而为。数据包可能丢失、重复、乱序。</td></tr>
+    <tr><td>链路层</td><td>以太网、Wi-Fi</td><td>投递到下一跳</td></tr>
+  </table>
+  <p class="smaller"><b>IP 是不可靠的。</b>TCP 通过给字节编号、确认收到并重传丢失的部分,在其之上构建可靠性。这种可靠性要付出延迟的代价。</p>
+  <aside class="notes">分层就像邮政系统:街道地址(IP)、卡车(链路)、带投递保证的信封(TCP)、密封的内容(TLS)、信件本身(HTTP)。每一层依赖下一层,并向上提供更简单的承诺。</aside>
+</section>
+
+<section>
+  <h2>封装:一个 HTTP 请求,被逐层包裹</h2>
+  <div id="frames-encap"></div>
+  <aside class="notes">每一层都在从上层得到的内容外面加上自己的头部。路由器只看 IP 头部,从不看到 HTTP。有了 TLS,TCP 之上的一切都被加密,所以网络观察者能看到地址和端口,但看不到路径、头部或正文。在接收方,这些盒子按相反的顺序被拆开。</aside>
+</section>
+
+<!-- ============================================================ 2 ADDRESSES -->
+<section class="section-slide">
+  <h2>2 · 地址与端口</h2>
+  <p>哪台机器,以及机器上的哪个程序</p>
+</section>
+
+<section>
+  <h2>IP 地址、端口与特殊地址</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>IPv4</b>:32 位,<code>93.184.216.34</code>。约 43 亿个地址,已经用完。</li>
+      <li><b>IPv6</b>:128 位,<code>2606:2800:220:1:…</code></li>
+      <li><b>端口</b>:16 位(0–65535),标识一个程序。22 SSH,53 DNS,80 HTTP,443 HTTPS,5432 Postgres,6379 Redis。</li>
+      <li>一个连接 =(源 IP、源端口、目的 IP、目的端口、协议)</li>
+      <li><b>NAT</b>:你的路由器通过改写地址和端口,让多台设备共享一个公网 IP</li>
+    </ul>
+    <table class="smaller">
+      <tr><th>地址</th><th>含义</th></tr>
+      <tr><td><code>127.0.0.1</code>, <code>::1</code></td><td>localhost:仅限本机,绝不会离开本机</td></tr>
+      <tr><td><code>0.0.0.0</code>(绑定)</td><td><b>所有接口</b>:任何能访问到这台机器的人</td></tr>
+      <tr><td><code>10.0.0.0/8</code><br><code>172.16.0.0/12</code><br><code>192.168.0.0/16</code></td><td>私有:家庭和数据中心,在互联网上不可路由</td></tr>
+    </table>
+  </div>
+  <aside class="notes">IP 地址 = 一台机器在网络上的地址;端口 = 一个数字,说明该机器上哪个程序应接收流量(像门牌号)。像 /8 这样的 CIDR 记法表示地址的前多少位用来标识网络。NAT = 家用路由器让多台设备共享一个公网地址。</aside>
+</section>
+
+<section>
+  <h2>绑定很重要:<code>127.0.0.1</code> 与 <code>0.0.0.0</code></h2>
+  <div id="graph-bind"></div>
+  <aside class="notes">下一张幻灯片中的 lsof 那一行是真实的:tiny_api.py 只监听 127.0.0.1:8000。0.0.0.0 的情形是示意;我们特意没有运行它。在容器内,0.0.0.0 是正常的,由端口发布(-p 127.0.0.1:8000:8000)来控制暴露范围。绑定 = 程序占用一个地址和端口并开始监听。127.0.0.1 是 localhost(仅限本机);0.0.0.0 表示每一个网络接口,所以任何能访问到这台机器的人都可以连接。防火墙是阻止部分网络流量的过滤器;“被拒绝”表示机器应答了、告知那里没有程序在监听,而超时表示没有任何应答返回。容器是用于运行程序的隔离迷你环境(工具箱 T6)。</aside>
+</section>
+
+<section>
+  <h2>演示:什么在监听,以及“被拒绝”意味着什么</h2>
+  <div id="term-listen" class="tall-term"></div>
+  <aside class="notes">真实输出。lsof 显示绑定地址。停止服务器之后,curl 在 0 ms 内得到“Connection refused”:机器以重置作了应答,因为该端口上没有程序在监听。连接超时则不同:数据包消失了,通常是防火墙悄悄丢弃了它们,你要等满整个超时时间。还要注意,“localhost”先解析成了 ::1;curl 尝试了 IPv6,被拒绝,然后回退到 127.0.0.1。</aside>
+</section>
+
+<!-- ============================================================ 3 DNS -->
+<section class="section-slide">
+  <h2>3 · DNS</h2>
+  <p>通过一连串缓存,把名称转换为地址</p>
+</section>
+
+<section>
+  <h2>解析 <code>api.example.com</code> <span class="tag amber">示意</span></h2>
+  <div id="graph-dns"></div>
+  <aside class="notes">示意:我们不会从幻灯片向公共 DNS 层级发送查询。链条为:操作系统中的存根解析器(检查其缓存和 /etc/hosts)、递归解析器(ISP、公司、1.1.1.1)、根、TLD(.com)、权威服务器。每个答案都有 TTL。大多数查询在某一级缓存就结束了。完整的未缓存链条可能耗时几十到几百毫秒。</aside>
+</section>
+
+<section>
+  <h2>记录、TTL 与 <code>/etc/hosts</code></h2>
+  <div class="cols">
+    <div>
+      <table class="smaller">
+        <tr><th>类型</th><th>映射到</th></tr>
+        <tr><td><code>A</code></td><td>IPv4 地址</td></tr>
+        <tr><td><code>AAAA</code></td><td>IPv6 地址</td></tr>
+        <tr><td><code>CNAME</code></td><td>另一个名称(别名)</td></tr>
+        <tr><td><code>MX</code></td><td>邮件服务器</td></tr>
+        <tr><td><code>TXT</code></td><td>验证、策略</td></tr>
+      </table>
+      <div class="reqbox"><span class="d">$ dig api.example.com    (示意)</span>
+;; ANSWER SECTION:
+api.example.com.  <span class="y">300</span>  IN  A  <span class="g">203.0.113.10</span>
+                  <span class="d">↑ TTL:缓存 300 秒</span></div>
+    </div>
+    <div id="term-hosts"></div>
+  </div>
+  <aside class="notes">DNS = 互联网的电话簿,把名称映射到 IP 地址。TTL = 生存时间:缓存的答案可以复用多少秒。缓存是早先答案的保存副本。/etc/hosts 是一个手动记录名称到地址映射的本地文本文件。dig 是命令行 DNS 查询工具。</aside>
+</section>
+
+<section>
+  <h2>为什么 DNS 变更要花一天:TTL 缓存</h2>
+  <div id="cells-ttl"></div>
+  <aside class="notes">由程序生成。客户端从查询的那一刻起,按 TTL 缓存答案。TTL 为 86,400 秒(一天)时,恰好在变更前解析的客户端会把旧 IP 保留将近一整天。在计划的迁移前一天调低 TTL,之后再调高。</aside>
+</section>
+
+<!-- ============================================================ 4 TCP -->
+<section class="section-slide">
+  <h2>4 · TCP</h2>
+  <p>建立在不可靠数据包之上的、可靠且有序的字节流</p>
+</section>
+
+<section>
+  <h2>连接的一生:握手、数据、拆除</h2>
+  <div id="seq-tcp"></div>
+  <aside class="notes">握手在任何数据流动之前要花一次往返。序列号对字节计数。ACK n 表示“第 n 个字节之前的我都收到了”。拆除时由双方各发一个 FIN。这就是复用连接很重要的原因:每个新连接至少要付出一个 RTT,再加上 TLS。TCP = 使不可靠的网络看起来像可靠管道的协议。握手 = 数据流动之前的三条短消息(SYN“我想连接”,SYN-ACK“好,我也是”,ACK“确认”)。重传 = 重新发送未被确认的内容。队头阻塞 = 一个丢失的数据包会延迟它后面的所有数据,就像单车道上的一辆慢车。</aside>
+</section>
+
+<section>
+  <h2>丢包与重传</h2>
+  <div id="seq-loss"></div>
+  <aside class="notes">段 2 丢失了。接收方还不能把段 3 交给应用程序,因为 TCP 承诺有序:这就是队头阻塞。重复的 ACK 或超时会触发重传。应用程序看到的只是一次延迟,常常是几百毫秒,1% 的丢包率就是这样变成很长的延迟尾部的。</aside>
+</section>
+
+<section>
+  <h2>演示:TCP 是流,而不是消息</h2>
+  <div class="cols w60">
+    <div id="term-framing"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+for msg in (b'{"id": 1}', b'{"id": 2}', b'{"id": 3}'):
+    c.sendall(msg)          # 三次发送
+...
+conn.recv(1024)             # 一次接收
+</code></pre>
+      <p>消息边界不会保留。一次发送可能被分成多次接收,多次发送也可能合成一次接收。</p>
+      <div class="callout ai">手写的套接字代码如果假设 <code>recv(1024)</code> 恰好返回一条消息,就是个经典的 AI 缺陷。请使用分帧协议(HTTP、长度前缀)或库。</div>
+    </div>
+  </div>
+  <aside class="notes">套接字 = 操作系统为一条网络连接提供的句柄。send 把字节交给网络;recv 读取字节。流没有消息边界,所以一次 send 可能被分成几次 recv 才收到。</aside>
+</section>
+
+<section>
+  <h2>UDP、QUIC 与连接复用</h2>
+  <div class="cols">
+    <div class="card"><h4>UDP</h4>没有连接,没有可靠性,没有顺序。用于速度比可靠性更重要的场合:DNS 查询、视频通话、游戏。它也是 <b>QUIC</b>(HTTP/3)的基础,QUIC 按每个流重新实现可靠性,以避免队头阻塞。</div>
+    <div class="card"><h4>复用连接</h4>每个新的 TCP + TLS 连接都要花费若干次往返和一个文件描述符。请使用 HTTP keep-alive 和<b>连接池</b>。为每个请求新建一个 HTTP 客户端是 AI 常见的低效做法,还会泄漏套接字(模块 10)。
+<pre><code class="language-python" data-trim>
+client = httpx.Client(timeout=5.0)   # 只创建一次
+def fetch(u): return client.get(u)   # 复用
+</code></pre></div>
+  </div>
+  <aside class="notes">UDP = 没有连接、没有可靠性、没有顺序;快,但只是尽力而为。QUIC = 建立在 UDP 之上的较新协议,增加了可靠性,同时减少队头阻塞。连接池 = 为复用而保持打开的一组连接。文件描述符 = 指向已打开文件或连接的编号句柄(模块 10)。</aside>
+</section>
+
+<!-- ============================================================ 5 LATENCY -->
+<section class="section-slide">
+  <h2>5 · 延迟计算</h2>
+  <p>延迟是物理定律:数清往返次数</p>
+</section>
+
+<section>
+  <h2>光速设定了下限</h2>
+  <div class="cols w60">
+    <div id="plot-light"></div>
+    <div class="smaller">
+      <p>光在光纤中:约 200,000 km/s,大约<b>每公里 5 µs</b>。</p>
+      <p>纽约 → 伦敦 ≈ 5,600 km:</p>
+      $$\frac{2 \times 5600\ \text{km}}{200{,}000\ \text{km/s}} = 56\ \text{ms RTT}$$
+      <p>这是<i>最理想的情况</i>。实际路线更长,所以典型 RTT 约为 70–80 ms。再多的工程努力也突破不了这个下限;只有把数据移近才行(CDN、区域)。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>一次全新的 HTTPS 请求要花 3–4 个往返</h2>
+  <div id="cells-budget"></div>
+  <aside class="notes">按 RTT = 80 ms、服务器耗时 20 ms 生成,每个格子代表 20 ms。全新连接:DNS(到解析器 1 个 RTT,未缓存)、TCP 握手、TLS 1.3 握手,然后是请求:340 ms。复用连接:100 ms。这就是练习 3。</aside>
+</section>
+
+<section>
+  <h2>带宽与延迟</h2>
+  <div class="cols w60">
+    <div id="plot-bw"></div>
+    <div class="smaller">
+      $$t \approx \text{latency} + \frac{\text{size}}{\text{bandwidth}}$$
+      <p><b>带宽</b>是管道的粗细;<b>延迟</b>是它的长度。</p>
+      <p>在 80 ms RTT 和 100 Mbit/s 下:2 KB 的 API 响应全是延迟。1 GB 的下载全是带宽(80 秒)。</p>
+      <p>所以对 API 来说:更少的往返,复用连接,避免串行的调用链。</p>
+    </div>
+  </div>
+  <aside class="notes">带宽 = 每秒的数据量(管道粗细);延迟 = 一个比特到达所需的时间(管道长度)。ms = 毫秒,千分之一秒。CDN = 内容分发网络:分布在世界各地、在用户附近保存内容副本的服务器。</aside>
+</section>
+
+<!-- ============================================================ 6 TLS -->
+<section class="section-slide">
+  <h2>6 · TLS 与 HTTPS</h2>
+  <p>机密性、完整性,以及<i>你在和谁通信</i></p>
+</section>
+
+<section>
+  <h2>TLS 1.3 握手(简化)</h2>
+  <div id="seq-tls"></div>
+  <aside class="notes">TLS 1.3 中只需一个往返。密钥交换让双方得到一个窃听者无法计算出的共享秘密。证书加上它的签名,证明服务器持有该名称对应的私钥。客户端检查:直到受信任 CA 的签名链、主机名以及有效期。任何一项失败都必须中止连接。</aside>
+</section>
+
+<section>
+  <h2>演示:带自签名证书的本地 HTTPS 服务器</h2>
+  <div id="term-tls" class="tall-term xl"></div>
+  <aside class="notes">真实输出。我为 CN=localhost 生成了一份有效期一天的一次性自签名证书,把 tiny_api 包在 TLS 里运行于 127.0.0.1:8443,随后停止了它。默认的 curl 会拒绝:没有受信任的 CA 为它签名。用 --cacert,我们告诉 curl 只信任这一份证书,你可以看到每一条握手消息、TLS 1.3 以及“SSL certificate verify ok”。通过 IP 连接则无法通过主机名检查:证书上写的是“localhost”,而不是 127.0.0.1。</aside>
+</section>
+
+<section>
+  <h2>绝不要关闭验证</h2>
+  <div class="cols">
+    <div class="callout bad smaller">
+      <b>AI 对 <code>CERTIFICATE_VERIFY_FAILED</code> 的“修复”:</b>
+      <ul class="tight">
+        <li>Python:<code>requests.get(url, verify=False)</code></li>
+        <li>Node:<code>NODE_TLS_REJECT_UNAUTHORIZED=0</code></li>
+        <li>curl:<code>-k</code> / <code>--insecure</code></li>
+      </ul>
+      它靠移除对冒充者的防护让错误消失。现在路径上的任何人都可以读取和修改流量。
+    </div>
+    <div class="callout ok smaller">
+      <b>真正的修复:</b>
+      <ul class="tight">
+        <li>内部 CA?安装它的证书包:<code>verify="/etc/ssl/corp-ca.pem"</code>、<code>--cacert</code></li>
+        <li>主机名不匹配?使用证书上的名称</li>
+        <li>已过期?续期,并<b>自动化</b>续期(ACME / Let's Encrypt),在到期前告警</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">证书 = 一份已签名的声明,“这把公钥属于这个主机名”。CA = 证书颁发机构,签发证书的受信任组织。公钥 = 加密中一对匹配密钥的其中一半。加密会把数据打乱,只有目标读者才能读懂。自签名 = 由服务器自己签名,所以没有 CA 为它担保。</aside>
+</section>
+
+<!-- ============================================================ 7 HTTP -->
+<section class="section-slide">
+  <h2>7 · HTTP</h2>
+  <p>Web 的语言</p>
+</section>
+
+<section>
+  <h2>演示:<code>curl -v</code>,加注释</h2>
+  <div id="term-curl" class="tall-term xl"></div>
+  <aside class="notes">针对 127.0.0.1:8000 上 tiny_api.py 的真实输出(进度条行已删除)。以 * 开头的行是 curl 自己的说明(连接、TLS),> 是我们发送的内容,< 是我们收到的内容。注意服务器使用的是 HTTP/1.0,所以 curl 在正文之后关闭连接:没有复用。</aside>
+</section>
+
+<section>
+  <h2>请求与响应的结构</h2>
+  <div id="frames-anatomy"></div>
+  <aside class="notes">方法 = 要做什么(GET、POST);路径 = 哪个资源;头部 = 带标签的元数据行(Name: value);正文 = 空行之后的载荷,这里用 JSON(一种用花括号和方括号表示命名值和列表的文本格式)书写。Bearer 令牌 = 证明你身份的凭据。幂等键 = 唯一 ID,使重复的请求不会被处理两次。</aside>
+</section>
+
+<section>
+  <h2>方法:安全与幂等</h2>
+  <div class="cols w60">
+    <table class="smaller">
+      <tr><th>方法</th><th>用途</th><th>安全?</th><th>幂等?</th></tr>
+      <tr><td>GET</td><td>读取</td><td class="good">是</td><td class="good">是</td></tr>
+      <tr><td>HEAD</td><td>只读头部</td><td class="good">是</td><td class="good">是</td></tr>
+      <tr><td>PUT</td><td>替换</td><td>否</td><td class="good">是</td></tr>
+      <tr><td>DELETE</td><td>删除</td><td>否</td><td class="good">是</td></tr>
+      <tr><td>POST</td><td>创建 / 操作</td><td>否</td><td class="bad"><b>否</b></td></tr>
+      <tr><td>PATCH</td><td>部分更新</td><td>否</td><td>不一定</td></tr>
+    </table>
+    <div class="smaller">
+      <p><b>安全</b>:没有副作用。<b>幂等</b>:做两次 = 做一次。</p>
+      <p>客户端、代理和浏览器可能会自行<b>重试</b>幂等请求。</p>
+      <div class="callout bad"><code>GET /cart/clear</code> 或 <code>GET /delete?id=5</code>:链接预取器和爬虫会毫不犹豫地“点击”它。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>状态码家族</h2>
+  <div id="cells-status"></div>
+  <aside class="notes">AI 常见的错误:返回 200 而把 {"error": ...} 放在正文里;对校验错误使用 500(那应该是 400 或 422);混淆 401(你是谁?)与 403(我知道你是谁,但你无权访问)。最后一帧按客户端是否应该重试来为每个状态码着色。</aside>
+</section>
+
+<section>
+  <h2>演示:实验 API 的状态码</h2>
+  <div id="term-status" class="tall-term"></div>
+</section>
+
+<section>
+  <h2>REST 基础:资源与动词</h2>
+  <div class="cols w60">
+    <table class="smaller">
+      <tr><th>请求</th><th>含义</th><th>成功</th></tr>
+      <tr><td><code>GET /orders</code></td><td>列表(要分页!)</td><td>200</td></tr>
+      <tr><td><code>POST /orders</code></td><td>创建</td><td>201 + <code>Location</code></td></tr>
+      <tr><td><code>GET /orders/9876</code></td><td>读取单个</td><td>200 / 404</td></tr>
+      <tr><td><code>PUT /orders/9876</code></td><td>替换</td><td>200 / 204</td></tr>
+      <tr><td><code>PATCH /orders/9876</code></td><td>部分更新</td><td>200</td></tr>
+      <tr><td><code>DELETE /orders/9876</code></td><td>删除</td><td>204</td></tr>
+      <tr><td><code>POST /orders/9876/cancel</code></td><td>一个操作</td><td>200 / 409</td></tr>
+    </table>
+    <ul class="smaller">
+      <li>路径里放<b>名词</b>,<b>动词</b>就是方法</li>
+      <li>错误用 JSON 并配以正确的状态码:<code>422 {"error": "quantity must be ≥ 1"}</code></li>
+      <li>在客户端依赖之前就给 API 加版本(<code>/v1/</code>)</li>
+      <li>每个列表端点都要分页</li>
+      <li>重要的 POST 要带 <code>Idempotency-Key</code>(模块 16)</li>
+    </ul>
+  </div>
+  <aside class="notes">REST = 一种 Web API 风格,URL 命名事物(资源,如一份订单),HTTP 方法是动词。幂等 = 做两次与做一次的结果相同(把值设为 5 是;加 1 不是)。安全 = 没有副作用。</aside>
+</section>
+
+<section>
+  <h2>重要的头部:cookie 与缓存</h2>
+  <div class="cols">
+    <div class="smaller">
+      <h4>会话 cookie</h4>
+      <div class="reqbox">Set-Cookie: session=abc123; <span class="g">HttpOnly</span>; <span class="g">Secure</span>;
+            <span class="g">SameSite=Lax</span>; Path=/</div>
+      <ul class="tight">
+        <li><b>HttpOnly</b>:JavaScript 无法读取它(限制 XSS 的危害)</li>
+        <li><b>Secure</b>:仅限 HTTPS</li>
+        <li><b>SameSite</b>:限制跨站发送(CSRF 防御,模块 18)</li>
+      </ul>
+    </div>
+    <div class="smaller">
+      <h4>缓存</h4>
+      <ul class="tight">
+        <li><code>Cache-Control: max-age=3600</code>:复用一小时</li>
+        <li><code>ETag</code> + <code>If-None-Match</code> → <code>304 Not Modified</code>:低成本的重新验证</li>
+        <li>凡是与用户相关的内容,都用 <code>Cache-Control: private, no-store</code></li>
+      </ul>
+      <p>HTTP/1.1:每个连接一次一个请求。HTTP/2:在一个 TCP 连接上多路复用许多请求。HTTP/3:运行在 QUIC 之上。语义相同。</p>
+    </div>
+  </div>
+  <aside class="notes">Cookie = 服务器要求浏览器存储、并在对该站点的每次请求中发回的小值。HttpOnly = 页面 JavaScript 无法读取;Secure = 仅限 HTTPS;SameSite 限制跨站发送(防御 CSRF:恶意网站让你的浏览器向你已登录的网站发送请求)。ETag = 内容的指纹;304 回复表示“未改变,复用你的副本”。</aside>
+</section>
+
+<section>
+  <h2>缓存头部泄露私有数据时 <span class="tag amber">示意</span></h2>
+  <div id="seq-cache"></div>
+</section>
+
+<!-- ============================================================ 8 CORS -->
+<section class="section-slide">
+  <h2>8 · 浏览器:源与 CORS</h2>
+  <p>浏览器同时运行来自许多站点的代码</p>
+</section>
+
+<section>
+  <h2>同源策略与 CORS 预检 <span class="tag amber">示意</span></h2>
+  <div id="seq-cors"></div>
+  <aside class="notes">源 = 协议 + 主机 + 端口。https://app.example 和 https://api.example 是不同的源;localhost:3000 和 localhost:8000 也是。对于非简单请求,浏览器会先发送一个 OPTIONS 预检请求;服务器用 Access-Control-Allow-* 头部选择加入。强制执行的是浏览器,而不是服务器。</aside>
+</section>
+
+<section>
+  <h2>CORS“修复”陷阱</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+# AI 对“来自 localhost:3000 的 CORS 错误”给出的建议
+app.add_middleware(CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"], allow_headers=["*"])
+
+# 正确做法:列出你信任的源
+app.add_middleware(CORSMiddleware,
+    allow_origins=["https://app.example.com",
+                   "http://localhost:3000"],   # 仅限开发
+    allow_credentials=True,
+    allow_methods=["GET", "POST"])
+</code></pre>
+    <div class="smaller">
+      <p>在需要认证的 API 上使用通配符,会让<i>任何</i>站点的 JavaScript 都能代表你已登录的用户读取响应。(浏览器会拒绝带凭据的字面量 <code>*</code>,所以框架常常“好心地”把收到的 <code>Origin</code> 原样回显,这更糟糕。)</p>
+      <div class="callout warn">CORS <b>只由浏览器</b>强制执行。它挡不住 <code>curl</code>、脚本或其他服务器。它不是认证。认证令牌和服务器端检查才是。</div>
+    </div>
+  </div>
+  <aside class="notes">JavaScript = 在网页内运行的语言。源 = 协议 + 主机 + 端口。CORS = 服务器选择加入、允许其他源读取其响应的方式;由浏览器强制执行,而不是服务器或 curl。</aside>
+</section>
+
+<!-- ============================================================ 9 FAILURES -->
+<section class="section-slide">
+  <h2>9 · 故障行为</h2>
+  <p>“没有响应”是含糊不清的</p>
+</section>
+
+<section>
+  <h2>得不到应答的三种情形</h2>
+  <div id="seq-ambig"></div>
+  <aside class="notes">从客户端的角度看,三种情形完全一样:超时。在情形 3 中,工作已经完成了。对非幂等的 POST 盲目重试会重复扣款。这就是重试需要幂等性的原因(模块 16)。</aside>
+</section>
+
+<section>
+  <h2>始终设置超时</h2>
+  <div class="cols w60">
+    <div id="term-timeout"></div>
+    <div class="smaller">
+      <p>许多客户端<b>默认没有超时</b>。Python 的 <code>urllib</code> 和 <code>requests</code> 会永远等待。</p>
+<pre><code class="language-python" data-trim>
+client = httpx.Client(timeout=httpx.Timeout(
+    connect=2.0, read=5.0, write=5.0, pool=2.0))
+</code></pre>
+      <p><b>连接超时</b>:无法建立连接。<b>读取超时</b>:已连接,但响应缓慢。</p>
+      <p>没有超时的缓慢依赖会占住你所有的线程,直到<i>你</i>也停止响应:这就是<b>级联故障</b>。</p>
+    </div>
+  </div>
+  <aside class="notes">超时 = 等待太久后放弃。连接超时 = 无法建立连接;读取超时 = 已连接但响应缓慢。线程 = 程序内部独立的执行线路(模块 11)。级联故障 = 一个出故障的组件拖垮依赖它的组件。</aside>
+</section>
+
+<section>
+  <h2>只重试暂时性的故障</h2>
+  <table class="smaller">
+    <tr><th>失败</th><th>含义</th><th>重试?</th></tr>
+    <tr><td>连接被拒绝</td><td>主机在线,但没有程序监听</td><td>是,带退避(它可能正在重启)</td></tr>
+    <tr><td>连接超时</td><td>数据包被丢弃:防火墙、主机宕机</td><td>是,有上限</td></tr>
+    <tr><td>读取超时</td><td>服务器慢,或已完成工作但答复丢失</td><td><b>仅当幂等时</b>(或带幂等键)</td></tr>
+    <tr><td>502 / 503 / 504</td><td>代理或服务器暂时故障</td><td>是,遵守 <code>Retry-After</code></td></tr>
+    <tr><td>429</td><td>你被限流了</td><td>是,在 <code>Retry-After</code> 之后</td></tr>
+    <tr><td>400 / 401 / 403 / 404 / 422</td><td>你的请求有误</td><td><b>否</b>:结果不会改变</td></tr>
+  </table>
+  <aside class="notes">暂时性 = 临时的。指数退避 = 每次重试之间的等待时间翻倍(0.1 秒、0.2 秒、0.4 秒……)。抖动 = 加入随机变化,使许多客户端不会同步重试(惊群效应)。</aside>
+</section>
+
+<section>
+  <h2>为什么要抖动:同步的重试是第二次故障</h2>
+  <div id="cells-jitter"></div>
+  <aside class="notes">用带种子的随机数生成器生成。服务器出现一次抖动时,20 个客户端在 t = 0 同时失败。没有抖动时,每个客户端都恰好在 1 秒、3 秒、7 秒重试:惊群效应会把正在恢复的服务器再次压垮。使用完全抖动(等待 0 到退避上限之间的随机时间)时,同样的重试被分散开来。</aside>
+</section>
+
+<section>
+  <h2>演示:有上限、带抖动的重试客户端</h2>
+  <div class="cols w60">
+    <div id="term-retry" class="tall-term"></div>
+<pre><code class="language-python" data-trim>
+RETRYABLE = {502, 503, 504}
+for attempt in range(1, 5):
+    try:
+        with urlopen(url, timeout=2.0) as r:
+            return json.load(r)
+    except HTTPError as e:
+        if e.code not in RETRYABLE:
+            raise                    # 4xx:不要重试
+    except (URLError, TimeoutError):
+        pass                         # 暂时性故障
+    if attempt == 4:
+        raise RuntimeError("gave up")
+    time.sleep(random.uniform(0, 0.1 * 2 ** (attempt - 1)))
+</code></pre>
+  </div>
+  <aside class="notes">client.py 针对 tiny_api.py 的真实运行。注意 /slow:客户端在四次 2 秒超时之后放弃了,但服务器对这四个请求中的每一个仍在休眠,继续做着工作。超时保护的是客户端,而不是服务器。</aside>
+</section>
+
+<section>
+  <h2>重试会在各层之间成倍放大</h2>
+  <div id="graph-amp"></div>
+  <aside class="notes">练习 7。每一层最多尝试 4 次。C 宕机了:A 向 B 发 4 次;其中每一次又向 C 发 4 次:16……三层重试时,一次用户点击会有 4³ = 64 次尝试到达最底层。只在一层重试(通常是边缘),并使用重试预算和熔断器(模块 19)。</aside>
+</section>
+
+<!-- ============================================================ 10 PROXIES + TOOLKIT -->
+<section class="section-slide">
+  <h2>10 · 代理与调试</h2>
+  <p>中间有什么,以及如何看清它</p>
+</section>
+
+<section>
+  <h2>那个 502 到底是谁发的?</h2>
+  <div id="graph-proxy"></div>
+  <aside class="notes">代理 = 位于客户端与服务器之间的服务器。反向代理(nginx、Envoy)代表真正的服务器接收请求。负载均衡器 = 把请求分散到若干相同的服务器上。API 网关 = 路由并检查 API 调用的前门。502/504 通常来自代理,意味着它背后的服务器失败了或太慢。</aside>
+</section>
+
+<section>
+  <h2>时间花在哪里?<code>curl -w</code></h2>
+  <div class="cols w60">
+    <div id="term-timing"></div>
+    <div class="smaller">
+      <p>每个值都是从开始起<b>累计</b>的秒数。</p>
+      <p>练习 9★:<code>dns=0.002 connect=0.015 tls=0.040 ttfb=2.900</code>。网络部分在 40 ms 时就完成了;服务器花了 2.86 秒才发出第一个字节。去看服务器:它的日志、链路追踪、它的依赖(模块 19)。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>调试工具箱</h2>
+  <table class="tiny">
+    <tr><th>问题</th><th>工具</th></tr>
+    <tr><td>到底发送和接收了什么?</td><td><code>curl -v URL</code>(加 <code>-i</code> 查看响应头部)</td></tr>
+    <tr><td>这个名称解析成什么?</td><td><code>dig name</code>, <code>nslookup name</code></td></tr>
+    <tr><td>端口是否开放?</td><td><code>nc -vz host port</code></td></tr>
+    <tr><td>我的机器上在监听什么?</td><td><code>lsof -i -P -n | grep LISTEN</code>、<code>ss -ltnp</code>(Linux)</td></tr>
+    <tr><td>时间花在哪里?</td><td><code>curl -w "dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer}\n" -o /dev/null -s URL</code></td></tr>
+    <tr><td>可达吗?走的什么路径?</td><td><code>ping</code>、<code>traceroute</code> / <code>mtr</code>(ICMP 可能被阻止)</td></tr>
+    <tr><td>浏览器做了什么?</td><td>开发者工具 → Network 标签页(耗时、头部、CORS 错误)</td></tr>
+    <tr><td>证书详情?</td><td><code>openssl s_client -connect host:443 -servername host</code></td></tr>
+  </table>
+  <aside class="notes">以上都是终端命令(工具箱 T5):curl 发出 HTTP 请求并打印结果;dig 询问 DNS;nc(netcat)尝试与某个端口建立原始连接;lsof 和 ss 列出哪些程序在哪些端口上监听;ping 发送一条小的测试消息(ICMP)并计时回复;traceroute 和 mtr 列出数据包经过的机器;openssl s_client 显示服务器的证书。</aside>
+</section>
+
+<section>
+  <h2>找出缺陷</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+def get_user(uid):
+    for _ in range(100):
+        try:
+            r = requests.get(
+                f"https://users.internal/u/{uid}",
+                verify=False)
+            return r.json()
+        except Exception:
+            time.sleep(1)
+</code></pre>
+    <ol class="smaller">
+      <li class="fragment"><code>verify=False</code>:TLS 认证被关闭</li>
+      <li class="fragment">没有 <code>timeout=</code>:一台卡住的服务器会让它永远挂起</li>
+      <li class="fragment">100 次重试、固定休眠 1 秒、没有抖动:最长 100 秒,还会引发惊群效应</li>
+      <li class="fragment"><code>except Exception</code> 会重试一切,包括程序缺陷;而 404 或 500 根本不是异常,所以错误页面的 <code>r.json()</code> 会被当作数据返回</li>
+      <li class="fragment">100 次失败之后,它悄悄返回 <code>None</code></li>
+      <li class="fragment">每次调用都新建连接:没有共享的会话或连接池</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我们略过的内容(及原因)</h2>
+  <ul class="crosses smaller">
+    <li><b>路由协议</b>(BGP、OSPF)、超出 CIDR 基础的子网划分、链路层。属于网络工程的领域。</li>
+    <li><b>实现 TCP 或原始套接字服务器。</b>由库来完成;我们学习这些概念是为了调试它。</li>
+    <li><b>TLS 的密码学内部原理</b>(密钥交换数学、密码套件)。了解它的保证和失败模式即可;模块 18 讲配置。</li>
+    <li><b>OSI 七层模型的细节。</b>从业者使用的是 4–5 层的图景。</li>
+    <li><b>前端框架。</b>我们只讲影响 API 的内容:源、cookie、CORS、缓存。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 在这方面如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败</th><th>示例</th><th>检测 / 预防</th></tr>
+    <tr><td>没有超时</td><td><code>requests.get(url)</code></td><td>搜遍每一处 HTTP/数据库客户端调用;要求显式超时</td></tr>
+    <tr><td>无上限或不安全的重试</td><td>无限循环;重试 POST 或 400</td><td>要有重试策略:重试什么、重试多少次、退避 + 抖动、幂等</td></tr>
+    <tr><td>关闭 TLS 验证</td><td><code>verify=False</code>、<code>-k</code></td><td>直接拒绝;修复 CA 或主机名</td></tr>
+    <tr><td>绑定到 0.0.0.0</td><td>开发中的 <code>app.run(host="0.0.0.0")</code></td><td>除非暴露经过评审,否则用 <code>127.0.0.1</code></td></tr>
+    <tr><td>CORS 通配符</td><td>带凭据的 <code>allow_origins=["*"]</code></td><td>显式的源列表</td></tr>
+    <tr><td>错误的状态码</td><td>200 带错误正文;对错误输入返回 500</td><td>规格中包含状态码表;测试断言状态码</td></tr>
+    <tr><td>改变状态的 GET</td><td><code>GET /cart/clear</code></td><td>在评审中检查方法语义</td></tr>
+    <tr><td>每个请求一个新客户端</td><td>热点循环里的 <code>httpx.get</code></td><td>共享客户端 / 连接池</td></tr>
+    <tr><td>把流当成消息</td><td><code>sock.recv(1024)</code> = 一条消息</td><td>分帧协议或库</td></tr>
+    <tr><td>信任 <code>X-Forwarded-For</code></td><td>用客户端提供的 IP 做认证或限流</td><td>只信任来自你自己代理的值</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>每个对外调用(HTTP、数据库、缓存、队列)都有连接和读取超时吗?</li>
+      <li>重试:仅限暂时性错误、仅限幂等(或带键)、有上限、退避 + 抖动吗?</li>
+      <li>客户端和数据库连接使用连接池,而不是每个请求都新建吗?</li>
+      <li>所有地方都启用了 TLS 验证吗?</li>
+      <li>开发服务器绑定 <code>127.0.0.1</code>;生产环境的暴露是有意的吗?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>方法正确(没有改变状态的 GET),状态码正确吗?</li>
+      <li>CORS 限定为特定的源吗?</li>
+      <li>cookie 设置了 <code>HttpOnly</code>、<code>Secure</code>、<code>SameSite</code> 吗?</li>
+      <li>共享缓存中没有私有数据吗?</li>
+      <li>大整数 ID 和金额在 JSON 中是安全的吗(模块 09)?</li>
+      <li>没有把 <code>X-Forwarded-For</code> 用于安全决策吗?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>12.1 手工发起 HTTP</b><br>对真实站点运行 <code>dig</code> 和 <code>curl -v</code>。为每一行加注释(DNS、TCP、TLS、请求、响应),用 <code>curl -w</code> 为三个站点计时,并检查模型的解释是否有错。</div>
+    <div class="callout lab smaller"><b>12.2 构建并破坏一个小型 API</b><br>在 <code>127.0.0.1</code> 上运行 <code>tiny_api.py</code>,访问每个端点,比较被拒绝与超时,评审一个 AI 写的客户端,然后规定并针对 <code>/flaky</code>、<code>/slow</code> 和已停止的服务器测试一个健壮的客户端。</div>
+    <div class="callout lab smaller"><b>12.3 CORS 与 TLS “修复”陷阱</b><br>请模型修复 <code>CERTIFICATE_VERIFY_FAILED</code> 和一个 CORS 错误,各 3 次。统计不安全的建议;为每种情况写出正确的指导和一条一行的评审规则。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>一次全新的 HTTPS 请求,RTT 80 ms,服务器耗时 20 ms。要多久?在复用的连接上呢?</li>
+      <li class="fragment" data-fragment-index="1">重试还是不重试:(a) 被拒绝 (b) 404 (c) 503 + <code>Retry-After: 5</code> (d) <code>POST /payments</code> 上的读取超时 (e) 429 (f) 401?</li>
+      <li class="fragment" data-fragment-index="2">A → B → C,每层重试 3 次(共 4 次尝试)。C 宕机了。有多少请求会到达 C?</li>
+      <li class="fragment" data-fragment-index="3">某条记录的 TTL 是 86,400。你更改了 IP。客户端可能会继续使用旧 IP 多久?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) DNS + TCP + TLS + 请求 = 4 × 80 + 20 = <b>340 ms</b>;复用时:<b>100 ms</b>。(2) (a) 是,带退避 (b) 否 (c) 是,5 秒之后 (d) 仅当带幂等键时 (e) 是,在 <code>Retry-After</code> 之后 (f) 否:修复凭据。(3) 4 × 4 = <b>16</b>(如果 A 的调用方也重试,则是 64)。只在一层重试。(4) 最长一天,对忽略 TTL 的客户端更久。至少提前一天调低 TTL。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>IP 是不可靠的;TCP 增加有序的流;TLS 增加隐私、完整性、真实性;HTTP 赋予意义</li>
+    <li><b>延迟是物理定律。</b>数清往返次数;复用连接;避免串行的调用链</li>
+    <li>DNS 是被缓存的关键依赖。TTL 控制变更传播的速度。</li>
+    <li><b>绝不要关闭 TLS 验证。</b>自动化证书续期。</li>
+    <li>方法和状态码有其含义;幂等性决定了什么可以安全重试</li>
+    <li><b>每个网络调用都需要超时</b>;重试需要上限、退避、抖动、幂等性</li>
+    <li>把开发服务器绑定到 localhost。CORS 是浏览器的选择加入机制,不是 API 的安全防护。</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const C = (v, cls, extra) => Object.assign({ v, cls }, extra || {});
+  const pad = (arr, n) => arr.concat(Array.from({ length: Math.max(0, n - arr.length) }, () => C('', 'ghost')));
+
+  // ---------------------------------------------------------------- encapsulation (nested boxes)
+  (() => {
+    const http = '<div class="lyr http"><span class="lh">HTTP</span><span>GET /orders/42 HTTP/1.1<br>Host: shop.example.com<br>Authorization: Bearer …</span></div>';
+    const tls = (inner) => `<div class="lyr tls"><span class="lh">TLS record</span><span class="hdr">type, version, length</span>${inner}</div>`;
+    const tcp = (inner) => `<div class="lyr tcp"><span class="lh">TCP segment</span><span class="hdr">src port 51544 → dst port 443 · seq · ack</span>${inner}</div>`;
+    const ip = (inner) => `<div class="lyr ip"><span class="lh">IP packet</span><span class="hdr">src 192.168.1.23 → dst 203.0.113.10 · TTL 64</span>${inner}</div>`;
+    const eth = (inner) => `<div class="lyr eth"><span class="lh">Ethernet / Wi-Fi frame</span><span class="hdr">src MAC → next-hop MAC</span>${inner}</div>`;
+    const enc = '<div class="lyr enc">🔒 encrypted bytes</div>';
+    const wrap = (body, legend) => `<div class="layers">${body}<div class="layer-legend">${legend}</div></div>`;
+    Viz.frames('#frames-encap', {
+      interval: 1800,
+      frames: [
+        { html: wrap(http, '应用程序写出一个 HTTP 请求:只是文本。'), caption: '应用层:你真正关心的消息' },
+        { html: wrap(tls(http), 'TLS 对它加密,并加上一个很小的记录头部。'), caption: 'TLS 包裹 HTTP 消息(已加密,这里为演示而展开显示)' },
+        { html: wrap(tcp(tls(http)), 'TCP 加上端口和序列号。'), caption: 'TCP 加上端口(哪个程序)和序列号(用于排序和重传)' },
+        { html: wrap(ip(tcp(tls(http))), 'IP 加上机器地址。'), caption: 'IP 加上源地址和目的地址。路由器只读这个头部。' },
+        { html: wrap(eth(ip(tcp(tls(http)))), '链路层加上下一跳的硬件地址,每一跳都会被替换。'), caption: '链路层的帧把它送到下一台路由器。已完全包裹,可以上线传输了。' },
+        { html: wrap(eth(ip(tcp(tls(enc)))), '网络观察者看到的:地址和端口,但看不到 URL、头部或正文。'), caption: '从网络上看:TLS 隐藏了 TCP 之上的一切。这就是 HTTPS 能保护你的 Authorization 头部的原因。' },
+        { html: wrap(http, '在服务器端,每一层剥掉自己的头部,把其余部分向上传递。'), caption: '在接收方,各层按相反顺序拆开,直到服务器代码拿到 HTTP 请求' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- bind
+  Viz.graph('#graph-bind', {
+    width: 960, height: 400, directed: true, interval: 1500,
+    groups: [{ x: 20, y: 20, w: 500, h: 360, label: '你的笔记本电脑', cls: 'blue' }, { x: 560, y: 20, w: 380, h: 360, label: '咖啡馆 Wi-Fi(192.168.1.0/24)', cls: 'amber' }],
+    nodes: [
+      { id: 'browser', x: 140, y: 110, shape: 'rect', w: 170, h: 54, label: '你的浏览器' },
+      { id: 'lo', x: 370, y: 110, shape: 'pill', w: 200, h: 44, label: 'lo 127.0.0.1' },
+      { id: 'wifi', x: 370, y: 290, shape: 'pill', w: 220, h: 44, label: 'en0 192.168.1.23' },
+      { id: 'srv', x: 140, y: 230, shape: 'rect', w: 170, h: 60, label: '开发服务器', sub: ':8000' },
+      { id: 'other', x: 760, y: 290, shape: 'rect', w: 200, h: 56, label: '陌生人的笔记本电脑', sub: '192.168.1.77' },
+    ],
+    edges: [
+      { from: 'browser', to: 'lo', id: 'b-lo' }, { from: 'lo', to: 'srv', id: 'lo-srv' },
+      { from: 'other', to: 'wifi', id: 'o-w' }, { from: 'wifi', to: 'srv', id: 'w-srv' },
+    ],
+    frames: [
+      { nodes: { srv: { sub: '绑定到 127.0.0.1:8000' } }, edges: { 'w-srv': { hidden: true } }, caption: '绑定到 <b>127.0.0.1</b>:服务器只在环回接口上监听' },
+      { edges: { 'b-lo': 'ok', 'lo-srv': 'ok' }, packets: [{ from: 'browser', to: 'srv', via: ['lo'], label: 'GET /', cls: 'ok' }], caption: '你自己的浏览器通过环回接口连接。数据包永远不会离开这台机器。' },
+      { nodes: { other: 'bad' }, edges: { 'o-w': 'bad' }, packets: [{ from: 'other', to: 'wifi', label: 'SYN :8000', cls: 'bad' }], caption: '同一 Wi-Fi 上的某人尝试连接 192.168.1.23:8000:该接口上没有程序在监听 → 连接被拒绝' },
+      { reset: true, nodes: { srv: { sub: '绑定到 0.0.0.0:8000', cls: 'bad' } }, edges: {}, caption: '如果改为绑定到 <b>0.0.0.0</b>(所有接口)……' },
+      { nodes: { other: 'bad' }, edges: { 'o-w': 'bad', 'w-srv': 'bad' }, packets: [{ from: 'other', to: 'srv', via: ['wifi'], label: 'GET /admin', cls: 'bad' }], caption: '……网络上的每个人都能访问你的开发服务器,连调试端点也不例外。(示意:我们没有运行这个。)' },
+    ],
+  });
+
+  Viz.terminal('#term-listen', {
+    title: 'zsh · lab/tiny_api.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 -I tiny_api.py &  SERVER=$!', out: '' },
+      { cmd: 'lsof -nP -iTCP:8000 -sTCP:LISTEN', out: 'COMMAND     PID     USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME\npython3.1 20170 student    3u  IPv4 0xe4e59bb7fcc14d24      0t0  TCP 127.0.0.1:8000 (LISTEN)', cls: 'ok', caption: '只在 127.0.0.1 上监听。(0.0.0.0 会显示为 *:8000。)' },
+      { comment: '停止服务器,然后重试', cmd: 'kill $SERVER; curl -v http://127.0.0.1:8000/ok', out: '*   Trying 127.0.0.1:8000...\n* connect to 127.0.0.1 port 8000 from 127.0.0.1 port 65011 failed: Connection refused\n* Failed to connect to 127.0.0.1 port 8000 after 0 ms: Couldn\'t connect to server\ncurl: (7) Failed to connect to 127.0.0.1 port 8000 after 0 ms: Couldn\'t connect to server', cls: 'err', caption: '0 ms 内“被拒绝”:机器应答了,但该端口上没有程序在监听' },
+      { comment: '连接超时看起来不一样(示意)', cmd: 'curl --connect-timeout 3 http://10.255.255.1/', out: 'curl: (28) Failed to connect to 10.255.255.1 port 80 after 3002 ms: Timeout was reached', cls: 'dim', caption: '超时:数据包被悄悄丢弃(防火墙、主机不可达)。你要等满整整 3 秒。原因不同,修复方法也不同。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DNS
+  Viz.graph('#graph-dns', {
+    width: 960, height: 400, directed: true, interval: 1400, side: true,
+    nodes: [
+      { id: 'app', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: '你的应用' },
+      { id: 'stub', x: 260, y: 200, shape: 'rect', w: 150, h: 56, label: '操作系统解析器', sub: '缓存、/etc/hosts' },
+      { id: 'rec', x: 470, y: 200, shape: 'rect', w: 170, h: 56, label: '递归解析器', sub: 'ISP / 1.1.1.1' },
+      { id: 'root', x: 640, y: 60, shape: 'rect', w: 120, h: 50, label: '根', sub: '.' },
+      { id: 'tld', x: 640, y: 200, shape: 'rect', w: 120, h: 50, label: 'TLD', sub: '.com' },
+      { id: 'auth', x: 640, y: 340, shape: 'rect', w: 150, h: 50, label: '权威服务器', sub: 'example.com' },
+    ],
+    edges: [
+      { from: 'app', to: 'stub' }, { from: 'stub', to: 'rec' },
+      { from: 'rec', to: 'root' }, { from: 'rec', to: 'tld' }, { from: 'rec', to: 'auth' },
+    ],
+    frames: [
+      { side: Viz.util.sideList('缓存', ['空']), caption: 'getaddrinfo("api.example.com"):你的程序询问操作系统' },
+      { nodes: { stub: 'current' }, packets: [{ from: 'app', to: 'stub', label: 'A?' }], side: Viz.util.sideList('已检查', ['操作系统缓存:未命中', '/etc/hosts:未命中']), caption: '操作系统检查它的缓存和 /etc/hosts。未命中。' },
+      { nodes: { stub: '', rec: 'current' }, packets: [{ from: 'stub', to: 'rec', label: 'A?' }], caption: '它询问递归解析器。后者的缓存也未命中。' },
+      { nodes: { root: 'current' }, packets: [{ from: 'rec', to: 'root', label: 'api.example.com?' }, { from: 'root', to: 'rec', label: '去问 .com', cls: 'purple', delay: 1 }], caption: '根服务器不知道答案,但知道谁运行 .com' },
+      { nodes: { root: 'visited', tld: 'current' }, packets: [{ from: 'rec', to: 'tld', label: 'api.example.com?' }, { from: 'tld', to: 'rec', label: '去问 ns1.example.com', cls: 'purple', delay: 1 }], caption: '.com 服务器指向 example.com 的权威名称服务器' },
+      { nodes: { tld: 'visited', auth: 'ok' }, packets: [{ from: 'rec', to: 'auth', label: 'api.example.com?' }, { from: 'auth', to: 'rec', label: '203.0.113.10 TTL 300', cls: 'ok', delay: 1 }], caption: '权威服务器给出答案,并附带 TTL' },
+      { nodes: { auth: 'visited', rec: 'ok', stub: 'ok', app: 'ok' }, packets: [{ from: 'rec', to: 'app', via: ['stub'], label: '203.0.113.10', cls: 'ok' }], side: Viz.util.sideTable(['缓存', 'TTL'], [['递归解析器', '300 s'], ['操作系统', '300 s']]), caption: '答案流回,每一级缓存最多保留 300 秒。下一次查询在第一级缓存就结束了。' },
+    ],
+  });
+
+  Viz.terminal('#term-hosts', {
+    title: 'zsh · 本地名称解析(真实)', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "grep -v '^#' /etc/hosts | head -3", out: '127.0.0.1\tlocalhost\n255.255.255.255\tbroadcasthost\n::1             localhost', caption: '先检查 /etc/hosts,再查 DNS' },
+      { cmd: "python3 -c \"import socket; [print(f.name, a) for f,*_,a in socket.getaddrinfo('localhost', 8000, proto=socket.IPPROTO_TCP)]\"", out: "AF_INET ('127.0.0.1', 8000)\nAF_INET6 ('::1', 8000, 0, 0)", caption: '一个名称,两个地址:IPv4 和 IPv6。客户端依次尝试它们。' },
+    ],
+  });
+
+  (() => {
+    // 生成:5 个客户端在不同时间解析;DNS 在 t=12h 时更改;TTL 24 小时对比 5 分钟
+    const hours = 26;
+    const resolveAt = [1, 6, 11.5, 13, 20];
+    const changeAt = 12;
+    const ipAt = (t) => (t < changeAt ? 'old' : 'new');
+    const row = (r, ttlH, upto) => {
+      const cells = [];
+      for (let t = 0; t < upto; t += 2) {
+        // client caches answer from last lookup at r + k*ttl
+        if (t < r) { cells.push(C('–', 'dim')); continue; }
+        const lastLookup = r + Math.floor((t - r) / ttlH) * ttlH;
+        const ip = ipAt(lastLookup);
+        cells.push(C(ip, ip === 'old' ? (t >= changeAt ? 'bad' : 'blue') : 'ok'));
+      }
+      return cells;
+    };
+    const frames = [];
+    const steps = [6, 12, 14, 20, 26];
+    const head = (upto) => ({ label: '小时', cells: pad(Array.from({ length: Math.ceil(upto / 2) }, (_, k) => C(k * 2, 'ghost')), 13) });
+    steps.forEach((u) => frames.push({
+      rows: [head(u)].concat(resolveAt.map((r, k) => ({ label: `客户端 ${k + 1}`, cells: pad(row(r, 24, u), 13), note: u === steps[0] ? `在 ${r} h 查询` : '' }))),
+      caption: u <= 12 ? `TTL 86,400 s(24 h)。客户端在不同时间查询该名称,并缓存“old”。` : u === 14 ? '在第 12 小时,IP 发生变化。持有缓存答案的客户端继续使用旧的(现已错误的)地址。' : u === 20 ? '客户端 3 在 11.5 h 查询,恰好在变更之前:它会一直使用旧 IP,直到第 35.5 小时。' : '红色 = 仍在向旧服务器发送流量。有些客户端完全无视 TTL,永久缓存。',
+    }));
+    frames.push({
+      rows: [head(26)].concat(resolveAt.map((r, k) => ({ label: `客户端 ${k + 1}`, cells: pad(row(r, 24, 26), 13) }))).concat([{ label: 'TTL 5 分钟', cells: pad(Array.from({ length: 13 }, (_, k) => C(k * 2 < changeAt ? 'old' : 'new', k * 2 < changeAt ? 'blue' : 'ok')), 13), note: '提前一天调低' }]),
+      caption: '在迁移前一天把 TTL 调低到 300 秒,每个客户端都会在变更后 5 分钟内切换',
+    });
+    Viz.cells('#cells-ttl', { frames, interval: 1700 });
+  })();
+
+  // ---------------------------------------------------------------- TCP
+  Viz.sequence('#seq-tcp', {
+    rowHeight: 36,
+    actors: [{ id: 'c', label: '客户端 :51544', cls: 'blue' }, { id: 's', label: '服务器 :443' }],
+    steps: [
+      { from: 'c', to: 's', label: 'SYN  seq=1000', time: '0 RTT', caption: '客户端选择一个随机的起始序列号' },
+      { from: 's', to: 'c', label: 'SYN-ACK  seq=5000 ack=1001', dashed: true, cls: 'green', caption: '服务器选择自己的序列号,并确认客户端的序列号' },
+      { from: 'c', to: 's', label: 'ACK  ack=5001', time: '1 RTT', caption: '在任何数据之前,经过一个完整往返就连接上了' },
+      { from: 'c', to: 's', label: '数据:300 字节  seq=1001', cls: 'blue', caption: '数据开始流动。(TLS 会先在这里再增加一个往返。)' },
+      { from: 's', to: 'c', label: 'ACK  ack=1301', dashed: true, caption: '“1301 之前的每个字节我都收到了”' },
+      { from: 's', to: 'c', label: '数据:1,200 字节  seq=5001', cls: 'green' },
+      { from: 'c', to: 's', label: 'ACK  ack=6201', dashed: true },
+      { from: 'c', to: 's', label: 'FIN', cls: 'amber', caption: '拆除:双方各发送 FIN,并得到一个 ACK' },
+      { from: 's', to: 'c', label: 'ACK + FIN', dashed: true, cls: 'amber' },
+      { from: 'c', to: 's', label: 'ACK', dashed: true, caption: '已关闭。池化的连接在处理下一个请求时,既省去握手,也省去这次拆除。' },
+    ],
+  });
+
+  Viz.sequence('#seq-loss', {
+    rowHeight: 36,
+    actors: [{ id: 's', label: '发送方', cls: 'blue' }, { id: 'r', label: '接收方' }, { id: 'app', label: '接收端应用', cls: 'green' }],
+    steps: [
+      { from: 's', to: 'r', label: '段 1(字节 0–999)' },
+      { from: 'r', to: 'app', label: '交付字节 0–999', cls: 'green' },
+      { from: 's', to: 'r', label: '段 2(1000–1999)', lost: true, caption: '段 2 在网络中的某处丢失了' },
+      { from: 's', to: 'r', label: '段 3(2000–2999)' },
+      { from: 'r', to: 's', label: 'ACK 1000(再次)', dashed: true, cls: 'amber', caption: '接收方不断说“我还需要字节 1000”(重复 ACK)' },
+      { note: '段 3 在缓冲区中等待:TCP 必须按顺序交付(队头阻塞)', over: ['r', 'app'], cls: 'bad' },
+      { from: 's', to: 'r', label: '段 2 被重传', cls: 'amber', time: '+RTT', caption: '重复的 ACK(或超时)触发重传' },
+      { from: 'r', to: 'app', label: '交付字节 1000–2999', cls: 'green', caption: '现在段 2 和段 3 一起被交付。应用程序看到的只是一次延迟,常常是几百毫秒。' },
+      { from: 'r', to: 's', label: 'ACK 3000', dashed: true },
+    ],
+  });
+
+  Viz.terminal('#term-framing', {
+    title: 'zsh · framing.py(127.0.0.1,临时端口)', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 framing.py', out: "recv #1: b'{\"id\": 1}{\"id\": 2}{\"id\": 3}'\none 300,000-byte send arrived as 6 recv() calls: [65328, 65536, 32456, 65536, 65536, 5608] ...", caption: '三次发送被一次接收收到;一次大的发送被分成六次大小不一的接收' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency
+  Viz.plot('#plot-light', {
+    x: [0, 20000], y: [0, 300], height: 340, interval: 1600,
+    xlabel: '距离(km)', ylabel: '往返时间(ms)',
+    series: [
+      { label: '物理下限:2d / 200,000 km/s', f: (d) => (2 * d) / 200, color: 0, caption: '下限:RTT = 2 × 距离 / 光纤中的光速。每 100 km 距离 1 ms。' },
+      { label: '典型的实际路线(示意,约 1.4 倍)', f: (d) => (2 * d) / 200 * 1.4 + 2, color: 2, dashed: true, caption: '实际路径更长,还会增加路由器跳数:纽约–伦敦约 75 ms,旧金山–东京(8,300 km)约 110–120 ms' },
+      { label: '同一城市 / 同一数据中心', points: [[5, 0.5], [50, 1.5], [300, 5]], color: 1, caption: '在同一数据中心内:远低于 1 ms。这就是服务和它的数据库放在一起的原因。' },
+    ],
+  });
+
+  (() => {
+    const RTT = 80, SERVER = 20, UNIT = 20;
+    const parts = [
+      { k: 'DNS', ms: RTT, cls: 'purple', why: 'DNS 查询(未缓存):到解析器 1 个 RTT,如果未命中则更多' },
+      { k: 'TCP', ms: RTT, cls: 'blue', why: 'TCP 握手:SYN、SYN-ACK、ACK' },
+      { k: 'TLS', ms: RTT, cls: 'amber', why: 'TLS 1.3 握手:再多一个往返' },
+      { k: 'req', ms: RTT, cls: 'ok', why: 'HTTP 请求发出,响应返回' },
+      { k: 'srv', ms: SERVER, cls: 'hl', why: '服务器处理' },
+    ];
+    const cellsFor = (ps) => ps.flatMap((p) => Array.from({ length: p.ms / UNIT }, (_, i) => C(i === 0 ? p.k : '', p.cls)));
+    const total = (ps) => ps.reduce((s, p) => s + p.ms, 0);
+    const frames = [];
+    for (let n = 1; n <= parts.length; n++) {
+      const ps = parts.slice(0, n);
+      frames.push({ rows: [{ label: '全新', cells: cellsFor(ps), note: `${total(ps)} ms` }], caption: `${parts[n - 1].why} (+${parts[n - 1].ms} ms)` });
+    }
+    const reused = parts.slice(3);
+    frames.push({ rows: [{ label: '全新', cells: cellsFor(parts), note: `${total(parts)} ms` }, { label: '复用', cells: cellsFor(reused), note: `${total(reused)} ms` }], caption: `RTT ${RTT} ms,一个格子 = ${UNIT} ms。在复用的(池化、keep-alive)连接上,只剩下请求和服务器耗时:${total(parts)} ms → ${total(reused)} ms。` });
+    frames.push({ rows: frames[frames.length - 1].rows.concat([{ label: '连续 3 次', cells: cellsFor(reused.concat(reused, reused)), note: `${3 * total(reused)} ms` }]), caption: '在复用的连接上连续三次调用仍要花 300 ms。让相互独立的调用并行发出,或者批量处理。' });
+    Viz.cells('#cells-budget', { frames, interval: 1500 });
+  })();
+
+  Viz.plot('#plot-bw', {
+    x: [1e3, 1e10], y: [0.01, 1000], logX: true, logY: true, height: 340, interval: 1600,
+    xlabel: '响应大小(字节)', ylabel: '传输时间(s)',
+    series: [
+      { label: '仅延迟(80 ms)', f: () => 0.08, color: 6, dashed: true, caption: '仅延迟:无论大小,都是 80 ms' },
+      { label: '100 Mbit/s 链路', f: (b) => 0.08 + (b * 8) / 1e8, color: 0, caption: '100 Mbit/s:小的响应纯粹是延迟;1 GB 约需 80 秒' },
+      { label: '1 Gbit/s 链路', f: (b) => 0.08 + (b * 8) / 1e9, color: 1, caption: '10 倍的带宽对 2 KB 的 API 调用毫无帮助。它只对大的传输有帮助。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- TLS
+  Viz.sequence('#seq-tls', {
+    rowHeight: 38,
+    actors: [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 's', label: '服务器' }, { id: 'ca', label: '受信任的 CA 列表', cls: 'green' }],
+    intro: '在 TCP 握手之后',
+    steps: [
+      { from: 'c', to: 's', label: 'ClientHello:版本、密码套件、密钥共享', time: '0', caption: '客户端提出参数,并发送它那一半的密钥交换数据' },
+      { from: 's', to: 'c', label: 'ServerHello + key share', dashed: true, cls: 'amber', caption: '双方现在都能计算出相同的秘密;窃听者则不能' },
+      { from: 's', to: 'c', label: 'Certificate:“这把密钥属于 shop.example.com”,由 CA 签名', dashed: true, cls: 'amber' },
+      { from: 's', to: 'c', label: 'CertificateVerify + Finished', dashed: true, cls: 'amber', caption: '证明服务器持有与证书匹配的私钥' },
+      { from: 'c', to: 'ca', label: '签名链有效?主机名匹配?未过期?', cls: 'green', caption: '客户端检查直到它信任的 CA 的签名链、主机名和有效期' },
+      { note: '任何一项检查失败 → 中止连接', over: ['c', 'ca'], cls: 'bad' },
+      { from: 'c', to: 's', label: 'Finished', time: '1 RTT' },
+      { from: 'c', to: 's', label: '已加密:GET /orders/42', cls: 'blue', caption: '从这里开始,一切都被加密,并且篡改可被发现' },
+    ],
+  });
+
+  Viz.terminal('#term-tls', {
+    title: 'zsh · 127.0.0.1:8443 上带 TLS 的 tiny_api,自签名证书(输出有节选)', prompt: '$', interval: 1900,
+    steps: [
+      { cmd: 'curl -sS https://localhost:8443/ok', out: 'curl: (60) SSL certificate problem: self signed certificate', cls: 'err', caption: '没有我们信任的 CA 为这份证书签名,所以 curl 拒绝了。这是正确的。' },
+      { comment: '只信任这一份证书,而不是关闭检查', cmd: 'curl -v --cacert cert.pem https://localhost:8443/ok', outHtml: '*   Trying [::1]:8443...\n* connect to ::1 port 8443 from ::1 port 65055 failed: Connection refused\n*   Trying 127.0.0.1:8443...\n* Connected to localhost (127.0.0.1) port 8443\n<span class="y">* (304) (OUT), TLS handshake, Client hello (1):\n* (304) (IN), TLS handshake, Server hello (2):\n* (304) (IN), TLS handshake, Certificate (11):\n* (304) (IN), TLS handshake, CERT verify (15):\n* (304) (IN), TLS handshake, Finished (20):\n* (304) (OUT), TLS handshake, Finished (20):</span>\n* SSL connection using <span class="g">TLSv1.3</span> / AEAD-AES256-GCM-SHA384\n*  subject: CN=localhost\n*  expire date: Dec 11 19:08:44 2026 GMT\n*  subjectAltName: host "localhost" matched cert\'s "localhost"\n<span class="g">*  SSL certificate verify ok.</span>\n> GET /ok HTTP/1.1\n&lt; HTTP/1.0 200 OK\n{"status": "ok"}', caption: '真实的握手消息,与示意图一致:hello、server hello、证书、验证、finished' },
+      { cmd: 'curl -sS --cacert cert.pem https://127.0.0.1:8443/ok', out: "curl: (60) SSL: no alternative certificate subject name matches target ipv4 address '127.0.0.1'", cls: 'err', caption: '证书正确,名称错误:主机名检查失败' },
+      { comment: 'try: urlopen(…) except Exception as e: print(type(e).__name__, e)', cmd: "python3 -c \"…urllib.request.urlopen('https://localhost:8443/ok', timeout=2)…\"", out: 'URLError <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1010)>', cls: 'err', caption: '这正是人们粘贴给聊天机器人的错误,而机器人随后会建议 verify=False' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- HTTP
+  Viz.terminal('#term-curl', {
+    title: 'zsh · 针对 lab/tiny_api.py 的 curl -v(已删除进度条)', prompt: '$', interval: 1900,
+    steps: [
+      { cmd: 'curl -v http://127.0.0.1:8000/ok', outHtml: '<span class="d">*   Trying 127.0.0.1:8000...\n* Connected to 127.0.0.1 (127.0.0.1) port 8000</span>          <span class="m">← TCP</span>\n<span class="b">&gt; GET /ok HTTP/1.1\n&gt; Host: 127.0.0.1:8000\n&gt; User-Agent: curl/8.7.1\n&gt; Accept: */*\n&gt; </span>                                          <span class="m">← 请求</span>\n<span class="d">* HTTP 1.0, assume close after body</span>\n<span class="g">&lt; HTTP/1.0 200 OK\n&lt; Server: BaseHTTP/0.6 Python/3.12.13\n&lt; Date: Thu, 10 Dec 2026 19:07:34 GMT\n&lt; Content-Type: application/json\n&lt; Content-Length: 16\n&lt; </span>                                          <span class="m">← 响应</span>\n<span class="d">* Closing connection</span>\n{"status": "ok"}', caption: '* = curl 的说明,> = 已发送,< = 已接收,然后是正文' },
+      { cmd: "curl -v -H 'Content-Type: application/json' -d '{\"a\": 1}' http://127.0.0.1:8000/echo", outHtml: '<span class="b">&gt; POST /echo HTTP/1.1\n&gt; Content-Type: application/json\n&gt; Content-Length: 8</span>\n<span class="d">* upload completely sent off: 8 bytes</span>\n<span class="g">&lt; HTTP/1.0 200 OK\n&lt; Content-Type: application/json\n&lt; Content-Length: 22</span>\n{"you_sent": {"a": 1}}', caption: '-d 使其成为带正文的 POST;Content-Length 告诉服务器正文在哪里结束(分帧!)' },
+    ],
+  });
+
+  Viz.frames('#frames-anatomy', {
+    interval: 1800,
+    frames: [
+      { html: '<div class="reqbox"><span class="y">POST /api/orders HTTP/1.1</span>              <span class="d">← 方法、路径、版本</span>\nHost: shop.example.com\nContent-Type: application/json\nAuthorization: Bearer eyJhbGciOi…\nIdempotency-Key: 3f1c9a2e-…\n\n{"item_id": "sku-123", "quantity": 2}</div>', caption: '请求行:方法、路径、版本' },
+      { html: '<div class="reqbox">POST /api/orders HTTP/1.1\n<span class="b">Host: shop.example.com                 ← 哪个站点(一个 IP,多个站点)\nContent-Type: application/json         ← 如何解析正文\nAuthorization: Bearer eyJhbGciOi…      ← 谁在请求\nIdempotency-Key: 3f1c9a2e-…            ← 可以安全重试(模块 16)</span>\n\n{"item_id": "sku-123", "quantity": 2}</div>', caption: '头部:元数据,每行一个' },
+      { html: '<div class="reqbox">POST /api/orders HTTP/1.1\nHost: shop.example.com\nContent-Type: application/json\nAuthorization: Bearer eyJhbGciOi…\nIdempotency-Key: 3f1c9a2e-…\n<span class="d">                                       ← 空行结束头部</span>\n<span class="g">{"item_id": "sku-123", "quantity": 2}</span></div>', caption: '一个空行,然后是正文' },
+      { html: '<div class="reqbox"><span class="y">HTTP/1.1 201 Created</span>                   <span class="d">← 状态</span>\n<span class="b">Content-Type: application/json\nLocation: /api/orders/9876             ← 新资源的位置</span>\n\n<span class="g">{"id": "9876", "status": "pending"}</span></div>', caption: '响应:状态行、头部、正文。对创建操作,201 + Location 才是正确的回答。' },
+    ],
+  });
+
+  (() => {
+    const fam = [
+      { label: '2xx', codes: ['200', '201', '204'], note: '成功', cls: 'ok' },
+      { label: '3xx', codes: ['301', '302', '304'], note: '重定向 / 未修改', cls: 'blue' },
+      { label: '4xx', codes: ['400', '401', '403', '404', '409', '422', '429'], note: '客户端错误:修正请求', cls: 'hl' },
+      { label: '5xx', codes: ['500', '502', '503', '504'], note: '服务器错误:可以重试', cls: 'bad' },
+    ];
+    const tips = {
+      '2xx': '200 OK · 201 Created (+ Location) · 204 No Content',
+      '3xx': '301 Moved Permanently · 302/307 临时 · 304 Not Modified(你缓存的副本没问题)',
+      '4xx': '400 Bad Request · 401 你是谁? · 403 不允许 · 404 Not Found · 409 Conflict(座位已被占!) · 422 无效 · 429 慢一点',
+      '5xx': '500 缺陷 · 502 Bad Gateway / 504 Gateway Timeout(来自代理) · 503 Unavailable',
+    };
+    const retry = { '429': 'ok', '502': 'ok', '503': 'ok', '504': 'ok' };
+    const frames = [];
+    for (let n = 1; n <= fam.length; n++) frames.push({ rows: fam.slice(0, n).map((f, k) => ({ label: f.label, cells: f.codes.map((c) => C(c, k === n - 1 ? f.cls : '')), note: f.note })), caption: tips[fam[n - 1].label] });
+    frames.push({ rows: fam.map((f) => ({ label: f.label, cells: f.codes.map((c) => C(c, f.label === '2xx' || f.label === '3xx' ? 'dim' : retry[c] || 'bad')), note: f.label === '4xx' ? '只重试 429(在 Retry-After 之后)' : f.label === '5xx' ? '重试 502/503/504;500 通常是缺陷' : '' })), caption: '客户端应该重试吗?绿色 = 是(有上限、带退避),红色 = 否:同样的请求会以同样的方式失败' });
+    Viz.cells('#cells-status', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#term-status', {
+    title: 'zsh · lab/tiny_api.py(已删去 Server 和 Date 头部)', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "curl -s -i -d 'not json' http://127.0.0.1:8000/echo", out: 'HTTP/1.0 400 Bad Request\nContent-Type: application/json\nContent-Length: 30\n\n{"error": "body must be JSON"}', cls: 'err', caption: '错误输入 → 带 JSON 错误的 400,而不是 500,也不是 200' },
+      { cmd: 'curl -s -i http://127.0.0.1:8000/nope', out: 'HTTP/1.0 404 Not Found\nContent-Type: application/json\n\n{"error": "not found"}', cls: 'err' },
+      { cmd: 'for i in $(seq 8); do curl -s -o /dev/null -w "%{http_code} " http://127.0.0.1:8000/flaky; done', out: '503 200 200 200 503 503 200 503', caption: '/flaky 约有一半的时间失败' },
+      { cmd: 'curl -s -i http://127.0.0.1:8000/flaky', out: 'HTTP/1.0 503 Service Unavailable\nContent-Type: application/json\nContent-Length: 36\nRetry-After: 1\n\n{"error": "temporarily unavailable"}', cls: 'err', caption: '一个告诉客户端何时再试的 503' },
+    ],
+  });
+
+  Viz.sequence('#seq-cache', {
+    rowHeight: 38,
+    actors: [{ id: 'a', label: 'Alice(已登录)', cls: 'blue' }, { id: 'cdn', label: 'CDN 缓存', cls: 'amber' }, { id: 'app', label: '应用服务器' }, { id: 'b', label: 'Bob(已登录)', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'cdn', label: 'GET /me (cookie: alice)' },
+      { from: 'cdn', to: 'app', label: '未命中 → 转发' },
+      { from: 'app', to: 'cdn', label: "Alice 的个人资料 · Cache-Control: public, max-age=3600", dashed: true, cls: 'red', caption: '该响应被标记为 public,所以 CDN 可以为所有人存储它' },
+      { from: 'cdn', to: 'a', label: "Alice 的个人资料", dashed: true },
+      { from: 'b', to: 'cdn', label: 'GET /me (cookie: bob)', caption: 'Bob 请求同一个 URL' },
+      { from: 'cdn', to: 'b', label: "命中:Alice 的个人资料!", dashed: true, cls: 'red', caption: '缓存以 URL 为键,而不是 cookie。Bob 在接下来的一小时里看到的是 Alice 的数据。' },
+      { note: '修复:凡是与用户相关的内容,都用 Cache-Control: private, no-store', over: ['a', 'b'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- CORS
+  Viz.sequence('#seq-cors', {
+    rowHeight: 38,
+    actors: [{ id: 'js', label: 'app.example 的 JS', cls: 'blue' }, { id: 'br', label: '浏览器', cls: 'amber' }, { id: 'api', label: 'api.example' }],
+    steps: [
+      { from: 'js', to: 'br', label: 'fetch("https://api.example/orders", {method: "POST", …})', caption: '不同的源(主机不同),并且是 JSON POST:不是“简单”请求' },
+      { from: 'br', to: 'api', label: 'OPTIONS /orders · Origin: https://app.example', cls: 'amber', caption: '浏览器先问一下:这是预检' },
+      { from: 'api', to: 'br', label: 'Access-Control-Allow-Origin: https://app.example', dashed: true, cls: 'green', caption: '服务器为这个特定的源选择加入' },
+      { from: 'br', to: 'api', label: 'POST /orders(带 cookie)' },
+      { from: 'api', to: 'br', label: '201 Created + ACAO 头部', dashed: true, cls: 'green' },
+      { from: 'br', to: 'js', label: '响应可读取', dashed: true, cls: 'green' },
+      { note: '来自 evil.example 的 JS:预检得不到匹配的 ACAO → 浏览器将其拦截', over: ['js', 'api'], cls: 'bad', caption: '其他源会被浏览器拒绝。curl 和服务器根本不会发送预检。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- failure
+  Viz.sequence('#seq-ambig', {
+    rowHeight: 40,
+    actors: [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 's', label: '支付服务器' }, { id: 'db', label: '数据库', cls: 'amber' }],
+    steps: [
+      { from: 'c', to: 's', label: '1. POST /payments', lost: true, caption: '情形 1:请求从未到达' },
+      { from: 'c', to: 's', label: '2. POST /payments', cls: 'blue', caption: '情形 2:请求到达了,服务器仍在工作……' },
+      { from: 's', to: 'db', label: '慢查询……' },
+      { note: '客户端读取超时触发;服务器继续运行', over: ['c', 's'] },
+      { from: 'c', to: 's', label: '3. POST /payments', cls: 'blue', caption: '情形 3:服务器完成了工作……' },
+      { from: 's', to: 'db', label: 'INSERT 扣款 $50', cls: 'green' },
+      { from: 's', to: 'c', label: '201 Created', lost: true, dashed: true, caption: '……而响应在返回途中丢失了' },
+      { note: '三次客户端看到的都是同一件事:超时', over: ['c', 'db'], cls: 'bad', caption: '对情形 3 盲目重试,客户就会付两次款。幂等键能让重试变得安全。' },
+    ],
+  });
+
+  Viz.terminal('#term-timeout', {
+    title: 'zsh · lab/tiny_api.py /slow (sleeps 10 s)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '没有超时:Python urllib 会一直等到服务器答复', cmd: "/usr/bin/time -p python3 -c \"print(urllib.request.urlopen('http://127.0.0.1:8000/slow').read())\"", out: 'b\'{"status": "finally"}\'\nreal 10.06\nuser 0.03\nsys 0.01', cls: 'err', caption: '阻塞了 10 秒。如果 /slow 永远不答复,它就会永远挂起。' },
+      { cmd: 'time curl -sS --max-time 2 http://127.0.0.1:8000/slow', out: 'curl: (28) Operation timed out after 2003 milliseconds with 0 bytes received\ncurl -sS --max-time 2 http://127.0.0.1:8000/slow  0.00s user 0.00s system 0% cpu 2.019 total', cls: 'ok', caption: '有了超时,客户端在 2 秒后放弃,可以快速失败或降级' },
+    ],
+  });
+
+  (() => {
+    // 带种子的伪随机数生成器,使画面稳定
+    let seed = 42;
+    const rand = () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const N = 20, BUCKET = 0.5, T = 8;
+    const nb = T / BUCKET;
+    const noJ = Array(nb).fill(0), full = Array(nb).fill(0);
+    for (let c = 0; c < N; c++) {
+      let tn = 0, tj = 0;
+      for (let k = 0; k < 3; k++) {
+        tn += 2 ** k; if (tn < T) noJ[Math.floor(tn / BUCKET)]++;
+        tj += rand() * 2 ** (k + 1); if (tj < T) full[Math.floor(tj / BUCKET)]++;
+      }
+    }
+    const cls = (n) => (n >= 10 ? 'bad' : n >= 4 ? 'hl' : n > 0 ? 'ok' : 'ghost');
+    const head = { label: '时间(s)', cells: Array.from({ length: nb }, (_, k) => C(k % 2 === 0 ? k * BUCKET : '', 'ghost')) };
+    const row = (label, arr, upto) => ({ label, cells: arr.map((n, k) => (k < upto ? C(n || '', cls(n)) : C('', 'ghost'))), note: upto >= nb ? `峰值 ${Math.max(...arr)} 个同时发生` : '' });
+    const frames = [];
+    for (let u = 2; u <= nb; u += 2) frames.push({ rows: [head, row('无抖动', noJ, u)], caption: u === 2 ? `${N} 个客户端在 t = 0 失败。每个都在 1 秒、2 秒、4 秒后重试(指数退避,无抖动)。` : '每个客户端都在完全相同的时刻重试:一次就是 20 个请求的尖峰' });
+    for (let u = 2; u <= nb; u += 2) frames.push({ rows: [head, row('无抖动', noJ, nb), row('完全抖动', full, u)], caption: u === 2 ? '完全抖动:每次等待都是 0 到退避上限(2 秒、4 秒、8 秒)之间的随机值' : '同样数量的重试,被分散开来。正在恢复的服务器看到的是涓涓细流,而不是一堵墙。' });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `总共同样是 ${3 * N} 次重试。没有抖动时,半秒内的峰值是 ${Math.max(...noJ)} 个请求;有抖动时是 ${Math.max(...full)} 个。` }));
+    Viz.cells('#cells-jitter', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-retry', {
+    title: 'zsh · client.py → tiny_api.py', prompt: '$', interval: 1900,
+    steps: [
+      { cmd: 'python3 client.py /flaky', out: "attempt 1: HTTP 503\n           sleeping 0.013s\nattempt 2: 200 in 0.001s\n-> {'status': 'ok', 'value': 20}", cls: 'ok', caption: '一次暂时性的 503,一次带抖动的重试,成功' },
+      { cmd: 'python3 client.py /nope', out: 'attempt 1: HTTP 404\n-> HTTPError: HTTP Error 404: Not Found', caption: '404 不重试:它会以同样的方式失败' },
+      { cmd: 'python3 client.py /slow', out: 'attempt 1: TimeoutError: timed out after 2.01s\n           sleeping 0.013s\nattempt 2: TimeoutError: timed out after 2.00s\n           sleeping 0.169s\nattempt 3: TimeoutError: timed out after 2.00s\n           sleeping 0.306s\nattempt 4: TimeoutError: timed out after 2.00s\n-> RuntimeError: /slow: gave up after 4 attempts', cls: 'err', caption: '有上限:4 次尝试,约 8.5 秒,然后给出清晰的错误。(服务器对这四次请求都继续在工作。)' },
+      { comment: '服务器已停止', cmd: 'python3 client.py /ok', out: 'attempt 1: ConnectionRefusedError: [Errno 61] Connection refused after 0.01s\n           sleeping 0.013s\nattempt 2: ConnectionRefusedError: [Errno 61] Connection refused after 0.00s\n…\n-> RuntimeError: /ok: gave up after 4 attempts', cls: 'err' },
+    ],
+  });
+
+  Viz.graph('#graph-amp', {
+    width: 960, height: 360, directed: true, interval: 1500,
+    nodes: [
+      { id: 'u', x: 115, y: 180, shape: 'pill', w: 190, h: 46, label: '1 次点击' },
+      { id: 'a', x: 365, y: 180, shape: 'rect', w: 150, h: 60, label: '服务 A' },
+      { id: 'b', x: 605, y: 180, shape: 'rect', w: 150, h: 60, label: '服务 B' },
+      { id: 'c', x: 850, y: 180, shape: 'rect', w: 150, h: 60, label: '服务 C', sub: '宕机' },
+    ],
+    edges: [{ from: 'u', to: 'a' }, { from: 'a', to: 'b', label: '×4' }, { from: 'b', to: 'c', label: '每次 ×4' }],
+    frames: [
+      { nodes: { c: 'down' }, caption: 'C 宕机了。每个服务失败时重试 3 次(共 4 次尝试)。' },
+      { nodes: { a: { badge: '1 个请求' } }, packets: [{ from: 'u', to: 'a', label: '1' }], caption: '一个用户请求到达 A' },
+      { nodes: { b: { badge: '4 个请求', cls: 'amber' } }, packets: [{ from: 'a', to: 'b', label: '×4', cls: 'amber' }], caption: 'B 失败了(因为 C 失败了),所以 A 尝试 B 共 4 次' },
+      { nodes: { c: { badge: '16 个请求', cls: 'bad' } }, edges: { 'b-c': 'bad' }, packets: [{ from: 'b', to: 'c', label: '×16', cls: 'bad' }], caption: 'B 的 4 次尝试中,每一次又尝试 C 共 4 次:一次点击就有 <b>16</b> 个请求打到 C' },
+      { nodes: { u: { label: '客户端重试 ×4' }, a: { badge: '4 个请求' }, b: { badge: '16 个请求' }, c: { badge: '64 个请求' } }, caption: '如果客户端也重试 4 次:4³ = <b>64</b>。重试会成倍放大。只在一层重试;使用重试预算和熔断器(模块 19)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- proxies
+  Viz.graph('#graph-proxy', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    nodes: [
+      { id: 'cl', x: 80, y: 190, shape: 'pill', w: 110, h: 46, label: '客户端' },
+      { id: 'cdn', x: 260, y: 190, shape: 'rect', w: 130, h: 60, label: 'CDN', sub: 'timeout 60 s' },
+      { id: 'lb', x: 450, y: 190, shape: 'rect', w: 150, h: 60, label: '负载均衡器', sub: 'TLS 在此终止' },
+      { id: 'px', x: 640, y: 190, shape: 'rect', w: 140, h: 60, label: 'nginx', sub: 'timeout 30 s' },
+      { id: 'app', x: 850, y: 110, shape: 'rect', w: 140, h: 56, label: 'app #1' },
+      { id: 'app2', x: 850, y: 270, shape: 'rect', w: 140, h: 56, label: 'app #2' },
+    ],
+    edges: [{ from: 'cl', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'px' }, { from: 'px', to: 'app' }, { from: 'px', to: 'app2' }],
+    frames: [
+      { caption: '客户端与服务器之间:CDN、负载均衡器、反向代理。每一个都会终止连接,并有自己的超时。' },
+      { packets: [{ from: 'cl', to: 'app', via: ['cdn', 'lb', 'px'], label: 'GET /report' }], nodes: { lb: { badge: '+X-Forwarded-For' } }, caption: '代理会添加 X-Forwarded-For(原始客户端 IP)这类头部。只有当它由你自己的代理设置时才信任它。' },
+      { nodes: { app: 'down' }, packets: [{ from: 'px', to: 'app', label: 'connect', lost: true }], caption: 'app #1 已崩溃' },
+      { nodes: { px: 'bad' }, packets: [{ from: 'px', to: 'cl', via: ['lb', 'cdn'], label: '502 Bad Gateway', cls: 'bad' }], caption: '<b>502</b> 来自代理:“我背后的服务器给出了错误的响应,或没有响应”' },
+      { nodes: { app: '', app2: { cls: 'amber', badge: '45 秒的查询' } }, packets: [{ from: 'px', to: 'app2', label: 'GET /report' }], caption: '另一个请求:app #2 还活着,但这个报表要花 45 秒' },
+      { nodes: { px: 'bad', app2: { cls: 'amber', badge: '仍在处理……' } }, packets: [{ from: 'px', to: 'cl', via: ['lb', 'cdn'], label: '504 Gateway Timeout', cls: 'bad' }], caption: '<b>504</b>:nginx 的 30 秒超时先触发了。应用从未记录任何错误;去读代理的日志。' },
+    ],
+  });
+
+  Viz.terminal('#term-timing', {
+    title: 'zsh · curl -w timing (127.0.0.1)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'W=\'dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total}\\n\'', cmd: 'curl -s -o /dev/null -w "$W" http://127.0.0.1:8000/ok', out: 'dns=0.000083 connect=0.000469 tls=0.000000 ttfb=0.001815 total=0.001916', caption: '环回:一切都在亚毫秒级;没有 TLS' },
+      { cmd: 'curl -s -o /dev/null -w "$W" --cacert cert.pem https://localhost:8443/ok', out: 'dns=0.000009 connect=0.000388 tls=0.001809 ttfb=0.002432 total=0.002514', caption: 'TLS 增加了一次握手(在本地是 1.4 ms;跨网络则是整整一个 RTT)' },
+      { cmd: 'curl -s -o /dev/null -w "$W" --max-time 12 http://127.0.0.1:8000/slow', out: 'dns=0.000060 connect=0.000335 tls=0.000000 ttfb=10.005537 total=10.005735', cls: 'err', caption: '0.3 ms 内连接上;10 秒后才有第一个字节。时间花在服务器上,而不是网络上。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

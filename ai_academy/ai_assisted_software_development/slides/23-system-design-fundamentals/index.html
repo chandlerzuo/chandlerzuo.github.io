@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>23 · System Design Fundamentals</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .svgframe svg, .viz-frame svg, .ring-stage svg { width: 100%; height: auto; max-height: 420px; display: block; }
+  .shards .cell { min-width: 38px; min-height: 52px; font-size: 18px; }
+  .shards .cells-wrap { gap: 3px; }
+  .shards .cells-label { width: 120px; font-size: 15px; }
+  .ranges .cell { min-width: 64px; font-size: 14px; }
+  .ranges .cells-label { width: 210px; font-size: 15px; text-align: left; }
+  .quorum .cell { min-width: 170px; min-height: 52px; font-size: 20px; }
+  .short-term .term-body { height: 165px; }
+  .quorum .cells-label { width: 200px; font-size: 16px; }
+  .ladder .cell { font-size: 15px; }
+  .ladder .cells-label { width: 220px; font-size: 16px; text-align: left; font-family: var(--font); font-weight: 700; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+  .bignum { font-size: 1.6em; font-weight: 800; color: var(--accent); }
+</style>
+</head>
+<body data-footer="Module 23 · System Design Fundamentals">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 6 · Systems at scale · Module 23</div>
+  <h1>System Design Fundamentals</h1>
+  <p class="subtitle">Load balancers, caches, CDNs, replication, partitioning, and the consistency you can afford.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 11</p>
+  <aside class="notes">This is where AI assistance is weakest: it can write a handler, but it can't know your traffic, your failure budget, or which inconsistency your users will tolerate. Today is about the numbers and the judgment.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>15</b><small>Databases</small></div>
+    <div><b>19</b><small>Reliability</small></div>
+    <div><b>22</b><small>Debugging</small></div>
+    <div class="on"><b>23</b><small>System design</small></div>
+    <div><b>24</b><small>Distributed patterns</small></div>
+    <div><b>25</b><small>Design docs</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>What "scale" means, in numbers</li>
+        <li>Vertical vs. horizontal; statelessness</li>
+        <li>Load balancing and health checks</li>
+        <li>Caching: patterns, invalidation, failure modes</li>
+        <li>CDNs</li>
+        <li>Replication and lag anomalies</li>
+        <li>Partitioning and consistent hashing</li>
+        <li>CAP, PACELC, consistency models</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Prerequisites</h4>
+      <ul class="smaller">
+        <li>10 OS, 11 Concurrency, 12 Networking</li>
+        <li>15 Data modeling &amp; databases</li>
+        <li>19 SLOs and percentiles</li>
+      </ul>
+      <div class="callout smaller">Terminals show <b>real output</b> from small standard-library Python simulations written for this deck (no Redis or Docker needed). File names are in the speaker notes.</div>
+    </div>
+  </div>
+  <aside class="notes">The labs use Redis and nginx in Docker. The simulations on these slides use only the standard library so every student can rerun them. Plain terms: a server is a computer that answers requests; a load balancer spreads requests across servers; a cache keeps copies of answers for reuse; a CDN (content delivery network) keeps copies near users worldwide; replication keeps copies of data on several machines; partitioning splits data across machines; Redis is an in-memory database often used as a cache; nginx is a web server that can act as a load balancer; Docker runs programs in containers; SLO is a promised performance target; percentiles describe the slowest fraction of requests.</aside>
+</section>
+
+<section>
+  <h2>Why this matters: 10:00:00, on-sale</h2>
+  <div class="pipeline">
+    <div><b>200k</b><small>people hit refresh</small></div>
+    <div><b>CPU 100%</b><small>one process</small></div>
+    <div><b>pool empty</b><small>DB connections</small></div>
+    <div><b>50 ms → 30 s</b><small>latency</small></div>
+    <div class="on"><b>retries ×2</b><small>load doubles</small></div>
+    <div><b>down</b><small>everything</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">Nothing in the code was "wrong". The <b>system</b> wasn't designed for the load it got.</div>
+    <div class="callout ai smaller">AI writes a fine request handler. It can't know your traffic, your failure budget, or which inconsistency your users will tolerate. <b>Those are your calls.</b></div>
+  </div>
+  <p class="smaller muted" style="margin-top:12px">Also: every SDE interview loop has a design round. New-grad loops expect clear reasoning about a small system. That's today's depth.</p>
+  <aside class="notes">Walk the cascade. The retry step is the one students don't anticipate: clients that time out and retry turn a slowdown into an outage. Module 24 covers backoff and backpressure. Plain terms: a request is a message asking a server to do something; latency is how long a request takes; a connection pool is a limited set of reusable database connections; a timeout is giving up after waiting too long; an SDE interview loop is the series of interviews for a software development engineer job.</aside>
+</section>
+
+<!-- ============================================================ SCALE -->
+<section class="section-slide">
+  <h2>1 · What "scale" means</h2>
+  <p>"Scalable" is meaningless without numbers.</p>
+</section>
+
+<section>
+  <h2>Pin down the numbers first</h2>
+  <table class="compact">
+    <tr><th>Dimension</th><th>Question</th><th>Ticketing example</th></tr>
+    <tr><td>Load</td><td>Requests/s, read:write ratio, peak vs. average</td><td>2,000 RPS average, <b>50,000 RPS</b> peak at on-sale, 95% reads</td></tr>
+    <tr><td>Data</td><td>Total size, growth, object size</td><td>10M events × 2 KB = 20 GB, +1 GB/month</td></tr>
+    <tr><td>Latency</td><td>Target <b>percentile</b>, not average</td><td>p99 &lt; 300 ms "view event"; p99 &lt; 1 s "book seat"</td></tr>
+    <tr><td>Availability</td><td>Allowed downtime</td><td>99.9% ≈ 43 min/month; 99.99% ≈ 4.3 min/month</td></tr>
+    <tr><td>Consistency</td><td>What staleness is acceptable?</td><td>Seat map may lag 5 s; a seat may <b>never</b> be sold twice</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><span class="bignum">50k</span> RPS ÷ ~2k RPS per app server ≈ <b>25 servers</b> at peak</div>
+    <div class="card smaller"><span class="bignum">20 GB</span> fits in RAM on one machine. Sharding isn't needed for size.</div>
+    <div class="card smaller"><span class="bignum">95%</span> reads → caching and read replicas pay off most</div>
+  </div>
+  <aside class="notes">Back-of-the-envelope arithmetic is the first design tool. The 2k RPS per server is an assumption you'd measure (Module 21 load testing). Note that 20 GB is tiny: the hard part of ticketing is the write hot spot at on-sale, not data size. Plain terms: RPS is requests per second; read:write ratio is how many reads there are per change; 'peak' is the busiest moment; p99 means 99% of requests are faster than this number; availability of 99.9% is the share of time the system must work; consistency here means whether everyone sees the same latest data.</aside>
+</section>
+
+<section>
+  <h2>Why percentiles: fan-out amplifies the tail</h2>
+  <div id="viz-fanout"></div>
+  <aside class="notes">1 − 0.99ⁿ. With 10 parallel backend calls, each slow 1% of the time, about 9.6% of pages wait for at least one slow call. Your backend p99 becomes roughly your page p90. That's why big services chase p99.9 on their backends.</aside>
+</section>
+
+<!-- ============================================================ SCALING -->
+<section class="section-slide">
+  <h2>2 · Vertical vs. horizontal scaling</h2>
+  <p>A bigger box, or more boxes?</p>
+</section>
+
+<section>
+  <h2>Scale up or scale out</h2>
+  <div id="viz-scale"></div>
+  <aside class="notes">Don't dismiss vertical scaling. One modern server with 64 cores and 512 GB RAM handles a surprising amount of traffic, and "just buy a bigger database" is often the right answer for years. Horizontal scaling has no hard ceiling and survives a machine failure, but only if the app is stateless. Plain terms: scaling up means a bigger machine (vertical); scaling out means more machines (horizontal); cores are a processor's independent working units; RAM is working memory; a single point of failure is one component whose breakdown takes everything down; stateless means a server keeps nothing between requests.</aside>
+</section>
+
+<section>
+  <h2>Statelessness: the hidden-state bug</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="1|4-6|8-10">
+sessions = {}           # module-level: one per process
+
+@app.post("/login")
+def login(user):
+    token = new_token()
+    sessions[token] = user
+    return token
+
+@app.get("/my-tickets")
+def my_tickets(token):
+    if token not in sessions: abort(401)
+      </code></pre>
+      <p class="smaller">Works perfectly on one server. Silently breaks on two.</p>
+    </div>
+    <div id="viz-term-stateless"></div>
+  </div>
+  <aside class="notes">Real output from stateless.py: three in-process app objects behind round robin. The login lands on app-1; the next request goes to app-2, which has never heard of the token. Same thing happens with uploaded files on local disk, in-memory rate-limit counters, and cron jobs that now run three times. Plain terms: a session records who is logged in; a token is a secret string handed to the user as proof; a module-level variable lives in one running process only; 401 is the HTTP status for not authorized; round robin means taking servers in turn.</aside>
+</section>
+
+<section>
+  <h2>Move state to shared stores</h2>
+  <div id="viz-stateless"></div>
+  <aside class="notes">Sessions go to Redis or the database; files to object storage; counters to Redis; scheduled jobs get one elected runner (Module 24). After that, any server can handle any request, and the LB can add or remove servers freely. Plain terms: object storage holds files as named blobs (like Amazon S3); an elected runner means choosing exactly one instance to run a scheduled job.</aside>
+</section>
+
+<!-- ============================================================ LOAD BALANCING -->
+<section class="section-slide">
+  <h2>3 · Load balancing</h2>
+  <p>Spread requests, and stop sending to the sick.</p>
+</section>
+
+<section>
+  <h2>L4 or L7?</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>L4 (transport)</h4>
+      <ul>
+        <li>Routes TCP connections by IP and port</li>
+        <li>Doesn't read HTTP; fast, protocol-agnostic</li>
+        <li>One long-lived connection = one server for its lifetime</li>
+      </ul>
+    </div>
+    <div class="card smaller">
+      <h4>L7 (application)</h4>
+      <ul>
+        <li>Understands HTTP: route by path or header</li>
+        <li>Terminates TLS, can retry, adds request IDs</li>
+        <li><code>/api/*</code> → app servers, <code>/static/*</code> → object storage</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:16px">The LB itself must not be a single point of failure. Managed cloud LBs handle this; self-hosted ones run as a redundant pair.</div>
+  <aside class="notes">Most web services use L7 balancers. L4 matters for non-HTTP protocols and very high throughput. Plain terms: L4 and L7 are layers 4 and 7 of the network stack (Module 12); TCP is the reliable-stream protocol under the web; IP address and port say which machine and which numbered endpoint; HTTP is the web's request protocol; a header is a labeled line of extra information; TLS is the encryption behind HTTPS, and terminating it means decrypting at the load balancer; /api/* is a URL pattern that matches every path starting with /api/.</aside>
+</section>
+
+<section>
+  <h2>Round robin vs. least connections, and a failure</h2>
+  <div id="viz-lb"></div>
+  <aside class="notes">Round robin assumes every request costs about the same. When a few are slow (a report export), it keeps queueing fast requests behind them. Least connections looks at what each server is doing right now. Then a server dies: health checks fail three times in a row and the LB stops routing to it. Plain terms: a health check is a regular 'are you OK?' request; least connections means sending to the server with the fewest requests in progress.</aside>
+</section>
+
+<section>
+  <h2>Measured: when request costs vary</h2>
+  <div id="viz-term-lb"></div>
+  <aside class="notes">Real output from lb_sim.py, a discrete-event simulation: 4 servers, Poisson arrivals at about 70% utilization, 5% of requests take 200 ms and the rest 8 ms. Least connections halves p99 and cuts the median from 72 ms to 8 ms, because fast requests stop waiting behind slow ones. Plain terms: a discrete-event simulation steps through a list of timed events in a program; Poisson arrivals are random arrivals at a steady average rate; utilization is the fraction of capacity in use; median is p50, the middle value.</aside>
+</section>
+
+<section>
+  <h2>Health checks: liveness vs. readiness</h2>
+  <div id="viz-health"></div>
+  <aside class="notes">The classic trap: /health checks the database. The DB blips for 10 seconds, every server fails its check at the same moment, and the LB removes all of them. A partial outage became a total one. Liveness: is the process up? Readiness: can I serve right now? And never let one shared dependency fail every instance's check. Plain terms: liveness asks 'is the process running?' (if not, restart it); readiness asks 'can it serve traffic right now?' (if not, stop sending it requests); a dependency is something your service needs, such as a database.</aside>
+</section>
+
+<!-- ============================================================ CACHING -->
+<section class="section-slide">
+  <h2>4 · Caching</h2>
+  <p>The biggest performance wins, and the most staleness bugs.</p>
+</section>
+
+<section>
+  <h2>Why caching works: skew</h2>
+  <div id="viz-zipf"></div>
+  <aside class="notes">Real numbers from sim.py: 10,000 keys, 200,000 requests drawn from a Zipf distribution with s = 1.1. The top 1% of keys get 65% of requests. An LRU cache holding 1% of the keys hits 53% of the time. Real traffic is often roughly Zipfian: a few events, products, or users are hot. Plain terms: skew means uneven; Zipf is a pattern where the n-th most popular item gets traffic proportional to 1/n^s; LRU (least recently used) evicts the entry unused for the longest; s is the exponent controlling how skewed it is; a hit is a lookup the cache answers; MD5 is a hash function.</aside>
+</section>
+
+<section>
+  <h2>Cache-aside: hit and miss</h2>
+  <div id="viz-cacheaside"></div>
+  <aside class="notes">The default pattern. On a hit, one fast round trip. On a miss, the app reads the database and populates the cache with a TTL. Note who does what: the application owns the logic, the cache is dumb storage. Plain terms: a miss means the cache lacked the entry; TTL (time to live) is how long an entry may be kept before it expires; a round trip is one request and its response.</aside>
+</section>
+
+<section>
+  <h2>What the hit ratio buys you</h2>
+  <div class="cols c3 middle">
+    <div class="smaller">Hit ratio \(h\), cache latency \(c\), backend \(b\):$$\bar{t} = h\,c + (1-h)\,b$$</div>
+    <div class="smaller">\(c = 1\) ms, \(b = 50\) ms, \(h = 0.95\):<br>\(0.95 + 2.5 = 3.45\) ms</div>
+    <div class="callout smaller">95% → 99% hits: the DB sees 5% → 1% of requests, a <b>5×</b> cut from "4 more points".</div>
+  </div>
+  <div id="viz-hitlat"></div>
+  <aside class="notes">Drag the sweep. The curve is linear in h, but the backend load (1 − h) shrinks multiplicatively near the top. That's why teams fight for the last few percent of hit ratio. Plain terms: the formula averages cache time and backend time by how often each is used; ms is milliseconds; the symbol t-bar means average latency.</aside>
+</section>
+
+<section>
+  <h2>Caching patterns</h2>
+  <table class="compact">
+    <tr><th>Pattern</th><th>How it works</th><th>Good for</th><th>Risk</th></tr>
+    <tr><td><b>Cache-aside</b></td><td>App checks cache; on miss reads DB and fills cache</td><td>Most read-heavy workloads (default)</td><td>Stale until TTL or invalidation; first read slow</td></tr>
+    <tr><td>Read-through</td><td>Cache library loads from DB on miss</td><td>Same, cleaner code</td><td>Same</td></tr>
+    <tr><td>Write-through</td><td>Writes go to cache and DB synchronously</td><td>Data read right after it's written</td><td>Slower writes; caches unread data</td></tr>
+    <tr><td>Write-behind</td><td>Write to cache, flush to DB later</td><td>Very high write rates (counters)</td><td class="bad"><b>Data loss</b> if the cache dies first</td></tr>
+  </table>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><b>Eviction:</b> LRU is the default. LFU suits stable hot sets. <b>TTL</b> bounds staleness regardless of eviction.</div>
+    <div class="card smaller"><b>Invalidation</b>, simplest first: TTL only → delete on write → change events (Module 24) → versioned keys <code>event:42:v7</code>.</div>
+  </div>
+  <aside class="notes">Delete rather than update on write: two concurrent updates can write values into the cache in the wrong order. Deleting means the next reader reloads the truth. Plain terms: synchronously means the caller waits for it to finish; asynchronously means it happens later in the background; eviction is choosing what to throw out when full; LFU keeps the most frequently used; invalidation means removing or updating entries that are out of date.</aside>
+</section>
+
+<section>
+  <h2>The stale-read race (even with delete-on-write)</h2>
+  <div id="viz-race"></div>
+  <aside class="notes">Reader A misses and reads the old value. Writer B updates the DB and deletes the key. A then writes its old value into the cache. Now the stale value lives until its TTL. This is why you always set a TTL, even when you also invalidate.</aside>
+</section>
+
+<section>
+  <h2>Replaying the race</h2>
+  <div id="viz-term-race"></div>
+  <aside class="notes">Real output from cache_race.py, which replays the exact interleaving deterministically. Lab 23.1 step 4 reproduces it against real Redis by adding a sleep in the reader. Plain terms: deterministically means the same result every run; an interleaving is the order in which concurrent steps happen.</aside>
+</section>
+
+<section>
+  <h2>Thundering herd: a hot key expires</h2>
+  <div id="viz-stampede"></div>
+  <aside class="notes">Real output from stampede.py, plus the same model plotted per 10 ms. 2,000 requests per second, a 50 ms DB load, a 1 s TTL. Without coalescing, every request that arrives during the 50 ms reload also misses: 100 DB queries per expiry. With one loader per key, 1. Plain terms: a stampede (thundering herd) is many requests missing at once and all hitting the database; coalescing means letting one request do the work while others wait for its result; jitter means random variation in expiry times.</aside>
+</section>
+
+<section>
+  <h2>More cache failure modes</h2>
+  <div class="cols">
+    <ul class="crosses smaller">
+      <li><b>Stampede</b>: fix with request coalescing, jittered TTLs, serve-stale-while-revalidate</li>
+      <li><b>Cold start</b>: after a flush the hit ratio is 0%. Can the DB take 100% of traffic? If not, warm up or ramp traffic</li>
+      <li><b>Hidden dependency</b>: if the system can't run without the cache, it's an unreplicated database</li>
+      <li><b>Shared-key private data</b>: one user's data served to another. A real, recurring security incident</li>
+    </ul>
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="2|7">
+def get_profile(request):
+    key = "profile"                       # ✗
+    cached = redis.get(key)
+    if cached:
+        return json.loads(cached)
+    profile = db.query(..., request.user_id)
+    redis.set(key, json.dumps(profile))   # ✗
+    return profile
+      </code></pre>
+      <p class="tiny muted">Exercise 3: list every problem. (At least three.)</p>
+    </div>
+  </div>
+  <aside class="notes">Don't give away exercise 3, but point at the two highlighted lines: what does the key depend on, and when does the entry expire? Plain terms: cold start means an empty cache after a restart; jittered TTLs avoid synchronized expiry; serve-stale-while-revalidate returns the old value while one request refreshes it; the key is the name entries are stored under; json.loads converts JSON text to data.</aside>
+</section>
+
+<!-- ============================================================ CDN -->
+<section class="section-slide">
+  <h2>5 · CDNs</h2>
+  <p>A globally distributed cache in front of your origin.</p>
+</section>
+
+<section>
+  <h2>Serving Tokyo from Tokyo</h2>
+  <div id="viz-cdn"></div>
+  <aside class="notes">Light in fiber travels about 200,000 km/s. Tokyo to US-East is roughly 11,000 km, so about 55 ms one way and 110 ms round trip before any processing, and a page load needs several round trips. The edge serves cached content locally and shields the origin from spikes. Plain terms: an origin is your own server holding the original content; an edge server is a CDN machine near users; a cache purge means deleting cached copies; a round trip is request plus response.</aside>
+</section>
+
+<section>
+  <h2>Controlling the CDN with HTTP headers</h2>
+  <div class="cols">
+    <pre><code class="language-http" data-trim data-line-numbers="1-2|4-5|7-8">
+GET /assets/app.3f9a1c.js
+Cache-Control: public, max-age=31536000, immutable
+
+GET /events/42            (public event page)
+Cache-Control: public, max-age=30
+
+GET /api/me               (per-user!)
+Cache-Control: private, no-store
+    </code></pre>
+    <div>
+      <ul class="checks smaller">
+        <li><b>Content-hashed filenames</b> can be cached forever: a new build gets a new name, so you never purge</li>
+        <li>Public responses: short <code>max-age</code> bounds staleness</li>
+        <li>Anything user-specific: <code>private, no-store</code></li>
+      </ul>
+      <div class="callout ai smaller">AI-generated CDN configs often cache by URL path alone, including <code>/api/me</code>. Check what the cache key includes for authenticated responses.</div>
+    </div>
+  </div>
+  <aside class="notes">This is the CDN version of the shared-key bug. The URL /api/me is identical for every user; the response isn't. Plain terms: an HTTP header is a labeled line of extra information sent with a response; Cache-Control tells caches what they may store; public means any cache may store it; private means only the user's own browser; no-store means do not save at all; max-age is how many seconds a copy stays valid; immutable promises the content never changes; a content hash is a fingerprint of the file's bytes put in its name.</aside>
+</section>
+
+<!-- ============================================================ REPLICATION -->
+<section class="section-slide">
+  <h2>6 · Replication</h2>
+  <p>Copies for availability, read scale, and latency, at the cost of lag.</p>
+</section>
+
+<section>
+  <h2>Leader-follower: the vanishing booking</h2>
+  <div id="viz-repl"></div>
+  <aside class="notes">Asynchronous replication: the leader acknowledges before the follower has the write. A read routed to the lagging follower right after the write doesn't see it. The user thinks their booking disappeared and books again. Fix: read-your-writes, e.g., route a user's reads to the leader for a few seconds after they write. Plain terms: a leader (primary) accepts writes and a follower (replica) copies them; replication lag is the delay before a follower has a write; acknowledging means telling the client the write is done.</aside>
+</section>
+
+<section>
+  <h2>Monotonic reads: time goes backwards</h2>
+  <div id="viz-monotonic"></div>
+  <aside class="notes">Two replicas with different lag. Successive reads hit different replicas and the comment count goes 5, then 3. Fix: pin each user (or session) to one replica.</aside>
+</section>
+
+<section>
+  <h2>Sync vs. async, and failover</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>Synchronous</h4>
+      <p>Leader waits for a follower before acknowledging.</p>
+      <p class="good">✓ no acknowledged write is lost</p>
+      <p class="bad">✗ slower; writes stall if the follower is down</p>
+    </div>
+    <div class="card smaller">
+      <h4>Asynchronous</h4>
+      <p>Leader acknowledges immediately.</p>
+      <p class="good">✓ fast</p>
+      <p class="bad">✗ followers lag; leader crash loses recent writes</p>
+    </div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="callout warn smaller"><b>Failover</b>: promote a follower when the leader dies. Danger 1: unreplicated writes are lost. Danger 2: <b>split brain</b>, two nodes both think they're leader (Module 24: fencing).</div>
+    <div class="callout smaller"><b>Multi-leader</b> (e.g., one per region): fast local writes, but concurrent conflicting writes must be resolved, and last-write-wins discards data. Only if you truly need it.</div>
+  </div>
+  <aside class="notes">Most relational setups are leader-follower with async replicas, sometimes with one synchronous replica ("semi-sync"). Plain terms: a node is one machine in the system; fencing is a technique to stop an old leader from acting after a new one is chosen (Module 24); semi-sync means waiting for one follower, not all.</aside>
+</section>
+
+<section>
+  <h2>Leaderless quorums: R + W &gt; N</h2>
+  <div id="viz-quorum" class="quorum"></div>
+  <div id="viz-term-quorum" class="short-term" style="margin-top:6px"></div>
+  <aside class="notes">Dynamo-style: write to W of N replicas, read from R. If R + W > N, any read set overlaps any write set, so at least one replica in the read has the latest acknowledged write. The terminal enumerates every possible read and write set for N = 3. Exercise 6 asks for two settings with N = 5. Plain terms: Dynamo is Amazon's database design that has no single leader; N is the number of copies, W how many must confirm a write, R how many are asked on a read; a quorum is a group big enough that any two overlap.</aside>
+</section>
+
+<!-- ============================================================ PARTITIONING -->
+<section class="section-slide">
+  <h2>7 · Partitioning (sharding)</h2>
+  <p>When data or write load outgrows one machine.</p>
+</section>
+
+<section>
+  <h2>Range vs. hash partitioning</h2>
+  <div id="viz-partition" class="ranges"></div>
+  <aside class="notes">Range partitioning keeps neighbors together, so range scans are cheap, but sequential keys like timestamps send every new write to the last shard. Hash partitioning spreads writes evenly but loses range queries, and with mod N almost every key moves when N changes. Plain terms: a shard is one partition of the data on one machine; a hash is a function that turns a key into a number; mod N is the remainder after dividing by N, the number of shards; a range scan reads all keys between two values.</aside>
+</section>
+
+<section>
+  <h2>Consistent hashing</h2>
+  <div id="viz-ring"></div>
+  <aside class="notes">Servers and keys hash onto the same ring; each key belongs to the next server clockwise. Adding a server only takes keys from its clockwise neighbor. The moved fractions in the side panel are computed live in your browser over 10,000 keys. With one point per server the load is lumpy; virtual nodes fix that. Plain terms: a hash ring is the hash values bent into a circle; a virtual node is one of many points on the ring that a single physical server owns, to even out the load.</aside>
+</section>
+
+<section>
+  <h2>Measured: mod N vs. the ring</h2>
+  <div id="viz-term-ring"></div>
+  <aside class="notes">Real output from sim.py with MD5 hashes and 100,000 keys. Ideal for 4 → 5 is 1/5 = 20% moved. One vnode per server got lucky on movement (8%) but is badly unbalanced: one server owns 47% of keys. With 100 vnodes: 21% moved and every server between 15.6% and 21.7%.</aside>
+</section>
+
+<section>
+  <h2>The hot key problem</h2>
+  <div id="viz-hotkey" class="shards"></div>
+  <aside class="notes">Partitioning by event_id is right for ticketing: booking a seat touches one event, so it's a single-shard transaction. But one giant on-sale event lands on one shard no matter how many shards you have. Mitigations: dedicated capacity for that event, split it by section, or put a queue in front (Module 24). Plain terms: a hot key is one item receiving far more traffic than others; a single-shard transaction is a group of database changes that all succeed or fail together on one machine; a queue holds work waiting to be processed.</aside>
+</section>
+
+<section>
+  <h2>Choosing the partition key</h2>
+  <div class="cols">
+    <div>
+      <ul class="checks smaller">
+        <li>Queries that touch one entity should hit <b>one shard</b></li>
+        <li>High cardinality, evenly spread</li>
+        <li>Ask: "what's the <b>hottest key</b>?"</li>
+        <li>Ask: "which operations become <b>cross-shard</b>?"</li>
+      </ul>
+    </div>
+    <table class="compact">
+      <tr><th>Key for bookings</th><th>Verdict</th></tr>
+      <tr><td><code>event_id</code></td><td class="good">seats of one event together; watch the hot event</td></tr>
+      <tr><td><code>user_id</code></td><td>"my tickets" is local; booking a seat crosses shards</td></tr>
+      <tr><td><code>created_at</code> month</td><td class="bad">all writes hit this month's shard</td></tr>
+      <tr><td><code>venue_country</code></td><td class="bad">low cardinality; one country dominates</td></tr>
+    </table>
+  </div>
+  <div class="callout ai smaller" style="margin-top:12px">AI picks the most obvious field, often a timestamp or a status column. Make it answer the two questions above.</div>
+  <aside class="notes">Exercise 7 critiques created_at month. The table here gives the shape of the answer without the full critique. Plain terms: cardinality is the number of distinct values a column has; a cross-shard operation touches data on several machines; created_at is the timestamp column recording when a row was made.</aside>
+</section>
+
+<!-- ============================================================ CAP -->
+<section class="section-slide">
+  <h2>8 · CAP, PACELC, consistency</h2>
+  <p>What happens during a partition, and what consistency costs the rest of the time.</p>
+</section>
+
+<section>
+  <h2>CAP: during a partition, choose</h2>
+  <div id="viz-cap"></div>
+  <aside class="notes">Stated precisely: when a network partition happens, a node that can't reach the others must either refuse (stay consistent, i.e., linearizable) or answer with possibly stale data (stay available). Partitions aren't optional, so "CA" isn't a real choice for a distributed system. Plain terms: a network partition is a failure that cuts some machines off from others (not the same as data partitioning); consistency here means linearizability, where every read sees the latest write; availability means every request to a working node gets an answer.</aside>
+</section>
+
+<section>
+  <h2>CAP misreadings to avoid</h2>
+  <div class="cols c3">
+    <div class="callout bad smaller"><b>"Pick two of three."</b><br>Partitions aren't optional. CAP is a question about what you do <em>during</em> one.</div>
+    <div class="callout bad smaller"><b>"NoSQL is AP, SQL is CP."</b><br>It depends on configuration and on the operation, often per request.</div>
+    <div class="callout bad smaller"><b>"C" = ACID's C.</b><br>CAP's C is linearizability. ACID's C is "invariants hold."</div>
+  </div>
+  <div class="callout ok smaller" style="margin-top:16px">Ask the useful question for each <b>operation</b>: "If this node can't reach the leader, should <code>book_seat</code> fail or proceed?" (Fail.) "Should <code>view_count</code>?" (Proceed.)</div>
+  <aside class="notes">"We chose CA" in an AI-generated design doc is a red flag. So is "MongoDB is AP" without saying which read and write concerns. Plain terms: NoSQL means databases that are not table-based SQL; ACID is the set of guarantees transactions give (atomic, consistent, isolated, durable); an invariant is a rule that must always hold; a leader is the node that accepts writes.</aside>
+</section>
+
+<section>
+  <h2>PACELC: the trade-off you pay every day</h2>
+  <div id="viz-pacelc"></div>
+  <aside class="notes">Abadi's PACELC: if Partition, choose Availability or Consistency; Else, choose Latency or Consistency. Partitions are rare; the else branch is every request. Synchronous coordination costs a round trip even when nothing is broken.</aside>
+</section>
+
+<section>
+  <h2>The consistency ladder</h2>
+  <div id="viz-ladder" class="ladder"></div>
+  <aside class="notes">Strongest at the top. Each step down is cheaper and more available. The heuristic: spend strong consistency on the few invariants that must never break, and use weaker models everywhere else. Plain terms: linearizable means behaves like a single copy; causal means causally related events appear in the same order for everyone; read-your-writes means you see your own changes; monotonic reads means time never goes backwards for you; eventual means copies converge if writes stop.</aside>
+</section>
+
+<section>
+  <h2>A real system is a mix</h2>
+  <table class="compact">
+    <tr><th>Ticketing feature</th><th>Weakest acceptable</th><th>How you'd provide it</th></tr>
+    <tr><td>Assign seat 14C</td><td><b>Linearizable</b></td><td>Leader DB, unique constraint / row lock, single shard</td></tr>
+    <tr><td>Seat map shading</td><td>Eventual (≤ 5 s)</td><td>Cache with 5 s TTL, replicas</td></tr>
+    <tr><td>Event description</td><td>Eventual (minutes)</td><td>CDN, <code>max-age=300</code></td></tr>
+    <tr><td>"People viewing now"</td><td>Eventual</td><td>Approximate counter, any replica</td></tr>
+  </table>
+  <p class="smaller muted">Exercise 5 asks you to do this for "my tickets", search, and password changes.</p>
+  <aside class="notes">Point out that only one row needs the expensive guarantee. That's typical. Plain terms: a row lock stops others from changing a row until you finish; a unique constraint is a database rule that rejects duplicates; an approximate counter trades exact accuracy for speed.</aside>
+</section>
+
+<!-- ============================================================ PUTTING IT TOGETHER -->
+<section>
+  <h2>Putting it together: the standard web architecture</h2>
+  <div id="viz-arch"></div>
+  <aside class="notes">Learn to draw this from memory and justify every box with a number. Module 24 covers the queue and workers; Module 25 turns this into a written design doc.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong (1/2)</h2>
+  <table class="compact">
+    <tr><th>Failure mode</th><th>What it looks like</th><th>How to catch it</th></tr>
+    <tr><td>Buzzword architectures</td><td>100 users → Kubernetes, Kafka, microservices, three databases</td><td>"What load justifies each component?" Remove anything unjustified</td></tr>
+    <tr><td>Hidden state</td><td>In-memory sessions, local uploads, per-process rate limits</td><td>"What breaks with 3 copies behind an LB?"</td></tr>
+    <tr><td>Caches without TTL or invalidation</td><td><code>cache.set(k, v)</code>, write paths ignore the cache</td><td>Check every write path; require a TTL on every set</td></tr>
+    <tr><td>Shared-key private data</td><td>Caching <code>/api/me</code> by path</td><td>What does the key include for authenticated responses?</td></tr>
+  </table>
+  <aside class="notes">The first row is the most common in design critiques (Lab 23.3). Ask for numbers, then delete boxes. Plain terms: Kubernetes runs containers across machines; Kafka is a message-streaming system; microservices are many small separately deployed services.</aside>
+</section>
+
+<section>
+  <h2>How AI gets this wrong (2/2)</h2>
+  <table class="compact">
+    <tr><th>Failure mode</th><th>What it looks like</th><th>How to catch it</th></tr>
+    <tr><td>CAP misstatements</td><td>"We chose CA"; "MongoDB is AP"</td><td>Ask what happens during a partition for <em>this</em> operation</td></tr>
+    <tr><td>Read-after-write from replicas</td><td>Replica routing added "for scale"</td><td>Trace user journeys against replication lag</td></tr>
+    <tr><td>Bad shard keys</td><td>Timestamp or low-cardinality field</td><td>"Hottest key?" "Which queries go cross-shard?"</td></tr>
+    <tr><td>Unrealistic numbers</td><td>"Redis does millions of ops/s" for any workload</td><td>Make it state assumptions; check against benchmarks</td></tr>
+    <tr><td>Single-process "fixes"</td><td><code>threading.Lock</code> to stop a stampede across 3 servers</td><td>Ask: does this coordinate across machines?</td></tr>
+  </table>
+  <aside class="notes">The last row comes up in Lab 23.1 step 5: a Python lock only coordinates threads in one process.</aside>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Load, data, latency percentile, availability: <b>numbers</b></li>
+      <li>Each component justified; could something simpler work?</li>
+      <li>Stateless app servers? Where do sessions, files, counters live?</li>
+      <li>Liveness vs. readiness; no shared dependency fails all checks</li>
+      <li>TTL on every cache entry; invalidation for every write</li>
+      <li>Cache key includes user, locale, query parameters</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Cold cache? Hot-key expiry?</li>
+      <li>User-specific data in a shared cache or CDN?</li>
+      <li>Which reads go to replicas? Any read-your-writes flows?</li>
+      <li>Partition key, hottest key, cross-shard operations</li>
+      <li>Each invariant's consistency need, actually provided</li>
+      <li>The single point of failure, and what happens when it fails</li>
+    </ul>
+  </div>
+  <aside class="notes">Use this in Lab 23.3 to annotate the AI's design.</aside>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>23.1 Caching, measured</b><br>Zipf load on <code>slow_service.py</code>. Add cache-aside with Redis via the agent and review the diff. Measure hit ratio vs. \(hc + (1-h)b\). Reproduce the stale read and the stampede; test the AI's fix.</div>
+    <div class="callout lab smaller"><b>23.2 Scale out</b><br>nginx + 3 replicas in Docker Compose (ports on 127.0.0.1). Find every piece of hidden state. Kill a container mid-load; add health checks and retries; measure again.</div>
+    <div class="callout lab smaller"><b>23.3 Design critique</b><br>Prompt a local model for a campus ticketing design. Mark each box justified, unjustified, or missing. Re-prompt with numbers and compare.</div>
+  </div>
+  <aside class="notes">Lab 23.2's binding rule matters: published ports bind to 127.0.0.1 so nothing is exposed to the network.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>A page makes 5 parallel backend calls, each slower than its p99 1% of the time. What fraction of page loads include a slow call?</li>
+      <li class="fragment" data-fragment-index="1">Cache 2 ms, DB 40 ms. What hit ratio keeps average latency under 6 ms? How much DB load does 90% → 98% remove?</li>
+      <li class="fragment" data-fragment-index="2">10 shards with <code>hash mod N</code>. Add an 11th: what fraction of keys move? With consistent hashing?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (1) \(1 - 0.99^5 \approx 4.9\%\). (2) \(2h + 40(1-h) < 6 \Rightarrow h > 34/38 \approx 89.5\%\). DB traffic falls from 10% to 2% of requests, a 5× reduction. (3) About 10/11 ≈ 91% (sim.py measured 90.9%). With consistent hashing, about 1/11 ≈ 9%.</p>
+  </div>
+  <aside class="notes">Question 2 is Exercise 2. Show the algebra on the board.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>N = 3 replicas, W = 1, R = 1. Can a read miss the latest write? What about W = 2, R = 2?</li>
+      <li class="fragment" data-fragment-index="1">"We use a Postgres primary with async replicas, so we're CP." Evaluate.</li>
+      <li class="fragment" data-fragment-index="2">An app runs on 3 servers. The AI fixes a cache stampede with <code>threading.Lock()</code>. Does it work?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (4) Yes: R + W = 2 ≤ 3, and quorum.py finds 6 of 9 read/write pairs don't overlap. With 2 + 2 > 3, every pair overlaps. (5) Not as a blanket claim: reads from async replicas can be stale (not linearizable), and a failover can lose acknowledged writes. Writes to the primary during a partition are CP-ish only if the primary is reachable. Ask per operation. (6) Only partly: it coalesces within one process, so up to 3 loads per expiry, and it doesn't help if there are more processes per server. Use a distributed lock or single-flight in the cache, or serve stale while one request refreshes.</p>
+  </div>
+  <aside class="notes">Question 5 is Exercise 8 in short form; the full exercise also asks about failover.</aside>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Every design claim needs <b>numbers</b>: "scalable" means "meets these targets at this load"</li>
+    <li><b>Stateless</b> app servers plus shared stateful stores are the foundation of scaling out</li>
+    <li>Caching: biggest wins, most bugs. <b>Always set a TTL</b>; invalidate by deleting</li>
+    <li>Replication buys availability and read scale; design flows around <b>read-your-writes</b></li>
+    <li>The <b>partition key</b> decides your scalability, your hot spots, and what's hard</li>
+    <li>CAP is about partitions; <b>PACELC</b> reminds you consistency costs latency all the time</li>
+    <li>Spend strong consistency only on <b>invariants that must never break</b></li>
+  </ul>
+  <aside class="notes">Next: distributed systems patterns. Queues, idempotency, sagas, rate limiting, and leader election: the tools for the boxes we left as "queue" and "workers".</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+  const line = (x1, y1, x2, y2, o = {}) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${o.stroke || '#94a3b8'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- fan-out tail
+  Viz.plot('#viz-fanout', {
+    x: [1, 100], y: [0, 100], xlabel: 'parallel backend calls per page', ylabel: '% of pages that hit a slow call', mode: 'sweep', sweepSteps: 60, height: 360,
+    series: [
+      { label: 'each call slow 1% of the time (p99)', f: (n) => 100 * (1 - Math.pow(0.99, n)), color: 3 },
+      { label: 'each call slow 0.1% of the time (p99.9)', f: (n) => 100 * (1 - Math.pow(0.999, n)), color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((n) => { n = Math.max(1, Math.round(n)); return `${n} parallel call${n > 1 ? 's' : ''}: <b>${(100 * (1 - Math.pow(0.99, n))).toFixed(1)}%</b> of pages wait for a slow one if backends are slow 1% of the time; ${(100 * (1 - Math.pow(0.999, n))).toFixed(1)}% at 0.1%.`; })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- vertical vs horizontal
+  (() => {
+    const W = 960, H = 400;
+    const meter = (x, frac, label, color) => rect(x, 60, 60, 280, { fill: '#f1f5f9', stroke: '#cbd5e1', rx: 6 }) + `<rect x="${x}" y="${60 + 280 * (1 - frac)}" width="60" height="${280 * frac}" rx="6" fill="${color}"/>` + text(x + 30, 365, label, { size: 15, fill: '#5b6475' });
+    const server = (x, y, w, h, label, sub, o = {}) => rect(x, y, w, h, { fill: o.fill || '#eef4ff', stroke: o.stroke || '#2563eb' }) + text(x + w / 2, y + h / 2 + 2, label, { size: 18, weight: 800 }) + (sub ? text(x + w / 2, y + h / 2 + 22, sub, { size: 14, fill: '#5b6475' }) : '');
+    const ceiling = line(120, 70, 560, 70, { stroke: '#dc2626', dash: true }) + text(560, 60, 'largest machine you can buy', { size: 15, anchor: 'end', fill: '#dc2626' });
+    const vert = (s, label, frac, extra = '') => svg(W, H, text(330, 30, 'Vertical: scale up', { size: 20, weight: 800, fill: '#2563eb' }) + server(330 - s / 2, 340 - s, s, s, label.split('|')[0], label.split('|')[1]) + meter(820, frac, 'capacity', '#2563eb') + extra);
+    const horiz = (n, frac, extra = '', down = -1) => {
+      let g = text(400, 30, 'Horizontal: scale out', { size: 20, weight: 800, fill: '#059669' }) + server(40, 175, 130, 60, 'LB', '');
+      for (let k = 0; k < n; k++) {
+        const y = 60 + k * (300 / n), hh = Math.min(56, 300 / n - 10);
+        g += line(170, 205, 330, y + hh / 2, { stroke: k === down ? '#fca5a5' : '#94a3b8' }) + server(330, y, 170, hh, k === down ? '✕ down' : `app-${k + 1}`, '', k === down ? { fill: '#fee2e2', stroke: '#dc2626' } : { fill: '#ecfdf5', stroke: '#059669' });
+      }
+      return svg(W, H, g + meter(820, frac, 'capacity', '#059669') + extra);
+    };
+    const frames = [
+      { html: vert(90, '4 cores|16 GB', 0.15), caption: 'One server. Simple: no code changes, no distributed anything.' },
+      { html: vert(170, '16 cores|64 GB', 0.4), caption: 'Scale up: a bigger machine. Still no code changes.' },
+      { html: vert(250, '64 cores|512 GB', 0.85, ceiling), caption: 'Surprisingly far: one big box handles a lot. But there\'s a <b>ceiling</b>, and it\'s still a <b>single point of failure</b>.' },
+      { html: horiz(2, 0.3), caption: 'Scale out: more machines behind a load balancer.' },
+      { html: horiz(5, 0.75), caption: 'No hard ceiling: add servers as load grows, remove them after the on-sale.' },
+      { html: horiz(5, 0.6, text(600, 380, 'one failure = 1/5 of capacity, not 100%', { size: 16, fill: '#dc2626', anchor: 'middle' }), 2), caption: 'Fault tolerance: lose one server, lose a fraction of capacity. <b>Requires stateless app servers.</b>' },
+    ];
+    Viz.frames('#viz-scale', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- stateless terminal (REAL)
+  Viz.terminal('#viz-term-stateless', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'three copies of the app, round robin', cmd: 'python3 stateless.py', outHtml: 'POST /login        -> app-1: <span class="g">200</span>\nGET  /my-tickets   -> app-2: <span class="r">401 not logged in</span>\nGET  /my-tickets   -> app-3: <span class="r">401 not logged in</span>\nGET  /my-tickets   -> app-1: <span class="g">200 tickets for ada</span>\nGET  /my-tickets   -> app-2: <span class="r">401 not logged in</span>', caption: 'Real output. Logged in on app-1; two out of three requests fail. On a laptop with one process you\'d never see it.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stateless graph
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: 'users', cls: 'blue' },
+      { id: 'lb', x: 240, y: 200, shape: 'rect', w: 120, h: 60, label: 'LB', sub: 'round robin' },
+      { id: 'a1', x: 460, y: 80, shape: 'rect', w: 170, h: 60, label: 'app-1', sub: 'sessions{ada}' },
+      { id: 'a2', x: 460, y: 200, shape: 'rect', w: 170, h: 60, label: 'app-2', sub: 'sessions{}' },
+      { id: 'a3', x: 460, y: 320, shape: 'rect', w: 170, h: 60, label: 'app-3', sub: 'sessions{}' },
+      { id: 'redis', x: 760, y: 120, shape: 'db', w: 160, h: 84, label: 'Redis', sub: 'sessions, counters' },
+      { id: 'obj', x: 760, y: 300, shape: 'db', w: 160, h: 84, label: 'object storage', sub: 'uploads' },
+    ];
+    const edges = [{ from: 'u', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' },
+      { from: 'a1', to: 'redis' }, { from: 'a2', to: 'redis' }, { from: 'a3', to: 'redis' }, { from: 'a1', to: 'obj' }, { from: 'a2', to: 'obj' }, { from: 'a3', to: 'obj' }];
+    const shared = Object.fromEntries(['a1-redis', 'a2-redis', 'a3-redis', 'a1-obj', 'a2-obj', 'a3-obj'].map((e) => [e, { hidden: true }]));
+    const frames = [
+      { nodes: { redis: { hidden: true }, obj: { hidden: true } }, edges: shared, packets: [{ from: 'u', to: 'a1', via: ['lb'], label: 'login' }], caption: 'Login lands on app-1, which stores the session in its own memory.' },
+      { nodes: { a2: { cls: 'bad', badge: '401' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'bad' }], caption: 'The next request goes to app-2. It has never seen this session.' },
+      { reset: true, nodes: { a1: { sub: 'no local state' }, a2: { sub: 'no local state' }, a3: { sub: 'no local state' }, redis: { cls: 'ok' }, obj: { cls: 'ok' } }, edges: {}, packets: [{ from: 'a1', to: 'redis', label: 'SET session' }], caption: 'Fix: sessions and counters in Redis, files in object storage. App servers keep nothing between requests.' },
+      { nodes: { a2: { cls: 'ok', badge: '200' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'ok' }, { from: 'a2', to: 'redis', label: 'GET session', delay: 2 }], caption: 'Now any server can handle any request. The LB can add, remove, or replace servers freely.' },
+    ];
+    Viz.graph('#viz-stateless', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- load balancer: RR vs LC + failure
+  (() => {
+    const S = ['s1', 's2', 's3', 's4'];
+    const nodes = [
+      { id: 'c', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: 'clients', cls: 'blue' },
+      { id: 'lb', x: 260, y: 200, shape: 'rect', w: 130, h: 64, label: 'LB' },
+    ].concat(S.map((id, k) => ({ id, x: 560, y: 50 + k * 100, shape: 'rect', w: 150, h: 56, label: `server ${k + 1}` })));
+    const edges = [{ from: 'c', to: 'lb' }].concat(S.map((s) => ({ from: 'lb', to: s })));
+    const q = (arr) => Object.fromEntries(S.map((s, k) => [s, { sub: arr[k] ? '▮'.repeat(arr[k]) + ` ${arr[k]} in flight` : 'idle', cls: arr[k] >= 2 ? 'amber' : '' }]));
+    const tbl = (policy, arr, note) => Viz.util.sideTable(['server', 'in flight'], S.map((s, k) => [`${k + 1}`, String(arr[k])])) + `<p style="font-size:14px;margin-top:8px"><b>${policy}</b><br>${note}</p>`;
+    const pk = (to, label, cls) => ({ from: 'c', to, via: ['lb'], label, cls });
+    const frames = [
+      { nodes: { ...q([0, 0, 0, 0]), lb: { sub: 'round robin' } }, side: tbl('round robin', [0, 0, 0, 0], '1, 2, 3, 4, 1, 2…'), caption: '<b>Round robin</b>: next server in turn. Requests: one slow (report export, 200 ms), then fast ones (8 ms).' },
+      { nodes: q([1, 0, 0, 0]), packets: [pk('s1', 'SLOW', 'amber'), { ...pk('s2', 'fast'), delay: 0.5 }, { ...pk('s3', 'fast'), delay: 1 }, { ...pk('s4', 'fast'), delay: 1.5 }], side: tbl('round robin', [1, 0, 0, 0], 'fast ones finish quickly'), caption: 'Four requests, one per server. The slow one keeps server 1 busy.' },
+      { nodes: q([2, 0, 0, 0]), packets: [pk('s1', 'SLOW', 'amber')], side: tbl('round robin', [2, 0, 0, 0], 'turn 5 → server 1'), caption: 'Another slow request. It\'s server 1\'s turn, so it queues behind the first.' },
+      { nodes: { ...q([3, 0, 0, 0]), s1: { cls: 'bad', sub: '▮▮▮ 3 in flight', badge: 'fast req waits 400 ms' } }, packets: [{ ...pk('s2', 'fast'), delay: 0 }, { ...pk('s3', 'fast'), delay: 0.4 }, { ...pk('s4', 'fast'), delay: 0.8 }, { ...pk('s1', 'fast', 'bad'), delay: 1.2 }], side: tbl('round robin', [3, 0, 0, 0], 'blind to load'), caption: 'A fast request is sent to server 1 too, and waits behind two slow ones. Three idle servers, one long queue: that\'s the p99.' },
+      { reset: true, nodes: { ...q([1, 0, 0, 0]), lb: { sub: 'least connections' } }, side: tbl('least connections', [1, 0, 0, 0], 'pick the server with the fewest in flight'), caption: '<b>Least connections</b>: same requests, but the LB picks the server with the fewest requests in flight.' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s2', 'SLOW', 'amber')], side: tbl('least connections', [1, 1, 0, 0], 'server 1 is busy → server 2'), caption: 'The second slow request avoids busy server 1.' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s3', 'fast', 'ok'), { ...pk('s4', 'fast', 'ok'), delay: 0.5 }, { ...pk('s3', 'fast', 'ok'), delay: 1 }], side: tbl('least connections', [1, 1, 0, 0], 'fast requests flow to idle servers'), caption: 'Fast requests go to idle servers 3 and 4. Nobody waits behind a report export.' },
+      { nodes: { s3: { cls: 'down', badge: 'crashed', sub: '' } }, edges: { 'lb-s3': 'bad' }, packets: [{ ...pk('s3', 'fast'), lost: true }], side: tbl('least connections', [1, 1, 0, 0], 'server 3 looks idle: it gets everything!'), caption: 'Server 3 crashes. Worse: with least connections, a dead server that fails fast looks <b>idle</b>, so it attracts traffic.' },
+      { nodes: { s3: { cls: 'down', badge: 'health ✕✕✕ → removed' } }, edges: { 'lb-s3': { cls: 'faint', label: 'out of rotation' } }, packets: [pk('s4', 'fast', 'ok'), { ...pk('s4', 'fast', 'ok'), delay: 0.5 }], side: tbl('least connections', [1, 1, '–', 1], 'health checks removed server 3'), caption: 'The LB polls <code>/health</code>; after 3 failures in a row it removes server 3. Traffic flows to the others; it re-enters after passing again.' },
+    ];
+    Viz.graph('#viz-lb', { nodes, edges, frames, width: 960, height: 400, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- lb sim terminal (REAL)
+  Viz.terminal('#viz-term-lb', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '4 servers, ~70% utilization, 5% of requests cost 200 ms, the rest 8 ms; 40,000 requests', cmd: 'python3 lb_sim.py', outHtml: 'round robin        mean  137.4 ms   p50  <span class="r">71.8 ms</span>   p99  <span class="r">737.8 ms</span>\nleast connections  mean   45.8 ms   p50   <span class="g">8.0 ms</span>   p99  <span class="g">360.5 ms</span>', caption: 'Real output. Same servers, same requests. Only the choice of server changed.' },
+      { comment: 'what would make round robin fine?', cmd: '# every request costs about the same, or many more servers than in-flight requests', out: '', cls: 'dim', caption: 'Rule: round robin for uniform cheap requests; least connections (or least outstanding requests) when costs vary.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- health checks
+  (() => {
+    const nodes = [
+      { id: 'lb', x: 120, y: 200, shape: 'rect', w: 140, h: 64, label: 'LB', sub: 'polls /health' },
+      { id: 'a1', x: 440, y: 80, shape: 'rect', w: 160, h: 56, label: 'app-1' },
+      { id: 'a2', x: 440, y: 200, shape: 'rect', w: 160, h: 56, label: 'app-2' },
+      { id: 'a3', x: 440, y: 320, shape: 'rect', w: 160, h: 56, label: 'app-3' },
+      { id: 'db', x: 800, y: 200, shape: 'db', w: 150, h: 84, label: 'database', sub: 'primary' },
+    ];
+    const edges = [{ from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' }, { from: 'a3', to: 'db' }];
+    const all = (cls, badge) => ({ a1: { cls, badge }, a2: { cls, badge }, a3: { cls, badge } });
+    const frames = [
+      { nodes: all('ok', '/health ✓'), caption: 'Each app\'s <code>/health</code> runs <code>SELECT 1</code> against the database. "Thorough!"' },
+      { nodes: { db: { cls: 'down', badge: '10 s blip (failover)' } }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: 'The database blips for 10 seconds during a failover.' },
+      { nodes: all('down', '/health ✕'), edges: { 'lb-a1': 'faint', 'lb-a2': 'faint', 'lb-a3': 'faint' }, caption: '<b>Every</b> app fails its health check at the same moment, and the LB removes <b>all</b> of them.' },
+      { nodes: { lb: { cls: 'bad', badge: '503 for everyone' } }, caption: 'Even pages that didn\'t need the DB (cached event pages, static content) now fail. A partial outage became total, and recovery waits for health-check intervals.' },
+      { reset: true, nodes: { ...all('ok', 'live ✓  ready ✓'), lb: { sub: 'routes on readiness' } }, caption: 'Fix: <b>liveness</b> = "the process is up" (restart me if not). <b>Readiness</b> = "I can serve now" (send me traffic).' },
+      { nodes: { db: { cls: 'down', badge: '10 s blip' }, ...all('amber', 'live ✓  degraded') }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: 'Readiness doesn\'t hard-fail on a shared dependency. Apps stay in rotation and serve what they can (cached pages), returning errors only for DB-backed calls.' },
+      { nodes: { db: { cls: 'ok', badge: '' }, ...all('ok', 'live ✓  ready ✓') }, edges: { 'a1-db': '', 'a2-db': '', 'a3-db': '' }, caption: 'The DB recovers and the apps are already in rotation. No thundering re-add.' },
+    ];
+    Viz.graph('#viz-health', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- Zipf + LRU (REAL measured points)
+  (() => {
+    const N = 10000, s = 1.1;
+    const cum = new Float64Array(N + 1);
+    for (let r = 1; r <= N; r++) cum[r] = cum[r - 1] + Math.pow(r, -s);
+    const H = cum[N];
+    Viz.plot('#viz-zipf', {
+      x: [1, 10000], y: [0, 100], logX: true, xlabel: 'k (number of keys, most popular first)', ylabel: '% of requests', mode: 'reveal', height: 360,
+      series: [
+        { label: 'Zipf s=1.1: share of requests to the top k keys', f: (k) => 100 * cum[Math.max(1, Math.min(N, Math.round(k)))] / H, color: 0, caption: 'Zipf: the r-th most popular key gets traffic ∝ 1/r^1.1. Theory says a tiny head carries most of the load.' },
+        { label: 'measured (200,000 requests)', points: [[10, 40.8], [100, 64.8], [1000, 84.6]], color: 1, caption: 'Real sim.py output: top 10 keys (0.1%) get <b>40.8%</b>, top 100 (1%) get <b>64.8%</b>, top 1,000 get 84.6%.' },
+        { label: 'LRU hit ratio with a cache of k entries (measured)', points: [[10, 22.8], [100, 53.0], [1000, 77.8], [5000, 92.5]], color: 2, caption: 'An LRU cache of k entries, replayed on the same requests: 1% of keys cached → <b>53%</b> hits; 10% → 77.8%. LRU trails the ideal because it also admits one-off keys.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache-aside sequence
+  Viz.sequence('#viz-cacheaside', {
+    actors: [{ id: 'c', label: 'client', cls: 'blue' }, { id: 'a', label: 'app' }, { id: 'r', label: 'cache (Redis)', cls: 'purple' }, { id: 'd', label: 'database', cls: 'amber' }],
+    intro: 'GET /events/42 twice',
+    steps: [
+      { from: 'c', to: 'a', label: 'GET /events/42' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: 'nil (miss)', dashed: true, cls: 'red', caption: 'First request: miss.' },
+      { from: 'a', to: 'd', label: 'SELECT … WHERE id=42', time: '50 ms' },
+      { from: 'd', to: 'a', label: 'row', dashed: true },
+      { from: 'a', to: 'r', label: 'SET event:42 … EX 60', cls: 'purple', caption: 'Populate the cache, <b>with a TTL</b> (here 60 s).' },
+      { from: 'a', to: 'c', label: '200 (≈ 52 ms)', dashed: true },
+      { from: 'c', to: 'a', label: 'GET /events/42', time: 'later' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: 'hit', dashed: true, cls: 'green' },
+      { from: 'a', to: 'c', label: '200 (≈ 2 ms)', dashed: true, cls: 'green', caption: 'Second request: hit. The database is never touched.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency vs hit rate
+  Viz.plot('#viz-hitlat', {
+    x: [0, 1], y: [0, 50], xlabel: 'hit ratio h', ylabel: 'average latency (ms)', mode: 'sweep', sweepSteps: 50, height: 290,
+    series: [{ label: 'h·1 ms + (1−h)·50 ms', f: (h) => h * 1 + (1 - h) * 50, color: 0 }],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((h) => `h = ${(100 * h).toFixed(0)}%: average <b>${(h + (1 - h) * 50).toFixed(1)} ms</b>; the DB sees ${(100 * (1 - h)).toFixed(0)}% of requests.`)(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- stale-read race
+  Viz.sequence('#viz-race', {
+    actors: [{ id: 'a', label: 'reader A', cls: 'blue' }, { id: 'r', label: 'cache', cls: 'purple' }, { id: 'd', label: 'database', cls: 'amber' }, { id: 'b', label: 'writer B', cls: 'green' }],
+    intro: 'seats_left:42 is 10; B books a seat',
+    steps: [
+      { from: 'a', to: 'r', label: 'GET seats_left:42' },
+      { from: 'r', to: 'a', label: 'miss', dashed: true },
+      { from: 'a', to: 'd', label: 'SELECT' },
+      { from: 'd', to: 'a', label: '10', dashed: true, caption: 'A has the value 10… and pauses (GC, slow network).' },
+      { from: 'b', to: 'd', label: 'UPDATE → 9', cls: 'green' },
+      { from: 'b', to: 'r', label: 'DELETE seats_left:42', cls: 'green', caption: 'B does everything right: update the DB, delete the key.' },
+      { from: 'a', to: 'r', label: 'SET seats_left:42 = 10', cls: 'red', caption: 'A resumes and writes its <b>old</b> value into the cache.' },
+      { note: 'cache says 10, database says 9: stale until the TTL expires', over: ['a', 'b'], cls: 'bad' },
+      { note: 'always set a TTL, even with invalidation; for counts, a short one', over: ['a', 'b'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- race terminal (REAL)
+  Viz.terminal('#viz-term-race', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: 'replay the interleaving deterministically', cmd: 'python3 cache_race.py', outHtml: 'reader A | GET cache -> None (miss)\nreader A | SELECT from DB -> 10   ...then pauses (GC, slow network)\n<span class="g">writer B | UPDATE DB -> 9\nwriter B | DELETE cache key</span>\n<span class="r">reader A | SET cache = 10</span>\n<span class="y">reader C | GET cache -> 10   (DB says 9: stale until TTL)</span>', caption: 'Real output. Every individual step is correct; the interleaving is the bug.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stampede plot (same model as stampede.py) + real output
+  (() => {
+    const sim = (coalesce) => {
+      const rps = 2000, ttl = 1000, load = 50, T = 3000;
+      let expires = 0, loadingUntil = -1;
+      const buckets = new Array(T / 10).fill(0);
+      for (let t = 0; t < T; t++) {
+        if (t === loadingUntil) expires = t + ttl;
+        for (let r = 0; r < rps / 1000; r++) {
+          if (t < expires) continue;
+          if (coalesce && t < loadingUntil) continue;
+          buckets[Math.floor(t / 10)]++;
+          if (loadingUntil < t) loadingUntil = t + load;
+        }
+      }
+      return buckets.map((v, k) => [k * 10, v]);
+    };
+    const a = sim(false), b = sim(true);
+    const totA = a.reduce((s, p) => s + p[1], 0), totB = b.reduce((s, p) => s + p[1], 0);
+    Viz.plot('#viz-stampede', {
+      x: [0, 3000], y: [0, 24], xlabel: 'time (ms)', ylabel: 'DB queries per 10 ms', mode: 'reveal', height: 330,
+      series: [
+        { label: 'no coalescing', points: a, color: 3, caption: `A hot key with a 1 s TTL, 2,000 req/s, 50 ms reload. Each expiry: every request in the 50 ms reload window misses too (${totA} DB queries in 3 s).` },
+        { label: 'with request coalescing (one loader per key)', points: b, color: 1, caption: `With coalescing, the others wait for the one in-flight load: ${totB} DB queries in 3 s. Real stampede.py: 100 vs 1 per second.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- CDN
+  (() => {
+    const nodes = [
+      { id: 'ut', x: 80, y: 90, shape: 'pill', w: 130, h: 48, label: 'user, Tokyo', cls: 'blue' },
+      { id: 'ul', x: 80, y: 310, shape: 'pill', w: 140, h: 48, label: 'user, London', cls: 'blue' },
+      { id: 'et', x: 330, y: 90, shape: 'rect', w: 150, h: 56, label: 'edge Tokyo', sub: 'CDN PoP', cls: 'purple' },
+      { id: 'el', x: 330, y: 310, shape: 'rect', w: 150, h: 56, label: 'edge London', sub: 'CDN PoP', cls: 'purple' },
+      { id: 'o', x: 760, y: 200, shape: 'rect', w: 170, h: 70, label: 'origin', sub: 'us-east' },
+    ];
+    const edges = [
+      { from: 'ut', to: 'o', id: 'direct', label: '~110 ms RTT', cls: 'dashed' },
+      { from: 'ut', to: 'et', label: '~5 ms' }, { from: 'ul', to: 'el', label: '~5 ms' },
+      { from: 'et', to: 'o', label: 'miss only' }, { from: 'el', to: 'o', label: 'miss only' },
+    ];
+    const frames = [
+      { nodes: { et: { hidden: true }, el: { hidden: true } }, packets: [{ from: 'ut', to: 'o', label: 'GET app.js' }], caption: 'Without a CDN, Tokyo crosses the Pacific: ~110 ms round trip at the speed of light in fiber, several times per page.' },
+      { nodes: { et: { hidden: false }, el: { hidden: false } }, edges: { direct: { hidden: true } }, packets: [{ from: 'ut', to: 'et', label: 'GET app.js' }, { from: 'et', to: 'o', label: 'miss', cls: 'amber', delay: 1 }], caption: 'With a CDN: the first request misses at the Tokyo edge, which fetches from the origin once…' },
+      { nodes: { et: { badge: 'cached' } }, packets: [{ from: 'ut', to: 'et', label: 'hit', cls: 'ok' }], caption: '…and every later Tokyo request is served from Tokyo in a few milliseconds.' },
+      { nodes: { el: { badge: 'cached' }, o: { badge: 'mostly idle' } }, packets: [{ from: 'ul', to: 'el', label: 'hit', cls: 'ok' }, { from: 'ut', to: 'et', label: 'hit', cls: 'ok', delay: 0.3 }], caption: 'Each region warms its own edge. The origin sees a trickle, which also absorbs traffic spikes and some DDoS.' },
+      { nodes: { et: { badge: 'BYPASS' } }, packets: [{ from: 'ut', to: 'o', via: ['et'], label: 'GET /api/me', cls: 'amber' }], caption: 'Per-user responses (<code>Cache-Control: private</code>) pass through the edge uncached. Only public content belongs in the CDN.' },
+    ];
+    Viz.graph('#viz-cdn', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- replication lag (read-your-writes)
+  Viz.sequence('#viz-repl', {
+    actors: [{ id: 'u', label: 'user', cls: 'blue' }, { id: 'a', label: 'app' }, { id: 'l', label: 'leader', cls: 'amber' }, { id: 'f', label: 'follower', cls: 'purple' }],
+    intro: 'async replication, reads routed to the follower "for scale"',
+    steps: [
+      { from: 'u', to: 'a', label: 'book seat 14C' },
+      { from: 'a', to: 'l', label: 'INSERT booking' },
+      { from: 'l', to: 'a', label: 'OK (before replicating)', dashed: true, caption: 'Async: the leader acknowledges immediately.' },
+      { from: 'a', to: 'u', label: 'Booked!', dashed: true, cls: 'green' },
+      { from: 'u', to: 'a', label: 'GET /my-tickets', time: '+200 ms' },
+      { from: 'a', to: 'f', label: 'SELECT bookings' },
+      { from: 'f', to: 'a', label: '[] (lagging)', dashed: true, cls: 'red', caption: 'The follower hasn\'t received the write yet.' },
+      { from: 'a', to: 'u', label: 'no tickets', dashed: true, cls: 'red', caption: '"My booking disappeared!" The user books again, or calls support.' },
+      { from: 'l', to: 'f', label: 'replicate INSERT', dashed: true, time: '+800 ms' },
+      { note: 'fix: read-your-writes, e.g. read from the leader for 5 s after a user writes', over: ['u', 'f'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- monotonic reads
+  Viz.sequence('#viz-monotonic', {
+    actors: [{ id: 'u', label: 'user', cls: 'blue' }, { id: 'r1', label: 'replica 1 (lag 0.1 s)', cls: 'green' }, { id: 'r2', label: 'replica 2 (lag 5 s)', cls: 'purple' }],
+    intro: 'Each page load picks a replica at random',
+    steps: [
+      { from: 'u', to: 'r1', label: 'GET comments' },
+      { from: 'r1', to: 'u', label: '5 comments', dashed: true, cls: 'green' },
+      { from: 'u', to: 'r2', label: 'refresh', time: '+1 s' },
+      { from: 'r2', to: 'u', label: '3 comments', dashed: true, cls: 'red', caption: 'Two comments vanish: time went backwards.' },
+      { from: 'u', to: 'r1', label: 'refresh', time: '+2 s' },
+      { from: 'r1', to: 'u', label: '5 comments', dashed: true, caption: '…and come back. Users report "flickering" data.' },
+      { note: 'fix: pin each user (session) to one replica, e.g. hash(user_id) → replica', over: ['u', 'r2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quorum cells
+  (() => {
+    const N = ['node A', 'node B', 'node C'];
+    const W = [0, 1];
+    const mk = (label, readSet, R, caption, Wset = W) => {
+      const write = { label: `write W=${Wset.length}`, cells: N.map((n, k) => ({ v: Wset.includes(k) ? `${n}: v7` : `${n}: v6`, cls: Wset.includes(k) ? 'ok' : 'dim' })) };
+      const rows = [write];
+      if (readSet) {
+        const hit = readSet.some((k) => Wset.includes(k));
+        rows.push({ label: `read R=${R}`, cells: N.map((n, k) => ({ v: readSet.includes(k) ? (Wset.includes(k) ? 'v7 ✓' : 'v6') : '', cls: readSet.includes(k) ? (Wset.includes(k) ? 'ok' : 'bad') : 'ghost' })), note: hit ? 'sees v7' : 'stale!' });
+      }
+      return { rows, caption };
+    };
+    const frames = [
+      mk(null, null, 0, 'N = 3. The latest write (v7) was acknowledged by W = 2 replicas; C still has v6.'),
+      mk(null, [0, 1], 2, 'Read R = 2 from {A, B}: both have v7.'),
+      mk(null, [0, 2], 2, 'Read from {A, C}: C is stale, but A has v7. Take the newest version.'),
+      mk(null, [1, 2], 2, 'Read from {B, C}: B has v7. Every 2-of-3 read set overlaps every 2-of-3 write set.'),
+      mk(null, [2], 1, 'Now R = 1: R + W = 3, not &gt; 3. Reading only C returns <b>stale</b> v6.'),
+      mk(null, [2], 1, 'W = 1, R = 1 is fastest, but most read/write pairs miss (6 of 9 in the terminal).', [0]),
+    ];
+    Viz.cells('#viz-quorum', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#viz-term-quorum', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: 'enumerate every read set × write set', cmd: 'python3 quorum.py', outHtml: 'N=3 R=1 W=1  R+W>N: <span class="r">False</span>  miss: <span class="r">6/9</span>\nN=3 R=1 W=2  R+W>N: <span class="r">False</span>  miss: <span class="r">3/9</span>\nN=3 R=2 W=2  R+W>N: <span class="g">True </span>  miss: <span class="g">0/9</span>\nN=3 R=1 W=3  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>\nN=3 R=3 W=1  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>', caption: 'Real output (column header shortened). W=3 makes reads cheap but writes fail if any node is down; R=3 the reverse.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- range vs hash partitioning
+  (() => {
+    const keys = ['ada', 'bob', 'cy', 'dee', 'eve', 'fay', 'gus', 'hal', 'ivy', 'jo', 'kim', 'lu'];
+    const hash = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995) >>> 0; h ^= h >>> 15; return h >>> 0; };
+    const colors = ['blue', 'ok', 'purple', 'hl'];
+    const rangeOf = (k) => Math.min(3, Math.floor((k.charCodeAt(0) - 97) / 3));
+    const row = (label, list, fn, note) => ({ label, cells: list.map((k) => ({ v: k, cls: colors[fn(k)], sub: `S${fn(k) + 1}` })), note });
+    const days = ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06', '06-07', '06-08', '06-09', '06-10', '06-11', '06-12'];
+    const dayShard = (d) => Math.min(3, Math.floor((+d.slice(3) - 1) / 3));
+    const frames = [
+      { rows: [row('range: a–c, d–f, g–i, j–l', keys, rangeOf, 'neighbors together')], caption: '<b>Range partitioning</b>: contiguous key ranges per shard. "All users from a to c" is one shard: range scans are cheap.' },
+      { rows: [row('range: a–c, d–f, g–i, j–l', keys, rangeOf), row('range by timestamp', days, dayShard, '')], caption: 'Partition by timestamp instead: each shard owns a date range…' },
+      { rows: [row('range: a–c, d–f, g–i, j–l', keys, rangeOf), { label: 'range by timestamp', cells: days.map((d) => ({ v: d, cls: dayShard(d) === 3 ? 'bad' : 'dim', sub: `S${dayShard(d) + 1}` })), note: 'all new writes → S4' }], caption: '…and <b>every new write</b> lands on the newest shard. Three shards idle, one on fire.' },
+      { rows: [row('range: a–c, d–f, g–i, j–l', keys, rangeOf), row('hash(key) mod 4', keys, (k) => hash(k) % 4, 'spread evenly')], caption: '<b>Hash partitioning</b>: hash(key) mod N spreads keys evenly, but "a to c" now touches every shard.' },
+      { rows: [row('hash(key) mod 4', keys, (k) => hash(k) % 4), { label: 'hash(key) mod 5', cells: keys.map((k) => ({ v: k, cls: hash(k) % 4 === hash(k) % 5 ? 'dim' : 'bad', sub: hash(k) % 4 === hash(k) % 5 ? 'stays' : `→ S${hash(k) % 5 + 1}` })), note: `${keys.filter((k) => hash(k) % 4 !== hash(k) % 5).length}/${keys.length} move` }], caption: 'Add a fifth shard and <b>most keys move</b> (red), because nearly every key\'s remainder changes. Expected: 80%.' },
+    ];
+    Viz.cells('#viz-partition', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistent hashing ring (custom SVG, live stats)
+  (() => {
+    const fmix = (h) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; return h >>> 0; };
+    const hash = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return fmix(h); };
+    const pos = (s) => hash(s) / 4294967296;
+    const COL = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626'];
+    const ring = (n, v) => {
+      const pts = [];
+      for (let s = 0; s < n; s++) for (let k = 0; k < v; k++) pts.push({ p: pos(`S${s}#${k}/15`), s });
+      return pts.sort((a, b) => a.p - b.p);
+    };
+    const owner = (pts, p) => { for (const x of pts) if (x.p >= p) return x.s; return pts[0].s; };
+    // live stats over 10,000 keys
+    const K = 10000;
+    const kp = Array.from({ length: K }, (_, k) => pos(`key${k}`));
+    const kh = Array.from({ length: K }, (_, k) => hash(`key${k}`));
+    const stat = (v) => {
+      const a = ring(4, v), b = ring(5, v);
+      let moved = 0; const load = [0, 0, 0, 0, 0];
+      kp.forEach((p) => { const o = owner(b, p); if (owner(a, p) !== o) moved++; load[o]++; });
+      return { moved: moved / K, min: Math.min(...load) / K, max: Math.max(...load) / K };
+    };
+    const modMoved = kh.filter((h) => h % 4 !== h % 5).length / K;
+    const s1 = stat(1), s32 = stat(32);
+    const pct = (x) => (100 * x).toFixed(1) + '%';
+    const keys = Array.from({ length: 36 }, (_, k) => ({ name: `k${k}`, p: pos(`k${k}`), h: hash(`k${k}`) }));
+    const CX = 250, CY = 205, R = 165;
+    const xy = (p, r) => [CX + r * Math.sin(2 * Math.PI * p), CY - r * Math.cos(2 * Math.PI * p)];
+    const draw = (f) => {
+      const pts = ring(f.n, f.v);
+      const before = f.compare ? ring(4, f.v) : null;
+      let g = `<circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#cbd5e1" stroke-width="6"/>`;
+      g += text(CX, CY - 6, 'hash ring', { size: 18, fill: '#5b6475' }) + text(CX, CY + 16, '0 … 2³²', { size: 14, fill: '#94a3b8', weight: 500 });
+      if (f.keys) keys.forEach((k) => {
+        let o = owner(pts, k.p), moved = false;
+        if (f.mode === 'mod') { o = k.h % 5; moved = k.h % 4 !== k.h % 5; }
+        else if (before) moved = owner(before, k.p) !== o;
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="${moved ? 8 : 6}" fill="${COL[o]}" ${moved ? 'stroke="#111827" stroke-width="3"' : 'stroke="#fff" stroke-width="1.5"'}/>`;
+      });
+      pts.forEach((x) => {
+        const [px, py] = xy(x.p, R);
+        g += `<circle cx="${px}" cy="${py}" r="${f.v > 1 ? 6 : 13}" fill="${COL[x.s]}" stroke="#fff" stroke-width="3"/>`;
+        if (f.v === 1) { const [lx, ly] = xy(x.p, R + 30); g += text(lx, ly + 6, `S${x.s + 1}`, { size: 17, weight: 800, fill: COL[x.s] }); }
+      });
+      if (f.walk) {
+        const k = keys[f.walk];
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="#111827" stroke-width="3"/>`;
+        const o = pts.find((q) => q.p >= k.p) || pts[0];
+        const [ox, oy] = xy(o.p, R);
+        g += `<circle cx="${ox}" cy="${oy}" r="19" fill="none" stroke="#111827" stroke-width="3" stroke-dasharray="4 3"/>`;
+      }
+      const lines = f.side.map((t, k) => `<text x="520" y="${70 + k * 34}" font-size="${t.big ? 22 : 18}" font-weight="${t.big ? 800 : 500}" fill="${t.c || '#1d2433'}">${t.html}</text>`).join('');
+      return svg(960, 410, g + lines);
+    };
+    const frames = [
+      { n: 4, v: 1, side: [{ html: 'Hash each server onto a ring of 2³² positions.', big: true }, { html: 'S1–S4 land wherever their hash falls.' }], caption: 'Four servers, one point each.' },
+      { n: 4, v: 1, keys: true, side: [{ html: 'Hash each key onto the same ring.', big: true }, { html: 'A key belongs to the next server <tspan font-weight="800">clockwise</tspan>.' }, { html: 'Dot color = owning server.' }], caption: 'Keys go clockwise to the first server they meet.' },
+      { n: 4, v: 1, keys: true, walk: 5, side: [{ html: 'Example: the circled key', big: true }, { html: 'walks clockwise to the dashed server.' }], caption: 'Finding the owner: a binary search over sorted server positions.' },
+      { n: 5, v: 1, keys: true, compare: true, side: [{ html: 'Add S5.', big: true }, { html: 'Only keys between S5 and its predecessor move.' }, { html: `Over 10,000 keys (computed now): <tspan font-weight="800" fill="#059669">${pct(s1.moved)} move</tspan>`, c: '#1d2433' }, { html: `hash mod N, 4 → 5: <tspan font-weight="800" fill="#dc2626">${pct(modMoved)} move</tspan>` }], caption: 'Black-outlined keys moved, all to S5. Everything else stays put.' },
+      { n: 5, v: 1, keys: true, mode: 'mod', side: [{ html: 'Compare: hash mod N', big: true }, { html: 'Same keys, shard = hash mod 5 instead of mod 4.' }, { html: `<tspan font-weight="800" fill="#dc2626">${pct(modMoved)}</tspan> of keys change shard (outlined).` }, { html: 'Adding capacity = reshuffling almost everything.' }], caption: 'mod N: nearly every key moves. That\'s a full data migration.' },
+      { n: 5, v: 1, keys: true, side: [{ html: 'But look at the arcs.', big: true }, { html: 'With one point per server, arcs are uneven.' }, { html: `Load per server: <tspan font-weight="800" fill="#dc2626">${pct(s1.min)} … ${pct(s1.max)}</tspan>` }, { html: 'Ideal: 20.0% each.' }], caption: 'One point per server: lumpy ownership.' },
+      { n: 5, v: 32, keys: true, side: [{ html: 'Virtual nodes', big: true }, { html: 'Each server owns 32 points on the ring.' }, { html: `Load per server: <tspan font-weight="800" fill="#059669">${pct(s32.min)} … ${pct(s32.max)}</tspan>` }, { html: `4 → 5 moves ${pct(s32.moved)} (ideal 20%)` }, { html: 'New server takes a little from everyone.' }], caption: 'Many small arcs average out. Real systems use 100–256 vnodes per server.' },
+    ];
+    Viz.custom('#viz-ring', {
+      frames, interval: 2200,
+      init(stage) { stage.classList.add('ring-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- ring terminal (REAL)
+  Viz.terminal('#viz-term-ring', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'Zipf traffic, LRU, mod N, and the ring (MD5, 100,000 keys)', cmd: 'python3 sim.py', outHtml: `<span class="d">top 0.1% of keys (  10) receive 40.8% of requests
+top 1.0% of keys ( 100) receive 64.8% of requests
+top 10.0% of keys (1000) receive 84.6% of requests
+LRU cache of   10 entries (0.1% of keys): hit ratio 22.8%
+LRU cache of  100 entries (1.0% of keys): hit ratio 53.0%
+LRU cache of 1000 entries (10.0% of keys): hit ratio 77.8%
+LRU cache of 5000 entries (50.0% of keys): hit ratio 92.5%</span>
+hash mod N, 4 -> 5 shards: <span class="r">80.0% of keys move</span>
+hash mod N, 10 -> 11 shards: <span class="r">90.9% of keys move</span>
+consistent hashing,   1 vnode(s), 4 -> 5: 8.2% move; load min/max <span class="r">5.3%/47.2%</span>
+consistent hashing, 100 vnode(s), 4 -> 5: <span class="g">21.0% move</span>; load min/max <span class="g">15.6%/21.7%</span>`, caption: 'Real output. Ideal movement for 4 → 5 is 1/5 = 20%. mod N moves 4× that; the ring with vnodes is close to ideal and evenly loaded.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hot key
+  (() => {
+    const mk = (loads, caption, hotCol) => ({
+      rows: loads.map((row, s) => ({ label: `shard ${s + 1}`, cells: row.map((v, k) => ({ v: v === 'H' ? '🔥' : '', cls: v === 'H' ? 'bad' : v === 'x' ? 'blue' : v === 's' ? 'purple' : 'ghost' })), note: `${row.filter((v) => v !== '.').length * 5}%` })),
+      caption,
+    });
+    const pad = (arr) => arr.concat(new Array(24 - arr.length).fill('.'));
+    const r = (n, ch = 'x') => new Array(n).fill(ch);
+    const frames = [
+      mk([pad(r(7)), pad(r(6)), pad(r(7)), pad(r(6))], 'Bookings partitioned by <code>event_id</code>: thousands of small events spread evenly. Each cell ≈ 5% of one shard\'s capacity.'),
+      mk([pad(r(7)), pad(r(6)), r(6).concat(r(18, 'H')), pad(r(6))], 'On-sale for one huge event. All its bookings share one key, so they all land on <b>shard 3</b>, far past 100%. Adding shards doesn\'t help.'),
+      mk([pad(r(7).concat(r(5, 's'))), pad(r(6).concat(r(4, 's'))), pad(r(6).concat(r(5, 's'))), pad(r(6).concat(r(4, 's')))], 'Mitigation: partition the hot event by <code>(event_id, section)</code>, so its sections (purple) spread over all shards. Booking one seat is still single-shard.'),
+      mk([pad(r(7)), pad(r(6)), pad(r(6).concat(r(6, 'H'))), pad(r(6))], 'Or put a <b>queue</b> in front of the hot event and admit buyers at the rate the shard can sustain (Module 24). Or give it dedicated capacity.'),
+    ];
+    Viz.cells('#viz-hotkey', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- CAP with a cut link
+  (() => {
+    const nodes = [
+      { id: 'ca', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: 'client 1', cls: 'blue' },
+      { id: 'n1', x: 330, y: 200, shape: 'rect', w: 160, h: 70, label: 'node 1', sub: 'seat 14C: free' },
+      { id: 'n2', x: 630, y: 200, shape: 'rect', w: 160, h: 70, label: 'node 2', sub: 'seat 14C: free' },
+      { id: 'cb', x: 880, y: 200, shape: 'pill', w: 120, h: 50, label: 'client 2', cls: 'blue' },
+    ];
+    const edges = [{ from: 'ca', to: 'n1' }, { from: 'n1', to: 'n2', label: 'replication', directed: false, id: 'link' }, { from: 'cb', to: 'n2' }];
+    const frames = [
+      { packets: [{ from: 'n1', to: 'n2', label: 'sync' }], caption: 'Two replicas of the seat map, normally in sync.' },
+      { edges: { link: { cls: 'bad', label: '✕ partition' } }, packets: [{ from: 'n1', to: 'n2', lost: true, label: 'sync' }], caption: 'The link between them fails. Both nodes are up; they just can\'t talk.' },
+      { nodes: { n1: { sub: 'seat 14C: client 1', cls: 'amber' } }, packets: [{ from: 'ca', to: 'n1', label: 'book 14C' }], caption: 'Client 1 books 14C on node 1. Node 1 can\'t tell node 2.' },
+      { nodes: { n2: { badge: 'choose!' } }, packets: [{ from: 'cb', to: 'n2', label: 'book 14C?' }], caption: 'Client 2 asks node 2 for the same seat. Node 2 must choose…' },
+      { nodes: { n2: { cls: 'bad', badge: 'C: refuse (error)' } }, packets: [{ from: 'n2', to: 'cb', label: '503 try later', cls: 'bad' }], caption: '<b>Consistent</b>: node 2 refuses because it can\'t confirm the latest state. No double booking, but client 2 gets an error.' },
+      { nodes: { n2: { cls: 'amber', sub: 'seat 14C: client 2', badge: 'A: answer anyway' }, n1: { badge: 'conflict!' } }, packets: [{ from: 'n2', to: 'cb', label: 'booked ✓', cls: 'ok' }], caption: '<b>Available</b>: node 2 answers from what it knows. Client 2 also "gets" 14C. When the link heals: a double-sold seat.' },
+      { nodes: { n2: { cls: '', sub: 'views: 1,204', badge: '' }, n1: { badge: '', sub: 'views: 1,198', cls: '' } }, caption: 'For seats, choose C. For a "people viewing" counter, choose A: slightly wrong numbers are fine. <b>The choice is per operation.</b>' },
+    ];
+    Viz.graph('#viz-cap', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- PACELC tree
+  (() => {
+    const W = 960, H = 400;
+    const box = (x, y, w, h, label, o = {}) => rect(x - w / 2, y - h / 2, w, h, { fill: o.fill || '#fff', stroke: o.stroke || '#64748b' }) + text(x, y + 6, label, { size: o.size || 18, weight: 800, fill: o.color || '#1d2433' });
+    const pieces = [
+      () => box(480, 40, 280, 52, 'Network partition?'),
+      () => line(400, 66, 230, 124) + text(305, 96, 'yes (rare)', { size: 15, fill: '#5b6475', anchor: 'end' }) + box(230, 150, 300, 52, 'PA or PC', { stroke: '#dc2626', color: '#dc2626' }) + text(230, 205, 'available vs. consistent', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => line(560, 66, 730, 124) + text(655, 96, 'else (every request)', { size: 15, fill: '#5b6475', anchor: 'start' }) + box(730, 150, 300, 52, 'EL or EC', { stroke: '#2563eb', color: '#2563eb' }) + text(730, 205, 'low latency vs. consistent', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => box(730, 260, 380, 46, 'EC: wait for a sync replica / quorum', { size: 16 }) + text(730, 300, '+1 round trip on every write, even when healthy', { size: 15, fill: '#dc2626', weight: 500 }),
+      () => box(730, 345, 380, 46, 'EL: ack locally, replicate async', { size: 16 }) + text(730, 385, 'fast, but replicas lag (stale reads)', { size: 15, fill: '#059669', weight: 500 }),
+      () => box(230, 300, 360, 120, '', { fill: '#f8fafc', stroke: '#cbd5e1' }) + text(230, 262, 'Typical pairings', { size: 17, weight: 800 }) + text(230, 292, 'seat assignment: PC / EC', { size: 16, weight: 600, fill: '#dc2626' }) + text(230, 318, 'like / view counts: PA / EL', { size: 16, weight: 600, fill: '#059669' }) + text(230, 344, 'Dynamo-style store: PA / EL by default', { size: 15, weight: 500, fill: '#5b6475' }),
+    ];
+    const caps = [
+      'PACELC (Abadi, 2012) starts with the CAP question…',
+      '…if there is a Partition: Availability or Consistency.',
+      'Else, in normal operation: Latency or Consistency. This branch applies to <b>every</b> request.',
+      'Consistency costs latency even when nothing is broken: a synchronous replica or quorum adds a round trip to every write.',
+      'Skip the wait and you get speed, at the cost of the lag anomalies we just saw.',
+      'Many stores let you choose per request (quorum size, read concern). Pick per operation, not per database.',
+    ];
+    const frames = pieces.map((_, k) => ({ html: svg(W, H, pieces.slice(0, k + 1).map((f) => f()).join('')), caption: caps[k] }));
+    Viz.frames('#viz-pacelc', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistency ladder
+  (() => {
+    const L = [
+      ['Linearizable', 'behaves like one copy; reads see the latest completed write', 'seat assignment, balances, locks', 'bad'],
+      ['Causal', 'causally related ops appear in order everywhere', 'a reply never appears before its comment', 'purple'],
+      ['Read-your-writes', 'you always see your own writes', '"my tickets", profile edits', 'blue'],
+      ['Monotonic reads', 'you never see time go backwards', 'feeds, dashboards', 'blue'],
+      ['Eventual', 'replicas converge if writes stop', 'like counts, search index, recommendations', 'ok'],
+    ];
+    const frames = [];
+    for (let k = L.length - 1; k >= -1; k--) {
+      const shown = k < 0 ? L.map((_, j) => j) : L.map((_, j) => j).filter((j) => j >= k);
+      frames.push({
+        rows: L.map(([name, g, ex, cls], j) => ({ label: name, cells: shown.includes(j) ? [{ v: g, cls, w: 3.2 }, { v: ex, cls: 'dim', w: 2.4 }] : [{ v: '', cls: 'ghost', w: 3.2 }, { v: '', cls: 'ghost', w: 2.4 }] })),
+        caption: k < 0 ? '<b>Up the ladder:</b> more coordination, more latency, less availability. Spend it only where an invariant needs it.' : (k === L.length - 1 ? '<b>Eventual</b>: the cheapest. Any replica answers; they agree eventually.' : `<b>${L[k][0]}</b>: ${L[k][1]}.`),
+      });
+    }
+    Viz.cells('#viz-ladder', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- standard architecture, built up
+  (() => {
+    const nodes = [
+      { id: 'u', x: 60, y: 200, shape: 'pill', w: 100, h: 48, label: 'users', cls: 'blue' },
+      { id: 'cdn', x: 190, y: 200, shape: 'rect', w: 100, h: 56, label: 'CDN', cls: 'purple' },
+      { id: 'lb', x: 320, y: 200, shape: 'rect', w: 100, h: 56, label: 'LB' },
+      { id: 'a1', x: 470, y: 130, shape: 'rect', w: 120, h: 50, label: 'app' },
+      { id: 'a2', x: 470, y: 270, shape: 'rect', w: 120, h: 50, label: 'app' },
+      { id: 'cache', x: 650, y: 60, shape: 'db', w: 130, h: 70, label: 'cache' },
+      { id: 'db', x: 650, y: 200, shape: 'db', w: 130, h: 70, label: 'primary DB' },
+      { id: 'rep', x: 850, y: 200, shape: 'db', w: 130, h: 70, label: 'replica' },
+      { id: 'q', x: 650, y: 340, shape: 'rect', w: 110, h: 48, label: 'queue', cls: 'amber' },
+      { id: 'w', x: 850, y: 340, shape: 'rect', w: 120, h: 48, label: 'workers' },
+      { id: 'obj', x: 850, y: 60, shape: 'db', w: 130, h: 70, label: 'object store' },
+    ];
+    const edges = [
+      { from: 'u', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' },
+      { from: 'a1', to: 'cache' }, { from: 'a2', to: 'cache' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' },
+      { from: 'db', to: 'rep', label: 'async' }, { from: 'a2', to: 'q' }, { from: 'q', to: 'w' }, { from: 'a1', to: 'obj' },
+    ];
+    const ids = nodes.map((n) => n.id);
+    const order = [
+      [['u', 'a1', 'db'], 'Start: one app server and one database. Handles more than you\'d think.'],
+      [['lb', 'a2'], '<b>LB + second app</b>: needed above ~2k RPS per server, and for surviving one server failure. Requires statelessness.'],
+      [['cache'], '<b>Cache</b>: 95% reads with Zipf skew; a few % of keys cached absorbs most reads.'],
+      [['rep'], '<b>Read replica</b>: more read capacity and a failover target. Watch read-your-writes.'],
+      [['cdn', 'obj'], '<b>CDN + object storage</b>: static assets and images near users; uploads off the app servers.'],
+      [['q', 'w'], '<b>Queue + workers</b>: emails, receipts, and anything slow leave the request path (Module 24).'],
+    ];
+    let shown = new Set();
+    const vis = () => Object.fromEntries(ids.map((id) => [id, { hidden: !shown.has(id) }]));
+    const frames = order.map(([add, caption]) => {
+      add.forEach((x) => shown.add(x));
+      const nodesState = vis();
+      add.forEach((x) => { nodesState[x].cls = 'current'; });
+      ids.filter((x) => shown.has(x) && !add.includes(x)).forEach((x) => { nodesState[x].cls = nodes.find((n) => n.id === x).cls || ''; });
+      const f = { nodes: nodesState, caption };
+      if (add.includes('u')) f.edges = { 'u-a1': { hidden: false } };
+      return f;
+    });
+    edges.push({ from: 'u', to: 'a1', id: 'u-a1' }, { from: 'u', to: 'lb', id: 'u-lb' });
+    frames[0].edges = { 'u-a1': { hidden: false }, 'u-lb': { hidden: true } };
+    frames[1].edges = { 'u-a1': { hidden: true }, 'u-lb': { hidden: false } };
+    frames[4].edges = { 'u-lb': { hidden: true } };
+    frames.push({ nodes: Object.fromEntries(ids.map((id) => [id, { hidden: false, cls: nodes.find((n) => n.id === id).cls || '' }])), caption: 'Every box is justified by a number. In a design review, any box without one gets deleted.' });
+    Viz.graph('#viz-arch', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

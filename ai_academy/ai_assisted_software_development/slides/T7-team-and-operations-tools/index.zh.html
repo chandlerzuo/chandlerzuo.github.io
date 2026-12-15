@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>T7 · 团队与运维工具</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* bug report comparison */
+  .br-grid { display: grid; grid-template-columns: 1fr 1.45fr; gap: 18px; }
+  .br-card { border: 2px solid var(--line); border-radius: 10px; padding: 10px 14px; background: #fff; font-size: 16px; }
+  .br-card h4 { margin: 0 0 6px; font-size: 15px; }
+  .br-row { display: grid; grid-template-columns: 96px 1fr; gap: 6px; align-items: baseline; padding: 5px 8px; border-radius: 6px; margin: 3px 0; border-left: 4px solid transparent; transition: background 200ms; }
+  .br-row b { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+  .br-row.on { background: #fffbeb; border-left-color: var(--amber); }
+  .br-row.miss { color: var(--faint); font-style: italic; }
+  .br-card.bad { border-color: #fca5a5; } .br-card.good { border-color: #6ee7b7; }
+  /* runbook walkthrough */
+  .rb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; font-size: 17px; }
+  .rb-doc { background: #fff; border: 2px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .rb-step { padding: 6px 8px; border-radius: 6px; margin: 2px 0; opacity: .45; }
+  .rb-step.on { opacity: 1; background: var(--accent-soft); box-shadow: inset 4px 0 0 var(--accent); }
+  .rb-step.done { opacity: .8; }
+  .rb-step .n { font-weight: 800; color: var(--accent); margin-right: 6px; }
+  .rb-did { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px 16px; font: 15px/1.5 var(--mono); min-height: 250px; white-space: pre-wrap; animation: viz-fade 250ms ease-out; }
+  .rb-did .ry { color: #fde68a; font-weight: 700; } .rb-did .rg { color: #86efac; } .rb-did .rr { color: #fca5a5; } .rb-did .d { color: #64748b; }
+  .rb-head { font: 700 13px var(--font); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; }
+  /* CI dashboard */
+  .ci-jobs { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .ci-job { border: 2px solid var(--line); border-radius: 8px; padding: 6px 12px; font: 700 15px var(--font); background: #fff; display: flex; gap: 8px; align-items: center; }
+  .ci-job .s { font-size: 18px; }
+  .ci-job.ok { border-color: var(--ok); } .ci-job.bad { border-color: var(--bad); background: var(--bad-soft); } .ci-job.skip { opacity: .45; border-style: dashed; }
+  .ci-job.on { box-shadow: 0 0 0 4px #fde68a; }
+  .ci-arrow { color: var(--faint); font-weight: 800; }
+  .ci-log { background: #0f172a; color: #cbd5e1; border-radius: 10px; padding: 10px 14px; font: 14px/1.45 var(--mono); white-space: pre; overflow: hidden; height: 300px; }
+  .ci-log span { display: block; }
+  .ci-log .e { background: rgba(239,68,68,.25); color: #fecaca; display: block; }
+  .ci-log .d { color: #64748b; display: block; }
+  .ci-log .p { color: #86efac; display: block; }
+  /* trace waterfall */
+  .wf { font-size: 14px; }
+  .wf-axis { display: grid; grid-template-columns: 330px 1fr 70px; font: 12px var(--mono); color: var(--muted); margin-bottom: 2px; }
+  .wf-axis .ticks { position: relative; height: 16px; }
+  .wf-axis .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .wf-axis .ticks span:last-child { transform: translateX(-100%); }
+  .wf-axis .ticks span:first-child { transform: none; }
+  .wf-row { display: grid; grid-template-columns: 330px 1fr 70px; align-items: center; height: 21px; }
+  .wf-name { font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+  .wf-name .svc { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+  .wf-lane { position: relative; height: 15px; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), #eef2f7 calc(10% - 1px) 10%); }
+  .wf-bar { position: absolute; top: 0; height: 15px; border-radius: 3px; min-width: 2px; transition: left 250ms, width 250ms, opacity 200ms; }
+  .wf-bar.gateway { background: #64748b; } .wf-bar.checkout-api { background: #2563eb; } .wf-bar.postgres { background: #059669; } .wf-bar.payments-api { background: #d97706; }
+  .wf-bar.wait { background: repeating-linear-gradient(45deg, #dc2626 0 6px, #f87171 6px 12px); }
+  .wf-row.dim { opacity: .3; }
+  .wf-row.on .wf-name { font-weight: 800; }
+  .wf-dur { font: 700 12px var(--mono); color: var(--ink); white-space: nowrap; text-align: right; }
+  .wf-title { font: 700 16px var(--font); margin: 0 0 6px; display: flex; justify-content: space-between; }
+  .wf-legend { display: flex; gap: 14px; font-size: 13px; margin-top: 6px; color: var(--muted); }
+  .wf-legend i { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  /* AI fact check */
+  .fc-row { display: grid; grid-template-columns: 1fr 120px 1fr; gap: 12px; align-items: center; padding: 6px 10px; border-radius: 8px; margin: 4px 0; background: var(--surface); font-size: 17px; }
+  .fc-badge { font: 800 13px var(--font); text-align: center; border-radius: 6px; padding: 4px; letter-spacing: .04em; }
+  .fc-badge.ok { background: var(--ok-soft); color: var(--ok); } .fc-badge.bad { background: var(--bad-soft); color: var(--bad); } .fc-badge.unk { background: var(--amber-soft); color: #92400e; } .fc-badge.hide { visibility: hidden; }
+  .fc-ev { font-size: 15px; color: var(--muted); }
+  /* chat frames */
+  .chat { font-size: 18px; }
+  .chat .cm { padding: 6px 10px; border-radius: 8px; margin: 4px 0; background: var(--surface); }
+  .chat .cm b { color: var(--accent); } .chat .cm .t { font: 13px var(--mono); color: var(--muted); margin-right: 8px; }
+  .chat .cm.flag { background: var(--bad-soft); } .chat .cm.good { background: var(--ok-soft); } .chat .cm.warn { background: var(--amber-soft); }
+  .chat .note { margin-top: 10px; }
+  .su { font-size: 18px; }
+  .reveal .su .card { margin: 0; font-size: 20px; line-height: 1.45; }
+  .reveal .chat .callout.note { font-size: 19px; }
+  .reveal #frames-status .callout { font-size: 19px; }
+  .reveal .cardhead { font-weight: 700; margin: 0 0 4px; }
+  #cells-logs .cell-v { font-size: 16px; }
+  #cells-scope .cell-v { font-size: 15px; }
+  #cells-pct .cell-v { font-size: 15px; }
+  #cells-pct .cell { min-width: 50px; }
+  #cells-pct .cells-label { width: 64px; }
+  #frames-chat .viz-frame, #frames-status .viz-frame, #frames-rerun .viz-frame { animation-duration: 250ms; }
+</style>
+</head>
+<body data-footer="工具箱 T7 · 团队与运维工具">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">工具箱 · T7 · 第 2 学期第 8 周</div>
+  <h1>团队与运维工具</h1>
+  <p class="subtitle">工单、文档、CI、仪表盘、呼叫和事故频道:团队真正沟通的地方。</p>
+  <p class="meta">AI 辅助软件开发 · 90 分钟工作坊</p>
+  <aside class="notes">这套讲义里的所有事故数据都来自实验的生成器(make_incident.py,种子 2026):合成的日志、指标、链路追踪、告警和聊天。展示的数字都是由它计算出来的,终端输出是 jq 和实验检查器的真实运行结果。聊天中的人物都是虚构的。第一天的通俗术语:生产环境 = 客户使用的线上系统;部署 = 把新版本复制到线上服务器;服务 = 持续运行并响应其他程序请求的程序;pod = 服务的一个运行中的副本;日志 = 每个事件一行的文件;指标 = 随时间测量的数字;链路追踪 = 一次请求在程序各步骤中的行程;事故 = 需要协同响应的计划外生产问题;值班人员 = 本周负责响应的人;CI(持续集成)= 构建并测试每次改动的机器人,CD(持续交付)= 发布通过测试的改动;拉取请求 = 在队友评审之后合并代码改动的提议;jq = T5 中用于过滤 JSON 的命令。</aside>
+</section>
+
+<section>
+  <h2>大部分工作发生在代码周围</h2>
+  <div class="cols w60 middle">
+    <div>
+      <ul class="smaller">
+        <li><b>工单</b>说明要构建什么以及为什么</li>
+        <li><b>文档</b>记录做了什么决定,以及如何运行</li>
+        <li><b>CI</b> 告诉你改动是否可行</li>
+        <li><b>仪表盘</b>告诉你生产环境是否健康</li>
+        <li><b>呼叫</b>在它不健康时叫醒你</li>
+        <li><b>事故频道</b>是团队一起修复它的地方</li>
+      </ul>
+    </div>
+    <div class="callout ai">在所有这些工具里,AI 都是<b>快速的起草者</b>,也是<b>不可靠的证人</b>。它几秒钟就能总结一个 300 条消息的频道,也会无比自信地怪错系统。</div>
+  </div>
+</section>
+
+<section>
+  <h2>今天:一起事故,从头到尾</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>问题跟踪器:能被修好的工单</li>
+      <li>团队文档:运维手册、ADR、README</li>
+      <li>CI 仪表盘:红色构建与不稳定测试</li>
+      <li>可观测性:图表、日志搜索、链路追踪</li>
+    </ol>
+    <ol class="smaller" start="5">
+      <li>告警、呼叫、升级</li>
+      <li>事故频道与状态更新</li>
+      <li>安全地配合使用 AI</li>
+    </ol>
+  </div>
+  <div class="callout lab smaller">贯穿示例(也是实验):<b>checkout-api</b>,2026-11-18。14:02 UTC 一次部署,14:08 一次呼叫,14:30 一次回滚。全部为合成数据。</div>
+</section>
+
+<!-- ============================================================ 1. ISSUE TRACKERS -->
+<section class="section-slide">
+  <h2>1 · 问题跟踪器</h2>
+  <p>工单是写给不在场的人的一条消息</p>
+</section>
+
+<section>
+  <h2>一张工单的一生</h2>
+  <div id="graph-ticket"></div>
+  <aside class="notes">GitHub Issues、GitLab、Jira、Linear 都是这个形态,只是状态的名称不同。关键习惯:分诊设置严重程度、优先级、负责人;PR 用"Fixes #N"链接问题,这样合并就会关闭它;重新打开而不是提交重复的工单。工单(issue)是对一个缺陷或任务的共享、可跟踪的记录。分诊 = 按重要性对收到的报告进行分类。合并 = 把 PR 的改动并入主代码。</aside>
+</section>
+
+<section>
+  <h2>差的与好的缺陷报告</h2>
+  <div id="custom-bug"></div>
+  <aside class="notes">逐步讲解这五个部分。差的报告并没有错,只是不可用:读者必须回头问你五个问题。好的报告使用了实验数据中的数字(31 分钟内 182 次 confirm 失败,全部在 v2.31.0 上)。复现(repro)= reproduce:让问题再次出现的步骤。504 是服务器在等待别的东西超时时发送的 HTTP 状态码;"v2.31.0"是版本号。部署就是把该版本发布到线上服务器。</aside>
+</section>
+
+<section>
+  <h2>把任务的范围定得能完成</h2>
+  <div id="cells-scope"></div>
+  <aside class="notes">好的任务有一个结果、一个负责人和一个完成的定义,并且能在几天内完成。"提升 checkout 性能"永远关不掉。而明确范围之后的各个任务,每个都随一个 PR 关闭。</aside>
+</section>
+
+<section>
+  <h2>严重程度、优先级、标签</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th></th><th>含义</th><th>示例</th></tr>
+      <tr><td><b>严重程度</b></td><td>影响有多糟</td><td>S1 故障 … S4 仅外观</td></tr>
+      <tr><td><b>优先级</b></td><td>我们多快会处理它</td><td>P0 立即 … P3 改天</td></tr>
+      <tr><td><b>标签</b></td><td>过滤与分派</td><td><code>bug</code> <code>area:checkout</code> <code>good first issue</code></td></tr>
+    </table>
+    <div class="smaller">
+      <p>严重程度和优先级通常同步变化,但并不总是:</p>
+      <ul class="tight">
+        <li>没人使用的功能里的 S2 缺陷:也许是 P3</li>
+        <li>发布前价格页上的 S4 错字:也许是 P1</li>
+      </ul>
+      <div class="callout tiny">作为团队约定好定义,并写进仓库。如果每个人理解的都不同,"P1"就毫无意义。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>把一切都链接起来</h2>
+  <div id="graph-links"></div>
+  <aside class="notes">六个月之后,有人对 confirm 查询运行 git blame,想知道它为什么这样写。链接让他们可以从那一行代码走到提交、PR、问题、事故和 ADR。PR 描述里的 Fixes #1490 会在合并时自动关闭该问题(GitHub、GitLab)。Git blame(T1)显示每一行最后由谁在哪次提交中改动;ADR 是记录一项设计决策的简短笔记。</aside>
+</section>
+
+<!-- ============================================================ 2. DOCS -->
+<section class="section-slide">
+  <h2>2 · 团队文档</h2>
+  <p>合适的文档,并保持其时效性</p>
+</section>
+
+<section>
+  <h2>哪份文档回答哪个问题?</h2>
+  <table class="smaller">
+    <tr><th>文档</th><th>回答的问题</th><th>生命周期</th></tr>
+    <tr><td><b>README</b></td><td>这是什么?我怎么运行和测试它?</td><td>与代码同寿</td></tr>
+    <tr><td><b>运维手册(runbook)</b></td><td>这条告警触发了。我该一步步做什么?</td><td>每次用到它的事故之后更新</td></tr>
+    <tr><td><b>ADR</b></td><td>为什么我们选了 X 而不是 Y?</td><td>永久保留;被取代而不是被编辑</td></tr>
+    <tr><td><b>设计文档</b></td><td>我们要构建什么,有哪些备选方案和风险?</td><td>构建之前撰写(模块 25)</td></tr>
+    <tr><td><b>事后复盘</b></td><td>发生了什么,为什么,我们要改变什么?</td><td>永久保留,无责</td></tr>
+  </table>
+  <div class="callout warn smaller">过时的运维手册比没有还糟:人们在凌晨 3 点会信任它。把文档放在代码旁边,让同一个 PR 同时更新两者,并标注日期("最后评审")。</div>
+</section>
+
+<section>
+  <h2>一份被真正用起来的运维手册</h2>
+  <div id="custom-runbook"></div>
+  <aside class="notes">实验的运维手册(lab/runbook.md),对照实验中的事故走一遍。左边:运维手册怎么说。右边:响应人员实际做了什么、看到了什么。右边的命令和输出是对生成数据的真实运行。注意第 4 步的表格:"在一次部署后 30 分钟内开始,错误出现在新版本上:回滚"。运维手册 = 响应某一条告警的分步指南。回滚 = 重新部署上一个版本。IC(事故指挥官)是响应工作的唯一协调者。</aside>
+</section>
+
+<section>
+  <h2>ADR 很短</h2>
+  <div class="cols w60">
+    <pre><code class="language-markdown" data-trim>
+# ADR-012: Hold seats with Postgres row locks
+
+Status: Accepted (2026-09-03)
+
+## Context
+Two users can try to buy the same seat at once.
+We need exactly one to succeed.
+
+## Decision
+SELECT ... FOR UPDATE on the seat rows inside the
+confirm transaction.
+
+## Alternatives considered
+- Redis locks: one more system to run; lock expiry edge cases
+- Optimistic version column: more retries under contention
+
+## Consequences
+Confirm holds DB connections for the whole transaction.
+Keep the transaction short: one query for all seats.
+    </code></pre>
+    <div class="smaller">
+      <p>背景 → 决策 → 备选方案 → 后果。一页。</p>
+      <p>绝不编辑已被接受的 ADR。写一份新的来<b>取代</b>它。</p>
+      <div class="callout ai tiny">注意最后一行。v2.31.0 的重构破坏了一年前写下的一个后果。读过这份 ADR 的评审者(或把它作为上下文的智能体)也许能发现。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 3. CI -->
+<section class="section-slide">
+  <h2>3 · CI 仪表盘</h2>
+  <p>读第一个错误,而不是最后一行</p>
+</section>
+
+<section>
+  <h2>阅读一次失败的运行</h2>
+  <div id="custom-ci"></div>
+  <aside class="notes">示意性的 CI 日志,形式类似 GitHub Actions 的输出。顺序:哪个作业最先失败,滚动到第一个错误,是不是我的改动。失败作业的最后几行几乎总是"Process completed with exit code 1",这什么也没告诉你。一次 CI 运行 = 自动构建/测试步骤的一次执行;它被分成若干作业,每个在一台全新的机器上。退出码 0 表示成功,其他都表示失败。</aside>
+</section>
+
+<section>
+  <h2>重跑还是修复?</h2>
+  <div id="frames-rerun"></div>
+</section>
+
+<section>
+  <h2>不稳定测试:隔离<em>并且</em>建工单</h2>
+  <div id="cells-flaky"></div>
+  <aside class="notes">示意性的运行历史。不稳定测试会让所有人习惯于忽视红色构建,真正的失败就是这样被合并进去的。把它隔离(跳过,或移到不阻塞的作业里),让它不再阻塞,并在同一个 PR 里提交一张带有失败日志和负责人的工单。只隔离而不建工单,等于多绕几步的删除。</aside>
+</section>
+
+<!-- ============================================================ 4. OBSERVABILITY -->
+<section class="section-slide">
+  <h2>4 · 可观测性界面</h2>
+  <p>图表、日志搜索和链路追踪</p>
+</section>
+
+<section>
+  <h2>三种信号,三种界面</h2>
+  <table class="smaller">
+    <tr><th>信号</th><th>回答的问题</th><th>开源工具</th><th>查询的样子</th></tr>
+    <tr><td><b>指标</b></td><td>随时间推移,有多少、多快?</td><td>Prometheus + Grafana</td><td class="tiny"><code>histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))</code></td></tr>
+    <tr><td><b>日志</b></td><td>在<i>这个</i>请求上发生了什么?</td><td>Loki、OpenSearch + Grafana / Kibana</td><td class="tiny"><code>{service="checkout-api"} | json | status &gt;= 500</code></td></tr>
+    <tr><td><b>链路追踪</b></td><td>时间花在了哪里?</td><td>Jaeger、Tempo、Zipkin(通过 OpenTelemetry)</td><td class="tiny">按服务、操作、最小耗时搜索;按 trace ID 打开</td></tr>
+  </table>
+  <p class="smaller">指标告诉你<b>有</b>问题以及<b>何时</b>出现。日志告诉你<b>是什么</b>。链路追踪告诉你<b>在哪里</b>。</p>
+  <aside class="notes">模块 19 讲概念。这里我们练习阅读这些界面。实验给你原始数据(metrics.csv、app.log.jsonl、traces/*.json)和一个静态仪表盘,所以用 jq 代替查询语言。可观测性 = 能够从运行中系统的输出(指标、日志、链路追踪)判断它在做什么。Prometheus/Loki/Jaeger/Grafana 是存储和展示它们的程序。PromQL 和 LogQL 是它们的查询语言。</aside>
+</section>
+
+<section>
+  <h2>阅读延迟图表</h2>
+  <div id="plot-latency"></div>
+  <aside class="notes">来自实验数据的真实逐分钟数值。先读标题、单位、坐标轴和时间范围。然后:p50 大约变成了原来的三倍(所有人都变慢了),p95 撞上了恰好 3000 ms 的平坦上限(那是超时,不是测量值)。部署标记与拐点对齐。回滚标记与恢复对齐。p50 是延迟的中位数;p95/p99 是 95%/99% 的请求都比它快的延迟。延迟 = 一个请求花费的时间。超时 = 调用方放弃的时限。</aside>
+</section>
+
+<section>
+  <h2>看错误率,而不是错误数</h2>
+  <div class="cols w60">
+    <div id="plot-errors"></div>
+    <div class="smaller">
+      <p><b>比率</b> = 错误数 ÷ 请求数。<b>计数</b>会随流量增长,即使什么都没坏。</p>
+      <p>这里流量是平稳的(约 120 个请求/分钟),所以两者讲的是同一个故事。在营销高峰期间就不会这样。</p>
+      <div class="callout tiny">在相信任何图表之前:标题、单位、y 轴范围(自动缩放的坐标轴会把噪声看成尖峰)、时间范围、时区。</div>
+    </div>
+  </div>
+  <aside class="notes">来自实验指标的真实逐分钟 5xx 比率。0 到 2 个百分点的背景噪声是"invalid seat id"的 500;事故在 14:22 达到 15.1% 的峰值。5xx 是表示服务器失败的 HTTP 状态码;错误率是失败数除以总请求数。</aside>
+</section>
+
+<section>
+  <h2>p50 和 p95 到底是什么</h2>
+  <div id="cells-pct"></div>
+  <aside class="notes">取自事故前一分钟和事故期间一分钟的二十个真实请求延迟,已排序。p50 是中间值,p95 是 20 个中的第 19 个。只有 20 个样本时,p95 基本上就是第二大的值,所以在小窗口上的百分位数是有噪声的。</aside>
+</section>
+
+<section>
+  <h2>日志搜索:缩小范围,不要滚动</h2>
+  <div id="cells-logs"></div>
+  <aside class="notes">来自实验日志的真实计数。每一步增加一个过滤条件,而且每一步都是可以粘贴进工单的查询。基线检查很重要:部署前的 32 分钟里有 19 条"invalid seat id"500,事故期间的 31 分钟里有 16 条。那是噪声,不是这次事故。状态码 = 服务器随每次回复返回的数字(2xx 成功,4xx 调用方错误,5xx 服务器错误)。版本 = 某个 pod 所运行代码的发布号。</aside>
+</section>
+
+<section>
+  <h2>同样的搜索,用命令来做</h2>
+  <div id="term-logs"></div>
+  <aside class="notes">真实输出,在生成的事故资料包的临时副本中运行。在 Grafana/Loki 或 Kibana 里你会点击这些过滤器;逻辑是一样的。jq 读取 JSON 行;select() 保留匹配的行;sort | uniq -c 统计相同的行(T5)。ts 是时间戳字段。</aside>
+</section>
+
+<section>
+  <h2>链路追踪瀑布图</h2>
+  <div id="custom-trace"></div>
+  <aside class="notes">来自实验 traces/slow.json 和 traces/fast.json 的真实 span,trace ID 与日志行对应。看最宽的条、空隙和阶梯。pool.acquire 然后 SELECT、每个座位一次的阶梯就是 N+1 模式:每个条目一条查询,而不是对所有条目一条查询,而且因为每条查询都要等待连接池里的连接,情况糟糕得多。span = 一个链路追踪内的一个工作单元;瀑布图按开始时间和耗时把 span 画成条。连接池 = 借给请求使用的一组固定的已打开数据库连接;如果全部繁忙,请求就得等待。</aside>
+</section>
+
+<!-- ============================================================ 5. ALERTS -->
+<section class="section-slide">
+  <h2>5 · 告警、呼叫、值班</h2>
+  <p>从指标越过红线,到有人醒来</p>
+</section>
+
+<section>
+  <h2>告警 → 呼叫 → 确认 → 频道 → 缓解 → 状态</h2>
+  <div id="seq-incident"></div>
+  <aside class="notes">时间取自实验的 alert.json 和 chat.md。注意告警与确认之间的 6 分钟:主值班人员的手机是静音的,呼叫在 5 分钟后升级到了备用值班人员。这是关于值班安排的事后复盘发现,而不是关于某个人的。告警 = 针对指标的规则;呼叫 = 送到某个人手机上的告警;确认(ack)= 告诉工具已有人负责。UTC 是用于时间戳的全球统一时区。</aside>
+</section>
+
+<section>
+  <h2>升级策略</h2>
+  <div id="graph-escalate"></div>
+  <aside class="notes">PagerDuty、Opsgenie 或 Grafana OnCall 中的典型策略。确认会停止升级并告诉所有人已有人在处理。确认并不意味着你知道修复方法;它意味着你负责响应。升级 = 把未被确认的呼叫传递给链条中的下一个人。</aside>
+</section>
+
+<section>
+  <h2>好的告警</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <p class="cardhead"><span class="tag green">呼叫某人</span></p>
+      <ul class="tight">
+        <li>用户能感受到的症状:延迟、错误、可用性</li>
+        <li>紧急、真实,并且现在就可处理</li>
+        <li>链接到运维手册和仪表盘</li>
+        <li>针对 checkout 的 <code>p99 &gt; 1500 ms for 5 min</code></li>
+      </ul>
+    </div>
+    <div class="card smaller">
+      <p class="cardhead"><span class="tag amber">改用工单或仪表盘</span></p>
+      <ul class="tight">
+        <li>原因:CPU 80%、某个 pod 重启了一次</li>
+        <li>可以等到早上的事:磁盘用了 70%</li>
+        <li>任何经常触发、而且通常没事的东西</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller"><b>告警疲劳</b>:当大多数呼叫都是噪声时,人们就不再响应呼叫。每一次误报都会让下一次真正的呼叫响应得更慢。</div>
+</section>
+
+<!-- ============================================================ 6. INCIDENT CHANNEL -->
+<section class="section-slide">
+  <h2>6 · 事故频道与状态更新</h2>
+  <p>角色、决策和平实的语言</p>
+</section>
+
+<section>
+  <h2>角色</h2>
+  <div class="cols c3">
+    <div class="card smaller"><p class="cardhead">事故指挥官(IC)</p>协调、分配工作、<b>做决策</b>("我们回滚")。不必是亲自调试的那个人。</div>
+    <div class="card smaller"><p class="cardhead">沟通</p>按计划撰写状态更新,回答相关方,让他们不要介入调查。</div>
+    <div class="card smaller"><p class="cardhead">调查者</p>深入仪表盘、日志、链路追踪。发布附带证据的发现,而不是预感。</div>
+  </div>
+  <ul class="checks smaller">
+    <li>在频道里明确说出谁担任哪个角色</li>
+    <li><b>先缓解</b>(回滚、故障转移、关闭开关);以后再找根本原因</li>
+    <li>把决策连同时间戳写下来:那就是事后复盘的时间线</li>
+  </ul>
+</section>
+
+<section>
+  <h2>回放这个频道</h2>
+  <div id="frames-chat"></div>
+  <aside class="notes">摘自实验 chat.md 的片段。指出好的做法(明确的角色、附带理由的决策、把安全问题分开处理)、有风险的做法(粘贴令牌和邮箱),以及总结工具会很乐意重复的红鲱鱼。Bearer 令牌是证明身份的秘密字符串;任何持有它的人都可以冒充该用户。脱敏(redact)= 在分享之前替换敏感文本。</aside>
+</section>
+
+<section>
+  <h2>客户能读懂的状态更新</h2>
+  <div id="frames-status"></div>
+  <aside class="notes">规则:平实的语言,只陈述已确认的事实,不含内部名称(pod、PR、人名),不指责,并且每一条非最终的发布都要写明下一次更新的时间。差的版本在公开场合猜测原因,而且猜错了。状态页 = 客户阅读故障更新的公开网页。缓解 = 在了解根本原因之前先减少对客户的伤害。</aside>
+</section>
+
+<section>
+  <h2>在团队聊天中提好问题</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <p class="cardhead"><span class="tag red">会被忽略</span></p>
+      <p>"有人了解 checkout 吗?"</p>
+      <p>"CI 是不是坏了?"</p>
+      <p class="tiny muted">读者要先问三个问题才能帮上忙。</p>
+    </div>
+    <div class="card smaller">
+      <p class="cardhead"><span class="tag green">会得到回答</span></p>
+      <p>"我的 PR #1490 上 CI 在 <code>test_confirm_query_count</code> 失败了(链接)。本地能通过,<code>main</code> 是绿的。预期 ≤ 2 条查询,实际 6 条。还有别人遇到这个吗?"</p>
+      <p class="tiny muted">目标 · 你试过什么 · 确切的错误 + 链接 · 你预期的是什么。</p>
+    </div>
+  </div>
+  <div class="callout warn smaller">绝不要把密钥或客户数据粘贴到聊天里。频道会被归档、可搜索、会被导出。如果发生了:说出来,删除它,<b>轮换密钥</b>。</div>
+</section>
+
+<!-- ============================================================ 7. AI -->
+<section class="section-slide">
+  <h2>7 · 在团队工具中使用 AI</h2>
+  <p>快速的起草者,不可靠的证人</p>
+</section>
+
+<section>
+  <h2>核实 AI 的事故总结</h2>
+  <div id="custom-fc"></div>
+  <aside class="notes">这是针对实验(已脱敏的)聊天记录的典型小模型总结的合成版本,为幻灯片而写,并非取自某一个模型。这里的每一个失败都是学生应当预料到的:重复声音最大的理论、采用某人说"已缓解"的时间、编造数字、丢掉较安静的那条线索。</aside>
+</section>
+
+<section>
+  <h2>粘贴之前先脱敏,然后检查</h2>
+  <div id="term-scan"></div>
+  <aside class="notes">实验 check_incident.py 的真实输出。scan 会标记 Bearer 令牌、形似令牌的字符串和邮箱,并截断打印的内容,这样检查器本身不会扩散密钥。facts 把你的答案与根据数据重新计算的值比较;两个 WRONG 行是最常见的两个错误。</aside>
+</section>
+
+<section>
+  <h2>AI 在哪里有帮助,在哪里有害</h2>
+  <table class="tiny">
+    <tr><th>用途</th><th>风险</th><th>缓解措施</th></tr>
+    <tr><td>总结冗长的频道</td><td>重复声音最大的理论;编造数字;"也许"变成"根本原因"</td><td>要求引用;标出不确定之处;核实每项说法</td></tr>
+    <tr><td>根据链路追踪或聊天起草工单</td><td>没有复现步骤;范围看似合理实则错误</td><td>使用模板;最终文本由你负责</td></tr>
+    <tr><td>起草状态更新</td><td>泄露内部细节;过早显得很确定</td><td>在提示词里写明规则;每一条发布都由人批准</td></tr>
+    <tr><td>编写日志/指标查询</td><td>错误的字段名悄悄地什么也匹配不到</td><td>检查数量不为零且合理</td></tr>
+    <tr><td><b>任何用途</b></td><td><b>粘贴令牌、客户数据、内部细节</b></td><td><b>只用经批准的工具;脱敏;扫描</b></td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 在团队工具上如何出错</h2>
+  <table class="tiny">
+    <tr><th>失败类型</th><th>来自实验的示例</th><th>如何发现 / 预防</th></tr>
+    <tr><td>幻觉出的根本原因</td><td>"由数据库故障转移演练引起"</td><td>对照日志、指标、链路追踪核对说法</td></tr>
+    <tr><td>编造的数字</td><td>"约 500 名客户受影响"(没人统计过)</td><td>自己计算:182 次 confirm 失败</td></tr>
+    <tr><td>时间来自聊天而不是数据</td><td>"14:36 恢复"</td><td>指标在 14:33 恢复</td></tr>
+    <tr><td>丢失的帖子串</td><td>后续事项里缺少令牌泄露</td><td>与后续事项清单做对比</td></tr>
+    <tr><td>泄露敏感数据</td><td>把带有令牌和邮箱的原始聊天粘贴了出去</td><td>脱敏、扫描、只用经批准的工具</td></tr>
+    <tr><td>过度确定的公开更新</td><td>14:22 发布"根本原因:数据库"</td><td>只有已确认的事实才能公开</td></tr>
+    <tr><td>含糊的生成工单</td><td>"调查 checkout 变慢"</td><td>带复现步骤和证据的模板</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>评审检查清单</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="tight smaller">
+        <li>不在场的人也能依据工单复现缺陷吗?</li>
+        <li>有证据(查询、trace ID、面板),而不是"看日志"吗?</li>
+        <li>每个数字和时间都是根据数据计算出来的吗?</li>
+        <li>任务范围明确,并有完成的定义吗?</li>
+        <li>PR ↔ 问题 ↔ 事故相互链接吗?</li>
+      </ul>
+      <ul class="tight smaller">
+        <li>状态更新:平实、已确认、有下次更新的时间吗?</li>
+        <li>不稳定测试的隔离有工单和负责人吗?</li>
+        <li>每次粘贴都已脱敏,并且粘贴到经批准的工具吗?</li>
+        <li>AI 的每项说法都能追溯到某条消息、日志或指标吗?</li>
+        <li>事故之后运维手册更新了吗?</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T7.1 处理一起模拟事故</b><br>告警、仪表盘、1.1 万条日志、链路追踪、运维手册、聊天。找出 12 个事实(会被检查),写缺陷工单、一张安全工单和三条状态更新;脱敏、用 AI 总结、再核实它。</div>
+    <div class="callout lab smaller"><b>T7.2 工单与文档</b><br>在你的 P2 仓库中:一份缺陷报告、一个范围明确的任务、一个 good-first-issue、一份 ADR,以及针对你最可能出现的故障的运维手册。与 AI 的运维手册对比。</div>
+    <div class="callout lab smaller"><b>T7.3 阅读一次红色的 CI 运行</b><br>三份失败的 CI 日志:真实失败、不稳定的超时、连锁失败。找到第一个真正的错误,决定重跑还是修复,写出评论或工单。</div>
+  </div>
+  <p class="smaller muted">文件:<code>toolkit/T7-team-and-operations-tools/lab/</code>(<code>make_incident.py</code>、<code>check_incident.py</code>、<code>runbook.md</code>、<code>TASKS.md</code>)。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>p95 延迟跳到 3000 ms 并且完全保持平坦。这条平线告诉你什么?</li>
+      <li class="fragment" data-fragment-index="1">p99 翻了一倍,但 p50 没变。哪些人受到了影响?</li>
+      <li class="fragment" data-fragment-index="2">一条链路追踪显示同一个 12 ms 的 <code>SELECT</code> 连续出现五次,每次之前都有 300 ms 的等待。缺陷是什么?</li>
+      <li class="fragment" data-fragment-index="3">你的模型总结写着"根本原因:数据库故障转移;约 500 名用户受影响"。你该怎么处理它?</li>
+    </ol>
+  </div>
+  <div class="fragment tiny" data-fragment-index="4">
+    <p><b>答案:</b>(1) 这是个上限:请求在 3000 ms 超时了,所以真实延迟未知(而且更糟)。(2) 一小部分请求非常慢;典型请求没问题。去找某一个端点、某一个 pod 或某一类输入。(3) N+1:每个条目一条查询,而不是对所有条目一条查询,每条都要等待数据库连接;用一条 <code>WHERE id IN (…)</code> 查询修复。(4) 两者都视为未经验证。对照数据库指标和部署时间线核对数据库的说法(演练是在副本上;所有错误都在 v2.31.0 上);根据日志计算影响(182 次 confirm 失败)。在它被带到任何地方之前先更正这份总结。</p>
+  </div>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>代码周围的工具是团队沟通的地方。为不在场的人而写。</li>
+    <li>缺陷报告:复现、预期与实际、证据、范围。任务:一个结果,完成的标准。</li>
+    <li>图表:单位、百分位数、速率与计数、部署标记、上限。日志:每次缩小一个过滤条件。链路追踪:最宽的条、阶梯。</li>
+    <li>事故:确认、频道、角色、先缓解、按计划更新、写下决策</li>
+    <li>AI 起草很快,作证很差。核实每一项说法,计算每一个数字,粘贴之前先脱敏。</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { h, esc } = Viz.util;
+
+  // ---------------------------------------------------------------- real data (lab generator, seed 2026)
+  const P50 = [57,54,57,55,69,54,57,54,53,59,45,58,65,60,54,51,60,62,53,54,57,66,53,57,58,56,58,53,59,55,57,53,55,97,118,128,147,144,153,152,165,149,178,167,151,148,193,179,207,198,182,198,204,198,185,179,176,201,192,211,159,84,104,55,59,57,55,54,57,59,52,54,57,54,56,55,53,63,58,51,55,55,62,59,52,56,57,55,69,53];
+  const P95 = [178,161,164,183,176,152,197,155,145,156,155,176,203,159,171,169,152,198,147,138,160,197,176,160,191,191,169,178,165,132,215,158,411,994,1632,1410,1494,1422,1896,1947,3000,3000,3000,2590,3000,1728,3000,3000,3000,3000,3000,3000,3000,3000,3000,1994,3000,3000,3000,3000,3000,1088,3000,204,157,177,182,210,172,188,177,168,146,187,165,207,212,182,189,186,193,186,186,146,158,191,173,161,210,183];
+  const ERR = [0.9,0.0,0.0,0.0,0.9,0.8,0.0,0.0,0.8,0.0,0.8,0.0,0.0,0.0,0.8,0.0,0.8,0.0,0.8,0.0,0.9,0.8,0.0,0.8,1.8,0.9,0.8,0.8,0.8,0.8,0.8,0.0,0.0,0.0,2.3,3.2,0.9,2.3,4.3,2.3,5.9,6.5,8.9,5.6,9.4,3.3,6.7,11.2,12.2,12.5,7.7,9.3,15.1,7.9,14.0,4.9,6.6,12.4,10.0,8.8,9.0,1.7,6.3,0.0,1.6,0.8,0.0,0.0,0.0,0.0,0.0,0.9,0.0,0.0,0.0,0.0,0.0,0.8,0.0,0.0,0.0,0.0,0.0,0.0,0.8,0.0,0.9,0.0,0.0,0.9];
+  const pts = (arr) => arr.map((v, k) => [k, v]);
+  const vline = (x, y) => [[x, 0], [x, y]];
+
+  // ---------------------------------------------------------------- ticket lifecycle
+  Viz.graph('#graph-ticket', {
+    width: 960, height: 380, directed: true, interval: 1700,
+    nodes: [
+      { id: 'new', x: 70, y: 190, shape: 'pill', w: 110, h: 48, label: '新建' },
+      { id: 'tri', x: 235, y: 190, shape: 'pill', w: 130, h: 48, label: '已分诊', sub: 'S2 · P1 · 负责人' },
+      { id: 'prog', x: 420, y: 190, shape: 'pill', w: 140, h: 48, label: '进行中' },
+      { id: 'rev', x: 630, y: 190, shape: 'pill', w: 130, h: 48, label: '评审中', sub: 'PR #1490' },
+      { id: 'done', x: 890, y: 190, shape: 'pill', w: 130, h: 48, label: '完成' },
+      { id: 'dup', x: 235, y: 330, shape: 'pill', w: 170, h: 44, label: '已关闭:重复' },
+      { id: 'blk', x: 420, y: 60, shape: 'pill', w: 130, h: 44, label: '被阻塞', sub: '等待 #1488' },
+      { id: 'reopen', x: 760, y: 330, shape: 'pill', w: 130, h: 44, label: '已重新打开' },
+    ],
+    edges: [
+      { from: 'new', to: 'tri', id: 'a' }, { from: 'tri', to: 'prog', id: 'b' }, { from: 'prog', to: 'rev', id: 'c' }, { from: 'rev', to: 'done', id: 'd', label: '合并 PR' },
+      { from: 'tri', to: 'dup', id: 'x' }, { from: 'prog', to: 'blk', id: 'y' }, { from: 'blk', to: 'prog', id: 'y2' }, { from: 'rev', to: 'prog', id: 'z' },
+      { from: 'done', to: 'reopen', id: 'r', label: '缺陷复现' }, { from: 'reopen', to: 'prog', id: 'r2' },
+    ],
+    frames: [
+      { nodes: { new: 'current' }, caption: '有人提交了 <b>#1490</b>:"自 v2.31.0 起 confirm 返回 504"。它以<b>新建</b>状态开始。' },
+      { nodes: { new: 'visited', tri: 'current' }, edges: { a: 'ok' }, caption: '<b>分诊</b>(每天一次,或由值班人员进行):它是真的吗?严重程度和优先级?谁负责?标签:<code>bug</code>、<code>area:checkout</code>。' },
+      { nodes: { tri: 'visited', dup: 'amber' }, edges: { x: 'hl' }, caption: '如果已经有人提交过,就把它作为<b>重复</b>关闭并链接原始工单,让讨论集中在一个地方。' },
+      { nodes: { dup: '', prog: 'current' }, edges: { x: '', b: 'ok' }, caption: '负责人开始工作。一张工单,一个负责人,一个结果。' },
+      { nodes: { blk: 'amber' }, edges: { y: 'hl', y2: 'hl' }, caption: '被另一张工单<b>阻塞</b>?说出来,并链接它。悄无声息的停滞看起来像在进展。' },
+      { nodes: { blk: '', prog: 'visited', rev: 'current' }, edges: { y: '', y2: '', c: 'ok', z: 'hl' }, caption: '写着 <code>Fixes #1490</code> 的 PR 把它转入评审。评审者可以要求修改,把它退回进行中。' },
+      { nodes: { rev: 'visited', done: 'ok' }, edges: { z: '', d: 'ok' }, caption: '合并 PR 会自动关闭该问题(GitHub、GitLab),并建立双向链接。' },
+      { nodes: { reopen: 'bad' }, edges: { r: 'bad', r2: 'bad' }, caption: '如果它再次出现,请<b>重新打开</b>它而不是新建一张,这样历史(和先前的修复)就保存在一起。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bad vs good bug report
+  (() => {
+    const secs = [
+      { k: '标题', bad: 'Checkout 坏了', good: '自 v2.31.0 部署以来,约四分之一的 confirm 请求返回 504' },
+      { k: '复现', bad: null, good: '在正常流量下,对任何运行 v2.31.0 的 pod 执行 <code>POST /v1/holds/{id}/confirm</code>' },
+      { k: '预期', bad: '不工作', good: '300 ms 内返回 200。实际:26% 的 confirm 在 3000 ms 后返回 504;其余的要花数秒' },
+      { k: '证据', bad: '看日志', good: '<code>jq \'select(.status&gt;=500) …\'</code> → 255 个失败中 182 个在 confirm 上;trace <code>ede441aa…</code>;p95 面板' },
+      { k: '范围', bad: null, good: '运行 v2.31.0 的全部 3 个 pod;v2.30.4 不受影响;14:02–14:33 UTC;已通过回滚缓解' },
+    ];
+    let badRows = [], goodRows = [];
+    const caps = [
+      '同一个缺陷的两份报告。队友不用问你任何事,就能根据哪一份采取行动?',
+      '<b>标题</b>:什么坏了、在哪里、从什么时候开始。可搜索,在 200 个问题的列表里也能一眼扫过。',
+      '<b>复现步骤</b>:差的那份完全缺失。如果没人能复现它,就没人能确认修复。',
+      '<b>预期与实际</b>,附带数字。"不工作"可能意味着十种不同的事情。',
+      '<b>证据</b>:确切的查询及其结果、trace ID、仪表盘面板。"看日志"的意思是"你自己去找"。',
+      '<b>范围与影响</b>:谁、多少、从什么时候、当前状态。这决定了严重程度和优先级。',
+    ];
+    Viz.custom('#custom-bug', {
+      interval: 2000, frames: caps.map((c) => ({ caption: c })),
+      init(stage) {
+        const g = h('div', { class: 'br-grid' });
+        const bad = h('div', { class: 'br-card bad', html: '<h4><span class="tag red">差</span></h4>' });
+        const good = h('div', { class: 'br-card good', html: '<h4><span class="tag green">好</span></h4>' });
+        secs.forEach((s) => {
+          const b = h('div', { class: 'br-row' + (s.bad ? '' : ' miss'), html: `<b>${s.k}</b><span>${s.bad || '(缺失)'}</span>` });
+          const gd = h('div', { class: 'br-row', html: `<b>${s.k}</b><span>${s.good}</span>` });
+          bad.append(b); good.append(gd); badRows.push(b); goodRows.push(gd);
+        });
+        g.append(bad, good); stage.append(g);
+      },
+      render(f, i) {
+        badRows.forEach((r, k) => r.classList.toggle('on', k === i - 1));
+        goodRows.forEach((r, k) => r.classList.toggle('on', k === i - 1));
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- scoped tasks
+  Viz.cells('#cells-scope', {
+    interval: 2000,
+    frames: [
+      { rows: [{ label: '含糊', cells: [{ v: '提升 checkout 性能', w: 12, cls: 'bad' }] }], caption: '这永远关不掉。怎样算完成?谁来做?你怎么知道?' },
+      { rows: [{ label: '含糊', cells: [{ v: '提升 checkout 性能', w: 12, cls: 'dim' }] }, { label: '明确', cells: [{ v: '在 confirm_hold 中用一条查询取所有座位', sub: '完成标准:测试断言查询数 ≤ 2', w: 4, cls: 'ok' }, { v: 'confirm 的负载测试', sub: '完成标准:在 CI 中以 5 rps 运行 10 分钟', w: 4, cls: 'ok' }, { v: '连接池饱和告警', sub: '完成标准:达到 90% 并持续 2 分钟时触发', w: 4, cls: 'ok' }] }], caption: '三个任务,每个都有一个结果和一个你可以检查的<b>完成标准</b>。' },
+      { rows: [{ label: '含糊', cells: [{ v: '提升 checkout 性能', w: 12, cls: 'dim' }] }, { label: '明确', cells: [{ v: '在 confirm_hold 中用一条查询取所有座位', sub: 'P1 · lee', w: 4, cls: 'ok' }, { v: 'confirm 的负载测试', sub: 'P2 · lee', w: 4, cls: 'ok' }, { v: '连接池饱和告警', sub: 'P2 · alex', w: 4, cls: 'ok' }] }, { label: '父级', cells: [{ v: '事故 2026-11-18 的后续事项(链接以上三项)', w: 12, cls: 'blue' }] }], caption: '每个都有优先级和负责人;一个父级问题把它们链接起来。每个都在几天内随一个 PR 关闭。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- links graph
+  Viz.graph('#graph-links', {
+    width: 960, height: 360, directed: false, interval: 1600,
+    nodes: [
+      { id: 'code', x: 110, y: 180, shape: 'rect', w: 160, h: 56, label: 'confirm.py:88', sub: 'git blame' },
+      { id: 'commit', x: 320, y: 180, shape: 'rect', w: 140, h: 56, label: '提交 4e1c0a2' },
+      { id: 'pr', x: 520, y: 180, shape: 'rect', w: 140, h: 56, label: 'PR #1491', sub: '"Fixes #1490"' },
+      { id: 'issue', x: 730, y: 180, shape: 'rect', w: 140, h: 56, label: '问题 #1490' },
+      { id: 'inc', x: 730, y: 60, shape: 'rect', w: 200, h: 56, label: '事故 2026-11-18', sub: '事后复盘' },
+      { id: 'adr', x: 520, y: 310, shape: 'rect', w: 140, h: 56, label: 'ADR-012', sub: '行锁' },
+      { id: 'sec', x: 900, y: 310, shape: 'rect', w: 120, h: 52, label: '#1492', sub: '令牌泄露' },
+    ],
+    edges: [{ from: 'code', to: 'commit', id: 'a' }, { from: 'commit', to: 'pr', id: 'b' }, { from: 'pr', to: 'issue', id: 'c' }, { from: 'issue', to: 'inc', id: 'd' }, { from: 'pr', to: 'adr', id: 'e' }, { from: 'inc', to: 'sec', id: 'f' }],
+    frames: [
+      { nodes: { code: 'current', commit: { hidden: true }, pr: { hidden: true }, issue: { hidden: true }, inc: { hidden: true }, adr: { hidden: true }, sec: { hidden: true } }, caption: '六个月后:"这个查询为什么这样写?"' },
+      { nodes: { commit: { hidden: false, cls: 'blue' } }, edges: { a: 'blue' }, caption: '<code>git blame</code> → 提交。' },
+      { nodes: { pr: { hidden: false, cls: 'blue' } }, edges: { b: 'blue' }, caption: '提交 → 它的 PR,连同评审讨论。' },
+      { nodes: { issue: { hidden: false, cls: 'blue' }, adr: { hidden: false, cls: 'purple' } }, edges: { c: 'blue', e: 'blue' }, caption: 'PR → 它修复的问题,以及它所遵循的 ADR。' },
+      { nodes: { inc: { hidden: false, cls: 'amber' }, sec: { hidden: false, cls: 'amber' } }, edges: { d: 'blue', f: 'blue' }, caption: '问题 → 发现它的事故 → 其他后续事项。每一跳都是某个人添加的链接。没有它们,"为什么"就丢了。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- runbook walkthrough
+  (() => {
+    const steps = [
+      { t: '<span class="n">1</span><b>确认并通告。</b>确认呼叫。开启 <code>#inc-…</code>。说明谁是 IC。分配沟通角色。', did: '<span class="ry">14:15</span> alex 确认(呼叫在 14:14 从 jordan 升级而来)\n<span class="ry">14:16</span> 开启 #inc-checkout-latency:"我是 IC"\n<span class="ry">14:20</span> jordan 加入:"要我来负责沟通吗?"\n       alex:"好的。jordan = 沟通,我继续担任 IC。"' },
+      { t: '<span class="n">2</span><b>查看仪表盘。</b>p99 是什么时候越线的?p50 也升高了吗?错误率?有部署标记吗?', did: 'p99 在 <span class="ry">14:04</span> 越过 1500 ms\np50:55 ms → ~200 ms   <span class="ry">(所有人都变慢)</span>\n5xx 比率:~1% → 最高 15%\n部署标记:<span class="ry">v2.31.0 于 14:02</span>' },
+      { t: '<span class="n">3</span><b>缩小范围。</b>自开始以来失败的端点;哪个版本和 pod;打开一条慢请求的链路追踪。', did: '% jq … | .path | sort | uniq -c | sort -rn\n <span class="rr">182 /v1/holds/{id}/confirm</span>\n  28 /v1/events/{id}/seats\n  26 /v1/events\n  19 /v1/holds\n% jq … | .version | sort | uniq -c\n <span class="rr">255 v2.31.0</span>\ntrace ede441aa…: 5 × (pool.acquire + SELECT)' },
+      { t: '<span class="n">4</span><b>先缓解。</b>在一次部署后 30 分钟内开始,错误出现在新版本上 → <b>回滚</b>。不要向前调试。', did: '<span class="ry">14:27</span> alex:"决定:回滚到 v2.30.4。\n       lee,去做。运维手册第 4 步。"\n% deployctl rollback checkout-api --to previous\n<span class="rg">14:30 a ✓  14:31 b ✓  14:33 c ✓</span>' },
+      { t: '<span class="n">5</span><b>观察,然后收尾。</b>指标正常 10–15 分钟。最终状态更新。后续工单。事后复盘负责人。', did: '指标从 <span class="rg">14:33</span> 起恢复正常\n<span class="ry">14:36</span> "已缓解"   <span class="ry">14:55</span> "已解决"\n后续事项:confirm 查询 + 负载测试,\n            清除泄露的请求头 + 轮换令牌,\n            为什么呼叫 6 分钟无人确认' },
+    ];
+    let stepEls = [], didEl;
+    Viz.custom('#custom-runbook', {
+      interval: 2600,
+      frames: [{ caption: '实验中针对 <code>CheckoutLatencyHigh</code> 的运维手册,一步一步,旁边是响应人员实际所做的事。' }].concat(steps.map((s, k) => ({ caption: ['前五分钟关乎的是人,而不是调试。', '在动日志之前先读仪表盘:它给你时间窗口和嫌疑对象。', '每一步缩小范围都是一条以后可以粘贴进工单的查询。', '运维手册让决策变得容易:14:02 的部署,每一个错误都在新版本上。', '指标在 14:33 恢复;IC 在 14:36 宣布"已缓解"。两者都要记下来。'][k] }))),
+      init(stage) {
+        const g = h('div', { class: 'rb-grid' });
+        const doc = h('div', { class: 'rb-doc', html: '<p class="rb-head">runbook.md · Checkout 延迟过高</p>' });
+        stepEls = steps.map((s) => { const e = h('div', { class: 'rb-step', html: s.t }); doc.append(e); return e; });
+        const right = h('div', { html: '<p class="rb-head">实际发生的事(实验数据)</p>' });
+        didEl = h('div', { class: 'rb-did' }); right.append(didEl);
+        g.append(doc, right); stage.append(g);
+      },
+      render(f, i) {
+        stepEls.forEach((e, k) => { e.classList.toggle('on', k === i - 1); e.classList.toggle('done', k < i - 1); });
+        didEl.innerHTML = i === 0 ? '<span class="d">(逐步演示)</span>' : steps[i - 1].did;
+        didEl.style.animation = 'none'; void didEl.offsetWidth; didEl.style.animation = '';
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- CI dashboard (illustrative)
+  (() => {
+    const jobs = [['lint', 'ok', '✓'], ['unit-tests', 'bad', '✗'], ['integration', 'skip', '–'], ['deploy-preview', 'skip', '–']];
+    const log = [
+      ['d', 'Run pytest -q --maxfail=20'],
+      ['', '........................................ [ 61%]'],
+      ['', '..........F.............                 [ 98%]'],
+      ['e', 'FAILED tests/test_confirm.py::test_confirm_query_count'],
+      ['e', '  AssertionError: expected <= 2 queries, got 6'],
+      ['e', '  tests/test_confirm.py:41: in test_confirm_query_count'],
+      ['', '1 failed, 63 passed in 4.21s'],
+      ['d', 'Post job cleanup.'],
+      ['d', 'Removing temporary files'],
+      ['e', 'Error: Process completed with exit code 1.'],
+    ];
+    let jobEls = [], logEl;
+    const caps = [
+      '示意性的 GitHub Actions 风格的运行,针对 PR #1491。先看作业图:哪个作业<b>最先</b>失败?',
+      '<code>unit-tests</code> 失败了;<code>integration</code> 和 <code>deploy-preview</code> <b>因此被跳过</b>。不要去调试它们。',
+      '最后一行写着"exit code 1"。这什么也没告诉你。向上滚动……',
+      '……到<b>第一个</b>错误:测试名、断言、文件和行号。这才是要读的那一个。',
+      '是你的改动导致的吗?这里是的:测试断言了修复(≤ 2 条查询),而代码仍然每个座位一条查询。修复代码;不要重跑。',
+    ];
+    Viz.custom('#custom-ci', {
+      interval: 2100, frames: caps.map((c) => ({ caption: c })),
+      init(stage) {
+        const row = h('div', { class: 'ci-jobs' });
+        jobs.forEach(([n, cls, s], k) => {
+          if (k) row.append(h('span', { class: 'ci-arrow', text: '→' }));
+          const e = h('div', { class: `ci-job ${cls}`, html: `<span class="s">${s}</span>${n}` }); row.append(e); jobEls.push(e);
+        });
+        logEl = h('div', { class: 'ci-log' });
+        stage.append(row, logEl);
+      },
+      render(f, i) {
+        jobEls.forEach((e, k) => e.classList.toggle('on', (i === 1 && k === 1) || (i === 1 && k > 1)));
+        const show = i >= 2;
+        logEl.innerHTML = show ? log.map(([c, t], k) => {
+          const hide = i === 2 && c === 'e' && k < 9;
+          return `<span class="${hide ? 'd' : c === 'e' && i >= 3 ? 'e' : c}">${esc(t)}</span>`;
+        }).join('') : '<span class="d">(点击一个作业查看其日志)</span>';
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- re-run vs fix
+  Viz.frames('#frames-rerun', {
+    interval: 2600,
+    frames: [
+      { html: '<div class="cols"><div class="card smaller"><p class="cardhead"><span class="tag green">修复它</span></p>错误与<b>你的改动</b>有关:你动过的代码里的断言、类型错误、缺失的文件。<br><br>两次以同样的方式失败。<code>main</code> 是绿的。</div><div class="callout warn smaller">把真正的失败反复重跑直到变绿,就是<b>把缺陷发布出去</b>。CI 是对的。</div></div>' },
+      { html: '<div class="cols"><div class="card smaller"><p class="cardhead"><span class="tag amber">重跑一次</span></p>超时、网络抖动、"connection reset"、运行器磁盘用完。<br><br>同一个测试最近在 <code>main</code> 或其他 PR 上也失败过。</div><div class="callout smaller">只重跑<b>一次</b>,并在 PR 里注明。如果再次失败,那就不是抖动。</div></div>' },
+      { html: '<div class="cols"><div class="card smaller"><p class="cardhead"><span class="tag red">不稳定</span></p>在<b>同一个提交</b>上时而通过时而失败。常见原因:时序、测试顺序、共享状态、真实时钟、真实网络。</div><div class="callout smaller">把它隔离<b>并且</b>提交一张带有失败日志和负责人的工单。然后在几天内修好它。</div></div>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- flaky history
+  (() => {
+    const hist = ['✓', '✓', '✗', '✓', '✓', '✓', '✗', '✓', '✗', '✓'];
+    const row = (q) => hist.map((x, k) => ({ v: x, top: `第 ${k + 1} 次`, cls: q ? 'dim' : x === '✗' ? 'bad' : 'ok' }));
+    Viz.cells('#cells-flaky', {
+      interval: 2000,
+      frames: [
+        { rows: [{ label: 'test_hold_expiry', cells: row(false) }], caption: '示意:<code>test_hold_expiry</code> 在<b>同一个提交</b>上的十次 CI 运行。三次失败。两次运行之间什么都没变。' },
+        { rows: [{ label: 'test_hold_expiry', cells: row(false) }, { label: '原因', cells: [{ v: '用 time.sleep(1.0) 和真实时钟断言过期', w: 10, cls: 'hl' }] }], caption: '典型原因:时序。在繁忙的 CI 运行器上,1.0 秒的 sleep 并不总是够用。' },
+        { rows: [{ label: '已隔离', cells: row(true) }, { label: '工单', cells: [{ v: '#1497 不稳定:test_hold_expiry · 负责人 lee · 附带日志', w: 10, cls: 'purple' }] }], caption: '<code>@pytest.mark.skip(reason="flaky, see #1497")</code> 加上一张带负责人的工单。构建重新可信,测试也不会被遗忘。' },
+        { rows: [{ label: '已修复', cells: hist.map((x, k) => ({ v: '✓', top: `第 ${k + 1} 次`, cls: 'ok' })) }, { label: '修复', cells: [{ v: '注入一个假时钟;对它断言而不是 sleep', w: 10, cls: 'ok' }] }], caption: '修复:在测试中控制时间。然后取消隔离并关闭工单。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- latency plot (real)
+  Viz.plot('#plot-latency', {
+    x: [0, 89], y: [0, 3200], height: 360, interval: 1800,
+    xlabel: '13:30 UTC 之后的分钟数(32 = 14:02,60 = 14:30)', ylabel: '延迟(ms)',
+    series: [
+      { label: 'p50', points: pts(P50), color: 0, caption: '来自实验的真实逐分钟数值。<b>p50</b>(典型请求)从约 55 ms 升到约 200 ms:<b>所有人</b>都变慢了,而不只是少数几个。' },
+      { label: 'p95', points: pts(P95), color: 3, caption: '<b>p95</b> 飙升,然后<b>恰好平在 3000 ms</b>。那不是测量值;那是超时。真实延迟未知,而且更糟。' },
+      { label: '部署 v2.31.0(14:02)', points: vline(32, 3200), color: 4, dashed: true, caption: '<b>部署标记</b>(Grafana 注释)与拐点完全对齐。任何事故里的第一个问题:什么变了?' },
+      { label: '回滚(14:30)', points: vline(60, 3200), color: 1, dashed: true, caption: '回滚在 14:30 开始,每分钟一个 pod。p95 在 14:33 回落到 500 ms 以下。' },
+      { label: '告警阈值 1500 ms', points: [[0, 1500], [89, 1500]], color: 6, dashed: true, caption: '告警规则是 <code>p99 &gt; 1500 ms for 5 min</code>(p99 没有画出来;它在 14:04 越过 1500)。经过五个糟糕的分钟(14:04–14:08)后,它在 14:08 结束时触发。能否在不产生噪声的前提下更早触发?(练习 10。)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- error plot (real)
+  Viz.plot('#plot-errors', {
+    x: [0, 89], y: [0, 16], height: 330, width: 640, interval: 1800,
+    xlabel: '13:30 UTC 之后的分钟数', ylabel: '5xx 比率(%)',
+    series: [
+      { label: '5xx 错误率', points: pts(ERR), color: 2, caption: '真实的逐分钟 5xx 比率。之前是 0–2%(背景噪声),攀升到 <b>14:22 的 15.1% 峰值</b>,14:33 之后回到噪声水平。' },
+      { label: '部署', points: vline(32, 16), color: 4, dashed: true, caption: '错误比部署滞后几分钟:随着更多 pod 运行 v2.31.0,数据库连接池逐渐饱和。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- percentiles (real samples)
+  (() => {
+    const before = [1, 1, 2, 27, 31, 33, 42, 44, 61, 68, 68, 78, 83, 99, 103, 114, 135, 159, 188, 222];
+    const during = [3, 3, 72, 91, 110, 119, 138, 144, 160, 163, 179, 204, 204, 207, 220, 296, 431, 793, 1832, 3000];
+    const row = (arr, mark) => arr.map((v, k) => ({ v, cls: mark && k === 9 ? 'blue' : mark && k === 18 ? 'bad' : v >= 3000 ? 'hl' : '' }));
+    Viz.cells('#cells-pct', {
+      interval: 2000,
+      frames: [
+        { rows: [{ label: '13:45', cells: row(before, false) }], caption: '13:45 的二十个真实请求,按延迟(ms)排序。1–2 ms 的那些是健康检查。' },
+        { rows: [{ label: '13:45', cells: row(before, true) }], pointers: [], caption: '<b>p50</b> = 20 个中的第 10 个(68 ms):一半更快。<b>p95</b> = 第 19 个(188 ms):只有一个更慢。' },
+        { rows: [{ label: '13:45', cells: row(before, true) }, { label: '14:20', cells: row(during, true) }], caption: '在 14:20:p50 = 163 ms(2.4 倍),p95 = 1832 ms(10 倍),最慢的是一个 3000 ms 的超时。' },
+        { rows: [{ label: '13:45', cells: row(before, true) }, { label: '14:20', cells: row(during, true) }], caption: '只有 20 个样本时,p95 基本上就是"第二差的请求"。小窗口上的百分位数是有噪声的;在对一个尖峰过度解读之前,先检查请求数。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- log narrowing (real counts)
+  (() => {
+    const steps = [
+      ['全部日志行', '10,921', ''],
+      ['状态 ≥ 500', '282', 'select(.status >= 500)'],
+      ['14:02 ≤ ts < 14:33', '255', 'and .ts >= "…T14:02" and .ts < "…T14:33"'],
+      ['按路径', '182 个 confirm', '| .path | sort | uniq -c'],
+      ['按版本', '255 v2.31.0', '| .version | sort | uniq -c'],
+      ['按消息', '239 db pool exhausted', '| .msg | sort | uniq -c'],
+    ];
+    const widths = [12, 10, 9, 7, 7, 6];
+    const frames = steps.map((s, k) => ({
+      rows: steps.slice(0, k + 1).map((t, j) => ({ label: j === 0 ? '起点' : `+${j}`, cells: [{ v: t[1], top: t[0], w: widths[j], cls: j === k ? (j === 0 ? '' : 'blue') : '' }, { v: t[2] || ' ', w: 12 - widths[j] + 6, cls: 'ghost' }] })),
+      caption: [
+        '从全部开始:三个 pod 在 90 分钟内产生的 10,921 行。没人会靠滚动来读它。',
+        '只看失败:282 条。注意其中一些发生在事故<b>之前</b>。记住这一点。',
+        '只看事故窗口(来自仪表盘):255 条。这个窗口来自图表,而不是猜的。',
+        '哪个端点?255 条中有 <b>182 条</b>是 confirm。其余的是被同样饱和的数据库连接池拖慢的其他端点。',
+        '哪个版本?<b>全部 255 条</b>都在 v2.31.0 上。这是最有力的单一证据。',
+        '什么消息?239 条是"upstream timeout: db pool exhausted"。另外 16 条是"invalid seat id",与部署前的速率相同(之前 32 分钟里有 19 条):背景噪声。',
+      ][k],
+    }));
+    Viz.cells('#cells-logs', { interval: 2100, frames });
+  })();
+
+  // ---------------------------------------------------------------- jq terminal (REAL)
+  Viz.terminal('#term-logs', {
+    title: 'zsh · incident/(真实输出)', interval: 1700,
+    steps: [
+      { cmd: 'wc -l app.log.jsonl', out: '   10921 app.log.jsonl' },
+      { cmd: "jq -r 'select(.status >= 500 and .ts >= \"2026-11-18T14:02\" and .ts < \"2026-11-18T14:33\") | .path' app.log.jsonl | sort | uniq -c | sort -rn", out: ' 182 /v1/holds/{id}/confirm\n  28 /v1/events/{id}/seats\n  26 /v1/events\n  19 /v1/holds' },
+      { cmd: "jq -r 'select(.status >= 500 and .ts >= \"2026-11-18T14:02\" and .ts < \"2026-11-18T14:33\") | .version' app.log.jsonl | sort | uniq -c", out: ' 255 v2.31.0', cls: 'err' },
+      { comment: '基线:部署之前有什么失败?', cmd: "jq -r 'select(.status >= 500 and .ts < \"2026-11-18T14:02\") | .msg' app.log.jsonl | sort | uniq -c", out: '  19 unhandled ValueError: invalid seat id', caption: '"invalid seat id"的 500 在部署之前就以同样的速率存在。不属于这次事故。' },
+      { cmd: "jq -r 'select(.msg | startswith(\"deploy:\")) | \"\\(.ts[11:19]) \\(.pod) \\(.msg[0:40])\"' app.log.jsonl", out: "14:02:00 checkout-7f9c-a deploy: now serving v2.31.0 (change: 'ba\n14:03:00 checkout-7f9c-b deploy: now serving v2.31.0 (change: 'ba\n14:04:00 checkout-7f9c-c deploy: now serving v2.31.0 (change: 'ba\n14:30:00 checkout-7f9c-a deploy: rolled back to v2.30.4 (requeste\n14:31:00 checkout-7f9c-b deploy: rolled back to v2.30.4 (requeste\n14:33:00 checkout-7f9c-c deploy: rolled back to v2.30.4 (requeste" },
+      { cmd: "rg -c 'Bearer ' app.log.jsonl", out: '68', cls: 'err', caption: '第二个问题:68 行日志包含 Bearer 令牌(v2.31.0 会记录请求头)。这是它自己的工单,属于安全问题。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- trace waterfall (real spans)
+  (() => {
+    const SLOW = [["gateway","POST /v1/holds/{id}/confirm",0.0,1728.0],["checkout-api","confirm_hold",2.0,1724.5],["checkout-api","verify_token",2.5,4.1],["postgres","SELECT holds WHERE id = ?",7.0,7.8],["checkout-api","pool.acquire (seat 1)",15.2,267.5],["postgres","SELECT seats WHERE id = ? (seat 1)",283.1,12.2],["checkout-api","pool.acquire (seat 2)",295.8,245.5],["postgres","SELECT seats WHERE id = ? (seat 2)",541.7,11.3],["checkout-api","pool.acquire (seat 3)",553.4,336.7],["postgres","SELECT seats WHERE id = ? (seat 3)",890.5,15.3],["checkout-api","pool.acquire (seat 4)",906.2,285.0],["postgres","SELECT seats WHERE id = ? (seat 4)",1191.6,10.3],["checkout-api","pool.acquire (seat 5)",1202.3,380.7],["postgres","SELECT seats WHERE id = ? (seat 5)",1583.4,10.9],["postgres","UPDATE seats SET status='sold'",1594.7,9.4],["payments-api","POST /charge",1604.5,118.0],["postgres","COMMIT",1722.9,3.2]];
+    const FAST = [["gateway","POST /v1/holds/{id}/confirm",0.0,168.0],["checkout-api","confirm_hold",2.0,164.5],["checkout-api","verify_token",2.5,4.1],["postgres","SELECT holds WHERE id = ?",7.0,7.8],["checkout-api","pool.acquire",15.2,0.6],["postgres","SELECT seats WHERE id IN (?, ...)",16.2,11.9],["postgres","UPDATE seats SET status='sold'",28.5,9.4],["payments-api","POST /charge",38.3,124.2],["postgres","COMMIT",162.9,3.2]];
+    const colors = { gateway: '#64748b', 'checkout-api': '#2563eb', postgres: '#059669', 'payments-api': '#d97706' };
+    let titleEl, axisEl, rowsEl;
+    const frames = [
+      { which: 'slow', scale: 1800, mode: 'all', caption: '来自 <code>traces/slow.json</code> 的真实 span:14:15 时 v2.31.0 上的一个 confirm 请求,总计 <b>1728 ms</b>。每个条是一个 span;缩进表示父级;宽度表示耗时。' },
+      { which: 'slow', scale: 1800, mode: 'wide', caption: '找处理函数下面的<b>最宽的条</b>:<code>pool.acquire</code>,每个 245–381 ms。这个请求大部分时间都在<b>等待数据库连接</b>。' },
+      { which: 'slow', scale: 1800, mode: 'stair', caption: '<b>阶梯</b>:等待、SELECT、等待、SELECT……每个座位一次(5 个座位)。每个条目一条查询就是 <b>N+1</b> 模式。查询本身只需 10–15 ms。' },
+      { which: 'slow', scale: 1800, mode: 'db', caption: 'Postgres 的 span 总共:1728 中约 80 ms。数据库并不慢;应用占着连接并往返 5 次,而其他请求在排队。这就是为什么"是不是数据库演练?"是错误的线索。' },
+      { which: 'fast', scale: 1800, mode: 'all', caption: '同一个端点,同样的 5 个座位,在 13:30 的 v2.30.4 上(<code>traces/fast.json</code>),<b>使用同样的刻度</b>:168 ms。一条 <code>SELECT … WHERE id IN (…)</code>,没有等待。' },
+      { which: 'fast', scale: 180, mode: 'all', caption: '放大后:最大的 span 现在是对 payments-api 的 <code>POST /charge</code>(124 ms),这是预期的工作。v2.31.0 的修复:回到对所有座位只用一条查询。' },
+    ];
+    Viz.custom('#custom-trace', {
+      interval: 2600, frames,
+      init(stage) {
+        titleEl = h('div', { class: 'wf-title' });
+        axisEl = h('div', { class: 'wf-axis' });
+        rowsEl = h('div', { class: 'wf' });
+        const legend = h('div', { class: 'wf-legend', html: Object.entries(colors).map(([k, c]) => `<span><i style="background:${c}"></i>${k}</span>`).join('') + '<span><i style="background:repeating-linear-gradient(45deg,#dc2626 0 3px,#f87171 3px 6px)"></i>等待连接池连接</span>' });
+        stage.append(titleEl, axisEl, rowsEl, legend);
+      },
+      render(f) {
+        const spans = f.which === 'slow' ? SLOW : FAST;
+        titleEl.innerHTML = `<span>链路追踪 ${f.which === 'slow' ? 'ede441aa…  ·  v2.31.0' : '767187fd…  ·  v2.30.4'}</span><span>${spans[0][3]} ms</span>`;
+        const ticks = [0, 0.25, 0.5, 0.75, 1].map((p) => `<span style="left:${p * 100}%">${Math.round(p * f.scale)} ms</span>`).join('');
+        axisEl.innerHTML = `<div></div><div class="ticks">${ticks}</div><div></div>`;
+        rowsEl.innerHTML = '';
+        spans.forEach(([svc, name, st, d], k) => {
+          const depth = k === 0 ? 0 : k === 1 ? 1 : 2;
+          const wait = name.startsWith('pool.acquire') && d > 50;
+          let cls = '';
+          if (f.mode === 'wide') cls = wait ? 'on' : k > 1 ? 'dim' : '';
+          if (f.mode === 'stair') cls = (name.startsWith('pool.acquire') || name.startsWith('SELECT seats')) ? 'on' : k > 1 ? 'dim' : '';
+          if (f.mode === 'db') cls = svc === 'postgres' ? 'on' : k > 1 ? 'dim' : '';
+          const left = Math.min(100, (st / f.scale) * 100), width = Math.min(100 - left, (d / f.scale) * 100);
+          rowsEl.append(h('div', { class: `wf-row ${cls}`, html: `<div class="wf-name" style="padding-left:${depth * 14}px"><span class="svc" style="background:${colors[svc]}"></span>${esc(name)}</div><div class="wf-lane"><div class="wf-bar ${svc} ${wait ? 'wait' : ''}" style="left:${left}%;width:${width}%"></div></div><div class="wf-dur">${d >= 1 ? Math.round(d) : d} ms</div>` }));
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- incident timeline sequence
+  Viz.sequence('#seq-incident', {
+    actors: [{ id: 'al', label: '告警系统' }, { id: 'pg', label: '呼叫工具' }, { id: 'jo', label: 'jordan(主值班)' }, { id: 'ax', label: 'alex(备用值班)', cls: 'blue' }, { id: 'ch', label: '#inc 频道' }, { id: 'sp', label: '状态页', cls: 'green' }],
+    rowHeight: 34,
+    intro: '时间(UTC)取自实验的 alert.json 和 chat.md。',
+    steps: [
+      { from: 'al', to: 'pg', label: 'p99 > 1500 ms for 5 min', cls: 'red', time: '14:08', caption: '告警规则已连续五分钟为真(14:04–14:08),所以在 14:08 结束时触发。' },
+      { from: 'pg', to: 'jo', label: '呼叫:未确认(手机静音)', cls: 'red', lost: true, time: '14:08' },
+      { from: 'pg', to: 'ax', label: '5 分钟后升级', cls: 'amber', time: '14:14', caption: '5 分钟内无人确认,所以策略升级到备用值班人员。' },
+      { from: 'ax', to: 'pg', label: '确认', cls: 'green', dashed: true, time: '14:15', caption: '在告警 6 分钟后才被确认。这个间隔是关于值班安排的事后复盘发现。' },
+      { from: 'ax', to: 'ch', label: '开启频道;"我是 IC"', cls: 'blue', time: '14:16' },
+      { from: 'jo', to: 'ch', label: '加入;负责沟通', time: '14:20' },
+      { from: 'jo', to: 'sp', label: '"调查中"', cls: 'green', time: '14:22', caption: '首次公开更新大约在告警后 13 分钟。运维手册要求 15 分钟以内。' },
+      { from: 'ax', to: 'ch', label: '决定:回滚', cls: 'blue', time: '14:27', caption: '决策连同时间和理由被写了下来。那一行就成为事后复盘的时间线。' },
+      { from: 'ax', to: 'ax', label: '回滚 14:30–14:33;指标在 14:33 恢复正常', cls: 'green', time: '14:30' },
+      { from: 'ax', to: 'ch', label: '"已缓解"', time: '14:36' },
+      { from: 'jo', to: 'sp', label: '"监控中"', cls: 'green', time: '14:37' },
+      { from: 'ax', to: 'ch', label: '已解决;后续事项', cls: 'blue', time: '14:55', caption: '已解决,附带三项后续事项和一位事后复盘负责人。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- escalation graph
+  Viz.graph('#graph-escalate', {
+    width: 960, height: 340, directed: true, interval: 1700,
+    nodes: [
+      { id: 'alert', x: 90, y: 170, shape: 'rect', w: 140, h: 56, label: '告警触发' },
+      { id: 'p1', x: 330, y: 170, shape: 'rect', w: 160, h: 60, label: '主值班', sub: '推送 + 短信' },
+      { id: 'p2', x: 580, y: 170, shape: 'rect', w: 160, h: 60, label: '备用值班', sub: '5 分钟后' },
+      { id: 'p3', x: 830, y: 170, shape: 'rect', w: 160, h: 60, label: '工程经理', sub: '15 分钟后' },
+      { id: 'ack', x: 580, y: 300, shape: 'pill', w: 200, h: 48, label: '已确认 ✓' },
+    ],
+    edges: [{ from: 'alert', to: 'p1', id: 'a' }, { from: 'p1', to: 'p2', id: 'b', label: '未确认' }, { from: 'p2', to: 'p3', id: 'c', label: '未确认' }, { from: 'p2', to: 'ack', id: 'd' }],
+    frames: [
+      { nodes: { ack: { hidden: true } }, edges: { a: 'hl' }, packets: [{ from: 'alert', to: 'p1', label: '呼叫', cls: 'bad' }], caption: '告警呼叫主值班人员。' },
+      { nodes: { p1: 'down', ack: { hidden: true } }, edges: { a: '', b: 'hl' }, packets: [{ from: 'p1', to: 'p2', label: '升级', cls: 'amber' }], caption: '5 分钟内无人确认:策略呼叫备用值班人员。(在实验中,主值班人员的手机是静音的。)' },
+      { nodes: { p2: 'ok', ack: { hidden: false, cls: 'ok' } }, edges: { b: '', d: 'ok', c: 'faint' }, caption: '备用值班人员确认。升级停止;经理从未被呼叫。' },
+      { nodes: { p1: '', p2: '', ack: { hidden: true } }, edges: { d: '', c: '' }, caption: '确认的意思是"现在有人负责了",而不是"我知道怎么修"。如果你无法及时响应,就明确地交接;绝不要无视呼叫。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- chat replay
+  const chat = [
+    { m: [['14:16', 'alex', '开启了这个频道。在有人接手之前,我是事故指挥官。', 'good'], ['14:20', 'alex', '好的。jordan = 沟通,我继续担任 IC。', 'good']], n: '<span class="tag green">好</span> 角色在频道里被明确说出,每个角色旁边都有名字。' },
+    { m: [['13:55', 'dana', '提醒一下:tix-db 上的副本故障转移演练安排在 14:00 到 14:30 之间。', ''], ['14:18', 'alex', '是这个数据库演练吗?', 'warn'], ['14:31', 'riley', '我觉得是数据库演练造成的,故障转移总会导致超时。', 'warn'], ['14:32', 'dana', '顺便说一下,演练 14:22 就结束了。主节点从未被动过。', 'good']], n: '<span class="tag amber">红鲱鱼</span> 时间上的巧合不是原因。证据(所有错误都在 v2.31.0 上,数据库 CPU 正常)指向别处。总结工具会很乐意重复 riley 的说法。' },
+    { m: [['14:23', 'sam', '客户从开发者工具里粘贴了这个:Authorization: Bearer tok_test_FAKE_9c1e… 以及他们的邮箱 customer4417@…', 'flag'], ['14:24', 'alex', '请不要在这里粘贴令牌或客户邮箱,这个频道人很多。我会请安全团队吊销那个令牌。', 'good']], n: '<span class="tag red">泄露</span> 这里已脱敏。删除该消息,<b>轮换令牌</b>(它已经被看到了),并且不要把这个频道未经脱敏就粘贴到 AI 工具里。' },
+    { m: [['14:25', 'lee', '一个慢 confirm 的链路追踪:每个座位一条 SELECT,每条都要等约 300 ms 的连接池连接。', 'good'], ['14:27', 'alex', '决定:把 checkout-api 回滚到 v2.30.4。lee,去做。运维手册第 4 步。', 'good']], n: '<span class="tag green">好</span> 先是带证据的发现,然后是带有时间、负责人和运维手册引用的决策。' },
+    { m: [['14:41', 'lee', '另外注意到:v2.31.0 在 DEBUG 级别记录请求头。其中包括 Bearer 令牌和邮箱。', 'flag'], ['14:42', 'alex', '那是一个单独的安全问题。jordan,请提交工单并拉上安全团队。这里不讨论细节。', 'good']], n: '<span class="tag green">好</span> 第二个问题有了自己的工单和负责人,细节不留在人很多的频道里。' },
+  ];
+  Viz.frames('#frames-chat', {
+    interval: 3000,
+    frames: chat.map((c) => ({ html: `<div class="chat">${c.m.map(([t, who, msg, cls]) => `<div class="cm ${cls}"><span class="t">${t}</span><b>${who}</b> ${esc(msg)}</div>`).join('')}<div class="callout smaller note">${c.n}</div></div>` })),
+  });
+
+  // ---------------------------------------------------------------- status updates
+  const su = [
+    { bad: 'checkout-api 的 pod 遇到数据库连接池耗尽,可能是由于数据库团队的故障转移演练。调查中。', good: '<b>调查中</b>:部分客户无法完成结账:付款可能卡住或失败。失败的订单不会扣款。我们正在调查,并将在 14:45 UTC 前更新。', why: '内部名称、对原因的公开猜测(而且猜错了),并且没有下次更新的时间。' },
+    { bad: '修好了!已回滚 lee 的 PR #1482。', good: '<b>监控中</b>:我们已应用修复,结账恢复正常。如果你的付款在 14:02 到 14:33 UTC 之间失败,现在可以重试。下次更新不晚于 15:00 UTC。', why: '点名指责某个人,泄露内部信息,也没有告诉客户该做什么。' },
+    { bad: '已解决。', good: '<b>已解决</b>:在 14:02 到 14:33 UTC 之间,一次软件更新之后约四分之一的结账尝试失败。我们撤销了该更新,并正在增加防护措施。对造成的不便我们深表歉意。', why: '平实的语言、开始和结束时间、影响、改变了什么,以及致歉。不指责。' },
+  ];
+  Viz.frames('#frames-status', {
+    interval: 3000,
+    frames: su.map((s) => ({ html: `<div class="cols su"><div class="card"><p class="cardhead"><span class="tag red">差</span></p>${esc(s.bad)}</div><div class="card"><p class="cardhead"><span class="tag green">好</span></p>${s.good}</div></div><div class="callout smaller" style="margin-top:14px">${s.why}</div>` })),
+  });
+
+  // ---------------------------------------------------------------- AI fact check
+  (() => {
+    const claims = [
+      ['"事故是由数据库故障转移演练引起的。"', 'bad', '错误', '全部 255 个失败都在 v2.31.0 上;演练只涉及副本,并在 14:22 结束'],
+      ['"14:02 部署的 v2.31.0 改动了 confirm 端点。"', 'ok', '有依据', '14:02–14:04 的部署日志行;lee 在 14:21'],
+      ['"约 500 名客户受到影响。"', 'unk', '编造', '聊天里没人统计过;日志:182 次 confirm 失败'],
+      ['"服务在 14:36 恢复。"', 'bad', '错误', '指标在 14:33 恢复正常;14:36 是宣布的时间'],
+      ['"通过回滚到 v2.30.4 缓解。"', 'ok', '有依据', '14:30–14:33 的回滚日志行'],
+      ['(没有提到令牌泄露)', 'bad', '遗漏', 'lee 在 14:41;68 行带有 Bearer 令牌的日志'],
+    ];
+    let rows = [];
+    Viz.custom('#custom-fc', {
+      interval: 1700,
+      frames: [{ caption: '对(已脱敏的)频道的一份典型小模型总结。阅读每一项说法。你会让哪些进入工单?' }].concat(claims.map((c, k) => ({ caption: ['频道里声音最大的理论,被当作事实陈述。', '属实,并且可以在日志里核对。', '一个听起来合理、但在证据中无处可寻的数字。', '这是某人<i>说</i>的时间,而不是数据显示的时间。', '属实。', '较安静的那条线索不见了,而它恰恰是有安全影响的那条。'][k] }))),
+      init(stage) {
+        rows = claims.map(([c, cls, lab, ev]) => {
+          const badge = h('div', { class: `fc-badge ${cls}`, text: lab });
+          const evEl = h('div', { class: 'fc-ev', text: ev });
+          const r = h('div', { class: 'fc-row' }, h('div', { text: c }), badge, evEl);
+          stage.append(r);
+          return { badge, evEl };
+        });
+      },
+      render(f, i) {
+        rows.forEach((r, k) => { r.badge.classList.toggle('hide', k >= i); r.evEl.style.visibility = k < i ? 'visible' : 'hidden'; });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- scan + facts (REAL)
+  Viz.terminal('#term-scan', {
+    title: 'zsh · lab(真实输出)', interval: 1800,
+    steps: [
+      { cmd: 'python3 check_incident.py scan chat.md', out: 'chat.md:17: bearer token: Bearer tok…\nchat.md:17: token-like string: tok_test_F…\nchat.md:17: email address: customer44…\n\n3 finding(s)', cls: 'err', caption: '原始的频道导出内容粘贴到任何地方都不安全。' },
+      { cmd: "sed -e 's/tok_test_FAKE_[0-9a-f]*/[REDACTED]/' -e 's/customer[0-9]*@example\\.com/[REDACTED]/' chat.md > chat_redacted.md", out: '' },
+      { cmd: 'python3 check_incident.py scan chat_redacted.md', out: '\n0 finding(s): clean', cls: 'ok', caption: '已脱敏并验证。到这时它才能放进(经批准的)AI 工具。' },
+      { cmd: 'python3 check_incident.py facts incident/ my_facts.txt', out: 'OK      impact_start         you: 14:02\nOK      alert_fired          you: 14:08\nOK      acknowledged         you: 14:15\n…\nWRONG   recovered            you: 14:36\nWRONG   failed_requests      you: 282\nOK      failed_confirms      you: 182\n…\n10/12 correct', cls: 'err', caption: '两个经典错误:从聊天里取恢复时间(数据显示是 14:33),以及把所有 5xx 都算进去,包括事故之前的(窗口显示是 255)。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

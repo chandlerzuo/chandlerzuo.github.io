@@ -1,0 +1,1223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>24 · Distributed Systems Patterns</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .viz-frame svg, .bucket-stage svg { width: 100%; height: auto; max-height: 410px; display: block; }
+  .short-term .term-body { height: 105px; }
+  .mid-term .term-body { height: 450px; font-size: 15px; line-height: 1.35; }
+  .window .cell { min-width: 44px; min-height: 44px; font-size: 15px; }
+  .window .cells-wrap { gap: 3px; }
+  .window .cells-label { width: 150px; font-size: 15px; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+</style>
+</head>
+<body data-footer="Module 24 · Distributed Systems Patterns">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 6 · Systems at scale · Module 24</div>
+  <h1>Distributed Systems Patterns</h1>
+  <p class="subtitle">Queues, idempotency, outbox, sagas, backpressure, rate limits, leases, and how to prove they work.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 2, Week 12</p>
+  <aside class="notes">These are exactly the places where AI-generated code looks finished and isn't. The happy path works in the demo; the failure paths show up in production. Small local models make every mistake in this module, which makes them good sparring partners. <b>Terms:</b> distributed system = several computers cooperating over a network; queue = a waiting line of jobs; idempotent = safe to do twice with the same effect as once.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>11</b><small>Concurrency</small></div>
+    <div><b>16</b><small>API contracts</small></div>
+    <div><b>23</b><small>System design</small></div>
+    <div class="on"><b>24</b><small>Distributed patterns</small></div>
+    <div><b>25</b><small>Design docs</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>The network lies: timeouts mean "unknown"</li>
+        <li>Sync vs. async; queues and pub/sub</li>
+        <li>Delivery semantics and duplicates</li>
+        <li>Idempotency</li>
+        <li>Dual writes and the outbox</li>
+        <li>Sagas</li>
+        <li>Backpressure and rate limiting</li>
+        <li>Leases, leaders, fencing tokens</li>
+        <li>Failure injection</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Prerequisites</h4>
+      <ul class="smaller">
+        <li>11 Concurrency, 15 Databases (transactions)</li>
+        <li>16 API design, 19 Reliability</li>
+        <li>23 Caching, replication, consistency</li>
+      </ul>
+      <div class="callout smaller">Terminals show <b>real output</b> from small SQLite and standard-library simulations written for this deck. File names are in the speaker notes.</div>
+    </div>
+  </div>
+  <aside class="notes">The labs use Postgres, Redis Streams, and Docker. The slide demos use SQLite in memory so they run anywhere in a second. <b>Terms:</b> Postgres and SQLite are databases; Redis is a fast in-memory data store that can act as a queue; Docker runs programs in isolated packaged containers; Docker Compose starts several of them from one file.</aside>
+</section>
+
+<section>
+  <h2>Why this matters: the double charge</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>worker takes job</small></div>
+    <div><b>2</b><small>charges card $80</small></div>
+    <div class="on"><b>3</b><small>crashes before ack</small></div>
+    <div><b>4</b><small>queue redelivers</small></div>
+    <div><b>5</b><small>charges again</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout bad smaller">Every line of the worker passes code review on its own. The bug is in the <b>pattern</b>: it assumed exactly-once delivery, which no queue provides.</div>
+    <div class="callout smaller">Over a network you lose three guarantees: a call might <b>fail</b>, might <b>succeed without you finding out</b>, or might <b>happen twice</b>.</div>
+  </div>
+  <aside class="notes">A booking that charges a card, sends an email, and updates a seat map is really three systems that can each fail independently and in any order. <b>Terms:</b> a worker is a program that continuously takes jobs from a queue; a retry is trying again after a failure.</aside>
+</section>
+
+<!-- ============================================================ FALLACIES -->
+<section class="section-slide">
+  <h2>1 · The network lies</h2>
+  <p>A timeout tells you nothing about whether the operation happened.</p>
+</section>
+
+<section>
+  <h2>The eight fallacies of distributed computing</h2>
+  <div class="cols c3">
+    <div class="card smaller">The network is <b>reliable</b></div>
+    <div class="card smaller">Latency is <b>zero</b></div>
+    <div class="card smaller">Bandwidth is <b>infinite</b></div>
+    <div class="card smaller">The network is <b>secure</b></div>
+    <div class="card smaller">Topology <b>doesn't change</b></div>
+    <div class="card smaller">There is <b>one administrator</b></div>
+    <div class="card smaller">Transport cost is <b>zero</b></div>
+    <div class="card smaller">The network is <b>homogeneous</b></div>
+    <div class="callout bad smaller">All eight are false, and each one has caused real outages.</div>
+  </div>
+  <aside class="notes">Peter Deutsch and colleagues at Sun. The first two matter most for this module: unreliable networks produce lost responses and retries; latency produces timeouts and visibility-timeout redeliveries. <b>Terms:</b> latency = how long one request takes; bandwidth = how much data per second the network carries; topology = how machines are connected.</aside>
+</section>
+
+<section>
+  <h2>Timeout = "unknown"</h2>
+  <div id="viz-timeout"></div>
+  <aside class="notes">The server processed and committed the charge; only the response was lost. The client can't distinguish this from "the request never arrived." So whatever the client does next, retry or give up, must be safe either way. That's idempotency. <b>Terms:</b> a timeout is giving up after waiting too long for a reply; commit = make a database change permanent.</aside>
+</section>
+
+<!-- ============================================================ SYNC VS ASYNC -->
+<section class="section-slide">
+  <h2>2 · Synchronous vs. asynchronous</h2>
+  <p>Keep the user-facing path short. Queue everything else.</p>
+</section>
+
+<section>
+  <h2>Sync or async?</h2>
+  <table class="compact">
+    <tr><th></th><th>Synchronous (HTTP / RPC)</th><th>Asynchronous (queue / topic)</th></tr>
+    <tr><td>Caller waits?</td><td>Yes</td><td>No: enqueue and move on</td></tr>
+    <tr><td>Coupling</td><td>Caller fails if the callee is down</td><td>Producer keeps working; the queue buffers</td></tr>
+    <tr><td>Latency</td><td>Lower for one call</td><td>Higher end to end, but smooths spikes</td></tr>
+    <tr><td>Good for</td><td>Reads; requests that need an answer now</td><td>Email, payment processing, image resizing, fan-out, anything slow or retryable</td></tr>
+  </table>
+  <div id="viz-syncasync"></div>
+  <aside class="notes">Booking: reserving the seat must be synchronous (the user needs to know). Sending the confirmation email doesn't; if the email provider is down for a minute, bookings shouldn't fail. <b>Terms:</b> synchronous = the caller waits for the reply; asynchronous = the caller hands the job off and moves on; email provider = the outside service that sends the email.</aside>
+</section>
+
+<!-- ============================================================ QUEUES -->
+<section class="section-slide">
+  <h2>3 · Queues and pub/sub</h2>
+  <p>Distribute work, or broadcast events.</p>
+</section>
+
+<section>
+  <h2>A work queue, and scaling consumers</h2>
+  <div id="viz-queue"></div>
+  <aside class="notes">Point-to-point: each message goes to exactly one consumer from the pool. The queue depth is the signal: if it grows, consumers are slower than producers. Add consumers and it drains. This is how you scale background work without touching the producer. <b>Terms:</b> queue depth = how many messages are waiting; producer puts messages in, consumer takes them out.</aside>
+</section>
+
+<section>
+  <h2>Pub/sub: one event, many subscribers</h2>
+  <div id="viz-pubsub"></div>
+  <aside class="notes">Each subscriber group gets every message. The booking service doesn't know or care who's listening: adding analytics later needs no change to the publisher. Log-based brokers like Kafka and Redis Streams keep the log replayable and ordered within a partition, so key all events for one booking the same way. <b>Terms:</b> pub/sub = publish/subscribe, where senders broadcast events and any interested party listens; broker = the server running the queues; Kafka and Redis Streams keep messages in an ordered log that can be re-read.</aside>
+</section>
+
+<section>
+  <h2>Delivery semantics</h2>
+  <table class="compact">
+    <tr><th>Semantics</th><th>How</th><th>Risk</th></tr>
+    <tr><td>At-most-once</td><td>Ack <b>before</b> processing</td><td class="bad">Messages lost on crash</td></tr>
+    <tr><td><b>At-least-once</b></td><td>Process, <b>then</b> ack</td><td class="bad"><b>Duplicates</b> on crash or redelivery. The realistic default.</td></tr>
+    <tr><td>Exactly-once <em>effects</em></td><td>At-least-once + idempotent processing</td><td>Requires deliberate design</td></tr>
+  </table>
+  <div id="viz-ackorder"></div>
+  <aside class="notes">Most brokers default to at-least-once. AI-generated consumers often ack at the top "to avoid redelivery", which silently converts to at-most-once: a crash loses the message. <b>Terms:</b> ack = the consumer telling the queue 'done, delete this message'; semantics = the guarantees offered; side effect = anything the code changes outside itself, like charging a card.</aside>
+</section>
+
+<section>
+  <h2>At-least-once means duplicates</h2>
+  <div id="viz-dup"></div>
+  <aside class="notes">The worker does the side effect, then crashes (or its ack is lost) before the broker records the ack. The broker does exactly what it promised: redeliver. The naive worker charges twice.</aside>
+</section>
+
+<section>
+  <h2>Duplicates can be concurrent</h2>
+  <div id="viz-visibility"></div>
+  <aside class="notes">The visibility timeout (SQS) or ack deadline (Pub/Sub) hides a taken message for T seconds. A consumer that's merely slow, not dead, loses its claim and a second consumer starts the same message while the first is still working. "if id in processed" checks race; a unique constraint doesn't. <b>Terms:</b> SQS and Pub/Sub are Amazon's and Google's managed queue services; a claim is the temporary right to process a message.</aside>
+</section>
+
+<section>
+  <h2>Poison messages and dead-letter queues</h2>
+  <div id="viz-dlq"></div>
+  <aside class="notes">A malformed message or one that triggers a bug fails every time. Without a cap it's retried forever and can block a partition. Cap retries, move it to a DLQ, alert on DLQ depth, and give operators a replay tool once the bug is fixed. <b>Terms:</b> DLQ = dead-letter queue, a holding area for messages that keep failing; malformed = badly formed data; partition = one ordered lane of a log.</aside>
+</section>
+
+<section>
+  <h2>Retries: exponential backoff with jitter</h2>
+  <div id="viz-jitter"></div>
+  <div id="viz-term-jitter" class="short-term"></div>
+  <aside class="notes">Real output from jitter.py, and the same model plotted: 1,000 clients fail at t = 0 and retry 5 times with base 100 ms. Without jitter they retry in synchronized waves: all 1,000 in the same 10 ms window, five times. Full jitter, sleep(random(0, base·2^attempt)), spreads them over 265 windows with a peak of 149. Retry only transient errors: timeouts, 503, throttling. Never 400s. <b>Terms:</b> jitter = a random amount added to waits; exponential backoff = doubling the wait after each failure; 10 ms = ten thousandths of a second.</aside>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · Idempotency</h2>
+  <p>Doing it twice has the same effect as doing it once.</p>
+</section>
+
+<section>
+  <h2>Idempotent or not?</h2>
+  <div class="cols">
+    <table class="compact">
+      <tr><th>Operation</th><th></th></tr>
+      <tr><td><code>SET seat_status = 'booked'</code></td><td class="good">✓ idempotent</td></tr>
+      <tr><td><code>balance = balance - 50</code></td><td class="bad">✗ twice = −100</td></tr>
+      <tr><td><code>INSERT INTO charges …</code></td><td class="bad">✗ two rows</td></tr>
+      <tr><td><code>INSERT … ON CONFLICT (charge_id) DO NOTHING</code></td><td class="good">✓ with a unique key</td></tr>
+      <tr><td><code>GET /events/42</code></td><td class="good">✓ no effect</td></tr>
+      <tr><td>"send receipt email"</td><td class="bad">✗ two emails</td></tr>
+    </table>
+    <div>
+      <ul class="checks smaller">
+        <li>Absolute writes ("set to X") are idempotent; relative ones ("add X") aren't</li>
+        <li>Give every effect a <b>unique ID</b> and let a constraint reject the second one</li>
+        <li>External effects (email, third-party APIs): use their idempotency key, or accept and reconcile</li>
+      </ul>
+      <p class="tiny muted">Exercise 2 has five more to classify.</p>
+    </div>
+  </div>
+  <aside class="notes">The trick is almost always the same: turn "do X" into "do X with ID k, unless k was already done".</aside>
+</section>
+
+<section>
+  <h2>The idempotent consumer</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2|3-6|7-8|9-10|11">
+def handle(msg):
+    with db.transaction():
+        inserted = db.execute(
+            "INSERT INTO processed_messages (id) VALUES (%s) "
+            "ON CONFLICT DO NOTHING", msg.id,
+        ).rowcount
+        if inserted == 0:
+            return                       # duplicate: just ack
+        db.execute("INSERT INTO charges (job_id, amount) "
+                   "VALUES (%s, %s)", msg.job_id, msg.amount)
+    queue.ack(msg)                       # ack AFTER the commit
+    </code></pre>
+    <div>
+      <ul class="smaller">
+        <li><b>Same transaction</b>: the dedup record and the effect commit together or not at all</li>
+        <li>A unique key makes concurrent duplicates safe: the second <code>INSERT</code> waits, then does nothing</li>
+        <li>Ack last. A crash before the ack → redelivery → dedup absorbs it</li>
+      </ul>
+      <div class="callout ai smaller">Common AI bug: <code>if msg.id in processed_ids:</code> with a Python <code>set</code>. It's lost on restart, not shared across workers, and races.</div>
+    </div>
+  </div>
+  <aside class="notes">Step through. Ask: what happens if we crash between line 10 and line 11? (The transaction committed; redelivery hits the dedup row; we ack. Correct.) Between line 6 and line 9? (Transaction rolls back both; redelivery processes it. Correct.) <b>Terms:</b> a transaction groups database changes so all happen or none do; rollback undoes them; dedup = removing duplicates.</aside>
+</section>
+
+<section>
+  <h2>Idempotent consumer, step by step</h2>
+  <div id="viz-idem"></div>
+  <aside class="notes">Same crash, same redelivery as before. The difference is the processed_messages row that committed in the same transaction as the charge.</aside>
+</section>
+
+<section>
+  <h2>Measured: 1,000 jobs, 5% crash before ack</h2>
+  <div id="viz-term-dup"></div>
+  <aside class="notes">Real output from dup.py: SQLite in memory, a worker that crashes before acking with probability 5%, unacked jobs redelivered. Same deliveries in both runs: 1,057. The naive worker charged 54 jobs twice (57 extra charges, because some were redelivered more than once). The idempotent one charged every job exactly once.</aside>
+</section>
+
+<section>
+  <h2>Idempotency keys for APIs</h2>
+  <div id="viz-idemkey"></div>
+  <aside class="notes">Payment APIs work this way. The key is generated by the client and scoped to it, stored durably with the result, and concurrent requests with the same key are handled with a unique constraint and a "processing" state: the second one waits or gets 409. <b>Terms:</b> UUID = a random unique identifier; a unique constraint is a database rule rejecting duplicate values; Stripe is a payment company with a public API.</aside>
+</section>
+
+<section>
+  <h2>The exactly-once myth</h2>
+  <div id="viz-exactly"></div>
+  <aside class="notes">Exactly-once delivery is impossible in general: the receiver can't tell a lost ack from a lost message, so the sender must either risk loss or risk duplicates. What you can build is exactly-once effects. Broker features marketed as "exactly-once" (e.g., Kafka transactions) give it within that one system; as soon as your consumer writes to a database or calls an API, you need idempotency again.</aside>
+</section>
+
+<!-- ============================================================ OUTBOX -->
+<section class="section-slide">
+  <h2>5 · Dual writes and the outbox</h2>
+  <p>You cannot atomically write to two different systems.</p>
+</section>
+
+<section>
+  <h2>The dual-write bug</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="2-3|4">
+def book(seat_id, user_id):
+    db.execute("UPDATE seats ...")
+    db.commit()                        # 1. DB
+    queue.publish("BookingConfirmed")  # 2. broker
+    </code></pre>
+    <p class="smaller middle">AI tools generate this all the time. Swapping the order gives the opposite bug.</p>
+  </div>
+  <div id="viz-dual"></div>
+  <aside class="notes">Crash between 1 and 2: the seat is booked but no confirmation email, no analytics, no cache invalidation. Publish first: an event goes out for a booking that may never commit.</aside>
+</section>
+
+<section>
+  <h2>The transactional outbox</h2>
+  <div id="viz-outbox"></div>
+  <aside class="notes">The event is a row in the same database, written in the same transaction as the booking. A relay publishes unsent rows and marks them sent. The relay can crash between publish and mark-sent, so it may publish twice: at-least-once again, so consumers must be idempotent. Use the outbox row ID as the message ID. <b>Terms:</b> a relay is a small process that copies rows from the outbox table to the queue.</aside>
+</section>
+
+<section>
+  <h2>Measured: crash on 10% of bookings</h2>
+  <div>
+    <pre><code class="language-python" data-trim>
+with db.transaction():
+    db.execute("UPDATE seats SET status='booked' "
+               "WHERE id=%s", seat)
+    db.execute("INSERT INTO outbox (type, seat) "
+               "VALUES ('BookingConfirmed', %s)", seat)
+
+# relay (separate process), forever:
+for row in db.query("SELECT * FROM outbox WHERE sent=0"):
+    broker.publish(row.type, row, id=row.id)
+    db.execute("UPDATE outbox SET sent=1 WHERE id=%s", row.id)
+    </code></pre>
+    <div id="viz-term-outbox" class="short-term"></div>
+  </div>
+  <aside class="notes">Real output from outbox.py: 100 bookings, the request handler crashes right after the DB commit on 10% of them. Dual write: 10 events lost forever. Outbox: the rows are in the database, so the relay publishes all 100. Change-data-capture tools like Debezium implement the relay by tailing the database log.</aside>
+</section>
+
+<!-- ============================================================ SAGAS -->
+<section class="section-slide">
+  <h2>6 · Sagas</h2>
+  <p>Transactions across services, without a distributed transaction.</p>
+</section>
+
+<section>
+  <h2>Steps and compensations</h2>
+  <table class="compact">
+    <tr><th>Step</th><th>Action (local transaction)</th><th>Compensation (semantic undo)</th></tr>
+    <tr><td>1</td><td>Reserve seat: <code>held</code>, expires in 10 min</td><td>Release seat</td></tr>
+    <tr><td>2</td><td>Charge card</td><td>Refund</td></tr>
+    <tr><td>3</td><td>Issue ticket</td><td>Void ticket</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><b>Idempotent</b>: every step and every compensation will be retried. A refund issued twice is a real loss.</div>
+    <div class="card smaller"><b>Semantic</b>, not a rollback: the customer may see the charge <em>and</em> the refund.</div>
+    <div class="card smaller"><b>Visible</b> intermediate states: design <code>held</code> explicitly, with an expiry.</div>
+  </div>
+  <aside class="notes">Two-phase commit exists, but it's slow and fragile and needs every participant to support it, so it's rarely used across services. <b>Terms:</b> two-phase commit = a protocol where every participant votes 'ready' before all commit together; compensation = an action that semantically undoes an earlier step (refund for a charge).</aside>
+</section>
+
+<section>
+  <h2>An orchestrated saga that fails at step 3</h2>
+  <div id="viz-saga"></div>
+  <aside class="notes">The orchestrator is a state machine persisted in the database. It drives the steps; when one fails it runs compensations in reverse order. Because the state is persisted, a crashed orchestrator resumes where it left off. <b>Terms:</b> state machine = a record of which step the workflow is currently on; persisted = saved to disk.</aside>
+</section>
+
+<section>
+  <h2>Measured: replaying a saga is safe</h2>
+  <div id="viz-term-saga" class="mid-term"></div>
+  <aside class="notes">Real output from saga.py. The orchestrator runs the saga, step 3 fails, it compensates. Then we simulate a crash and replay from the log: every step and compensation has an idempotency key, so nothing runs twice. Final state: one charge, one refund, seat free.</aside>
+</section>
+
+<section>
+  <h2>Orchestration vs. choreography</h2>
+  <div id="viz-choreo"></div>
+  <aside class="notes">Orchestration is the recommended default: one place to read the workflow, test it, and see where each booking is stuck. Choreography has no central coordinator, which sounds nice until you have five services reacting to each other's events and nobody can say what happens when step 3 fails.</aside>
+</section>
+
+<!-- ============================================================ BACKPRESSURE -->
+<section class="section-slide">
+  <h2>7 · Backpressure and load shedding</h2>
+  <p>When producers outrun consumers, something has to give. Choose what.</p>
+</section>
+
+<section>
+  <h2>Unbounded queues turn overload into a backlog</h2>
+  <div id="viz-backpressure"></div>
+  <div id="viz-term-bp" class="short-term"></div>
+  <aside class="notes">Real output from backpressure.py and the same model plotted over 60 s: 120 requests/s arrive, capacity is 100/s. The unbounded queue grows by 20 per second forever; after a minute a new request waits 12 seconds, long after every client has timed out and retried. The bounded queue caps the wait at half a second and rejects the excess fast with 429. <b>Terms:</b> backpressure = pushing back on producers when consumers can't keep up; backlog = work piled up waiting.</aside>
+</section>
+
+<section>
+  <h2>Little's Law: why slow dependencies exhaust pools</h2>
+  <div class="cols w40">
+    <div>
+      $$L = \lambda \cdot W$$
+      <p class="smaller">in flight = arrival rate × time in system</p>
+      <p class="smaller">500 RPS × 0.2 s = <b>100</b> slots<br>500 RPS × 2 s = <b>1,000</b> slots</p>
+      <div class="callout warn smaller">The dependency got 10× slower; your service needs 10× the threads, connections, and memory, or it stops accepting work.</div>
+    </div>
+    <div id="viz-little"></div>
+  </div>
+  <aside class="notes">This is why timeouts matter so much: they cap W. Each downstream timeout should be shorter than the upstream one so callers don't wait for work nobody wants anymore. Exercise 5 uses different numbers. <b>Terms:</b> Little's Law: in-flight requests = arrival rate x time each takes; a pool is a fixed set of reusable workers or connections.</aside>
+</section>
+
+<section>
+  <h2>Circuit breakers: fail fast</h2>
+  <div id="viz-breaker"></div>
+  <aside class="notes">After repeated failures, stop calling the dependency for a cool-down period and fail immediately (or serve a fallback). Then let one trial request through. This keeps your threads free and gives the dependency room to recover instead of being hammered. <b>Terms:</b> circuit breaker = a switch that stops calling a failing dependency for a while, like an electrical breaker; fallback = a simpler backup response.</aside>
+</section>
+
+<section>
+  <h2>Overload toolkit</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Bounded queues</b>: when full, block or reject (429/503). Fast rejection beats slow failure</li>
+      <li><b>Load shedding</b>: drop low-priority work first (analytics before checkout)</li>
+      <li><b>Concurrency limits</b>: cap in-flight requests per instance</li>
+      <li><b>Timeouts everywhere</b>, shrinking downstream</li>
+      <li><b>Circuit breakers</b> around flaky dependencies</li>
+    </ul>
+    <div class="callout smaller"><b>Virtual waiting room</b> for on-sales: admit buyers at the rate the booking path can handle; everyone else gets a position in line. That's backpressure with a friendly UI, and it's the answer to Module 23's hot-event problem.</div>
+  </div>
+  <aside class="notes">Ask: for P3, which work would you shed first? Usually analytics events and recommendation calls, never the seat hold. <b>Terms:</b> load shedding = deliberately dropping low-priority work during overload; P3 = the course's third project.</aside>
+</section>
+
+<!-- ============================================================ RATE LIMITING -->
+<section class="section-slide">
+  <h2>8 · Rate limiting</h2>
+  <p>Protect the service; enforce fairness.</p>
+</section>
+
+<section>
+  <h2>The token bucket</h2>
+  <div id="viz-bucket"></div>
+  <aside class="notes">Capacity B allows bursts; refill rate r enforces the long-run average. This demo: capacity 5, refill 1 token per second, a burst of 8 at t = 0, then a request every 0.5 s. The same algorithm in Python produced the terminal on the next slide. <b>Terms:</b> token bucket = a counter that refills steadily and is spent one per request; burst = a sudden short surge.</aside>
+</section>
+
+<section>
+  <h2>Token bucket: code and real output</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def allow(bucket, now):
+    elapsed = now - bucket.last
+    bucket.tokens = min(bucket.capacity,
+                        bucket.tokens + elapsed * bucket.rate)
+    bucket.last = now
+    if bucket.tokens >= 1:
+        bucket.tokens -= 1
+        return True
+    return False          # → 429 + Retry-After
+    </code></pre>
+    <div id="viz-term-bucket"></div>
+  </div>
+  <aside class="notes">Real output from bucket_demo.py. Exercise 6 uses capacity 10 and refill 2/s; work it by hand, then check with the same script.</aside>
+</section>
+
+<section>
+  <h2>Fixed windows allow 2× bursts at the edge</h2>
+  <div id="viz-window" class="window"></div>
+  <aside class="notes">Fixed window: count requests per calendar second, limit 5. Five requests at 0.9 s and five at 1.1 s are each within their own window's limit, but that's 10 requests in 0.2 s. Sliding windows and token buckets don't have this edge. Lab 24.3 asks you to find it with a property test.</aside>
+</section>
+
+<section>
+  <h2>Distributed rate limiting</h2>
+  <div id="viz-distlimit"></div>
+  <aside class="notes">Per-process counters behind a load balancer give a client N times the limit. Use a shared store with an atomic operation (Redis INCR + EXPIRE, or a Lua script for a token bucket), or accept approximate per-instance limits of limit/N. Decide fail-open vs. fail-closed: most APIs fail open; login-attempt limiters fail closed. <b>Terms:</b> load balancer = a server that spreads requests over several app copies; Redis INCR adds 1 to a counter and EXPIRE deletes it after a time; Lua = a small scripting language Redis can run atomically (as one indivisible step).</aside>
+</section>
+
+<!-- ============================================================ COORDINATION -->
+<section class="section-slide">
+  <h2>9 · Leases, leaders, fencing</h2>
+  <p>When exactly one node must do something.</p>
+</section>
+
+<section>
+  <h2>Leases and the pause problem</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>Leader election</h4>Use a consensus system: etcd, ZooKeeper, Consul, or a strongly consistent database. <b>Don't build your own.</b></div>
+    <div class="card smaller"><h4>Leases</h4>Leadership is granted for a limited time (say 10 s) and must be renewed. If the holder dies, it expires and someone else takes over.</div>
+    <div class="card smaller"><h4>The pause</h4>A GC pause, VM migration, or closed laptop lid lasts longer than the lease. The old leader wakes up and keeps acting. Split brain.</div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:14px">The old leader can't know it was paused: from its point of view no time passed. Checking "is my lease valid?" right before writing doesn't help, because the pause can happen between the check and the write.</div>
+  <aside class="notes">This is Kleppmann's argument in "How to do distributed locking". The fix has to live in the resource being protected, not in the client. <b>Terms:</b> lease = a lock that expires on its own; GC pause = the language runtime freezing the program briefly to reclaim memory; zombie leader = an old leader that doesn't know it was replaced.</aside>
+</section>
+
+<section>
+  <h2>Fencing tokens stop the zombie leader</h2>
+  <div id="viz-fencing"></div>
+  <aside class="notes">Each grant comes with a number that only increases. The storage remembers the highest token it has seen and rejects lower ones. Two leaders becomes one rejected write instead of corrupted data.</aside>
+</section>
+
+<section>
+  <h2>Measured: with and without fencing</h2>
+  <div id="viz-term-fencing"></div>
+  <aside class="notes">Real output from fencing.py. Without fencing, the zombie's stale write lands last and overwrites B's newer balance. With fencing, storage rejects token 33 after it has seen 34.</aside>
+</section>
+
+<section>
+  <h2>Often the best lock is no lock</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-sql" data-trim>
+-- claim a seat atomically: no lock service needed
+UPDATE seats
+   SET status = 'held', holder = :user, held_until = now() + interval '10 min'
+ WHERE id = :seat AND status = 'available';
+-- rowcount = 1 → you got it; 0 → someone else did
+      </code></pre>
+      <pre><code class="language-sql" data-trim>
+-- or let a constraint decide
+CREATE UNIQUE INDEX one_booking_per_seat ON bookings (event_id, seat_id);
+      </code></pre>
+    </div>
+    <div>
+      <ul class="smaller">
+        <li>Redis <code>SET key val NX PX 10000</code> is fine for <b>efficiency</b>: avoiding duplicate work that's harmless if it happens</li>
+        <li>For <b>correctness</b> it's not enough unless the resource checks fencing tokens</li>
+        <li>Conditional updates and unique constraints are correct by construction</li>
+      </ul>
+      <div class="callout ai smaller">AI reaches for a Redis lock with no expiry, or an expiry and no fencing. Ask: "what if the holder pauses for 30 s?"</div>
+    </div>
+  </div>
+  <aside class="notes">Exercise 7 asks for a concrete double-assignment timeline with a 30 s Redis lock. This slide shows the lock-free alternative.</aside>
+</section>
+
+<!-- ============================================================ FAILURE INJECTION -->
+<section class="section-slide">
+  <h2>10 · Failure injection</h2>
+  <p>None of this is verified until you cause the failure and check the invariant.</p>
+</section>
+
+<section>
+  <h2>Inject the failures, then check the invariant</h2>
+  <div id="viz-chaos"></div>
+  <aside class="notes">Kill workers mid-processing (docker kill, kill -9), deliver every message twice, add latency or drop connections (Toxiproxy, tc netem), stop the broker or database for 30 s. Then assert invariants: no seat booked twice, every confirmed booking has exactly one charge, every outbox row eventually sent, DLQ empty or explained. P3 requires it. <b>Terms:</b> docker kill abruptly stops a container; kill -9 force-stops a process by its ID; Toxiproxy and tc netem simulate a bad network; invariant = a statement that must always be true.</aside>
+</section>
+
+<section>
+  <h2>Measured: a tiny chaos harness</h2>
+  <div class="cols w40">
+    <div>
+      <pre><code class="language-sql" data-trim>
+-- the invariant: every job charged exactly once
+SELECT job_id, COUNT(*)
+  FROM charges
+ GROUP BY job_id
+HAVING COUNT(*) <> 1;
+-- must return no rows
+      </code></pre>
+      <p class="smaller">Run it after <b>every</b> chaos run, in CI.</p>
+    </div>
+    <div id="viz-term-chaos"></div>
+  </div>
+  <aside class="notes">Real output from chaos.py: 20 runs per handler, 300 jobs each, 5% of deliveries crash before the ack and 2% are duplicated by the broker. The naive handler breaks the invariant in every run; the idempotent one never does. One passing run proves little; twenty with different seeds is evidence. <b>Terms:</b> chaos harness = a test script that injects random failures; handler = the function that processes one message.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong (1/2)</h2>
+  <table class="compact">
+    <tr><th>Failure mode</th><th>What it looks like</th><th>Detection</th></tr>
+    <tr><td>Assumes exactly-once</td><td>No dedup; increments counters or charges cards directly</td><td>"Delivered twice? Concurrently?" Run a duplicate-delivery test</td></tr>
+    <tr><td>Ack before processing</td><td><code>msg.ack()</code> at the top "to avoid redelivery"</td><td>Where is the ack relative to side effects?</td></tr>
+    <tr><td>Dual writes</td><td>Commit then <code>publish()</code>, or the reverse</td><td>Grep for publishes/HTTP calls next to commits; require an outbox</td></tr>
+    <tr><td>Dedup outside the transaction</td><td><code>if id in processed</code>, then process</td><td>Dedup record and effect must commit atomically</td></tr>
+    <tr><td>Bad retries</td><td><code>while True: try … except: continue</code></td><td>Backoff, jitter, cap, retryable errors only</td></tr>
+  </table>
+  <aside class="notes">Small local models make these mistakes almost every time. Have them write a worker, then make them find their own bugs with these questions.</aside>
+</section>
+
+<section>
+  <h2>How AI gets this wrong (2/2)</h2>
+  <table class="compact">
+    <tr><th>Failure mode</th><th>What it looks like</th><th>Detection</th></tr>
+    <tr><td>Unbounded queues, no DLQ</td><td><code>queue.Queue()</code> without maxsize; infinite redelivery</td><td>"What happens at 10× load? With a malformed message?"</td></tr>
+    <tr><td>Naive distributed locks</td><td>Redis lock with no expiry, or no fencing</td><td>"What if the holder pauses for 30 s?"</td></tr>
+    <tr><td>In-process rate limits</td><td>A dict of counters in app memory</td><td>Run 3 instances and test the limit</td></tr>
+    <tr><td>Non-idempotent compensations</td><td>Refund issued twice on retry</td><td>Run compensations twice in tests</td></tr>
+    <tr><td>"Exactly-once" by config</td><td>Turns on a broker flag and drops dedup</td><td>Does the guarantee cover the DB write and the API call?</td></tr>
+  </table>
+  <aside class="notes">The last row: broker-level exactly-once features cover the broker, not your database or Stripe.</aside>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Every consumer: duplicate delivery? Concurrent duplicate?</li>
+      <li>Ack after the effect; dedup atomic with the effect</li>
+      <li>No write to two systems without an outbox or idempotency key</li>
+      <li>Retries: capped exponential backoff, jitter, retryable errors only</li>
+      <li>Queues bounded; DLQ with alerting and replay</li>
+      <li>Every network call has a timeout; downstream shorter than upstream</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Workflows: intermediate states and idempotent compensations</li>
+      <li>Locks for correctness have leases and fencing, or are replaced by conditional updates</li>
+      <li>Rate limiting global or per instance? Store down → open or closed?</li>
+      <li>Ordering assumptions match partition keys</li>
+      <li>A failure-injection test proves each of the above</li>
+    </ul>
+  </div>
+  <aside class="notes">The last item is the one that makes the others true.</aside>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>24.1 Break the worker</b><br>AI writes a Redis Streams <code>charge</code> worker. Write the invariant query, enqueue 1,000 jobs, <code>docker kill</code> the worker repeatedly, count duplicates. Spec the fix yourself; repeat until the invariant holds. ★ Concurrent duplicates.</div>
+    <div class="callout lab smaller"><b>24.2 Outbox</b><br>Get the AI's dual-write endpoint, inject a crash between commit and publish, show the lost event. Build an outbox + relay; crash the relay; show the idempotent consumer absorbs the duplicates.</div>
+    <div class="callout lab smaller"><b>24.3 Rate limiter &amp; backpressure</b><br>Token bucket vs. fixed window with property tests; find the edge burst. Move the bucket to Redis and verify it's global across 3 instances. Overload P3 with and without bounds.</div>
+  </div>
+  <aside class="notes">Lab 24.1 is the one students remember. Seeing 50 double charges in their own database makes idempotency concrete.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Why can't a client that times out on a payment API know whether it was charged? What should the API offer?</li>
+      <li class="fragment" data-fragment-index="1">Find the bugs: <code>msg = queue.receive(); queue.ack(msg); if msg.id in processed_ids: continue; charge_card(…); processed_ids.add(msg.id)</code> (a Python <code>set</code>)</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="2">
+    <p><b>Answers:</b> (1) The request may have been processed and committed with only the response lost, which looks identical to the request never arriving. The API should accept an idempotency key, store the result per key, and return it on retry. (2) Ack before processing: a crash after the ack loses the charge. The dedup set lives in memory: lost on restart, not shared between workers, so duplicates get through. Check-then-act races with concurrent deliveries. The charge and the dedup record aren't atomic. Fix: dedup row in the same DB transaction as the effect, with a unique key, and ack after commit.</p>
+  </div>
+  <aside class="notes">Question 2 is Exercise 3. Students usually find two of the four bugs.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="3">
+      <li>800 RPS at 50 ms average latency: how many requests in flight? At 1.5 s?</li>
+      <li class="fragment" data-fragment-index="1">Leader A holds a lease with token 33, pauses 20 s, then writes. B got token 34 meanwhile. What must the storage do?</li>
+      <li class="fragment" data-fragment-index="2">The relay crashes after publishing an outbox row but before marking it sent. What happens, and why is that OK?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Answers:</b> (3) L = λW: 800 × 0.05 = 40; 800 × 1.5 = 1,200. With 4 instances × 100 workers = 400 slots, the service saturates and starts queueing or rejecting. (4) Remember the highest token seen (34) and reject writes with lower tokens, so A's write is refused. (5) On restart the relay publishes the row again: a duplicate. That's fine because consumers dedup on the outbox row ID.</p>
+  </div>
+  <aside class="notes">Question 3 is Exercise 5.</aside>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Over a network, a timeout means <b>"unknown"</b>. Anything you retry must be idempotent</li>
+    <li>Assume <b>at-least-once</b>. Exactly-once <em>effects</em> come from dedup in the same transaction as the effect</li>
+    <li>Never write to two systems and hope: use the <b>transactional outbox</b></li>
+    <li><b>Sagas</b>: local steps plus idempotent compensations</li>
+    <li><b>Bounded queues</b>, timeouts, concurrency limits, and shedding make overload graceful</li>
+    <li>Locks for correctness need <b>leases and fencing</b>; prefer conditional updates</li>
+    <li>Nothing is verified until you <b>inject the failure</b> and check the invariant</li>
+  </ul>
+  <aside class="notes">Next: design documents and estimation. We'll write these patterns down as decisions with trade-offs and numbers.</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- timeout = unknown
+  Viz.sequence('#viz-timeout', {
+    actors: [{ id: 'c', label: 'client', cls: 'blue' }, { id: 's', label: 'payment API', cls: 'amber' }, { id: 'd', label: 'ledger DB' }],
+    intro: 'POST /charge  $80',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /charge $80' },
+      { from: 's', to: 'd', label: 'INSERT charge' },
+      { from: 'd', to: 's', label: 'COMMIT ok', dashed: true, caption: 'The charge is committed. The money moved.' },
+      { from: 's', to: 'c', label: '200 OK', lost: true, dashed: true, caption: 'The response is lost: a dropped connection, a proxy restart.' },
+      { note: '… 5 s timeout …', over: ['c', 's'] },
+      { from: 'c', to: 'c', label: 'timeout: did it work?', cls: 'red', caption: 'From the client, this looks exactly like "the request never arrived".' },
+      { from: 'c', to: 's', label: 'retry POST /charge $80', cls: 'amber', caption: 'Retrying risks a double charge; giving up risks a lost one.' },
+      { from: 's', to: 'd', label: 'INSERT charge (again!)', cls: 'red' },
+      { note: 'only safe if the operation is idempotent: same key → same result', over: ['c', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- sync vs async booking path
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 110, shape: 'pill', w: 110, h: 46, label: 'user', cls: 'blue' },
+      { id: 'api', x: 260, y: 110, shape: 'rect', w: 150, h: 54, label: 'booking API' },
+      { id: 'db', x: 470, y: 40, shape: 'db', w: 120, h: 56, label: 'DB' },
+      { id: 'mail', x: 860, y: 80, shape: 'rect', w: 160, h: 50, label: 'email provider' },
+      { id: 'q', x: 520, y: 200, shape: 'rect', w: 110, h: 46, label: 'queue', cls: 'amber' },
+      { id: 'w', x: 720, y: 200, shape: 'rect', w: 120, h: 46, label: 'worker' },
+    ];
+    const edges = [{ from: 'u', to: 'api' }, { from: 'api', to: 'db', label: '15 ms' }, { from: 'api', to: 'mail', label: '400 ms', id: 'am' }, { from: 'api', to: 'q', label: '2 ms', id: 'aq' }, { from: 'q', to: 'w' }, { from: 'w', to: 'mail', id: 'wm' }];
+    const frames = [
+      { nodes: { q: { hidden: true }, w: { hidden: true } }, packets: [{ from: 'u', to: 'api', label: 'book' }, { from: 'api', to: 'db', delay: 1 }, { from: 'api', to: 'mail', delay: 1.5, label: 'send' }], caption: 'Synchronous: the user waits for the DB <b>and</b> the email provider: ~420 ms.' },
+      { nodes: { mail: { cls: 'down', badge: 'provider down' }, api: { cls: 'bad', badge: '500' } }, edges: { am: 'bad' }, caption: 'If the email provider is down, <b>bookings fail</b>. A non-essential dependency took down the core path.' },
+      { reset: true, nodes: { mail: { cls: '' } }, edges: { am: { hidden: true } }, packets: [{ from: 'u', to: 'api', label: 'book' }, { from: 'api', to: 'db', delay: 1 }, { from: 'api', to: 'q', delay: 1.5, label: 'enqueue' }], caption: 'Asynchronous: commit the booking, enqueue "send email", respond: ~20 ms.' },
+      { nodes: { mail: { cls: 'down', badge: 'down for 1 min' }, q: { badge: '312 waiting' } }, edges: { wm: 'bad' }, caption: 'The provider goes down: bookings still succeed. Emails wait in the queue.' },
+      { nodes: { mail: { cls: 'ok', badge: '' }, q: { badge: 'draining' } }, edges: { wm: 'ok' }, packets: [{ from: 'q', to: 'mail', via: ['w'], label: 'send', cls: 'ok' }], caption: 'It recovers and the worker drains the backlog. The user never noticed.' },
+    ];
+    Viz.graph('#viz-syncasync', { nodes, edges, frames, width: 960, height: 230, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- work queue + scaling consumers
+  (() => {
+    const nodes = [
+      { id: 'p1', x: 80, y: 120, shape: 'pill', w: 120, h: 46, label: 'API #1', cls: 'blue' },
+      { id: 'p2', x: 80, y: 280, shape: 'pill', w: 120, h: 46, label: 'API #2', cls: 'blue' },
+      { id: 'q', x: 380, y: 200, shape: 'rect', w: 180, h: 70, label: 'queue', sub: 'depth 0', cls: 'amber' },
+      { id: 'c1', x: 700, y: 80, shape: 'rect', w: 140, h: 50, label: 'consumer 1' },
+      { id: 'c2', x: 700, y: 200, shape: 'rect', w: 140, h: 50, label: 'consumer 2' },
+      { id: 'c3', x: 700, y: 320, shape: 'rect', w: 140, h: 50, label: 'consumer 3' },
+    ];
+    const edges = [{ from: 'p1', to: 'q' }, { from: 'p2', to: 'q' }, { from: 'q', to: 'c1' }, { from: 'q', to: 'c2' }, { from: 'q', to: 'c3' }];
+    const depth = (d) => ({ sub: `depth ${d}`, cls: d > 100 ? 'bad' : 'amber' });
+    const side = (inRate, outRate, d) => Viz.util.sideTable(['', 'per s'], [['produced', String(inRate)], ['consumed', String(outRate)], ['queue depth', String(d)]]);
+    const frames = [
+      { nodes: { c2: { hidden: true }, c3: { hidden: true }, q: depth(0) }, packets: [{ from: 'p1', to: 'q', label: 'resize img' }, { from: 'q', to: 'c1', delay: 1 }], side: side(40, 50, 0), caption: 'Producers enqueue jobs; one consumer takes each job. 40 jobs/s in, capacity 50/s: the queue stays empty.' },
+      { nodes: { q: depth(340) }, packets: [{ from: 'p1', to: 'q' }, { from: 'p2', to: 'q', delay: 0.3 }, { from: 'p1', to: 'q', delay: 0.6 }, { from: 'p2', to: 'q', delay: 0.9 }, { from: 'q', to: 'c1', delay: 1 }], side: side(120, 50, 340), caption: 'An on-sale: 120 jobs/s. The queue absorbs the spike (that\'s its job), but depth climbs by 70 every second.' },
+      { nodes: { c2: { hidden: false, cls: 'current' }, c3: { hidden: false, cls: 'current' }, q: depth(340) }, packets: [{ from: 'q', to: 'c1' }, { from: 'q', to: 'c2', delay: 0.3 }, { from: 'q', to: 'c3', delay: 0.6 }], side: side(120, 150, 340), caption: 'Autoscale on queue depth: add two consumers. No change to the producers.' },
+      { nodes: { c2: '', c3: '', q: depth(40) }, packets: [{ from: 'q', to: 'c1' }, { from: 'q', to: 'c2', delay: 0.2 }, { from: 'q', to: 'c3', delay: 0.4 }, { from: 'q', to: 'c1', delay: 0.6 }, { from: 'q', to: 'c2', delay: 0.8 }], side: side(120, 150, 40), caption: '150/s out vs. 120/s in: the backlog drains. Each job still goes to exactly one consumer.' },
+    ];
+    Viz.graph('#viz-queue', { nodes, edges, frames, width: 960, height: 390, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- pub/sub fan-out
+  (() => {
+    const nodes = [
+      { id: 'b', x: 90, y: 200, shape: 'rect', w: 150, h: 56, label: 'booking svc', cls: 'blue' },
+      { id: 't', x: 360, y: 200, shape: 'rect', w: 190, h: 70, label: 'topic', sub: 'BookingConfirmed', cls: 'amber' },
+      { id: 'e', x: 720, y: 45, shape: 'rect', w: 170, h: 50, label: 'email' },
+      { id: 'a', x: 720, y: 140, shape: 'rect', w: 170, h: 50, label: 'analytics' },
+      { id: 'c', x: 720, y: 235, shape: 'rect', w: 170, h: 50, label: 'cache invalidation' },
+      { id: 'r', x: 720, y: 360, shape: 'rect', w: 170, h: 50, label: 'recommendations', cls: 'green' },
+    ];
+    const edges = [{ from: 'b', to: 't', label: 'publish' }, { from: 't', to: 'e' }, { from: 't', to: 'a' }, { from: 't', to: 'c' }, { from: 't', to: 'r', id: 'tr' }];
+    const frames = [
+      { nodes: { r: { hidden: true } }, packets: [{ from: 'b', to: 't', label: 'booking 42' }], caption: 'The booking service publishes one event: "booking 42 confirmed".' },
+      { packets: [{ from: 't', to: 'e', label: '42' }, { from: 't', to: 'a', label: '42' }, { from: 't', to: 'c', label: '42' }], nodes: { e: 'ok', a: 'ok', c: 'ok' }, caption: 'Every subscriber <b>group</b> gets its own copy. Within a group, consumers share the work as in a queue.' },
+      { nodes: { r: { hidden: false, cls: 'current' }, e: '', a: '', c: '' }, packets: [{ from: 'b', to: 't', label: 'booking 43' }, { from: 't', to: 'r', label: '43', delay: 1 }, { from: 't', to: 'e', label: '43', delay: 1 }], caption: 'A new team subscribes later. The publisher didn\'t change at all. That\'s the decoupling.' },
+      { nodes: { r: { cls: 'green', badge: 'replay from offset 0' } }, packets: [{ from: 't', to: 'r', label: '1…43', cls: 'purple' }], caption: 'Log-based brokers (Kafka, Redis Streams) keep the log: a new subscriber can replay history. Order is guaranteed only <b>within a partition</b>, so key events by booking ID.' },
+    ];
+    Viz.graph('#viz-pubsub', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- ack order
+  Viz.sequence('#viz-ackorder', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'w', label: 'worker', cls: 'blue' }, { id: 'd', label: 'database' }],
+    rowHeight: 34,
+    steps: [
+      { from: 'q', to: 'w', label: 'job 7', caption: 'At-most-once: ack first…' },
+      { from: 'w', to: 'q', label: 'ack', cls: 'amber' },
+      { from: 'w', to: 'w', label: '💥 crash', cls: 'red', caption: '…crash before the work: job 7 is <b>gone</b>. Nobody retries it.' },
+      { from: 'q', to: 'w', label: 'job 8', time: 'next' },
+      { from: 'w', to: 'd', label: 'effect', cls: 'green' },
+      { from: 'w', to: 'q', label: 'ack', cls: 'amber', caption: 'At-least-once: effect first, then ack. A crash in between means redelivery, which is the next slide.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- duplicate delivery (naive)
+  Viz.sequence('#viz-dup', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'w1', label: 'worker (1st life)', cls: 'blue' }, { id: 'w2', label: 'worker (restarted)', cls: 'purple' }, { id: 'p', label: 'payments' }],
+    intro: 'naive worker: charge, then ack',
+    steps: [
+      { from: 'q', to: 'w1', label: 'job 7: charge $80' },
+      { from: 'w1', to: 'p', label: 'charge $80', cls: 'green' },
+      { from: 'p', to: 'w1', label: 'ok', dashed: true },
+      { from: 'w1', to: 'w1', label: '💥 crash before ack', cls: 'red', caption: 'The effect happened; the ack didn\'t.' },
+      { note: 'visibility timeout expires: job 7 was never acked', over: ['q', 'w2'] },
+      { from: 'q', to: 'w2', label: 'job 7 (redelivered)', cls: 'amber', caption: 'The broker is doing exactly what it promised.' },
+      { from: 'w2', to: 'p', label: 'charge $80 (again)', cls: 'red' },
+      { from: 'w2', to: 'q', label: 'ack' },
+      { note: 'customer charged $160', over: ['w2', 'p'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrent duplicate via visibility timeout
+  Viz.sequence('#viz-visibility', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'a', label: 'consumer A (slow)', cls: 'blue' }, { id: 'b', label: 'consumer B', cls: 'purple' }, { id: 'd', label: 'database' }],
+    intro: 'visibility timeout = 30 s; job takes 45 s today',
+    steps: [
+      { from: 'q', to: 'a', label: 'job 9 (hidden 30 s)', time: 't=0' },
+      { from: 'a', to: 'a', label: 'working… (slow dependency)' },
+      { note: 't=30 s: no ack yet → job 9 visible again', over: ['q', 'b'] },
+      { from: 'q', to: 'b', label: 'job 9', cls: 'amber', time: 't=30' },
+      { from: 'a', to: 'd', label: 'if 9 not in processed → INSERT', time: 't=44', caption: 'Both consumers check "processed?" at nearly the same time…' },
+      { from: 'b', to: 'd', label: 'if 9 not in processed → INSERT', time: 't=44', cls: 'red', caption: '…both see "no" and both insert. Check-then-act races.' },
+      { note: 'fix: a UNIQUE key; the second INSERT … ON CONFLICT DO NOTHING affects 0 rows', over: ['a', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DLQ
+  (() => {
+    const nodes = [
+      { id: 'q', x: 120, y: 160, shape: 'rect', w: 160, h: 64, label: 'orders queue', cls: 'amber' },
+      { id: 'w', x: 470, y: 160, shape: 'rect', w: 170, h: 64, label: 'worker' },
+      { id: 'dlq', x: 820, y: 160, shape: 'rect', w: 170, h: 64, label: 'dead-letter queue', cls: 'purple' },
+      { id: 'alert', x: 820, y: 320, shape: 'pill', w: 170, h: 50, label: 'alert: DLQ > 0' },
+      { id: 'next', x: 470, y: 320, shape: 'rect', w: 170, h: 50, label: 'other messages' },
+    ];
+    const edges = [{ from: 'q', to: 'w', id: 'qw' }, { from: 'w', to: 'q', id: 'wq', label: 'nack / retry' }, { from: 'w', to: 'dlq', label: 'after 3 tries' }, { from: 'dlq', to: 'alert' }, { from: 'q', to: 'next', id: 'qn' }];
+    const frames = [
+      { nodes: { dlq: { hidden: true }, alert: { hidden: true } }, packets: [{ from: 'q', to: 'w', label: '{"qty": "two"}', cls: 'bad' }], caption: 'A malformed message: <code>qty</code> is a string. The handler throws every time.' },
+      { nodes: { w: { cls: 'bad', badge: 'ValueError ×1' } }, packets: [{ from: 'w', to: 'q', label: 'retry', cls: 'bad' }, { from: 'q', to: 'w', label: 'again', cls: 'bad', delay: 1 }], caption: 'Without a cap it\'s retried forever. On an ordered partition it blocks everything behind it.' },
+      { nodes: { w: { badge: 'ValueError ×3' }, next: { cls: 'bad', badge: 'stuck behind it' } }, caption: 'Retry #3, still failing. Every other message waits: a poison message.' },
+      { nodes: { dlq: { hidden: false }, w: { cls: '', badge: '' }, next: { cls: 'ok', badge: 'flowing' } }, packets: [{ from: 'w', to: 'dlq', label: 'poison', cls: 'bad' }, { from: 'q', to: 'next', label: 'next', cls: 'ok', delay: 1 }], caption: 'After the cap, move it to a <b>dead-letter queue</b>. Normal traffic resumes.' },
+      { nodes: { alert: { hidden: false, cls: 'amber' } }, packets: [{ from: 'dlq', to: 'alert' }], caption: 'Alert on DLQ depth, inspect, fix the bug, then <b>replay</b> the DLQ. A silent DLQ is just a slower way to lose data.' },
+    ];
+    Viz.graph('#viz-dlq', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- jitter (same model as jitter.py, plotted)
+  (() => {
+    const run = (jitter) => {
+      const rnd = Viz.util.rng(3);
+      const b = new Array(320).fill(0);
+      for (let c = 0; c < 1000; c++) {
+        let t = 0;
+        for (let a = 0; a < 5; a++) { const d = 0.1 * Math.pow(2, a); t += jitter ? rnd() * d : d; const k = Math.floor(t * 100); if (k < b.length) b[k]++; }
+      }
+      return b.map((v, k) => [k * 10, v]);
+    };
+    Viz.plot('#viz-jitter', {
+      x: [0, 3200], y: [0, 1000], xlabel: 'time after the outage (ms)', ylabel: 'retries per 10 ms', mode: 'reveal', height: 215,
+      series: [
+        { label: 'exponential backoff, no jitter', points: run(false), color: 3, caption: 'No jitter: all 1,000 clients retry at 100, 300, 700, 1500, 3100 ms. Five synchronized waves, each a mini outage.' },
+        { label: 'full jitter', points: run(true), color: 1, caption: 'Full jitter: each wait is random in [0, base·2ⁿ]. The same retries, spread out. (This JS replay and jitter.py use different random seeds; jitter.py measured a peak of 149 per 10 ms vs. 1,000.)' },
+      ],
+    });
+  })();
+  Viz.terminal('#viz-term-jitter', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [{ cmd: 'python3 jitter.py', outHtml: 'no jitter    peak retries in one 10 ms window: <span class="r">1000</span>   windows with retries: 5\nfull jitter  peak retries in one 10 ms window:  <span class="g">149</span>   windows with retries: 265', caption: 'Real output.' }],
+  });
+
+  // ---------------------------------------------------------------- idempotent consumer sequence
+  Viz.sequence('#viz-idem', {
+    actors: [{ id: 'q', label: 'broker', cls: 'amber' }, { id: 'w', label: 'worker', cls: 'blue' }, { id: 'd', label: 'database', cls: 'green' }],
+    intro: 'same crash, idempotent worker; each BEGIN…COMMIT is one transaction',
+    steps: [
+      { from: 'q', to: 'w', label: 'job 7 (msg id m-7)' },
+      { from: 'w', to: 'd', label: 'BEGIN; INSERT processed m-7 → 1 row' },
+      { from: 'w', to: 'd', label: 'INSERT charge; COMMIT', cls: 'green', caption: 'Dedup record and charge commit <b>together</b>.' },
+      { from: 'w', to: 'w', label: '💥 crash before ack', cls: 'red' },
+      { from: 'q', to: 'w', label: 'job 7 (redelivered)', cls: 'amber', time: 'later' },
+      { from: 'w', to: 'd', label: 'BEGIN; INSERT processed m-7 → 0 rows', cls: 'purple', caption: 'The unique key says "already done".' },
+      { from: 'w', to: 'd', label: 'skip the charge; COMMIT' },
+      { from: 'w', to: 'q', label: 'ack', cls: 'green' },
+      { note: 'charged exactly once: at-least-once delivery + idempotent effect', over: ['q', 'd'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dup.py terminal (REAL)
+  Viz.terminal('#viz-term-dup', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '1,000 charge jobs; worker crashes before ack 5% of the time; unacked jobs are redelivered', cmd: 'python3 dup.py', outHtml: 'naive      deliveries=1057  jobs charged twice=<span class="r">54</span>  extra charges=<span class="r">57</span>\nidempotent deliveries=1057  jobs charged twice=<span class="g">0</span>  extra charges=<span class="g">0</span>', caption: 'Real output. Same deliveries, same crashes. Only the handler changed.' },
+      { comment: 'the invariant query both runs were checked with', cmd: "sqlite3 … \"SELECT job_id FROM charges GROUP BY job_id HAVING COUNT(*) > 1\"", out: '(inside dup.py; naive: 54 rows, idempotent: 0 rows)', cls: 'dim' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency keys
+  Viz.sequence('#viz-idemkey', {
+    actors: [{ id: 'c', label: 'client', cls: 'blue' }, { id: 's', label: 'payment API', cls: 'amber' }, { id: 'k', label: 'idempotency store', cls: 'purple' }],
+    intro: 'Idempotency-Key: 5f1c… (a UUID the client generated once)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /charge  key=5f1c' },
+      { from: 's', to: 'k', label: 'INSERT key 5f1c (processing)' },
+      { from: 's', to: 's', label: 'charge $80 → ch_91', cls: 'green' },
+      { from: 's', to: 'k', label: 'key 5f1c → ch_91 (done)' },
+      { from: 's', to: 'c', label: '200 ch_91', lost: true, dashed: true, caption: 'The response is lost, as before.' },
+      { from: 'c', to: 's', label: 'retry POST /charge  key=5f1c', cls: 'amber', time: 'retry', caption: 'The client retries with the <b>same key</b>.' },
+      { from: 's', to: 'k', label: 'lookup 5f1c' },
+      { from: 'k', to: 's', label: 'done: ch_91', dashed: true, cls: 'purple' },
+      { from: 's', to: 'c', label: '200 ch_91 (stored result)', dashed: true, cls: 'green', caption: 'Same response, no second charge. Retries are now safe.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- exactly-once myth
+  (() => {
+    const W = 960, H = 330;
+    const panel = (x, title, color, lines, verdict, vcolor) => rect(x, 20, 290, 230, { fill: '#fff', stroke: color }) + text(x + 145, 54, title, { size: 19, weight: 800, fill: color }) +
+      lines.map((l, k) => text(x + 145, 100 + k * 34, l, { size: 16, weight: 500 })).join('') + text(x + 145, 228, verdict, { size: 17, weight: 800, fill: vcolor });
+    const p1 = panel(20, 'At-most-once', '#d97706', ['ack, then process', 'crash → message lost', 'never duplicated'], 'loses data', '#dc2626');
+    const p2 = panel(335, 'At-least-once', '#2563eb', ['process, then ack', 'crash → redelivered', 'never lost'], 'duplicates', '#d97706');
+    const p3 = panel(650, 'Exactly-once delivery', '#94a3b8', ['receiver can\'t tell a lost', 'ack from a lost message', 'so the sender must guess'], 'impossible in general', '#dc2626');
+    const strike = '<line x1="680" y1="48" x2="910" y2="48" stroke="#dc2626" stroke-width="4"/>';
+    const eq = rect(160, 268, 640, 48, { fill: '#ecfdf5', stroke: '#059669' }) + text(480, 299, 'exactly-once EFFECT = at-least-once delivery + idempotent processing', { size: 18, weight: 800, fill: '#059669' });
+    const frames = [
+      { html: svg(W, H, p1), caption: 'Ack before processing: a crash loses the message.' },
+      { html: svg(W, H, p1 + p2), caption: 'Ack after processing: a crash causes a redelivery.' },
+      { html: svg(W, H, p1 + p2 + p3), caption: 'What everyone wants. But the sender can\'t distinguish "message lost" from "ack lost", so it must either resend (duplicates) or not (loss).' },
+      { html: svg(W, H, p1 + p2 + p3 + strike), caption: 'Exactly-once <b>delivery</b> is impossible in general.' },
+      { html: svg(W, H, p1 + p2 + p3 + strike + eq), caption: 'What you can build: exactly-once <b>effects</b>. Accept duplicates, then make them harmless.' },
+    ];
+    Viz.frames('#viz-exactly', { frames, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- dual write sequence
+  Viz.sequence('#viz-dual', {
+    actors: [{ id: 'a', label: 'booking API', cls: 'blue' }, { id: 'd', label: 'database' }, { id: 'b', label: 'broker', cls: 'amber' }],
+    rowHeight: 34, top: 50,
+    steps: [
+      { from: 'a', to: 'd', label: 'UPDATE seats; COMMIT', cls: 'green' },
+      { from: 'a', to: 'a', label: '💥 crash / deploy', cls: 'red' },
+      { from: 'a', to: 'b', label: 'publish BookingConfirmed', lost: true, caption: 'Seat booked; event never sent. No email, no analytics, stale caches.' },
+      { note: 'swap the order?', over: ['a', 'b'] },
+      { from: 'a', to: 'b', label: 'publish BookingConfirmed', cls: 'amber', time: 'swapped' },
+      { from: 'a', to: 'd', label: 'UPDATE seats; COMMIT', lost: true, cls: 'red', caption: 'Commit fails (constraint, crash): an email goes out for a booking that doesn\'t exist.' },
+      { note: 'two systems, no shared transaction', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- outbox graph
+  (() => {
+    const nodes = [
+      { id: 'api', x: 90, y: 120, shape: 'rect', w: 150, h: 56, label: 'booking API', cls: 'blue' },
+      { id: 'db', x: 480, y: 110, shape: 'db', w: 210, h: 96, label: 'Postgres', sub: 'seats + outbox' },
+      { id: 'relay', x: 480, y: 320, shape: 'rect', w: 150, h: 56, label: 'relay', sub: 'or CDC' },
+      { id: 'b', x: 700, y: 320, shape: 'rect', w: 140, h: 56, label: 'broker', cls: 'amber' },
+      { id: 'c', x: 870, y: 320, shape: 'rect', w: 160, h: 56, label: 'email consumer', sub: 'dedup on id' },
+    ];
+    const edges = [{ from: 'api', to: 'db', label: 'one transaction' }, { from: 'relay', to: 'db', label: 'poll unsent' }, { from: 'relay', to: 'b', label: 'publish' }, { from: 'b', to: 'c' }];
+    const sideRows = (rows) => Viz.util.sideTable(['outbox id', 'sent'], rows);
+    const frames = [
+      { packets: [{ from: 'api', to: 'db', label: 'UPDATE seats + INSERT outbox' }], nodes: { db: { badge: 'atomic' } }, caption: 'The booking and its event are written in <b>one</b> local transaction. Both or neither.' },
+      { nodes: { api: { cls: 'down', badge: '💥 crash' } }, caption: 'The API crashes right after the commit. With a dual write, the event would be lost. Here it\'s a row in the database.' },
+      { nodes: { relay: 'current' }, packets: [{ from: 'relay', to: 'db', label: 'SELECT unsent' }], caption: 'A separate relay polls unsent outbox rows (or tails the DB log, which is what CDC tools like Debezium do).' },
+      { packets: [{ from: 'relay', to: 'b', label: 'evt 101' }, { from: 'b', to: 'c', label: 'evt 101', delay: 1 }], nodes: { c: { cls: 'ok', badge: 'email sent' } }, caption: 'It publishes event 101; the consumer sends the email.' },
+      { nodes: { relay: { cls: 'down', badge: '💥 before mark-sent' } }, caption: 'The relay crashes after publishing but <b>before</b> marking row 101 sent.' },
+      { nodes: { relay: { cls: 'current', badge: 'restarted' } }, packets: [{ from: 'relay', to: 'b', label: 'evt 101 again', cls: 'amber' }, { from: 'b', to: 'c', label: 'evt 101', cls: 'amber', delay: 1 }], caption: 'On restart it publishes 101 again: at-least-once, again.' },
+      { nodes: { c: { cls: 'ok', badge: 'seen 101 → skip' }, relay: { cls: '', badge: '' } }, caption: 'The consumer dedups on the outbox row ID, so the duplicate is harmless. Outbox + idempotent consumer = no lost and no duplicated effects.' },
+    ];
+    Viz.graph('#viz-outbox', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  Viz.terminal('#viz-term-outbox', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ cmd: 'python3 outbox.py   # 100 bookings; crash after the DB commit on 10%', outHtml: 'dual write seats booked=100  events published=<span class="r">90</span>  lost events=<span class="r">10</span>\noutbox     seats booked=100  events published=<span class="g">100</span>  lost events=<span class="g">0</span>', caption: 'Real output (SQLite).' }],
+  });
+
+  // ---------------------------------------------------------------- saga sequence
+  Viz.sequence('#viz-saga', {
+    actors: [{ id: 'o', label: 'orchestrator', cls: 'purple' }, { id: 's', label: 'seats' }, { id: 'p', label: 'payments', cls: 'amber' }, { id: 't', label: 'tickets', cls: 'blue' }],
+    intro: 'saga b42: reserve → charge → issue',
+    steps: [
+      { from: 'o', to: 's', label: '1 reserve 14C (held, 10 min)' },
+      { from: 's', to: 'o', label: 'ok', dashed: true, cls: 'green' },
+      { from: 'o', to: 'p', label: '2 charge $80 (key b42-charge)' },
+      { from: 'p', to: 'o', label: 'ok', dashed: true, cls: 'green' },
+      { from: 'o', to: 't', label: '3 issue ticket' },
+      { from: 't', to: 'o', label: 'FAILED (service down)', dashed: true, cls: 'red', caption: 'Step 3 fails after retries. There\'s no rollback across services…' },
+      { from: 'o', to: 'p', label: 'c2 refund $80 (key b42-refund)', cls: 'amber', caption: '…so compensate, in reverse order. First the refund.' },
+      { from: 'o', to: 's', label: 'c1 release 14C', cls: 'amber' },
+      { note: 'saga b42: compensated. The customer sees a charge and a refund.', over: ['o', 't'], cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-saga', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: 'run the saga, then simulate an orchestrator crash and replay it', cmd: 'python3 saga.py', outHtml: `attempt 1:
+  1 reserve seat 14C       -> held (expires in 10 min)
+  2 charge card $80         -> ok
+  <span class="r">3 issue ticket            -> FAILED (ticket service down)</span>
+  compensating in reverse order:
+  <span class="y">c2 refund $80             -> ok
+  c1 release seat 14C       -> free</span>
+  result: compensated
+orchestrator crashes and replays the saga from its log:
+attempt 2:
+    <span class="d">(skip reserve:b42: already done)
+    (skip charge:b42: already done)</span>
+  <span class="r">3 issue ticket            -> FAILED (ticket service down)</span>
+  compensating in reverse order:
+    <span class="d">(skip refund:b42: already done)
+    (skip release:b42: already done)</span>
+  result: compensated
+<span class="g">final: seat=free charges=[80] refunds=1</span>`, caption: 'Real output. Replaying doesn\'t charge or refund twice, because every step and compensation has a key.' }],
+  });
+
+  // ---------------------------------------------------------------- orchestration vs choreography
+  (() => {
+    const nodes = [
+      { id: 'o', x: 480, y: 60, shape: 'rect', w: 200, h: 56, label: 'orchestrator', sub: 'state machine in DB', cls: 'purple' },
+      { id: 's', x: 180, y: 270, shape: 'rect', w: 150, h: 56, label: 'seats' },
+      { id: 'p', x: 480, y: 270, shape: 'rect', w: 150, h: 56, label: 'payments' },
+      { id: 't', x: 780, y: 270, shape: 'rect', w: 150, h: 56, label: 'tickets' },
+    ];
+    const edges = [
+      { from: 'o', to: 's', id: 'os' }, { from: 'o', to: 'p', id: 'op' }, { from: 'o', to: 't', id: 'ot' },
+      { from: 's', to: 'p', id: 'sp', label: 'SeatHeld' }, { from: 'p', to: 't', id: 'pt', label: 'Paid' }, { from: 't', to: 'p', id: 'tp', label: 'IssueFailed' }, { from: 'p', to: 's', id: 'ps', label: 'Refunded' },
+    ];
+    const choreoEdges = ['sp', 'pt', 'tp', 'ps'];
+    const hide = (ids, h) => Object.fromEntries(ids.map((e) => [e, { hidden: h }]));
+    const frames = [
+      { edges: hide(choreoEdges, true), packets: [{ from: 'o', to: 's', label: 'reserve' }, { from: 'o', to: 'p', label: 'charge', delay: 1 }, { from: 'o', to: 't', label: 'issue', delay: 2 }], caption: '<b>Orchestration</b>: one coordinator calls each service and records progress. One place to read the workflow, test it, and see where booking 42 is stuck.' },
+      { nodes: { t: { cls: 'bad', badge: 'failed' } }, packets: [{ from: 'o', to: 'p', label: 'refund', cls: 'amber' }, { from: 'o', to: 's', label: 'release', cls: 'amber', delay: 1 }], caption: 'Failure handling lives in the coordinator: it knows exactly which compensations to run.' },
+      { reset: true, nodes: { o: { hidden: true } }, edges: { ...hide(choreoEdges, false), ...hide(['tp', 'ps'], true) }, packets: [{ from: 's', to: 'p', label: 'SeatHeld' }, { from: 'p', to: 't', label: 'Paid', delay: 1 }], caption: '<b>Choreography</b>: no coordinator. Each service reacts to the previous one\'s event.' },
+      { nodes: { t: { cls: 'bad', badge: 'failed' } }, edges: { ...hide(['tp', 'ps'], false), ...hide(['sp', 'pt'], true) }, packets: [{ from: 't', to: 'p', label: 'IssueFailed', cls: 'red' }, { from: 'p', to: 's', label: 'Refunded', cls: 'amber', delay: 1 }], caption: 'Failures are more events. With three services it\'s fine; with six, nobody can say what happens when step 4 fails. Default to orchestration.' },
+    ];
+    Viz.graph('#viz-choreo', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- backpressure plot (simulated) + real output
+  Viz.plot('#viz-backpressure', {
+    x: [0, 60], y: [0, 14], xlabel: 'seconds of overload (120 req/s arriving, capacity 100 req/s)', ylabel: 'wait (s)', mode: 'reveal', height: 195,
+    series: [
+      { label: 'unbounded queue', f: (t) => (20 * t) / 100, color: 3, caption: 'Simulated (same model as backpressure.py): the unbounded queue grows by 20 requests every second, forever. After a minute, a new request waits 12 s.' },
+      { label: 'bounded queue (50) + 429', f: (t) => Math.min(20 * t, 50) / 100, color: 1, caption: 'Bounded at 50: wait is capped at 0.5 s. The excess 20 req/s gets an immediate 429 and can back off or go elsewhere.' },
+      { label: 'typical client timeout (5 s)', f: () => 5, color: 6, dashed: true, caption: 'Past the client timeout, every queued request is wasted work: the client already gave up and probably retried, adding more load.' },
+    ],
+  });
+  Viz.terminal('#viz-term-bp', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [{ cmd: 'python3 backpressure.py | grep "t=10s"', outHtml: '  t=10s  queue= <span class="r">199</span>  new request waits  <span class="r">2.0s</span>  rejected (429) so far=0\n  t=10s  queue=  <span class="g">49</span>  new request waits  <span class="g">0.5s</span>  rejected (429) so far=150', caption: 'Real output after 10 s (unbounded, then bounded).' }],
+  });
+
+  // ---------------------------------------------------------------- Little's law
+  Viz.plot('#viz-little', {
+    x: [0, 2.5], y: [0, 1400], xlabel: 'W: time per request (s)', ylabel: 'L: requests in flight', mode: 'sweep', sweepSteps: 50, height: 320,
+    series: [
+      { label: 'λ = 500 req/s', f: (w) => 500 * w, color: 0 },
+      { label: 'pool: 4 instances × 100 workers', f: () => 400, color: 3, dashed: true },
+    ],
+    caption: (f) => (f && f.sweep != null ? `W = ${f.sweep.toFixed(2)} s → L = <b>${Math.round(500 * f.sweep)}</b> in flight${500 * f.sweep > 400 ? ' <b class="bad">> 400 slots: requests queue or get rejected</b>' : ''}` : ''),
+  });
+
+  // ---------------------------------------------------------------- circuit breaker
+  (() => {
+    const nodes = [
+      { id: 'closed', x: 150, y: 200, shape: 'circle', r: 62, label: 'CLOSED', sub: 'calls flow' },
+      { id: 'open', x: 560, y: 90, shape: 'circle', r: 62, label: 'OPEN', sub: 'fail fast' },
+      { id: 'half', x: 560, y: 320, shape: 'circle', r: 62, label: 'HALF-OPEN', sub: 'one trial' },
+      { id: 'dep', x: 150, y: 378, shape: 'rect', w: 160, h: 42, label: 'payments API' },
+    ];
+    const edges = [
+      { from: 'closed', to: 'open', label: '5 failures in 10 s', id: 'co' },
+      { from: 'open', to: 'half', label: 'after 30 s', id: 'oh' },
+      { from: 'half', to: 'closed', label: 'trial ok', id: 'hc' },
+      { from: 'closed', to: 'dep', id: 'cd', cls: 'dashed' },
+    ];
+    const frames = [
+      { nodes: { closed: 'current' }, packets: [{ from: 'closed', to: 'dep', label: 'call' }], caption: '<b>Closed</b>: calls go through; the breaker counts failures.' },
+      { nodes: { dep: { cls: 'down', badge: 'timing out' }, closed: { cls: 'current', badge: '5 failures' } }, packets: [{ from: 'closed', to: 'dep', label: 'call', lost: true }], caption: 'The dependency starts timing out. Each call ties up a thread for the full timeout (Little\'s Law!).' },
+      { nodes: { closed: { cls: '', badge: '' }, open: 'current' }, edges: { co: 'active' }, caption: '<b>Open</b>: stop calling. Fail immediately, or serve a fallback ("payment pending, we\'ll email you").' },
+      { nodes: { open: 'visited', half: 'current' }, edges: { co: '', oh: 'active' }, packets: [{ from: 'half', to: 'dep', label: 'trial', via: ['closed'] }], caption: 'After a cool-down, <b>half-open</b>: let one trial request through.' },
+      { nodes: { half: 'visited', closed: 'ok', dep: { cls: 'ok', badge: 'recovered' }, open: '' }, edges: { oh: '', hc: 'ok' }, caption: 'Trial succeeds → close the breaker. (If it fails → open again for another cool-down.)' },
+    ];
+    Viz.graph('#viz-breaker', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- token bucket animation (custom)
+  (() => {
+    const cap = 5, rate = 1;
+    const times = new Array(8).fill(0).concat([0.5, 1, 1.5, 2, 2.5, 3]);
+    let tokens = cap, last = 0;
+    const hist = [];
+    const frames = [{ t: 0, tokens: cap, hist: [], caption: 'Bucket capacity 5, refills 1 token per second. Each request takes one token or is rejected (429).' }];
+    times.forEach((t, i) => {
+      tokens = Math.min(cap, tokens + (t - last) * rate); last = t;
+      const before = tokens;
+      const ok = tokens >= 1;
+      if (ok) tokens -= 1;
+      hist.push({ t, ok });
+      frames.push({ t, tokens, before, ok, n: i + 1, hist: hist.slice(), caption: `Request ${i + 1} at t = ${t.toFixed(1)} s: ${before.toFixed(1)} token${before === 1 ? '' : 's'} available → <b class="${ok ? 'good' : 'bad'}">${ok ? 'ALLOW' : 'DENY 429'}</b>${i === 4 ? '. The burst of 5 is absorbed.' : i === 5 ? '. Bucket empty: the rest of the burst is rejected.' : i >= 8 && ok ? '. Long-run: 1 request/s, the refill rate.' : ''}` });
+    });
+    const draw = (f) => {
+      let g = '';
+      // bucket
+      g += `<path d="M120,80 L120,330 Q120,350 140,350 L300,350 Q320,350 320,330 L320,80" fill="#f8fafc" stroke="#475569" stroke-width="4"/>`;
+      g += text(220, 60, `refill +1 token / s`, { size: 17, fill: '#059669' });
+      const whole = Math.floor(f.tokens + 1e-9), frac = f.tokens - whole;
+      for (let k = 0; k < cap; k++) {
+        const y = 320 - k * 48;
+        if (k < whole) g += `<circle cx="220" cy="${y}" r="20" fill="#f59e0b" stroke="#b45309" stroke-width="3"/>`;
+        else if (k === whole && frac > 0.01) g += `<circle cx="220" cy="${y}" r="20" fill="#fde68a" stroke="#b45309" stroke-width="2" stroke-dasharray="4 3"/>` + text(220, y + 6, frac.toFixed(1), { size: 14 });
+        else g += `<circle cx="220" cy="${y}" r="20" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="4 4"/>`;
+      }
+      g += text(220, 385, `${f.tokens.toFixed(1)} / ${cap} tokens`, { size: 18, weight: 800 });
+      // incoming request
+      if (f.n) {
+        g += `<line x1="335" y1="200" x2="475" y2="200" stroke="${f.ok ? '#059669' : '#dc2626'}" stroke-width="4"/>` + text(405, 186, f.ok ? 'ALLOW' : '429', { size: 20, weight: 800, fill: f.ok ? '#059669' : '#dc2626' });
+      }
+      // timeline
+      const X = (t) => 590 + t * 115;
+      g += `<line x1="560" y1="300" x2="${X(3.2)}" y2="300" stroke="#94a3b8" stroke-width="2"/>`;
+      for (let s = 0; s <= 3; s++) g += `<line x1="${X(s)}" y1="294" x2="${X(s)}" y2="306" stroke="#94a3b8" stroke-width="2"/>` + text(X(s), 328, `${s} s`, { size: 15, fill: '#5b6475', weight: 500 });
+      const stack = {};
+      f.hist.forEach((h) => {
+        const k = (stack[h.t] = (stack[h.t] || 0) + 1);
+        g += `<rect x="${X(h.t) - 13}" y="${300 - k * 26}" width="26" height="22" rx="4" fill="${h.ok ? '#d1fae5' : '#fee2e2'}" stroke="${h.ok ? '#059669' : '#dc2626'}" stroke-width="2"/>` + text(X(h.t), 300 - k * 26 + 16, h.ok ? '✓' : '✕', { size: 14, fill: h.ok ? '#059669' : '#dc2626' });
+      });
+      g += text(X(1.6), 360, 'requests over time (stacked = same instant)', { size: 15, fill: '#5b6475', weight: 500 });
+      return svg(960, 400, g);
+    };
+    Viz.custom('#viz-bucket', {
+      frames, interval: 1300,
+      init(stage) { stage.classList.add('bucket-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  Viz.terminal('#viz-term-bucket', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: 'capacity 5, refill 1/s; 8 requests at t=0, then one every 0.5 s', cmd: 'python3 bucket_demo.py', outHtml: `req  1 t=0.0s  tokens left=4.0  <span class="g">ALLOW</span>
+req  2 t=0.0s  tokens left=3.0  <span class="g">ALLOW</span>
+req  3 t=0.0s  tokens left=2.0  <span class="g">ALLOW</span>
+req  4 t=0.0s  tokens left=1.0  <span class="g">ALLOW</span>
+req  5 t=0.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req  6 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  7 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  8 t=0.0s  tokens left=0.0  <span class="r">DENY 429</span>
+req  9 t=0.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 10 t=1.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req 11 t=1.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 12 t=2.0s  tokens left=0.0  <span class="g">ALLOW</span>
+req 13 t=2.5s  tokens left=0.5  <span class="r">DENY 429</span>
+req 14 t=3.0s  tokens left=0.0  <span class="g">ALLOW</span>`, caption: 'Real output. Burst of 5, then 1 per second.' }],
+  });
+
+  // ---------------------------------------------------------------- fixed window edge burst
+  (() => {
+    const slots = Array.from({ length: 20 }, (_, k) => k / 10);  // 0.0 .. 1.9 s, 100 ms each
+    const reqs = { 9: 5, 11: 5 };
+    const mk = (mode, caption) => {
+      const rows = [];
+      rows.push({ label: 'time (100 ms)', cells: slots.map((t, k) => ({ v: k % 10 === 0 ? `${t.toFixed(0)}s` : '', cls: 'ghost' })) });
+      rows.push({ label: 'requests', cells: slots.map((_, k) => ({ v: reqs[k] ? String(reqs[k]) : '', cls: reqs[k] ? (mode === 'tb' && k === 11 ? 'bad' : 'hl') : '' })) });
+      if (mode === 'fw') {
+        rows.push({ label: 'window [0,1) s', cells: slots.map((_, k) => ({ v: k === 9 ? '5/5 ✓' : '', cls: k < 10 ? 'blue' : 'ghost' })) });
+        rows.push({ label: 'window [1,2) s', cells: slots.map((_, k) => ({ v: k === 11 ? '5/5 ✓' : '', cls: k >= 10 ? 'purple' : 'ghost' })) });
+      }
+      if (mode === 'burst') {
+        rows.push({ label: 'window [0,1) s', cells: slots.map((_, k) => ({ v: k === 9 ? '5/5 ✓' : '', cls: k < 10 ? 'blue' : 'ghost' })) });
+        rows.push({ label: 'window [1,2) s', cells: slots.map((_, k) => ({ v: k === 11 ? '5/5 ✓' : '', cls: k >= 10 ? 'purple' : 'ghost' })) });
+        rows.push({ label: '0.9 s → 1.1 s', cells: slots.map((_, k) => ({ v: k === 10 ? '10!' : '', cls: k >= 9 && k <= 11 ? 'bad' : 'ghost' })) });
+      }
+      if (mode === 'tb') rows.push({ label: 'bucket 5, 5/s', cells: slots.map((_, k) => ({ v: k === 9 ? '5 ✓' : k === 11 ? '1 ✓ 4 ✕' : '', cls: k === 9 ? 'ok' : k === 11 ? 'bad' : 'ghost' })) });
+      return { rows, caption };
+    };
+    const frames = [
+      mk('', 'Limit: 5 requests per second. A client sends 5 requests at 0.9 s and 5 more at 1.1 s.'),
+      mk('fw', '<b>Fixed window</b> counts per calendar second. Window [0,1): 5, allowed. Window [1,2): 5, allowed.'),
+      mk('burst', 'But 10 requests arrived within 0.2 s: <b>2× the limit</b> at the window edge.'),
+      mk('tb', 'A token bucket (capacity 5, refill 5/s) has no edges: after the first burst only ~1 token has refilled by 1.1 s, so 4 of the second 5 are rejected.'),
+    ];
+    Viz.cells('#viz-window', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- distributed rate limiting
+  (() => {
+    const nodes = [
+      { id: 'c', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: 'client', sub: 'limit 100/min', cls: 'blue' },
+      { id: 'lb', x: 270, y: 200, shape: 'rect', w: 110, h: 56, label: 'LB' },
+      { id: 'a1', x: 520, y: 80, shape: 'rect', w: 170, h: 56, label: 'app-1', sub: 'counter: 0' },
+      { id: 'a2', x: 520, y: 200, shape: 'rect', w: 170, h: 56, label: 'app-2', sub: 'counter: 0' },
+      { id: 'a3', x: 520, y: 320, shape: 'rect', w: 170, h: 56, label: 'app-3', sub: 'counter: 0' },
+      { id: 'r', x: 830, y: 200, shape: 'db', w: 160, h: 84, label: 'Redis', sub: 'INCR + EXPIRE' },
+    ];
+    const edges = [{ from: 'c', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'r', id: 'a1r' }, { from: 'a2', to: 'r', id: 'a2r' }, { from: 'a3', to: 'r', id: 'a3r' }];
+    const hideR = { a1r: { hidden: true }, a2r: { hidden: true }, a3r: { hidden: true } };
+    const frames = [
+      { nodes: { r: { hidden: true } }, edges: hideR, packets: [{ from: 'c', to: 'a1', via: ['lb'] }, { from: 'c', to: 'a2', via: ['lb'], delay: 0.4 }, { from: 'c', to: 'a3', via: ['lb'], delay: 0.8 }], caption: 'AI-generated limiter: a dict of counters in each process\'s memory. Round robin spreads the client\'s requests.' },
+      { nodes: { a1: { sub: 'counter: 100 ✓' }, a2: { sub: 'counter: 100 ✓' }, a3: { sub: 'counter: 100 ✓' }, c: { badge: '300 allowed / min', cls: 'bad' } }, caption: 'Each instance allows 100. The client gets <b>300 per minute</b>: N× the limit.' },
+      { reset: true, nodes: { a1: { sub: 'no local count' }, a2: { sub: 'no local count' }, a3: { sub: 'no local count' }, r: { cls: 'ok', sub: 'client:7 → 100' }, c: { badge: '100 allowed / min', cls: 'ok' } }, packets: [{ from: 'a1', to: 'r', label: 'INCR' }, { from: 'a2', to: 'r', label: 'INCR', delay: 0.4 }, { from: 'a3', to: 'r', label: 'INCR', delay: 0.8 }], caption: 'Shared store with an atomic increment (or a Lua token bucket): the limit is global.' },
+      { nodes: { r: { cls: 'down', badge: 'Redis down' }, c: { cls: 'amber', badge: 'allow or deny?' } }, edges: { a1r: 'bad', a2r: 'bad', a3r: 'bad' }, caption: 'Decide in advance: <b>fail open</b> (allow; risk overload) for most APIs, <b>fail closed</b> (deny; risk outage) for login attempts.' },
+    ];
+    Viz.graph('#viz-distlimit', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- fencing tokens with a zombie leader
+  Viz.sequence('#viz-fencing', {
+    actors: [{ id: 'a', label: 'leader A', cls: 'blue' }, { id: 'l', label: 'lock (etcd)', cls: 'purple' }, { id: 'b', label: 'leader B', cls: 'green' }, { id: 's', label: 'storage', cls: 'amber' }],
+    intro: 'lease = 10 s; storage remembers the highest token seen',
+    steps: [
+      { from: 'l', to: 'a', label: 'lease, token 33', time: 't=0' },
+      { from: 'a', to: 's', label: 'write balance=100 (33)', time: 't=1' },
+      { from: 'a', to: 'a', label: '⏸ GC pause 15 s', cls: 'red', time: 't=2', caption: 'A freezes. From its point of view, no time passes.' },
+      { note: 't=10: A\'s lease expires', over: ['a', 'l'] },
+      { from: 'l', to: 'b', label: 'lease, token 34', time: 't=12' },
+      { from: 'b', to: 's', label: 'write balance=70 (34)', cls: 'green', time: 't=13' },
+      { from: 'a', to: 's', label: 'write balance=100 (33)', cls: 'red', time: 't=17', caption: 'A wakes up, still believes it\'s leader, and writes its stale value: a zombie.' },
+      { from: 's', to: 'a', label: 'REJECT: 33 < 34', dashed: true, cls: 'red', caption: 'The storage rejects the lower token. Two leaders become one rejected write.' },
+      { note: 'without fencing: balance=100 overwrites B\'s 70, silently', over: ['b', 's'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#viz-term-fencing', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ cmd: 'python3 fencing.py', outHtml: `--- fencing=off
+t= 0s  lock     A gets lease (10 s), token 33
+t= 1s  storage  accept A write 'balance=100' (token 33)
+t= 2s  A        GC pause begins (15 s)...
+t=12s  lock     A's lease expired; B gets lease, token 34
+t=13s  storage  accept B write 'balance=70' (token 34)
+t=17s  A        wakes up, still thinks it is leader
+<span class="r">t=17s  storage  accept A write 'balance=100 (stale)' (token 33)</span>
+       final writes: ['balance=100', 'balance=70', <span class="r">'balance=100 (stale)'</span>]
+--- fencing=on
+<span class="d">… same first six lines …</span>
+<span class="g">t=17s  storage  REJECT A write 'balance=100 (stale)' (token 33 < 34)</span>
+       final writes: ['balance=100', 'balance=70']`, caption: 'Real output (the repeated first six lines of the second run are elided).' }],
+  });
+
+  // ---------------------------------------------------------------- failure injection
+  (() => {
+    const nodes = [
+      { id: 'p', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: 'producer', cls: 'blue' },
+      { id: 'b', x: 330, y: 200, shape: 'rect', w: 140, h: 56, label: 'broker', cls: 'amber' },
+      { id: 'w', x: 570, y: 200, shape: 'rect', w: 140, h: 56, label: 'worker' },
+      { id: 'd', x: 820, y: 200, shape: 'db', w: 150, h: 84, label: 'database' },
+      { id: 'inv', x: 820, y: 360, shape: 'rect', w: 230, h: 56, label: 'invariant check', sub: 'each job charged once', cls: 'purple' },
+    ];
+    const edges = [{ from: 'p', to: 'b' }, { from: 'b', to: 'w' }, { from: 'w', to: 'd' }, { from: 'inv', to: 'd', cls: 'dashed', id: 'invd' }];
+    const frames = [
+      { nodes: { inv: { hidden: true } }, packets: [{ from: 'p', to: 'd', via: ['b', 'w'], label: 'job' }], caption: 'The happy path works. That proves almost nothing.' },
+      { nodes: { w: { cls: 'down', badge: 'kill -9 mid-job' } }, packets: [{ from: 'b', to: 'w', label: 'job 5' }], caption: '<b>Kill</b> workers mid-processing: <code>docker kill</code>, <code>kill -9</code>.' },
+      { nodes: { w: { cls: '', badge: '' }, b: { badge: 'deliver twice' } }, packets: [{ from: 'b', to: 'w', label: 'job 6' }, { from: 'b', to: 'w', label: 'job 6', cls: 'amber', delay: 0.4 }], caption: '<b>Duplicate</b> every message in a test harness.' },
+      { nodes: { b: { badge: '' } }, edges: { 'w-d': { cls: 'hl', label: '+800 ms, 5% drops' } }, packets: [{ from: 'w', to: 'd', label: 'slow', cls: 'amber' }], caption: '<b>Delay and drop</b> connections (Toxiproxy, <code>tc netem</code>): this triggers visibility-timeout redeliveries.' },
+      { nodes: { b: { cls: 'down', badge: 'stopped 30 s' } }, edges: { 'w-d': { cls: '', label: '' } }, caption: '<b>Stop</b> the broker or database for 30 s, then bring it back.' },
+      { nodes: { b: { cls: 'amber', badge: '' }, inv: { hidden: false, cls: 'ok', badge: '0 rows ✓' } }, edges: { invd: 'ok' }, caption: 'Then <b>assert the invariants</b>: no seat booked twice, one charge per booking, every outbox row sent, DLQ empty or explained.' },
+    ];
+    Viz.graph('#viz-chaos', { nodes, edges, frames, width: 960, height: 410, directed: true, interval: 1900 });
+  })();
+
+  Viz.terminal('#viz-term-chaos', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [{ comment: '20 seeds × 300 jobs; 5% crash before ack, 2% broker duplicates', cmd: 'python3 chaos.py', outHtml: 'naive      20 chaos runs: invariant violated in <span class="r">20/20</span> runs  (worst run: 26 bad jobs)\nidempotent 20 chaos runs: invariant violated in  <span class="g">0/20</span> runs  (worst run: 0 bad jobs)', caption: 'Real output (SQLite). Make this a CI job.' }],
+  });
+});
+</script>
+</body>
+</html>

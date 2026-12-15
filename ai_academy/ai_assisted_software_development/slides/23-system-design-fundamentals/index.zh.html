@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>23 · 系统设计基础</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .svgframe svg, .viz-frame svg, .ring-stage svg { width: 100%; height: auto; max-height: 420px; display: block; }
+  .shards .cell { min-width: 38px; min-height: 52px; font-size: 18px; }
+  .shards .cells-wrap { gap: 3px; }
+  .shards .cells-label { width: 120px; font-size: 15px; }
+  .ranges .cell { min-width: 64px; font-size: 14px; }
+  .ranges .cells-label { width: 210px; font-size: 15px; text-align: left; }
+  .quorum .cell { min-width: 170px; min-height: 52px; font-size: 20px; }
+  .short-term .term-body { height: 165px; }
+  .quorum .cells-label { width: 200px; font-size: 16px; }
+  .ladder .cell { font-size: 15px; }
+  .ladder .cells-label { width: 220px; font-size: 16px; text-align: left; font-family: var(--font); font-weight: 700; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+  .bignum { font-size: 1.6em; font-weight: 800; color: var(--accent); }
+</style>
+</head>
+<body data-footer="模块 23 · 系统设计基础">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">单元 6 · 大规模系统 · 模块 23</div>
+  <h1>系统设计基础</h1>
+  <p class="subtitle">负载均衡器、缓存、CDN、复制、分区,以及你能承受的一致性。</p>
+  <p class="meta">AI 辅助软件开发 · 第二学期,第 11 周</p>
+  <aside class="notes">这正是 AI 辅助最薄弱的地方:它能写出一个处理函数,却无法知道你的流量、你的故障预算,也不知道你的用户能容忍哪种不一致。今天讲的是数字和判断。</aside>
+</section>
+
+<section>
+  <h2>我们在哪里</h2>
+  <div class="pipeline">
+    <div><b>15</b><small>数据库</small></div>
+    <div><b>19</b><small>可靠性</small></div>
+    <div><b>22</b><small>调试</small></div>
+    <div class="on"><b>23</b><small>系统设计</small></div>
+    <div><b>24</b><small>分布式模式</small></div>
+    <div><b>25</b><small>设计文档</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>用数字说明什么是“规模”</li>
+        <li>纵向与横向扩展;无状态</li>
+        <li>负载均衡与健康检查</li>
+        <li>缓存:模式、失效、故障模式</li>
+        <li>CDN</li>
+        <li>复制与延迟异常</li>
+        <li>分区与一致性哈希</li>
+        <li>CAP、PACELC、一致性模型</li>
+      </ol>
+    </div>
+    <div>
+      <h4>先修</h4>
+      <ul class="smaller">
+        <li>10 操作系统、11 并发、12 网络</li>
+        <li>15 数据建模与数据库</li>
+        <li>19 SLO 与百分位数</li>
+      </ul>
+      <div class="callout smaller">终端中展示的是为本课件编写的、仅使用标准库的小型 Python 模拟程序的<b>真实输出</b>(无需 Redis 或 Docker)。文件名见演讲者备注。</div>
+    </div>
+  </div>
+  <aside class="notes">实验会在 Docker 中使用 Redis 和 nginx。这些幻灯片上的模拟只用标准库,这样每位学生都能重新运行。通俗解释:服务器是响应请求的计算机;负载均衡器把请求分散到多台服务器;缓存保留答案的副本以便复用;CDN(内容分发网络)在全球各地靠近用户的位置保存副本;复制是在多台机器上保存数据副本;分区是把数据拆分到多台机器;Redis 是常被用作缓存的内存数据库;nginx 是可充当负载均衡器的 Web 服务器;Docker 在容器中运行程序;SLO 是承诺的性能目标;百分位数描述最慢的那部分请求。</aside>
+</section>
+
+<section>
+  <h2>为什么重要:10:00:00,开售</h2>
+  <div class="pipeline">
+    <div><b>20 万</b><small>人刷新页面</small></div>
+    <div><b>CPU 100%</b><small>单个进程</small></div>
+    <div><b>池耗尽</b><small>数据库连接</small></div>
+    <div><b>50 ms → 30 s</b><small>延迟</small></div>
+    <div class="on"><b>重试 ×2</b><small>负载翻倍</small></div>
+    <div><b>宕机</b><small>全部</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">代码里没有任何“错误”。是<b>系统</b>没有按它实际承受的负载来设计。</div>
+    <div class="callout ai smaller">AI 能写出很好的请求处理函数,但它无法知道你的流量、你的故障预算,也不知道你的用户能容忍哪种不一致。<b>这些要由你来决定。</b></div>
+  </div>
+  <p class="smaller muted" style="margin-top:12px">另外:每一轮软件开发工程师(SDE)面试都有系统设计环节。应届生面试期望你对一个小系统做出清晰的推理。这就是今天讲到的深度。</p>
+  <aside class="notes">带大家走一遍这个级联过程。重试这一步是学生想不到的:超时后重试的客户端会把一次变慢变成一次宕机。模块 24 会讲退避与背压。通俗解释:请求是让服务器做某件事的消息;延迟是一个请求花费的时间;连接池是一组数量有限、可复用的数据库连接;超时是等待太久后放弃;SDE 面试环节是软件开发工程师岗位的系列面试。</aside>
+</section>
+
+<!-- ============================================================ SCALE -->
+<section class="section-slide">
+  <h2>1 · “规模”意味着什么</h2>
+  <p>没有数字,“可扩展”就毫无意义。</p>
+</section>
+
+<section>
+  <h2>先确定数字</h2>
+  <table class="compact">
+    <tr><th>维度</th><th>问题</th><th>票务示例</th></tr>
+    <tr><td>负载</td><td>每秒请求数、读写比、峰值与平均值</td><td>平均 2,000 RPS,开售时峰值 <b>50,000 RPS</b>,95% 为读</td></tr>
+    <tr><td>数据</td><td>总大小、增长、对象大小</td><td>1000 万个活动 × 2 KB = 20 GB,每月增加 1 GB</td></tr>
+    <tr><td>延迟</td><td>目标<b>百分位数</b>,而不是平均值</td><td>p99 &lt; 300 ms“查看活动”;p99 &lt; 1 s“订座”</td></tr>
+    <tr><td>可用性</td><td>允许的停机时间</td><td>99.9% ≈ 每月 43 分钟;99.99% ≈ 每月 4.3 分钟</td></tr>
+    <tr><td>一致性</td><td>可接受多大程度的过时?</td><td>座位图可以滞后 5 秒;一个座位<b>绝不</b>能卖两次</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><span class="bignum">50k</span> RPS ÷ 每台应用服务器约 2k RPS ≈ 峰值时需要 <b>25 台服务器</b></div>
+    <div class="card smaller"><span class="bignum">20 GB</span> 可以放进一台机器的内存。不需要为大小而分片。</div>
+    <div class="card smaller"><span class="bignum">95%</span> 为读 → 缓存和只读副本的收益最大</div>
+  </div>
+  <aside class="notes">粗略估算是第一件设计工具。每台服务器 2k RPS 是一个假设,你需要去测量(模块 21 的负载测试)。注意 20 GB 很小:票务的难点是开售时的写入热点,而不是数据大小。通俗解释:RPS 是每秒请求数;读写比是每次修改对应多少次读取;“峰值”是最繁忙的时刻;p99 表示 99% 的请求比这个数字快;99.9% 的可用性是系统必须正常工作的时间占比;这里的一致性指每个人是否看到同样的最新数据。</aside>
+</section>
+
+<section>
+  <h2>为什么用百分位数:扇出会放大长尾</h2>
+  <div id="viz-fanout"></div>
+  <aside class="notes">1 − 0.99ⁿ。若有 10 个并行的后端调用,每个有 1% 的时间很慢,则约 9.6% 的页面至少要等待一个慢调用。你的后端 p99 大致变成了页面的 p90。这就是大型服务在后端追求 p99.9 的原因。</aside>
+</section>
+
+<!-- ============================================================ SCALING -->
+<section class="section-slide">
+  <h2>2 · 纵向与横向扩展</h2>
+  <p>一台更大的机器,还是更多的机器?</p>
+</section>
+
+<section>
+  <h2>向上扩展还是向外扩展</h2>
+  <div id="viz-scale"></div>
+  <aside class="notes">不要轻视纵向扩展。一台拥有 64 核和 512 GB 内存的现代服务器能处理惊人的流量,“直接买台更大的数据库”往往多年内都是正确答案。横向扩展没有硬性上限,也能在单机故障时存活,但前提是应用是无状态的。通俗解释:向上扩展是换更大的机器(纵向);向外扩展是增加机器数量(横向);核是处理器中独立的工作单元;RAM 是工作内存;单点故障是一旦出故障就会使全部瘫痪的某个组件;无状态指服务器在两次请求之间不保存任何东西。</aside>
+</section>
+
+<section>
+  <h2>无状态:隐藏状态缺陷</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="1|4-6|8-10">
+sessions = {}           # 模块级:每个进程一份
+
+@app.post("/login")
+def login(user):
+    token = new_token()
+    sessions[token] = user
+    return token
+
+@app.get("/my-tickets")
+def my_tickets(token):
+    if token not in sessions: abort(401)
+      </code></pre>
+      <p class="smaller">在一台服务器上运行完美。换成两台就悄无声息地出错。</p>
+    </div>
+    <div id="viz-term-stateless"></div>
+  </div>
+  <aside class="notes">来自 stateless.py 的真实输出:三个进程内的应用对象位于轮询之后。登录请求落在 app-1;下一个请求去了 app-2,它从没听说过这个 token。上传到本地磁盘的文件、内存中的限流计数器、现在会运行三次的定时任务,也会出同样的问题。通俗解释:会话(session)记录谁已登录;token 是作为凭证发给用户的一串秘密字符;模块级变量只存在于一个运行中的进程里;401 是表示未授权的 HTTP 状态码;轮询(round robin)指按顺序依次取用服务器。</aside>
+</section>
+
+<section>
+  <h2>把状态移到共享存储</h2>
+  <div id="viz-stateless"></div>
+  <aside class="notes">会话放到 Redis 或数据库;文件放到对象存储;计数器放到 Redis;定时任务由选举出的唯一运行者执行(模块 24)。这样之后,任何服务器都能处理任何请求,负载均衡器可以随意增删服务器。通俗解释:对象存储把文件当作有名字的数据块保存(如 Amazon S3);选举出的运行者指选出恰好一个实例来运行定时任务。</aside>
+</section>
+
+<!-- ============================================================ LOAD BALANCING -->
+<section class="section-slide">
+  <h2>3 · 负载均衡</h2>
+  <p>分散请求,并且不再发给故障的服务器。</p>
+</section>
+
+<section>
+  <h2>L4 还是 L7?</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>L4(传输层)</h4>
+      <ul>
+        <li>按 IP 和端口路由 TCP 连接</li>
+        <li>不读取 HTTP;速度快,与协议无关</li>
+        <li>一个长连接 = 它整个生命周期内固定一台服务器</li>
+      </ul>
+    </div>
+    <div class="card smaller">
+      <h4>L7(应用层)</h4>
+      <ul>
+        <li>理解 HTTP:按路径或请求头路由</li>
+        <li>终结 TLS,可以重试,添加请求 ID</li>
+        <li><code>/api/*</code> → 应用服务器,<code>/static/*</code> → 对象存储</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:16px">负载均衡器本身不能成为单点故障。托管的云负载均衡器已处理好这一点;自建的则以冗余的一对方式运行。</div>
+  <aside class="notes">大多数 Web 服务使用 L7 负载均衡器。L4 适用于非 HTTP 协议和极高吞吐量。通俗解释:L4 和 L7 是网络栈的第 4 层和第 7 层(模块 12);TCP 是 Web 底层的可靠字节流协议;IP 地址和端口指明是哪台机器的哪个编号端点;HTTP 是 Web 的请求协议;请求头(header)是带有附加信息的一行带标签文本;TLS 是 HTTPS 背后的加密,终结它意味着在负载均衡器处解密;/api/* 是匹配所有以 /api/ 开头的路径的 URL 模式。</aside>
+</section>
+
+<section>
+  <h2>轮询与最少连接,以及一次故障</h2>
+  <div id="viz-lb"></div>
+  <aside class="notes">轮询假设每个请求的成本大致相同。当少数请求很慢(比如导出报表)时,它会不断让快请求排在它们后面。最少连接则看每台服务器此刻在做什么。然后一台服务器挂了:健康检查连续失败三次,负载均衡器就不再向它路由。通俗解释:健康检查是定期发出的“你还好吗?”请求;最少连接指发给正在处理的请求最少的服务器。</aside>
+</section>
+
+<section>
+  <h2>实测:当请求成本不一时</h2>
+  <div id="viz-term-lb"></div>
+  <aside class="notes">来自 lb_sim.py 的真实输出,这是一个离散事件模拟:4 台服务器,泊松到达,利用率约 70%,5% 的请求耗时 200 ms,其余 8 ms。最少连接把 p99 减半,把中位数从 72 ms 降到 8 ms,因为快请求不再排在慢请求后面。通俗解释:离散事件模拟是让程序按一份带时间的事件列表逐步推进;泊松到达是按稳定平均速率随机到达;利用率是已使用容量的比例;中位数即 p50,即中间的值。</aside>
+</section>
+
+<section>
+  <h2>健康检查:存活与就绪</h2>
+  <div id="viz-health"></div>
+  <aside class="notes">经典陷阱:/health 去检查数据库。数据库抖动 10 秒,所有服务器在同一时刻都未通过检查,负载均衡器把它们全部摘除。局部故障变成了全面故障。存活(liveness):进程还在吗?就绪(readiness):我现在能提供服务吗?而且永远不要让某个共享依赖使每个实例的检查都失败。通俗解释:存活检查问“进程在运行吗?”(如果不在,就重启);就绪检查问“它现在能处理流量吗?”(如果不能,就别再给它发请求);依赖是你的服务所需要的东西,比如数据库。</aside>
+</section>
+
+<!-- ============================================================ CACHING -->
+<section class="section-slide">
+  <h2>4 · 缓存</h2>
+  <p>最大的性能收益,也是最多的过期数据缺陷。</p>
+</section>
+
+<section>
+  <h2>缓存为什么有效:倾斜</h2>
+  <div id="viz-zipf"></div>
+  <aside class="notes">来自 sim.py 的真实数字:10,000 个键,200,000 个请求取自 s = 1.1 的 Zipf 分布。前 1% 的键获得了 65% 的请求。只缓存 1% 的键的 LRU 缓存命中率为 53%。真实流量通常大致服从 Zipf 分布:少数活动、商品或用户是热点。通俗解释:倾斜指分布不均匀;Zipf 是一种模式,第 n 热门的项目得到的流量与 1/n^s 成正比;LRU(最近最少使用)会淘汰最久未被使用的条目;s 是控制倾斜程度的指数;命中(hit)是缓存能回答的一次查找;MD5 是一种哈希函数。</aside>
+</section>
+
+<section>
+  <h2>旁路缓存(cache-aside):命中与未命中</h2>
+  <div id="viz-cacheaside"></div>
+  <aside class="notes">默认模式。命中时,一次快速往返。未命中时,应用读取数据库,并带着 TTL 填充缓存。注意谁做什么:逻辑由应用负责,缓存只是“笨”存储。通俗解释:未命中(miss)指缓存里没有这个条目;TTL(生存时间)是条目在过期前可以保留多久;往返是一次请求加其响应。</aside>
+</section>
+
+<section>
+  <h2>命中率能换来什么</h2>
+  <div class="cols c3 middle">
+    <div class="smaller">命中率 \(h\),缓存延迟 \(c\),后端延迟 \(b\):$$\bar{t} = h\,c + (1-h)\,b$$</div>
+    <div class="smaller">\(c = 1\) ms, \(b = 50\) ms, \(h = 0.95\):<br>\(0.95 + 2.5 = 3.45\) ms</div>
+    <div class="callout smaller">命中率 95% → 99%:数据库接收的请求从 5% 降到 1%,“多了 4 个百分点”带来 <b>5 倍</b>的削减。</div>
+  </div>
+  <div id="viz-hitlat"></div>
+  <aside class="notes">拖动扫描。曲线关于 h 是线性的,但后端负载 (1 − h) 在接近顶端时成倍缩小。这就是团队为最后几个百分点的命中率拼命的原因。通俗解释:公式按缓存时间和后端时间各自被使用的频率求平均;ms 是毫秒;符号 t 上方的横线表示平均延迟。</aside>
+</section>
+
+<section>
+  <h2>缓存模式</h2>
+  <table class="compact">
+    <tr><th>模式</th><th>工作方式</th><th>适用场景</th><th>风险</th></tr>
+    <tr><td><b>旁路缓存(cache-aside)</b></td><td>应用先查缓存;未命中则读数据库并填充缓存</td><td>大多数读多的负载(默认)</td><td>在 TTL 到期或失效之前数据过期;首次读取慢</td></tr>
+    <tr><td>读穿透(read-through)</td><td>未命中时由缓存库从数据库加载</td><td>同上,代码更简洁</td><td>同上</td></tr>
+    <tr><td>写穿透(write-through)</td><td>写入同步地同时写缓存和数据库</td><td>写入后立刻被读取的数据</td><td>写入更慢;缓存了从未被读取的数据</td></tr>
+    <tr><td>写回(write-behind)</td><td>写入缓存,稍后再刷新到数据库</td><td>极高的写入速率(计数器)</td><td class="bad">缓存先挂掉就会<b>丢数据</b></td></tr>
+  </table>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><b>淘汰:</b>默认用 LRU。LFU 适合稳定的热点集。无论淘汰策略如何,<b>TTL</b> 都能限定过期程度。</div>
+    <div class="card smaller"><b>失效</b>,从最简单的开始:仅用 TTL → 写入时删除 → 变更事件(模块 24) → 带版本的键 <code>event:42:v7</code>。</div>
+  </div>
+  <aside class="notes">写入时选择删除而不是更新:两个并发更新可能以错误的顺序把值写入缓存。删除意味着下一个读者会重新加载真实数据。通俗解释:同步指调用方等待它完成;异步指它稍后在后台发生;淘汰(eviction)是在缓存满时选择丢弃什么;LFU 保留使用最频繁的;失效(invalidation)指移除或更新已过期的条目。</aside>
+</section>
+
+<section>
+  <h2>过期读竞态(即使写入时删除)</h2>
+  <div id="viz-race"></div>
+  <aside class="notes">读者 A 未命中,读到旧值。写者 B 更新数据库并删除该键。随后 A 把它的旧值写进缓存。现在这个过期值会一直存在到 TTL 到期。这就是为什么即使同时做了失效,也总要设置 TTL。</aside>
+</section>
+
+<section>
+  <h2>重放这个竞态</h2>
+  <div id="viz-term-race"></div>
+  <aside class="notes">来自 cache_race.py 的真实输出,它以确定性方式重放这一精确的交错顺序。实验 23.1 第 4 步通过在读者中加入 sleep,针对真实的 Redis 复现它。通俗解释:确定性指每次运行结果相同;交错(interleaving)是并发步骤发生的先后顺序。</aside>
+</section>
+
+<section>
+  <h2>惊群:热点键过期</h2>
+  <div id="viz-stampede"></div>
+  <aside class="notes">来自 stampede.py 的真实输出,另有同一模型按每 10 ms 绘制的图。每秒 2,000 个请求,数据库加载 50 ms,TTL 1 秒。不做合并时,在 50 ms 重新加载期间到达的每个请求也都会未命中:每次过期有 100 次数据库查询。每个键只有一个加载者时,只有 1 次。通俗解释:踩踏(惊群)指许多请求同时未命中并全部打到数据库;合并(coalescing)指让一个请求去做事,其他请求等待它的结果;抖动(jitter)指过期时间的随机变化。</aside>
+</section>
+
+<section>
+  <h2>更多缓存故障模式</h2>
+  <div class="cols">
+    <ul class="crosses smaller">
+      <li><b>踩踏</b>:用请求合并、带抖动的 TTL、过期后继续提供旧值并同时重新验证来解决</li>
+      <li><b>冷启动</b>:清空后命中率为 0%。数据库能承受 100% 的流量吗?如果不能,就预热或逐步放量</li>
+      <li><b>隐藏依赖</b>:如果系统离开缓存就无法运行,那它就是一个没有副本的数据库</li>
+      <li><b>共享键下的私有数据</b>:一个用户的数据被提供给另一个用户。这是真实且反复出现的安全事故</li>
+    </ul>
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="2|7">
+def get_profile(request):
+    key = "profile"                       # ✗
+    cached = redis.get(key)
+    if cached:
+        return json.loads(cached)
+    profile = db.query(..., request.user_id)
+    redis.set(key, json.dumps(profile))   # ✗
+    return profile
+      </code></pre>
+      <p class="tiny muted">练习 3:列出所有问题。(至少三个。)</p>
+    </div>
+  </div>
+  <aside class="notes">不要透露练习 3 的答案,但可以指出高亮的两行:键取决于什么?条目何时过期?通俗解释:冷启动指重启后缓存为空;带抖动的 TTL 避免同步过期;过期后继续提供旧值并同时重新验证,是在一个请求刷新时仍返回旧值;键(key)是条目存储时使用的名字;json.loads 把 JSON 文本转换为数据。</aside>
+</section>
+
+<!-- ============================================================ CDN -->
+<section class="section-slide">
+  <h2>5 · CDN</h2>
+  <p>位于你的源站前面、遍布全球的分布式缓存。</p>
+</section>
+
+<section>
+  <h2>在东京为东京提供服务</h2>
+  <div id="viz-cdn"></div>
+  <aside class="notes">光在光纤中的传播速度约为 200,000 km/s。东京到美国东部约 11,000 km,所以在任何处理之前,单程约 55 ms、往返约 110 ms,而加载一个页面需要多次往返。边缘节点在本地提供缓存的内容,并保护源站免受流量尖峰冲击。通俗解释:源站(origin)是保存原始内容的你自己的服务器;边缘服务器是靠近用户的 CDN 机器;缓存清除(purge)指删除缓存的副本;往返是请求加响应。</aside>
+</section>
+
+<section>
+  <h2>用 HTTP 头控制 CDN</h2>
+  <div class="cols">
+    <pre><code class="language-http" data-trim data-line-numbers="1-2|4-5|7-8">
+GET /assets/app.3f9a1c.js
+Cache-Control: public, max-age=31536000, immutable
+
+GET /events/42            (public event page)
+Cache-Control: public, max-age=30
+
+GET /api/me               (per-user!)
+Cache-Control: private, no-store
+    </code></pre>
+    <div>
+      <ul class="checks smaller">
+        <li><b>内容哈希文件名</b>可以永久缓存:新的构建会得到新的名字,所以从不需要清除</li>
+        <li>公开响应:较短的 <code>max-age</code> 限定过期程度</li>
+        <li>任何与用户相关的内容:<code>private, no-store</code></li>
+      </ul>
+      <div class="callout ai smaller">AI 生成的 CDN 配置常常仅按 URL 路径缓存,包括 <code>/api/me</code>。检查缓存键对已认证的响应包含了什么。</div>
+    </div>
+  </div>
+  <aside class="notes">这是共享键缺陷的 CDN 版本。URL /api/me 对每个用户都相同;响应却不相同。通俗解释:HTTP 头是随响应一起发送的带标签的附加信息行;Cache-Control 告诉缓存可以存储什么;public 表示任何缓存都可以存储;private 表示只有用户自己的浏览器可以;no-store 表示完全不要保存;max-age 是一份副本保持有效的秒数;immutable 承诺内容永不改变;内容哈希是把文件字节的指纹放进文件名里。</aside>
+</section>
+
+<!-- ============================================================ REPLICATION -->
+<section class="section-slide">
+  <h2>6 · 复制</h2>
+  <p>为可用性、读扩展和延迟而保留副本,代价是滞后。</p>
+</section>
+
+<section>
+  <h2>领导者-追随者:消失的订单</h2>
+  <div id="viz-repl"></div>
+  <aside class="notes">异步复制:领导者在追随者收到写入之前就确认了。写入后立刻路由到滞后追随者的读取看不到它。用户以为自己的订单消失了,于是再订一次。修复:读自己的写入(read-your-writes),例如用户写入后的几秒内把该用户的读取路由到领导者。通俗解释:领导者(主节点)接受写入,追随者(副本)复制写入;复制延迟是追随者拿到某次写入之前的延迟;确认(acknowledge)指告诉客户端写入已完成。</aside>
+</section>
+
+<section>
+  <h2>单调读:时间倒流</h2>
+  <div id="viz-monotonic"></div>
+  <aside class="notes">两个延迟不同的副本。连续的读取命中不同的副本,评论数先是 5,然后变成 3。修复:把每个用户(或会话)固定到一个副本。</aside>
+</section>
+
+<section>
+  <h2>同步与异步,以及故障切换</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>同步</h4>
+      <p>领导者在确认之前等待某个追随者。</p>
+      <p class="good">✓ 已确认的写入不会丢失</p>
+      <p class="bad">✗ 更慢;追随者宕机时写入会停滞</p>
+    </div>
+    <div class="card smaller">
+      <h4>异步</h4>
+      <p>领导者立即确认。</p>
+      <p class="good">✓ 快</p>
+      <p class="bad">✗ 追随者滞后;领导者崩溃会丢失最近的写入</p>
+    </div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="callout warn smaller"><b>故障切换</b>:领导者挂掉时提升一个追随者。危险 1:尚未复制的写入会丢失。危险 2:<b>脑裂</b>,两个节点都认为自己是领导者(模块 24:围栏)。</div>
+    <div class="callout smaller"><b>多领导者</b>(例如每个区域一个):本地写入快,但并发的冲突写入必须解决,而“最后写入者胜”会丢弃数据。只有真正需要时才使用。</div>
+  </div>
+  <aside class="notes">大多数关系型数据库部署是带异步副本的领导者-追随者结构,有时带一个同步副本(“半同步”)。通俗解释:节点是系统中的一台机器;围栏(fencing)是一种在选出新领导者后阻止旧领导者继续行动的技术(模块 24);半同步指等待一个追随者,而不是全部。</aside>
+</section>
+
+<section>
+  <h2>无领导者仲裁:R + W &gt; N</h2>
+  <div id="viz-quorum" class="quorum"></div>
+  <div id="viz-term-quorum" class="short-term" style="margin-top:6px"></div>
+  <aside class="notes">Dynamo 风格:向 N 个副本中的 W 个写入,从 R 个读取。如果 R + W > N,任何读集合都与任何写集合重叠,因此读取中至少有一个副本拥有最新已确认的写入。终端枚举了 N = 3 时所有可能的读写集合。练习 6 要求给出 N = 5 的两种设置。通俗解释:Dynamo 是 Amazon 的无单一领导者的数据库设计;N 是副本数,W 是必须确认写入的数量,R 是读取时询问的数量;仲裁(quorum)是一个足够大、使任意两个组都有重叠的群体。</aside>
+</section>
+
+<!-- ============================================================ PARTITIONING -->
+<section class="section-slide">
+  <h2>7 · 分区(分片)</h2>
+  <p>当数据或写入负载超出一台机器时。</p>
+</section>
+
+<section>
+  <h2>范围分区与哈希分区</h2>
+  <div id="viz-partition" class="ranges"></div>
+  <aside class="notes">范围分区把相邻的键放在一起,所以范围扫描开销小,但像时间戳这样的顺序键会把每一次新写入都发送到最后一个分片。哈希分区把写入均匀分散,但失去了范围查询,而且使用 mod N 时,N 一变化几乎所有键都要移动。通俗解释:分片(shard)是数据在一台机器上的一个分区;哈希是把键变成数字的函数;mod N 是除以 N(分片数)后的余数;范围扫描读取两个值之间的所有键。</aside>
+</section>
+
+<section>
+  <h2>一致性哈希</h2>
+  <div id="viz-ring"></div>
+  <aside class="notes">服务器和键都哈希到同一个环上;每个键归属于顺时针方向的下一台服务器。添加一台服务器只会从它顺时针方向的邻居那里拿走键。侧边面板中的移动比例是在你的浏览器里对 10,000 个键实时计算的。每台服务器只有一个点时负载不均匀;虚拟节点可以解决这个问题。通俗解释:哈希环是把哈希值弯成一个圆;虚拟节点是一台物理服务器在环上拥有的众多点之一,用来使负载均匀。</aside>
+</section>
+
+<section>
+  <h2>实测:mod N 与哈希环</h2>
+  <div id="viz-term-ring"></div>
+  <aside class="notes">来自 sim.py 的真实输出,使用 MD5 哈希和 100,000 个键。4 → 5 的理想值是 1/5 = 20% 的键移动。每台服务器一个虚拟节点时,移动比例碰巧不错(8%),但严重不均衡:一台服务器拥有 47% 的键。使用 100 个虚拟节点:移动 21%,每台服务器在 15.6% 到 21.7% 之间。</aside>
+</section>
+
+<section>
+  <h2>热点键问题</h2>
+  <div id="viz-hotkey" class="shards"></div>
+  <aside class="notes">按 event_id 分区对票务是正确的:订一个座位只涉及一个活动,所以是单分片事务。但一个巨大的开售活动无论你有多少分片都会落在同一个分片上。缓解办法:为该活动分配专用容量,按区域拆分它,或在前面放一个队列(模块 24)。通俗解释:热点键是接收的流量远多于其他项的某一项;单分片事务是在一台机器上要么全部成功要么全部失败的一组数据库修改;队列保存等待处理的工作。</aside>
+</section>
+
+<section>
+  <h2>选择分区键</h2>
+  <div class="cols">
+    <div>
+      <ul class="checks smaller">
+        <li>涉及单个实体的查询应命中<b>一个分片</b></li>
+        <li>高基数,分布均匀</li>
+        <li>问:“<b>最热的键</b>是什么?”</li>
+        <li>问:“哪些操作会变成<b>跨分片</b>?”</li>
+      </ul>
+    </div>
+    <table class="compact">
+      <tr><th>订单的键</th><th>评价</th></tr>
+      <tr><td><code>event_id</code></td><td class="good">同一活动的座位在一起;留意热点活动</td></tr>
+      <tr><td><code>user_id</code></td><td>“我的门票”是本地的;订座要跨分片</td></tr>
+      <tr><td><code>created_at</code> 月份</td><td class="bad">所有写入都打到本月的分片</td></tr>
+      <tr><td><code>venue_country</code></td><td class="bad">基数低;一个国家占主导</td></tr>
+    </table>
+  </div>
+  <div class="callout ai smaller" style="margin-top:12px">AI 会选最显而易见的字段,往往是时间戳或状态列。让它回答上面这两个问题。</div>
+  <aside class="notes">练习 7 要求评判 created_at 月份。这里的表格给出答案的大致形状,但没有给出完整的评判。通俗解释:基数(cardinality)是一列拥有的不同取值的数量;跨分片操作会涉及多台机器上的数据;created_at 是记录一行创建时间的时间戳列。</aside>
+</section>
+
+<!-- ============================================================ CAP -->
+<section class="section-slide">
+  <h2>8 · CAP、PACELC、一致性</h2>
+  <p>发生分区时会怎样,以及其余时间里一致性的代价。</p>
+</section>
+
+<section>
+  <h2>CAP:发生分区时,做出选择</h2>
+  <div id="viz-cap"></div>
+  <aside class="notes">精确地说:发生网络分区时,一个无法联系其他节点的节点要么拒绝(保持一致,即线性一致),要么用可能过期的数据作答(保持可用)。分区不是可选项,所以“CA”对分布式系统来说不是真正的选择。通俗解释:网络分区是把一些机器与其他机器隔断的故障(与数据分区不同);这里的一致性指线性一致性,即每次读取都能看到最新的写入;可用性指发给正常节点的每个请求都得到回答。</aside>
+</section>
+
+<section>
+  <h2>要避免的 CAP 误解</h2>
+  <div class="cols c3">
+    <div class="callout bad smaller"><b>“三选二。”</b><br>分区不是可选项。CAP 讨论的是分区<em>期间</em>你怎么做。</div>
+    <div class="callout bad smaller"><b>“NoSQL 是 AP,SQL 是 CP。”</b><br>这取决于配置和具体操作,往往是逐个请求而定。</div>
+    <div class="callout bad smaller"><b>“C”不等于 ACID 里的 C。</b><br>CAP 的 C 是线性一致性。ACID 的 C 是“不变式成立”。</div>
+  </div>
+  <div class="callout ok smaller" style="margin-top:16px">针对每个<b>操作</b>问有用的问题:“如果这个节点联系不上领导者,<code>book_seat</code> 应该失败还是继续?”(失败。)“<code>view_count</code> 呢?”(继续。)</div>
+  <aside class="notes">AI 生成的设计文档里出现“我们选择了 CA”是个危险信号。“MongoDB 是 AP”而不说明读写关注级别,也是。通俗解释:NoSQL 指不基于表格的 SQL 的数据库;ACID 是事务提供的一组保证(原子性、一致性、隔离性、持久性);不变式是必须始终成立的规则;领导者是接受写入的节点。</aside>
+</section>
+
+<section>
+  <h2>PACELC:你每天都在付出的权衡</h2>
+  <div id="viz-pacelc"></div>
+  <aside class="notes">Abadi 的 PACELC:如果发生分区(Partition),在可用性(Availability)和一致性(Consistency)之间选择;否则(Else),在延迟(Latency)和一致性之间选择。分区很少发生;“否则”分支对应每一个请求。即使什么都没坏,同步协调也要付出一次往返的代价。</aside>
+</section>
+
+<section>
+  <h2>一致性阶梯</h2>
+  <div id="viz-ladder" class="ladder"></div>
+  <aside class="notes">最强的在顶部。每往下一步都更便宜、可用性更高。经验法则:把强一致性用在少数绝不能被破坏的不变式上,其他地方使用较弱的模型。通俗解释:线性一致指表现得像只有一份副本;因果一致指有因果关系的事件对所有人以相同顺序出现;读自己的写入指你能看到自己的修改;单调读指时间对你来说永不倒流;最终一致指如果不再写入,各副本会趋于一致。</aside>
+</section>
+
+<section>
+  <h2>真实的系统是混合的</h2>
+  <table class="compact">
+    <tr><th>票务功能</th><th>可接受的最弱级别</th><th>如何提供</th></tr>
+    <tr><td>分配座位 14C</td><td><b>线性一致</b></td><td>领导者数据库、唯一约束 / 行锁、单分片</td></tr>
+    <tr><td>座位图着色</td><td>最终一致(≤ 5 秒)</td><td>5 秒 TTL 的缓存、副本</td></tr>
+    <tr><td>活动描述</td><td>最终一致(数分钟)</td><td>CDN,<code>max-age=300</code></td></tr>
+    <tr><td>“正在浏览的人数”</td><td>最终一致</td><td>近似计数器,任意副本</td></tr>
+  </table>
+  <p class="smaller muted">练习 5 要求你为“我的门票”、搜索和密码修改做同样的分析。</p>
+  <aside class="notes">指出只有一行需要昂贵的保证。这很典型。通俗解释:行锁阻止其他人在你完成之前修改某一行;唯一约束是拒绝重复值的数据库规则;近似计数器用精确度换取速度。</aside>
+</section>
+
+<!-- ============================================================ PUTTING IT TOGETHER -->
+<section>
+  <h2>整合起来:标准的 Web 架构</h2>
+  <div id="viz-arch"></div>
+  <aside class="notes">学会凭记忆画出这张图,并用数字证明每个方框的合理性。模块 24 讲解队列与工作进程;模块 25 把它变成书面设计文档。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何出错(1/2)</h2>
+  <table class="compact">
+    <tr><th>失败模式</th><th>表现</th><th>如何发现</th></tr>
+    <tr><td>堆砌流行词的架构</td><td>100 个用户 → Kubernetes、Kafka、微服务、三个数据库</td><td>“什么负载证明每个组件是必要的?”删掉一切没有依据的</td></tr>
+    <tr><td>隐藏状态</td><td>内存中的会话、本地上传、每进程的限流</td><td>“在负载均衡器后面放 3 个副本,什么会坏?”</td></tr>
+    <tr><td>没有 TTL 或失效机制的缓存</td><td><code>cache.set(k, v)</code>,写入路径忽略缓存</td><td>检查每条写入路径;要求每次 set 都带 TTL</td></tr>
+    <tr><td>共享键下的私有数据</td><td>按路径缓存 <code>/api/me</code></td><td>对已认证的响应,键包含了什么?</td></tr>
+  </table>
+  <aside class="notes">第一行在设计评审中最常见(实验 23.3)。要数字,然后删方框。通俗解释:Kubernetes 在多台机器上运行容器;Kafka 是消息流系统;微服务是许多小型的、独立部署的服务。</aside>
+</section>
+
+<section>
+  <h2>AI 如何出错(2/2)</h2>
+  <table class="compact">
+    <tr><th>失败模式</th><th>表现</th><th>如何发现</th></tr>
+    <tr><td>对 CAP 的错误表述</td><td>“我们选择了 CA”;“MongoDB 是 AP”</td><td>问在分区期间<em>这个</em>操作会怎样</td></tr>
+    <tr><td>从副本读取刚写入的数据</td><td>“为了扩展”而加入副本路由</td><td>结合复制延迟,追踪用户的操作流程</td></tr>
+    <tr><td>糟糕的分片键</td><td>时间戳或低基数字段</td><td>“最热的键是什么?”“哪些查询会跨分片?”</td></tr>
+    <tr><td>不切实际的数字</td><td>对任何负载都说“Redis 每秒能处理数百万次操作”</td><td>让它说明假设;对照基准测试核实</td></tr>
+    <tr><td>单进程“修复”</td><td>用 <code>threading.Lock</code> 去阻止跨 3 台服务器的踩踏</td><td>问:这能跨机器协调吗?</td></tr>
+  </table>
+  <aside class="notes">最后一行出现在实验 23.1 第 5 步:Python 的锁只能协调同一进程内的线程。</aside>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>负载、数据、延迟百分位数、可用性:<b>数字</b></li>
+      <li>每个组件都有依据;更简单的方案行不行?</li>
+      <li>应用服务器无状态吗?会话、文件、计数器放在哪里?</li>
+      <li>存活与就绪;没有共享依赖会让所有检查都失败</li>
+      <li>每个缓存条目都有 TTL;每次写入都有失效处理</li>
+      <li>缓存键包含用户、区域设置、查询参数</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>冷缓存?热点键过期?</li>
+      <li>共享缓存或 CDN 中是否有与用户相关的数据?</li>
+      <li>哪些读取走副本?是否有需要读自己写入的流程?</li>
+      <li>分区键、最热的键、跨分片操作</li>
+      <li>每个不变式的一致性需求,是否真正提供</li>
+      <li>单点故障,以及它故障时会发生什么</li>
+    </ul>
+  </div>
+  <aside class="notes">在实验 23.3 中用它来标注 AI 的设计。</aside>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>23.1 缓存实测</b><br>在 <code>slow_service.py</code> 上施加 Zipf 负载。通过智能体用 Redis 添加旁路缓存并评审 diff。测量命中率并与 \(hc + (1-h)b\) 对比。复现过期读和踩踏;测试 AI 的修复。</div>
+    <div class="callout lab smaller"><b>23.2 向外扩展</b><br>在 Docker Compose 中运行 nginx + 3 个副本(端口绑定在 127.0.0.1)。找出每一处隐藏状态。在负载中途杀掉一个容器;添加健康检查和重试;再次测量。</div>
+    <div class="callout lab smaller"><b>23.3 设计评判</b><br>提示本地模型给出校园票务设计。把每个方框标为有依据、无依据或缺失。带着数字重新提示并比较。</div>
+  </div>
+  <aside class="notes">实验 23.2 的绑定规则很重要:发布的端口绑定到 127.0.0.1,这样不会向网络暴露任何东西。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>一个页面发起 5 个并行后端调用,每个都有 1% 的时间慢于其 p99。有多大比例的页面加载包含慢调用?</li>
+      <li class="fragment" data-fragment-index="1">缓存 2 ms,数据库 40 ms。命中率达到多少才能使平均延迟低于 6 ms?从 90% → 98% 能减少多少数据库负载?</li>
+      <li class="fragment" data-fragment-index="2">10 个分片,使用 <code>hash mod N</code>。添加第 11 个:有多大比例的键会移动?使用一致性哈希呢?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) \(1 - 0.99^5 \approx 4.9\%\)。(2) \(2h + 40(1-h) < 6 \Rightarrow h > 34/38 \approx 89.5\%\)。数据库流量从请求的 10% 降到 2%,减少为原来的 1/5。(3) 约 10/11 ≈ 91%(sim.py 测得 90.9%)。使用一致性哈希,约 1/11 ≈ 9%。</p>
+  </div>
+  <aside class="notes">问题 2 就是练习 2。在黑板上演示代数推导。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>N = 3 个副本,W = 1,R = 1。读取会错过最新的写入吗?W = 2,R = 2 呢?</li>
+      <li class="fragment" data-fragment-index="1">“我们用 Postgres 主库加异步副本,所以是 CP。”评价一下。</li>
+      <li class="fragment" data-fragment-index="2">一个应用跑在 3 台服务器上。AI 用 <code>threading.Lock()</code> 修复了缓存踩踏。有效吗?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(4) 会:R + W = 2 ≤ 3,quorum.py 发现 9 个读写组合中有 6 个不重叠。2 + 2 > 3 时,每个组合都重叠。(5) 不能作为笼统的说法:从异步副本读取可能过期(不是线性一致),故障切换可能丢失已确认的写入。分区期间对主库的写入只有在主库可达时才算接近 CP。要逐个操作来问。(6) 只部分有效:它只在一个进程内合并,所以每次过期最多有 3 次加载,而且如果每台服务器有更多进程就没用了。使用分布式锁或缓存中的 single-flight,或在一个请求刷新时提供旧值。</p>
+  </div>
+  <aside class="notes">问题 5 是练习 8 的简化版;完整的练习还会问到故障切换。</aside>
+</section>
+
+<section>
+  <h2>关键要点</h2>
+  <ul class="checks">
+    <li>每个设计论断都需要<b>数字</b>:“可扩展”意味着“在这个负载下满足这些目标”</li>
+    <li><b>无状态</b>的应用服务器加上共享的有状态存储,是向外扩展的基础</li>
+    <li>缓存:收益最大,缺陷也最多。<b>始终设置 TTL</b>;通过删除来失效</li>
+    <li>复制带来可用性和读扩展;围绕<b>读自己的写入</b>来设计流程</li>
+    <li><b>分区键</b>决定你的可扩展性、热点,以及什么事情会变难</li>
+    <li>CAP 讲的是分区;<b>PACELC</b> 提醒你一致性无时无刻不在消耗延迟</li>
+    <li>只在<b>绝不能被破坏的不变式</b>上使用强一致性</li>
+  </ul>
+  <aside class="notes">下一模块:分布式系统模式。队列、幂等、saga、限流和领导者选举:这些是我们留作“队列”和“工作进程”的方框所用到的工具。</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+  const line = (x1, y1, x2, y2, o = {}) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${o.stroke || '#94a3b8'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- fan-out tail
+  Viz.plot('#viz-fanout', {
+    x: [1, 100], y: [0, 100], xlabel: '每个页面的并行后端调用数', ylabel: '命中慢调用的页面百分比', mode: 'sweep', sweepSteps: 60, height: 360,
+    series: [
+      { label: '每个调用有 1% 的时间很慢 (p99)', f: (n) => 100 * (1 - Math.pow(0.99, n)), color: 3 },
+      { label: '每个调用有 0.1% 的时间很慢 (p99.9)', f: (n) => 100 * (1 - Math.pow(0.999, n)), color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((n) => { n = Math.max(1, Math.round(n)); return `${n} 个并行调用:<b>${(100 * (1 - Math.pow(0.99, n))).toFixed(1)}%</b> 的页面会等待慢调用(后端 1% 的时间很慢时);${(100 * (1 - Math.pow(0.999, n))).toFixed(1)}%(后端 0.1% 的时间很慢时)。`; })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- vertical vs horizontal
+  (() => {
+    const W = 960, H = 400;
+    const meter = (x, frac, label, color) => rect(x, 60, 60, 280, { fill: '#f1f5f9', stroke: '#cbd5e1', rx: 6 }) + `<rect x="${x}" y="${60 + 280 * (1 - frac)}" width="60" height="${280 * frac}" rx="6" fill="${color}"/>` + text(x + 30, 365, label, { size: 15, fill: '#5b6475' });
+    const server = (x, y, w, h, label, sub, o = {}) => rect(x, y, w, h, { fill: o.fill || '#eef4ff', stroke: o.stroke || '#2563eb' }) + text(x + w / 2, y + h / 2 + 2, label, { size: 18, weight: 800 }) + (sub ? text(x + w / 2, y + h / 2 + 22, sub, { size: 14, fill: '#5b6475' }) : '');
+    const ceiling = line(120, 70, 560, 70, { stroke: '#dc2626', dash: true }) + text(560, 60, '你能买到的最大机器', { size: 15, anchor: 'end', fill: '#dc2626' });
+    const vert = (s, label, frac, extra = '') => svg(W, H, text(330, 30, '纵向:向上扩展', { size: 20, weight: 800, fill: '#2563eb' }) + server(330 - s / 2, 340 - s, s, s, label.split('|')[0], label.split('|')[1]) + meter(820, frac, '容量', '#2563eb') + extra);
+    const horiz = (n, frac, extra = '', down = -1) => {
+      let g = text(400, 30, '横向:向外扩展', { size: 20, weight: 800, fill: '#059669' }) + server(40, 175, 130, 60, 'LB', '');
+      for (let k = 0; k < n; k++) {
+        const y = 60 + k * (300 / n), hh = Math.min(56, 300 / n - 10);
+        g += line(170, 205, 330, y + hh / 2, { stroke: k === down ? '#fca5a5' : '#94a3b8' }) + server(330, y, 170, hh, k === down ? '✕ 宕机' : `app-${k + 1}`, '', k === down ? { fill: '#fee2e2', stroke: '#dc2626' } : { fill: '#ecfdf5', stroke: '#059669' });
+      }
+      return svg(W, H, g + meter(820, frac, '容量', '#059669') + extra);
+    };
+    const frames = [
+      { html: vert(90, '4 cores|16 GB', 0.15), caption: '一台服务器。很简单:无需改代码,没有任何分布式的东西。' },
+      { html: vert(170, '16 cores|64 GB', 0.4), caption: '向上扩展:换一台更大的机器。仍然无需改代码。' },
+      { html: vert(250, '64 cores|512 GB', 0.85, ceiling), caption: '能走得出奇地远:一台大机器能处理很多。但它有<b>上限</b>,而且仍然是<b>单点故障</b>。' },
+      { html: horiz(2, 0.3), caption: '向外扩展:负载均衡器后面有更多机器。' },
+      { html: horiz(5, 0.75), caption: '没有硬性上限:负载增长时增加服务器,开售结束后再移除。' },
+      { html: horiz(5, 0.6, text(600, 380, '一次故障 = 损失 1/5 的容量,而不是 100%', { size: 16, fill: '#dc2626', anchor: 'middle' }), 2), caption: '容错:丢失一台服务器,只损失一部分容量。<b>要求应用服务器是无状态的。</b>' },
+    ];
+    Viz.frames('#viz-scale', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- stateless terminal (REAL)
+  Viz.terminal('#viz-term-stateless', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '应用的三个副本,轮询', cmd: 'python3 stateless.py', outHtml: 'POST /login        -> app-1: <span class="g">200</span>\nGET  /my-tickets   -> app-2: <span class="r">401 未登录</span>\nGET  /my-tickets   -> app-3: <span class="r">401 未登录</span>\nGET  /my-tickets   -> app-1: <span class="g">200 ada 的门票</span>\nGET  /my-tickets   -> app-2: <span class="r">401 未登录</span>', caption: '真实输出。在 app-1 上登录;三个请求中有两个失败。在只有一个进程的笔记本上你永远看不到这个问题。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stateless graph
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: '用户', cls: 'blue' },
+      { id: 'lb', x: 240, y: 200, shape: 'rect', w: 120, h: 60, label: 'LB', sub: '轮询' },
+      { id: 'a1', x: 460, y: 80, shape: 'rect', w: 170, h: 60, label: 'app-1', sub: 'sessions{ada}' },
+      { id: 'a2', x: 460, y: 200, shape: 'rect', w: 170, h: 60, label: 'app-2', sub: 'sessions{}' },
+      { id: 'a3', x: 460, y: 320, shape: 'rect', w: 170, h: 60, label: 'app-3', sub: 'sessions{}' },
+      { id: 'redis', x: 760, y: 120, shape: 'db', w: 160, h: 84, label: 'Redis', sub: '会话、计数器' },
+      { id: 'obj', x: 760, y: 300, shape: 'db', w: 160, h: 84, label: '对象存储', sub: '上传文件' },
+    ];
+    const edges = [{ from: 'u', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' },
+      { from: 'a1', to: 'redis' }, { from: 'a2', to: 'redis' }, { from: 'a3', to: 'redis' }, { from: 'a1', to: 'obj' }, { from: 'a2', to: 'obj' }, { from: 'a3', to: 'obj' }];
+    const shared = Object.fromEntries(['a1-redis', 'a2-redis', 'a3-redis', 'a1-obj', 'a2-obj', 'a3-obj'].map((e) => [e, { hidden: true }]));
+    const frames = [
+      { nodes: { redis: { hidden: true }, obj: { hidden: true } }, edges: shared, packets: [{ from: 'u', to: 'a1', via: ['lb'], label: '登录' }], caption: '登录请求落在 app-1,它把会话存放在自己的内存里。' },
+      { nodes: { a2: { cls: 'bad', badge: '401' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'bad' }], caption: '下一个请求去了 app-2。它从没见过这个会话。' },
+      { reset: true, nodes: { a1: { sub: '无本地状态' }, a2: { sub: '无本地状态' }, a3: { sub: '无本地状态' }, redis: { cls: 'ok' }, obj: { cls: 'ok' } }, edges: {}, packets: [{ from: 'a1', to: 'redis', label: 'SET session' }], caption: '修复:会话和计数器放进 Redis,文件放进对象存储。应用服务器在两次请求之间不保存任何东西。' },
+      { nodes: { a2: { cls: 'ok', badge: '200' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'ok' }, { from: 'a2', to: 'redis', label: 'GET session', delay: 2 }], caption: '现在任何服务器都能处理任何请求。负载均衡器可以随意增加、移除或替换服务器。' },
+    ];
+    Viz.graph('#viz-stateless', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- load balancer: RR vs LC + failure
+  (() => {
+    const S = ['s1', 's2', 's3', 's4'];
+    const nodes = [
+      { id: 'c', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: '客户端', cls: 'blue' },
+      { id: 'lb', x: 260, y: 200, shape: 'rect', w: 130, h: 64, label: 'LB' },
+    ].concat(S.map((id, k) => ({ id, x: 560, y: 50 + k * 100, shape: 'rect', w: 150, h: 56, label: `服务器 ${k + 1}` })));
+    const edges = [{ from: 'c', to: 'lb' }].concat(S.map((s) => ({ from: 'lb', to: s })));
+    const q = (arr) => Object.fromEntries(S.map((s, k) => [s, { sub: arr[k] ? '▮'.repeat(arr[k]) + ` ${arr[k]} 个处理中` : '空闲', cls: arr[k] >= 2 ? 'amber' : '' }]));
+    const tbl = (policy, arr, note) => Viz.util.sideTable(['服务器', '处理中'], S.map((s, k) => [`${k + 1}`, String(arr[k])])) + `<p style="font-size:14px;margin-top:8px"><b>${policy}</b><br>${note}</p>`;
+    const pk = (to, label, cls) => ({ from: 'c', to, via: ['lb'], label, cls });
+    const frames = [
+      { nodes: { ...q([0, 0, 0, 0]), lb: { sub: '轮询' } }, side: tbl('轮询', [0, 0, 0, 0], '1, 2, 3, 4, 1, 2…'), caption: '<b>轮询</b>:依次选下一台服务器。请求:一个慢请求(导出报表,200 ms),然后是快请求(8 ms)。' },
+      { nodes: q([1, 0, 0, 0]), packets: [pk('s1', '慢', 'amber'), { ...pk('s2', '快'), delay: 0.5 }, { ...pk('s3', '快'), delay: 1 }, { ...pk('s4', '快'), delay: 1.5 }], side: tbl('轮询', [1, 0, 0, 0], '快请求很快完成'), caption: '四个请求,每台服务器一个。慢请求让服务器 1 一直忙着。' },
+      { nodes: q([2, 0, 0, 0]), packets: [pk('s1', '慢', 'amber')], side: tbl('轮询', [2, 0, 0, 0], '第 5 个 → 服务器 1'), caption: '又来一个慢请求。轮到服务器 1 了,所以它排在第一个后面。' },
+      { nodes: { ...q([3, 0, 0, 0]), s1: { cls: 'bad', sub: '▮▮▮ 3 个处理中', badge: '快请求要等 400 ms' } }, packets: [{ ...pk('s2', '快'), delay: 0 }, { ...pk('s3', '快'), delay: 0.4 }, { ...pk('s4', '快'), delay: 0.8 }, { ...pk('s1', '快', 'bad'), delay: 1.2 }], side: tbl('轮询', [3, 0, 0, 0], '看不到负载'), caption: '一个快请求也被发给服务器 1,并排在两个慢请求后面。三台空闲的服务器,一条长队列:这就是 p99。' },
+      { reset: true, nodes: { ...q([1, 0, 0, 0]), lb: { sub: '最少连接' } }, side: tbl('最少连接', [1, 0, 0, 0], '选择处理中请求最少的服务器'), caption: '<b>最少连接</b>:同样的请求,但负载均衡器选择处理中请求最少的服务器。' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s2', '慢', 'amber')], side: tbl('最少连接', [1, 1, 0, 0], '服务器 1 忙 → 服务器 2'), caption: '第二个慢请求避开了忙碌的服务器 1。' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s3', '快', 'ok'), { ...pk('s4', '快', 'ok'), delay: 0.5 }, { ...pk('s3', 'fast', 'ok'), delay: 1 }], side: tbl('最少连接', [1, 1, 0, 0], '快请求流向空闲的服务器'), caption: '快请求去往空闲的服务器 3 和 4。没有人排在报表导出后面等待。' },
+      { nodes: { s3: { cls: 'down', badge: '已崩溃', sub: '' } }, edges: { 'lb-s3': 'bad' }, packets: [{ ...pk('s3', '快'), lost: true }], side: tbl('最少连接', [1, 1, 0, 0], '服务器 3 看起来空闲:所有请求都给它!'), caption: '服务器 3 崩溃了。更糟的是:使用最少连接时,快速失败的宕机服务器看起来是<b>空闲</b>的,于是会吸引流量。' },
+      { nodes: { s3: { cls: 'down', badge: '健康检查 ✕✕✕ → 已摘除' } }, edges: { 'lb-s3': { cls: 'faint', label: '已移出轮换' } }, packets: [pk('s4', '快', 'ok'), { ...pk('s4', 'fast', 'ok'), delay: 0.5 }], side: tbl('最少连接', [1, 1, '–', 1], '健康检查摘除了服务器 3'), caption: '负载均衡器轮询 <code>/health</code>;连续失败 3 次后摘除服务器 3。流量流向其他服务器;它再次通过检查后重新加入。' },
+    ];
+    Viz.graph('#viz-lb', { nodes, edges, frames, width: 960, height: 400, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- lb sim terminal (REAL)
+  Viz.terminal('#viz-term-lb', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '4 台服务器,利用率约 70%,5% 的请求耗时 200 ms,其余 8 ms;40,000 个请求', cmd: 'python3 lb_sim.py', outHtml: '轮询               mean  137.4 ms   p50  <span class="r">71.8 ms</span>   p99  <span class="r">737.8 ms</span>\n最少连接           mean   45.8 ms   p50   <span class="g">8.0 ms</span>   p99  <span class="g">360.5 ms</span>', caption: '真实输出。同样的服务器,同样的请求。只有选择服务器的方式变了。' },
+      { comment: '什么情况下轮询就够用?', cmd: '# 每个请求成本大致相同,或者服务器数量远多于处理中的请求', out: '', cls: 'dim', caption: '规则:请求成本均匀且低时用轮询;成本不一时用最少连接(或最少未完成请求)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- health checks
+  (() => {
+    const nodes = [
+      { id: 'lb', x: 120, y: 200, shape: 'rect', w: 140, h: 64, label: 'LB', sub: '轮询 /health' },
+      { id: 'a1', x: 440, y: 80, shape: 'rect', w: 160, h: 56, label: 'app-1' },
+      { id: 'a2', x: 440, y: 200, shape: 'rect', w: 160, h: 56, label: 'app-2' },
+      { id: 'a3', x: 440, y: 320, shape: 'rect', w: 160, h: 56, label: 'app-3' },
+      { id: 'db', x: 800, y: 200, shape: 'db', w: 150, h: 84, label: '数据库', sub: '主库' },
+    ];
+    const edges = [{ from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' }, { from: 'a3', to: 'db' }];
+    const all = (cls, badge) => ({ a1: { cls, badge }, a2: { cls, badge }, a3: { cls, badge } });
+    const frames = [
+      { nodes: all('ok', '/health ✓'), caption: '每个应用的 <code>/health</code> 会对数据库执行 <code>SELECT 1</code>。“很周全!”' },
+      { nodes: { db: { cls: 'down', badge: '10 秒抖动(故障切换)' } }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: '故障切换期间,数据库抖动了 10 秒。' },
+      { nodes: all('down', '/health ✕'), edges: { 'lb-a1': 'faint', 'lb-a2': 'faint', 'lb-a3': 'faint' }, caption: '<b>每个</b>应用在同一时刻都未通过健康检查,负载均衡器把它们<b>全部</b>摘除。' },
+      { nodes: { lb: { cls: 'bad', badge: '所有人都 503' } }, caption: '连不需要数据库的页面(缓存的活动页面、静态内容)现在也失败了。局部故障变成了全面故障,而恢复还要等健康检查的间隔。' },
+      { reset: true, nodes: { ...all('ok', '存活 ✓  就绪 ✓'), lb: { sub: '按就绪状态路由' } }, caption: '修复:<b>存活</b> =“进程在运行”(否则重启我)。<b>就绪</b> =“我现在能提供服务”(给我发流量)。' },
+      { nodes: { db: { cls: 'down', badge: '10 秒抖动' }, ...all('amber', '存活 ✓  降级') }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: '就绪检查不会因为共享依赖而直接判定失败。应用保持在轮换中,提供它们能提供的内容(缓存的页面),只对依赖数据库的调用返回错误。' },
+      { nodes: { db: { cls: 'ok', badge: '' }, ...all('ok', '存活 ✓  就绪 ✓') }, edges: { 'a1-db': '', 'a2-db': '', 'a3-db': '' }, caption: '数据库恢复了,应用早已在轮换中。不会出现一拥而上的重新加入。' },
+    ];
+    Viz.graph('#viz-health', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- Zipf + LRU (REAL measured points)
+  (() => {
+    const N = 10000, s = 1.1;
+    const cum = new Float64Array(N + 1);
+    for (let r = 1; r <= N; r++) cum[r] = cum[r - 1] + Math.pow(r, -s);
+    const H = cum[N];
+    Viz.plot('#viz-zipf', {
+      x: [1, 10000], y: [0, 100], logX: true, xlabel: 'k(键的数量,最热门的在前)', ylabel: '请求百分比', mode: 'reveal', height: 360,
+      series: [
+        { label: 'Zipf s=1.1:前 k 个键所占的请求份额', f: (k) => 100 * cum[Math.max(1, Math.min(N, Math.round(k)))] / H, color: 0, caption: 'Zipf:第 r 热门的键获得的流量 ∝ 1/r^1.1。理论表明很小的一部分头部承载了大部分负载。' },
+        { label: '实测(200,000 个请求)', points: [[10, 40.8], [100, 64.8], [1000, 84.6]], color: 1, caption: '来自 sim.py 的真实输出:前 10 个键(0.1%)获得 <b>40.8%</b>,前 100 个(1%)获得 <b>64.8%</b>,前 1,000 个获得 84.6%。' },
+        { label: '缓存 k 个条目的 LRU 命中率(实测)', points: [[10, 22.8], [100, 53.0], [1000, 77.8], [5000, 92.5]], color: 2, caption: '缓存 k 个条目的 LRU,在同样的请求上重放:缓存 1% 的键 → <b>53%</b> 命中;10% → 77.8%。LRU 不如理想情形,因为它也会收入只访问一次的键。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache-aside sequence
+  Viz.sequence('#viz-cacheaside', {
+    actors: [{ id: 'c', label: '客户端', cls: 'blue' }, { id: 'a', label: '应用' }, { id: 'r', label: '缓存(Redis)', cls: 'purple' }, { id: 'd', label: '数据库', cls: 'amber' }],
+    intro: '两次 GET /events/42',
+    steps: [
+      { from: 'c', to: 'a', label: 'GET /events/42' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: 'nil(未命中)', dashed: true, cls: 'red', caption: '第一次请求:未命中。' },
+      { from: 'a', to: 'd', label: 'SELECT … WHERE id=42', time: '50 ms' },
+      { from: 'd', to: 'a', label: '行', dashed: true },
+      { from: 'a', to: 'r', label: 'SET event:42 … EX 60', cls: 'purple', caption: '填充缓存,<b>并带上 TTL</b>(这里是 60 秒)。' },
+      { from: 'a', to: 'c', label: '200 (≈ 52 ms)', dashed: true },
+      { from: 'c', to: 'a', label: 'GET /events/42', time: '稍后' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: '命中', dashed: true, cls: 'green' },
+      { from: 'a', to: 'c', label: '200 (≈ 2 ms)', dashed: true, cls: 'green', caption: '第二次请求:命中。根本不会碰数据库。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency vs hit rate
+  Viz.plot('#viz-hitlat', {
+    x: [0, 1], y: [0, 50], xlabel: '命中率 h', ylabel: '平均延迟 (ms)', mode: 'sweep', sweepSteps: 50, height: 290,
+    series: [{ label: 'h·1 ms + (1−h)·50 ms', f: (h) => h * 1 + (1 - h) * 50, color: 0 }],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((h) => `h = ${(100 * h).toFixed(0)}%:平均 <b>${(h + (1 - h) * 50).toFixed(1)} ms</b>;数据库接收 ${(100 * (1 - h)).toFixed(0)}% 的请求。`)(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- stale-read race
+  Viz.sequence('#viz-race', {
+    actors: [{ id: 'a', label: '读者 A', cls: 'blue' }, { id: 'r', label: '缓存', cls: 'purple' }, { id: 'd', label: '数据库', cls: 'amber' }, { id: 'b', label: '写者 B', cls: 'green' }],
+    intro: 'seats_left:42 为 10;B 订了一个座位',
+    steps: [
+      { from: 'a', to: 'r', label: 'GET seats_left:42' },
+      { from: 'r', to: 'a', label: '未命中', dashed: true },
+      { from: 'a', to: 'd', label: 'SELECT' },
+      { from: 'd', to: 'a', label: '10', dashed: true, caption: 'A 拿到了值 10……然后暂停了(GC、网络慢)。' },
+      { from: 'b', to: 'd', label: 'UPDATE → 9', cls: 'green' },
+      { from: 'b', to: 'r', label: 'DELETE seats_left:42', cls: 'green', caption: 'B 的每一步都做对了:更新数据库,删除该键。' },
+      { from: 'a', to: 'r', label: 'SET seats_left:42 = 10', cls: 'red', caption: 'A 恢复运行,把它的<b>旧</b>值写进了缓存。' },
+      { note: '缓存里是 10,数据库里是 9:在 TTL 到期前一直过期', over: ['a', 'b'], cls: 'bad' },
+      { note: '即使做了失效也要始终设置 TTL;对计数类数据,TTL 要短', over: ['a', 'b'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- race terminal (REAL)
+  Viz.terminal('#viz-term-race', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: '以确定性方式重放这一交错顺序', cmd: 'python3 cache_race.py', outHtml: 'reader A | GET cache -> None (未命中)\nreader A | SELECT from DB -> 10   ...然后暂停(GC、网络慢)\n<span class="g">writer B | UPDATE DB -> 9\nwriter B | DELETE cache key</span>\n<span class="r">reader A | SET cache = 10</span>\n<span class="y">reader C | GET cache -> 10   (数据库里是 9:在 TTL 前一直过期)</span>', caption: '真实输出。每个单独的步骤都是正确的;缺陷在于交错顺序。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stampede plot (same model as stampede.py) + real output
+  (() => {
+    const sim = (coalesce) => {
+      const rps = 2000, ttl = 1000, load = 50, T = 3000;
+      let expires = 0, loadingUntil = -1;
+      const buckets = new Array(T / 10).fill(0);
+      for (let t = 0; t < T; t++) {
+        if (t === loadingUntil) expires = t + ttl;
+        for (let r = 0; r < rps / 1000; r++) {
+          if (t < expires) continue;
+          if (coalesce && t < loadingUntil) continue;
+          buckets[Math.floor(t / 10)]++;
+          if (loadingUntil < t) loadingUntil = t + load;
+        }
+      }
+      return buckets.map((v, k) => [k * 10, v]);
+    };
+    const a = sim(false), b = sim(true);
+    const totA = a.reduce((s, p) => s + p[1], 0), totB = b.reduce((s, p) => s + p[1], 0);
+    Viz.plot('#viz-stampede', {
+      x: [0, 3000], y: [0, 24], xlabel: '时间 (ms)', ylabel: '每 10 ms 的数据库查询数', mode: 'reveal', height: 330,
+      series: [
+        { label: '不合并', points: a, color: 3, caption: `一个 TTL 为 1 秒的热点键,2,000 请求/秒,重新加载 50 ms。每次过期:在 50 ms 重新加载窗口内的每个请求也都未命中(3 秒内共 ${totA} 次数据库查询)。` },
+        { label: '使用请求合并(每个键一个加载者)', points: b, color: 1, caption: `使用合并后,其他请求等待那一个正在进行的加载:3 秒内共 ${totB} 次数据库查询。真实的 stampede.py:每秒 100 次对 1 次。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- CDN
+  (() => {
+    const nodes = [
+      { id: 'ut', x: 80, y: 90, shape: 'pill', w: 130, h: 48, label: '用户,东京', cls: 'blue' },
+      { id: 'ul', x: 80, y: 310, shape: 'pill', w: 140, h: 48, label: '用户,伦敦', cls: 'blue' },
+      { id: 'et', x: 330, y: 90, shape: 'rect', w: 150, h: 56, label: '东京边缘节点', sub: 'CDN PoP', cls: 'purple' },
+      { id: 'el', x: 330, y: 310, shape: 'rect', w: 150, h: 56, label: '伦敦边缘节点', sub: 'CDN PoP', cls: 'purple' },
+      { id: 'o', x: 760, y: 200, shape: 'rect', w: 170, h: 70, label: '源站', sub: 'us-east' },
+    ];
+    const edges = [
+      { from: 'ut', to: 'o', id: 'direct', label: '往返约 110 ms', cls: 'dashed' },
+      { from: 'ut', to: 'et', label: '~5 ms' }, { from: 'ul', to: 'el', label: '~5 ms' },
+      { from: 'et', to: 'o', label: '仅未命中时' }, { from: 'el', to: 'o', label: '仅未命中时' },
+    ];
+    const frames = [
+      { nodes: { et: { hidden: true }, el: { hidden: true } }, packets: [{ from: 'ut', to: 'o', label: 'GET app.js' }], caption: '没有 CDN 时,东京要跨越太平洋:以光纤中的光速往返约 110 ms,每个页面要往返好几次。' },
+      { nodes: { et: { hidden: false }, el: { hidden: false } }, edges: { direct: { hidden: true } }, packets: [{ from: 'ut', to: 'et', label: 'GET app.js' }, { from: 'et', to: 'o', label: '未命中', cls: 'amber', delay: 1 }], caption: '有了 CDN:第一次请求在东京边缘节点未命中,它从源站获取一次……' },
+      { nodes: { et: { badge: '已缓存' } }, packets: [{ from: 'ut', to: 'et', label: '命中', cls: 'ok' }], caption: '……此后每一个东京的请求都在东京本地几毫秒内得到响应。' },
+      { nodes: { el: { badge: '已缓存' }, o: { badge: '基本空闲' } }, packets: [{ from: 'ul', to: 'el', label: '命中', cls: 'ok' }, { from: 'ut', to: 'et', label: 'hit', cls: 'ok', delay: 0.3 }], caption: '每个区域预热自己的边缘节点。源站只看到涓涓细流,这同时也能吸收流量尖峰和部分 DDoS。' },
+      { nodes: { et: { badge: 'BYPASS' } }, packets: [{ from: 'ut', to: 'o', via: ['et'], label: 'GET /api/me', cls: 'amber' }], caption: '与用户相关的响应(<code>Cache-Control: private</code>)不经缓存直接穿过边缘节点。只有公开内容才属于 CDN。' },
+    ];
+    Viz.graph('#viz-cdn', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- replication lag (read-your-writes)
+  Viz.sequence('#viz-repl', {
+    actors: [{ id: 'u', label: '用户', cls: 'blue' }, { id: 'a', label: '应用' }, { id: 'l', label: '领导者', cls: 'amber' }, { id: 'f', label: '追随者', cls: 'purple' }],
+    intro: '异步复制,读取被路由到追随者“以便扩展”',
+    steps: [
+      { from: 'u', to: 'a', label: '订座位 14C' },
+      { from: 'a', to: 'l', label: 'INSERT booking' },
+      { from: 'l', to: 'a', label: 'OK(复制之前)', dashed: true, caption: '异步:领导者立即确认。' },
+      { from: 'a', to: 'u', label: '订座成功!', dashed: true, cls: 'green' },
+      { from: 'u', to: 'a', label: 'GET /my-tickets', time: '+200 ms' },
+      { from: 'a', to: 'f', label: 'SELECT bookings' },
+      { from: 'f', to: 'a', label: '[] (lagging)', dashed: true, cls: 'red', caption: '追随者还没有收到这次写入。' },
+      { from: 'a', to: 'u', label: '没有门票', dashed: true, cls: 'red', caption: '“我的订单不见了!”用户再订一次,或者打电话给客服。' },
+      { from: 'l', to: 'f', label: '复制 INSERT', dashed: true, time: '+800 ms' },
+      { note: '修复:读自己的写入,例如用户写入后 5 秒内从领导者读取', over: ['u', 'f'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- monotonic reads
+  Viz.sequence('#viz-monotonic', {
+    actors: [{ id: 'u', label: '用户', cls: 'blue' }, { id: 'r1', label: '副本 1(延迟 0.1 秒)', cls: 'green' }, { id: 'r2', label: '副本 2(延迟 5 秒)', cls: 'purple' }],
+    intro: '每次加载页面都随机选择一个副本',
+    steps: [
+      { from: 'u', to: 'r1', label: 'GET comments' },
+      { from: 'r1', to: 'u', label: '5 条评论', dashed: true, cls: 'green' },
+      { from: 'u', to: 'r2', label: '刷新', time: '+1 s' },
+      { from: 'r2', to: 'u', label: '3 条评论', dashed: true, cls: 'red', caption: '两条评论消失了:时间倒流了。' },
+      { from: 'u', to: 'r1', label: '刷新', time: '+2 s' },
+      { from: 'r1', to: 'u', label: '5 条评论', dashed: true, caption: '……然后又回来了。用户反映数据在“闪烁”。' },
+      { note: '修复:把每个用户(会话)固定到一个副本,例如 hash(user_id) → 副本', over: ['u', 'r2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quorum cells
+  (() => {
+    const N = ['节点 A', '节点 B', '节点 C'];
+    const W = [0, 1];
+    const mk = (label, readSet, R, caption, Wset = W) => {
+      const write = { label: `写 W=${Wset.length}`, cells: N.map((n, k) => ({ v: Wset.includes(k) ? `${n}: v7` : `${n}: v6`, cls: Wset.includes(k) ? 'ok' : 'dim' })) };
+      const rows = [write];
+      if (readSet) {
+        const hit = readSet.some((k) => Wset.includes(k));
+        rows.push({ label: `读 R=${R}`, cells: N.map((n, k) => ({ v: readSet.includes(k) ? (Wset.includes(k) ? 'v7 ✓' : 'v6') : '', cls: readSet.includes(k) ? (Wset.includes(k) ? 'ok' : 'bad') : 'ghost' })), note: hit ? '看到 v7' : '过期!' });
+      }
+      return { rows, caption };
+    };
+    const frames = [
+      mk(null, null, 0, 'N = 3。最新的写入(v7)被 W = 2 个副本确认;C 仍然是 v6。'),
+      mk(null, [0, 1], 2, '从 {A, B} 读取 R = 2:两者都有 v7。'),
+      mk(null, [0, 2], 2, '从 {A, C} 读取:C 是过期的,但 A 有 v7。取最新的版本。'),
+      mk(null, [1, 2], 2, '从 {B, C} 读取:B 有 v7。每个 3 取 2 的读集合都与每个 3 取 2 的写集合重叠。'),
+      mk(null, [2], 1, '现在 R = 1:R + W = 3,不 &gt; 3。只读 C 会返回<b>过期的</b> v6。'),
+      mk(null, [2], 1, 'W = 1,R = 1 最快,但大多数读写组合会错过(终端中 9 个里有 6 个)。', [0]),
+    ];
+    Viz.cells('#viz-quorum', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#viz-term-quorum', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: '枚举每个读集合 × 写集合', cmd: 'python3 quorum.py', outHtml: 'N=3 R=1 W=1  R+W>N: <span class="r">False</span>  miss: <span class="r">6/9</span>\nN=3 R=1 W=2  R+W>N: <span class="r">False</span>  miss: <span class="r">3/9</span>\nN=3 R=2 W=2  R+W>N: <span class="g">True </span>  miss: <span class="g">0/9</span>\nN=3 R=1 W=3  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>\nN=3 R=3 W=1  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>', caption: '真实输出(列标题已缩短)。W=3 使读取开销小,但任何节点宕机时写入会失败;R=3 则相反。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- range vs hash partitioning
+  (() => {
+    const keys = ['ada', 'bob', 'cy', 'dee', 'eve', 'fay', 'gus', 'hal', 'ivy', 'jo', 'kim', 'lu'];
+    const hash = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995) >>> 0; h ^= h >>> 15; return h >>> 0; };
+    const colors = ['blue', 'ok', 'purple', 'hl'];
+    const rangeOf = (k) => Math.min(3, Math.floor((k.charCodeAt(0) - 97) / 3));
+    const row = (label, list, fn, note) => ({ label, cells: list.map((k) => ({ v: k, cls: colors[fn(k)], sub: `S${fn(k) + 1}` })), note });
+    const days = ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06', '06-07', '06-08', '06-09', '06-10', '06-11', '06-12'];
+    const dayShard = (d) => Math.min(3, Math.floor((+d.slice(3) - 1) / 3));
+    const frames = [
+      { rows: [row('范围:a–c, d–f, g–i, j–l', keys, rangeOf, '相邻的键在一起')], caption: '<b>范围分区</b>:每个分片负责连续的键范围。“从 a 到 c 的所有用户”在同一个分片:范围扫描开销小。' },
+      { rows: [row('范围:a–c, d–f, g–i, j–l', keys, rangeOf), row('按时间戳分范围', days, dayShard, '')], caption: '改为按时间戳分区:每个分片负责一个日期范围……' },
+      { rows: [row('范围:a–c, d–f, g–i, j–l', keys, rangeOf), { label: '按时间戳分范围', cells: days.map((d) => ({ v: d, cls: dayShard(d) === 3 ? 'bad' : 'dim', sub: `S${dayShard(d) + 1}` })), note: '所有新写入 → S4' }], caption: '……而<b>每一次新写入</b>都落在最新的分片上。三个分片空闲,一个在“着火”。' },
+      { rows: [row('范围:a–c, d–f, g–i, j–l', keys, rangeOf), row('hash(key) mod 4', keys, (k) => hash(k) % 4, '均匀分布')], caption: '<b>哈希分区</b>:hash(key) mod N 把键均匀分散,但现在“a 到 c”会涉及每个分片。' },
+      { rows: [row('hash(key) mod 4', keys, (k) => hash(k) % 4), { label: 'hash(key) mod 5', cells: keys.map((k) => ({ v: k, cls: hash(k) % 4 === hash(k) % 5 ? 'dim' : 'bad', sub: hash(k) % 4 === hash(k) % 5 ? '不动' : `→ S${hash(k) % 5 + 1}` })), note: `${keys.filter((k) => hash(k) % 4 !== hash(k) % 5).length}/${keys.length} 个移动` }], caption: '增加第五个分片后,<b>大多数键都要移动</b>(红色),因为几乎每个键的余数都会改变。预期:80%。' },
+    ];
+    Viz.cells('#viz-partition', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistent hashing ring (custom SVG, live stats)
+  (() => {
+    const fmix = (h) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; return h >>> 0; };
+    const hash = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return fmix(h); };
+    const pos = (s) => hash(s) / 4294967296;
+    const COL = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626'];
+    const ring = (n, v) => {
+      const pts = [];
+      for (let s = 0; s < n; s++) for (let k = 0; k < v; k++) pts.push({ p: pos(`S${s}#${k}/15`), s });
+      return pts.sort((a, b) => a.p - b.p);
+    };
+    const owner = (pts, p) => { for (const x of pts) if (x.p >= p) return x.s; return pts[0].s; };
+    // live stats over 10,000 keys
+    const K = 10000;
+    const kp = Array.from({ length: K }, (_, k) => pos(`key${k}`));
+    const kh = Array.from({ length: K }, (_, k) => hash(`key${k}`));
+    const stat = (v) => {
+      const a = ring(4, v), b = ring(5, v);
+      let moved = 0; const load = [0, 0, 0, 0, 0];
+      kp.forEach((p) => { const o = owner(b, p); if (owner(a, p) !== o) moved++; load[o]++; });
+      return { moved: moved / K, min: Math.min(...load) / K, max: Math.max(...load) / K };
+    };
+    const modMoved = kh.filter((h) => h % 4 !== h % 5).length / K;
+    const s1 = stat(1), s32 = stat(32);
+    const pct = (x) => (100 * x).toFixed(1) + '%';
+    const keys = Array.from({ length: 36 }, (_, k) => ({ name: `k${k}`, p: pos(`k${k}`), h: hash(`k${k}`) }));
+    const CX = 250, CY = 205, R = 165;
+    const xy = (p, r) => [CX + r * Math.sin(2 * Math.PI * p), CY - r * Math.cos(2 * Math.PI * p)];
+    const draw = (f) => {
+      const pts = ring(f.n, f.v);
+      const before = f.compare ? ring(4, f.v) : null;
+      let g = `<circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#cbd5e1" stroke-width="6"/>`;
+      g += text(CX, CY - 6, '哈希环', { size: 18, fill: '#5b6475' }) + text(CX, CY + 16, '0 … 2³²', { size: 14, fill: '#94a3b8', weight: 500 });
+      if (f.keys) keys.forEach((k) => {
+        let o = owner(pts, k.p), moved = false;
+        if (f.mode === 'mod') { o = k.h % 5; moved = k.h % 4 !== k.h % 5; }
+        else if (before) moved = owner(before, k.p) !== o;
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="${moved ? 8 : 6}" fill="${COL[o]}" ${moved ? 'stroke="#111827" stroke-width="3"' : 'stroke="#fff" stroke-width="1.5"'}/>`;
+      });
+      pts.forEach((x) => {
+        const [px, py] = xy(x.p, R);
+        g += `<circle cx="${px}" cy="${py}" r="${f.v > 1 ? 6 : 13}" fill="${COL[x.s]}" stroke="#fff" stroke-width="3"/>`;
+        if (f.v === 1) { const [lx, ly] = xy(x.p, R + 30); g += text(lx, ly + 6, `S${x.s + 1}`, { size: 17, weight: 800, fill: COL[x.s] }); }
+      });
+      if (f.walk) {
+        const k = keys[f.walk];
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="#111827" stroke-width="3"/>`;
+        const o = pts.find((q) => q.p >= k.p) || pts[0];
+        const [ox, oy] = xy(o.p, R);
+        g += `<circle cx="${ox}" cy="${oy}" r="19" fill="none" stroke="#111827" stroke-width="3" stroke-dasharray="4 3"/>`;
+      }
+      const lines = f.side.map((t, k) => `<text x="520" y="${70 + k * 34}" font-size="${t.big ? 22 : 18}" font-weight="${t.big ? 800 : 500}" fill="${t.c || '#1d2433'}">${t.html}</text>`).join('');
+      return svg(960, 410, g + lines);
+    };
+    const frames = [
+      { n: 4, v: 1, side: [{ html: '把每台服务器哈希到一个有 2³² 个位置的环上。', big: true }, { html: 'S1–S4 落在各自哈希值所在的位置。' }], caption: '四台服务器,每台一个点。' },
+      { n: 4, v: 1, keys: true, side: [{ html: '把每个键哈希到同一个环上。', big: true }, { html: '每个键归属于<tspan font-weight="800">顺时针</tspan>方向的下一台服务器。' }, { html: '点的颜色 = 所属服务器。' }], caption: '键沿顺时针方向走向遇到的第一台服务器。' },
+      { n: 4, v: 1, keys: true, walk: 5, side: [{ html: '示例:带圆圈的键', big: true }, { html: '顺时针走向虚线圈出的服务器。' }], caption: '查找所有者:在已排序的服务器位置上做二分查找。' },
+      { n: 5, v: 1, keys: true, compare: true, side: [{ html: '添加 S5。', big: true }, { html: '只有 S5 与其前一个服务器之间的键会移动。' }, { html: `10,000 个键中(现场计算):<tspan font-weight="800" fill="#059669">${pct(s1.moved)} 移动</tspan>`, c: '#1d2433' }, { html: `hash mod N,4 → 5:<tspan font-weight="800" fill="#dc2626">${pct(modMoved)} 移动</tspan>` }], caption: '黑色描边的键发生了移动,全部移到 S5。其余都不动。' },
+      { n: 5, v: 1, keys: true, mode: 'mod', side: [{ html: '对比:hash mod N', big: true }, { html: '同样的键,分片 = hash mod 5,而不是 mod 4。' }, { html: `<tspan font-weight="800" fill="#dc2626">${pct(modMoved)}</tspan> 的键更换了分片(描边)。` }, { html: '增加容量 = 几乎全部重新洗牌。' }], caption: 'mod N:几乎每个键都要移动。这相当于一次完整的数据迁移。' },
+      { n: 5, v: 1, keys: true, side: [{ html: '但请看这些弧段。', big: true }, { html: '每台服务器只有一个点时,弧段长短不均。' }, { html: `每台服务器的负载:<tspan font-weight="800" fill="#dc2626">${pct(s1.min)} … ${pct(s1.max)}</tspan>` }, { html: '理想情况:每台 20.0%。' }], caption: '每台服务器一个点:归属不均匀。' },
+      { n: 5, v: 32, keys: true, side: [{ html: '虚拟节点', big: true }, { html: '每台服务器在环上拥有 32 个点。' }, { html: `每台服务器的负载:<tspan font-weight="800" fill="#059669">${pct(s32.min)} … ${pct(s32.max)}</tspan>` }, { html: `4 → 5 移动 ${pct(s32.moved)}(理想值 20%)` }, { html: '新服务器从每个人那里各拿一点。' }], caption: '许多小弧段会相互平均。真实系统每台服务器使用 100–256 个虚拟节点。' },
+    ];
+    Viz.custom('#viz-ring', {
+      frames, interval: 2200,
+      init(stage) { stage.classList.add('ring-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- ring terminal (REAL)
+  Viz.terminal('#viz-term-ring', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'Zipf 流量、LRU、mod N 和哈希环(MD5,100,000 个键)', cmd: 'python3 sim.py', outHtml: `<span class="d">top 0.1% of keys (  10) receive 40.8% of requests
+top 1.0% of keys ( 100) receive 64.8% of requests
+top 10.0% of keys (1000) receive 84.6% of requests
+LRU cache of   10 entries (0.1% of keys): hit ratio 22.8%
+LRU cache of  100 entries (1.0% of keys): hit ratio 53.0%
+LRU cache of 1000 entries (10.0% of keys): hit ratio 77.8%
+LRU cache of 5000 entries (50.0% of keys): hit ratio 92.5%</span>
+hash mod N, 4 -> 5 shards: <span class="r">80.0% of keys move</span>
+hash mod N, 10 -> 11 shards: <span class="r">90.9% of keys move</span>
+consistent hashing,   1 vnode(s), 4 -> 5: 8.2% move; load min/max <span class="r">5.3%/47.2%</span>
+consistent hashing, 100 vnode(s), 4 -> 5: <span class="g">21.0% move</span>; load min/max <span class="g">15.6%/21.7%</span>`, caption: '真实输出。4 → 5 的理想移动比例是 1/5 = 20%。mod N 的移动量是其 4 倍;带虚拟节点的哈希环接近理想值,且负载均匀。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hot key
+  (() => {
+    const mk = (loads, caption, hotCol) => ({
+      rows: loads.map((row, s) => ({ label: `分片 ${s + 1}`, cells: row.map((v, k) => ({ v: v === 'H' ? '🔥' : '', cls: v === 'H' ? 'bad' : v === 'x' ? 'blue' : v === 's' ? 'purple' : 'ghost' })), note: `${row.filter((v) => v !== '.').length * 5}%` })),
+      caption,
+    });
+    const pad = (arr) => arr.concat(new Array(24 - arr.length).fill('.'));
+    const r = (n, ch = 'x') => new Array(n).fill(ch);
+    const frames = [
+      mk([pad(r(7)), pad(r(6)), pad(r(7)), pad(r(6))], '订单按 <code>event_id</code> 分区:数千个小活动均匀分布。每个格子 ≈ 一个分片容量的 5%。'),
+      mk([pad(r(7)), pad(r(6)), r(6).concat(r(18, 'H')), pad(r(6))], '一个超大活动开售。它的所有订单共用一个键,所以全部落在<b>分片 3</b>,远超 100%。增加分片没有帮助。'),
+      mk([pad(r(7).concat(r(5, 's'))), pad(r(6).concat(r(4, 's'))), pad(r(6).concat(r(5, 's'))), pad(r(6).concat(r(4, 's')))], '缓解办法:按 <code>(event_id, section)</code> 对热点活动分区,使它的各个区域(紫色)分散到所有分片。订一个座位仍然是单分片操作。'),
+      mk([pad(r(7)), pad(r(6)), pad(r(6).concat(r(6, 'H'))), pad(r(6))], '或者在热点活动前面放一个<b>队列</b>,按分片能承受的速率放入买家(模块 24)。或者为它分配专用容量。'),
+    ];
+    Viz.cells('#viz-hotkey', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- CAP with a cut link
+  (() => {
+    const nodes = [
+      { id: 'ca', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: '客户端 1', cls: 'blue' },
+      { id: 'n1', x: 330, y: 200, shape: 'rect', w: 160, h: 70, label: '节点 1', sub: '座位 14C:空闲' },
+      { id: 'n2', x: 630, y: 200, shape: 'rect', w: 160, h: 70, label: '节点 2', sub: '座位 14C:空闲' },
+      { id: 'cb', x: 880, y: 200, shape: 'pill', w: 120, h: 50, label: '客户端 2', cls: 'blue' },
+    ];
+    const edges = [{ from: 'ca', to: 'n1' }, { from: 'n1', to: 'n2', label: '复制', directed: false, id: 'link' }, { from: 'cb', to: 'n2' }];
+    const frames = [
+      { packets: [{ from: 'n1', to: 'n2', label: '同步' }], caption: '座位图的两个副本,通常保持同步。' },
+      { edges: { link: { cls: 'bad', label: '✕ 分区' } }, packets: [{ from: 'n1', to: 'n2', lost: true, label: '同步' }], caption: '它们之间的链路故障了。两个节点都在运行,只是无法通信。' },
+      { nodes: { n1: { sub: '座位 14C:客户端 1', cls: 'amber' } }, packets: [{ from: 'ca', to: 'n1', label: '订 14C' }], caption: '客户端 1 在节点 1 上订了 14C。节点 1 无法告诉节点 2。' },
+      { nodes: { n2: { badge: '做选择!' } }, packets: [{ from: 'cb', to: 'n2', label: '订 14C?' }], caption: '客户端 2 向节点 2 请求同一个座位。节点 2 必须做出选择……' },
+      { nodes: { n2: { cls: 'bad', badge: 'C:拒绝(报错)' } }, packets: [{ from: 'n2', to: 'cb', label: '503 请稍后再试', cls: 'bad' }], caption: '<b>保持一致</b>:节点 2 拒绝,因为它无法确认最新状态。不会重复订座,但客户端 2 收到错误。' },
+      { nodes: { n2: { cls: 'amber', sub: '座位 14C:客户端 2', badge: 'A:照样回答' }, n1: { badge: '冲突!' } }, packets: [{ from: 'n2', to: 'cb', label: '订座成功 ✓', cls: 'ok' }], caption: '<b>保持可用</b>:节点 2 根据它所知道的作答。客户端 2 也“得到”了 14C。链路恢复后:一个座位被重复售出。' },
+      { nodes: { n2: { cls: '', sub: '浏览量:1,204', badge: '' }, n1: { badge: '', sub: '浏览量:1,198', cls: '' } }, caption: '对座位,选 C。对“正在浏览的人数”计数器,选 A:数字稍有偏差无妨。<b>选择是逐个操作进行的。</b>' },
+    ];
+    Viz.graph('#viz-cap', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- PACELC tree
+  (() => {
+    const W = 960, H = 400;
+    const box = (x, y, w, h, label, o = {}) => rect(x - w / 2, y - h / 2, w, h, { fill: o.fill || '#fff', stroke: o.stroke || '#64748b' }) + text(x, y + 6, label, { size: o.size || 18, weight: 800, fill: o.color || '#1d2433' });
+    const pieces = [
+      () => box(480, 40, 280, 52, '发生网络分区?'),
+      () => line(400, 66, 230, 124) + text(305, 96, '是(罕见)', { size: 15, fill: '#5b6475', anchor: 'end' }) + box(230, 150, 300, 52, 'PA 或 PC', { stroke: '#dc2626', color: '#dc2626' }) + text(230, 205, '可用 vs. 一致', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => line(560, 66, 730, 124) + text(655, 96, '否则(每个请求)', { size: 15, fill: '#5b6475', anchor: 'start' }) + box(730, 150, 300, 52, 'EL 或 EC', { stroke: '#2563eb', color: '#2563eb' }) + text(730, 205, '低延迟 vs. 一致', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => box(730, 260, 380, 46, 'EC:等待同步副本 / 仲裁', { size: 16 }) + text(730, 300, '每次写入多一次往返,即使一切正常', { size: 15, fill: '#dc2626', weight: 500 }),
+      () => box(730, 345, 380, 46, 'EL:本地确认,异步复制', { size: 16 }) + text(730, 385, '快,但副本滞后(读到过期数据)', { size: 15, fill: '#059669', weight: 500 }),
+      () => box(230, 300, 360, 120, '', { fill: '#f8fafc', stroke: '#cbd5e1' }) + text(230, 262, '典型搭配', { size: 17, weight: 800 }) + text(230, 292, '分配座位:PC / EC', { size: 16, weight: 600, fill: '#dc2626' }) + text(230, 318, '点赞 / 浏览计数:PA / EL', { size: 16, weight: 600, fill: '#059669' }) + text(230, 344, 'Dynamo 风格存储:默认 PA / EL', { size: 15, weight: 500, fill: '#5b6475' }),
+    ];
+    const caps = [
+      'PACELC(Abadi,2012)从 CAP 的问题开始……',
+      '……如果发生分区(Partition):选可用性(Availability)还是一致性(Consistency)。',
+      '否则(Else),在正常运行时:选延迟(Latency)还是一致性(Consistency)。这个分支适用于<b>每一个</b>请求。',
+      '即使什么都没坏,一致性也要消耗延迟:同步副本或仲裁会给每次写入增加一次往返。',
+      '跳过等待就能获得速度,代价是我们刚刚看到的滞后异常。',
+      '许多存储允许你按请求选择(仲裁大小、读关注级别)。要按操作选择,而不是按数据库选择。',
+    ];
+    const frames = pieces.map((_, k) => ({ html: svg(W, H, pieces.slice(0, k + 1).map((f) => f()).join('')), caption: caps[k] }));
+    Viz.frames('#viz-pacelc', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistency ladder
+  (() => {
+    const L = [
+      ['线性一致', '表现得像只有一份副本;读取能看到最新已完成的写入', '座位分配、余额、锁', 'bad'],
+      ['因果一致', '有因果关系的操作在所有地方都按顺序出现', '回复永远不会出现在被回复的评论之前', 'purple'],
+      ['读自己的写入', '你总能看到自己的写入', '“我的门票”、资料修改', 'blue'],
+      ['单调读', '你永远不会看到时间倒流', '信息流、仪表盘', 'blue'],
+      ['最终一致', '如果不再写入,各副本会趋于一致', '点赞数、搜索索引、推荐', 'ok'],
+    ];
+    const frames = [];
+    for (let k = L.length - 1; k >= -1; k--) {
+      const shown = k < 0 ? L.map((_, j) => j) : L.map((_, j) => j).filter((j) => j >= k);
+      frames.push({
+        rows: L.map(([name, g, ex, cls], j) => ({ label: name, cells: shown.includes(j) ? [{ v: g, cls, w: 3.2 }, { v: ex, cls: 'dim', w: 2.4 }] : [{ v: '', cls: 'ghost', w: 3.2 }, { v: '', cls: 'ghost', w: 2.4 }] })),
+        caption: k < 0 ? '<b>向阶梯上方走:</b>更多协调、更高延迟、更低可用性。只在不变式需要的地方使用。' : (k === L.length - 1 ? '<b>最终一致</b>:最便宜。任何副本都能回答;它们最终会一致。' : `<b>${L[k][0]}</b>: ${L[k][1]}.`),
+      });
+    }
+    Viz.cells('#viz-ladder', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- standard architecture, built up
+  (() => {
+    const nodes = [
+      { id: 'u', x: 60, y: 200, shape: 'pill', w: 100, h: 48, label: '用户', cls: 'blue' },
+      { id: 'cdn', x: 190, y: 200, shape: 'rect', w: 100, h: 56, label: 'CDN', cls: 'purple' },
+      { id: 'lb', x: 320, y: 200, shape: 'rect', w: 100, h: 56, label: 'LB' },
+      { id: 'a1', x: 470, y: 130, shape: 'rect', w: 120, h: 50, label: '应用' },
+      { id: 'a2', x: 470, y: 270, shape: 'rect', w: 120, h: 50, label: '应用' },
+      { id: 'cache', x: 650, y: 60, shape: 'db', w: 130, h: 70, label: '缓存' },
+      { id: 'db', x: 650, y: 200, shape: 'db', w: 130, h: 70, label: '主数据库' },
+      { id: 'rep', x: 850, y: 200, shape: 'db', w: 130, h: 70, label: '副本' },
+      { id: 'q', x: 650, y: 340, shape: 'rect', w: 110, h: 48, label: '队列', cls: 'amber' },
+      { id: 'w', x: 850, y: 340, shape: 'rect', w: 120, h: 48, label: '工作进程' },
+      { id: 'obj', x: 850, y: 60, shape: 'db', w: 130, h: 70, label: '对象存储' },
+    ];
+    const edges = [
+      { from: 'u', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' },
+      { from: 'a1', to: 'cache' }, { from: 'a2', to: 'cache' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' },
+      { from: 'db', to: 'rep', label: '异步' }, { from: 'a2', to: 'q' }, { from: 'q', to: 'w' }, { from: 'a1', to: 'obj' },
+    ];
+    const ids = nodes.map((n) => n.id);
+    const order = [
+      [['u', 'a1', 'db'], '起点:一台应用服务器和一个数据库。能处理的比你想象的多。'],
+      [['lb', 'a2'], '<b>负载均衡器 + 第二台应用服务器</b>:每台服务器超过约 2k RPS 时需要,并且用于在一台服务器故障时存活。要求无状态。'],
+      [['cache'], '<b>缓存</b>:95% 为读,且带 Zipf 倾斜;缓存几个百分点的键就能吸收大部分读取。'],
+      [['rep'], '<b>只读副本</b>:更多读容量和一个故障切换目标。注意读自己的写入。'],
+      [['cdn', 'obj'], '<b>CDN + 对象存储</b>:静态资源和图片靠近用户;上传不再占用应用服务器。'],
+      [['q', 'w'], '<b>队列 + 工作进程</b>:邮件、收据和任何慢的操作都离开请求路径(模块 24)。'],
+    ];
+    let shown = new Set();
+    const vis = () => Object.fromEntries(ids.map((id) => [id, { hidden: !shown.has(id) }]));
+    const frames = order.map(([add, caption]) => {
+      add.forEach((x) => shown.add(x));
+      const nodesState = vis();
+      add.forEach((x) => { nodesState[x].cls = 'current'; });
+      ids.filter((x) => shown.has(x) && !add.includes(x)).forEach((x) => { nodesState[x].cls = nodes.find((n) => n.id === x).cls || ''; });
+      const f = { nodes: nodesState, caption };
+      if (add.includes('u')) f.edges = { 'u-a1': { hidden: false } };
+      return f;
+    });
+    edges.push({ from: 'u', to: 'a1', id: 'u-a1' }, { from: 'u', to: 'lb', id: 'u-lb' });
+    frames[0].edges = { 'u-a1': { hidden: false }, 'u-lb': { hidden: true } };
+    frames[1].edges = { 'u-a1': { hidden: true }, 'u-lb': { hidden: false } };
+    frames[4].edges = { 'u-lb': { hidden: true } };
+    frames.push({ nodes: Object.fromEntries(ids.map((id) => [id, { hidden: false, cls: nodes.find((n) => n.id === id).cls || '' }])), caption: '每个方框都有数字作依据。在设计评审中,没有数字的方框会被删掉。' });
+    Viz.graph('#viz-arch', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

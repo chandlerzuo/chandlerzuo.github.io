@@ -1,0 +1,1216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>04 · Tools of the Trade</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  /* workaround: theme's generic .bad text rule turns a whole .callout.bad red */
+  .reveal .callout.bad { color: inherit; font-weight: inherit; }
+  .reveal pre { position: relative; font-size: 0.78em; }
+  #term-rebase .term-body { height: 150px; }
+  .reveal .risk-0 { color: var(--ok); } .reveal .risk-1 { color: var(--accent); } .reveal .risk-2 { color: var(--amber); } .reveal .risk-3 { color: var(--bad); }
+  .reveal .cmdcell .cell-v { font-size: 18px; }
+  #cells-classify .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-classify .cell-v { font-size: 18px; text-align: left; }
+</style>
+</head>
+<body data-footer="Module 04 · Tools of the Trade">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 1 · Foundations · Module 04</div>
+  <h1>Tools of the Trade</h1>
+  <p class="subtitle">The shell, git, environments, and quality tools: where AI agents actually act.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 1, Week 5</p>
+  <aside class="notes">This is the "missing semester" module. Agents run commands in a terminal; if students can't read those commands, they can't approve them safely. Every terminal output in this deck was captured from a real session in a scratch directory.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>02</b><small>Specifications</small></div>
+    <div><b>03</b><small>How LLMs write code</small></div>
+    <div class="on"><b>04</b><small>Tools of the trade</small></div>
+    <div><b>05</b><small>Testing</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>The shell: paths, pipes, exit codes, quoting</li>
+        <li>Reading AI-proposed commands safely</li>
+        <li>Text formats you'll read constantly</li>
+        <li>Git: snapshots, branches, merges, undo</li>
+        <li>Git as the safety net for AI work</li>
+        <li>Environments and dependencies</li>
+        <li>Formatters, linters, type checkers, debuggers</li>
+      </ol>
+    </div>
+    <div>
+      <h4>You'll leave able to</h4>
+      <ul class="smaller">
+        <li>Predict what a command does <i>before</i> approving it</li>
+        <li>Keep every AI change on a branch you can throw away</li>
+        <li>Make a build reproducible next month</li>
+      </ul>
+      <div class="callout smaller">Animations: <b>▶</b> play, <b>▶|</b> step. Keyboard: <code>]</code> step, <code>[</code> back, <code>\</code> play/pause.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <p>AI coding agents work in a terminal. They run commands, install packages, and commit. One space changes everything:</p>
+  <div id="cells-space"></div>
+  <aside class="notes">Step through. The first command deletes one folder. The second deletes the entire current directory (".") and then tries "/build". The third is what an empty variable does. This is why we read every command. Define on first use: a terminal is a text window where you type commands instead of clicking; a shell is the program inside it that reads each command and runs it; a package is a bundle of code written by someone else that you install; a commit is a saved snapshot of your project (git is introduced in section 4).</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks">
+    <li><b>Navigate</b> the file system from the shell with paths, pipes, redirection, and exit codes</li>
+    <li><b>Assess</b> the risk of a shell command an AI proposes before approving it</li>
+    <li><b>Use</b> git to commit, branch, diff, merge, resolve conflicts, and undo safely</li>
+    <li><b>Structure</b> AI-assisted work so every change is reviewable and reversible</li>
+    <li><b>Create</b> isolated Python environments and explain why they're needed</li>
+    <li><b>Explain</b> semantic versioning, constraints, and lockfiles</li>
+    <li><b>Configure</b> a formatter, linter, and type checker, and know what each catches</li>
+  </ul>
+</section>
+
+<!-- ============================================================ SHELL -->
+<section class="section-slide">
+  <h2>1 · The shell</h2>
+  <p>A program that reads a line of text and runs other programs</p>
+</section>
+
+<section>
+  <h2>Anatomy of a command</h2>
+  <p class="smaller">The shell splits the line into words. The first word is the program; the rest are handed to it as a list of arguments.</p>
+  <div id="cells-anatomy"></div>
+  <aside class="notes">Emphasize: the program never sees the raw line. It sees a list of strings after the shell has split, expanded wildcards, and removed quotes. Most shell bugs come from not knowing what that list will be. Plain terms: a program is a file of instructions the computer can run. Options (flags) such as -l change its behavior; arguments such as src/ say what to act on.</aside>
+</section>
+
+<section>
+  <h2>The file system is a tree</h2>
+  <div id="graph-fs"></div>
+  <aside class="notes">The current working directory (cwd) is just "where relative paths start". cd changes it; pwd prints it. An absolute path starts with / and means the same thing from anywhere. Plain terms: a directory is a folder; a path is the written address of a file in the tree; the root (/) is the top folder that holds everything; the home directory (~) is your personal folder.</aside>
+</section>
+
+<section>
+  <h2>Resolving a path, step by step</h2>
+  <p class="smaller">Start from the cwd (relative) or from <code>/</code> (absolute). Then <code>..</code> pops a level, <code>.</code> does nothing, and a name pushes a level.</p>
+  <div id="cells-path"></div>
+</section>
+
+<section>
+  <h2>Essential commands</h2>
+  <table class="smaller">
+    <tr><th>Command</th><th>Does</th><th>Example</th></tr>
+    <tr><td><code>pwd</code>, <code>ls</code>, <code>cd</code></td><td>Where am I, what's here, go there</td><td><code>ls -la</code> (hidden files, details)</td></tr>
+    <tr><td><code>cat</code> <code>less</code> <code>head</code> <code>tail</code></td><td>Show file contents</td><td><code>tail -n 50 build.log</code></td></tr>
+    <tr><td><code>mkdir</code> <code>cp</code> <code>mv</code></td><td>Create, copy, move/rename</td><td><code>cp -r src backup/</code></td></tr>
+    <tr><td><code>rm</code></td><td>Delete. <b>No undo, no trash bin.</b></td><td><code>rm old.txt</code></td></tr>
+    <tr><td><code>grep</code>, <code>find</code></td><td>Search text, find files</td><td><code>grep -rn "TODO" src/</code></td></tr>
+    <tr><td><code>wc</code>, <code>which</code></td><td>Count lines; where a command lives</td><td><code>wc -l *.py</code></td></tr>
+    <tr><td><code>man</code>, <code>--help</code></td><td>Documentation</td><td><code>git commit --help</code></td></tr>
+  </table>
+  <aside class="notes">Hidden files are those whose names start with a dot, such as .git. The grep -rn flags mean search recursively (inside subfolders) and show line numbers. A wildcard like *.py means every file name ending in .py.</aside>
+</section>
+
+<section>
+  <h2>Demo: looking around</h2>
+  <div id="term-nav"></div>
+  <aside class="notes">Real session in a scratch directory with a small web access log. Read-only commands: nothing here changes anything. A log is a text file where a program records what happened. access.log lists every request a web server received.</aside>
+</section>
+
+<section>
+  <h2>Pipes: small programs, chained</h2>
+  <p class="smaller">"Which POST requests happen most often?" <code>cat access.log | grep POST | sort | uniq -c | sort -rn</code>. Each <code>|</code> feeds one program's output into the next. Step through to see the data at every stage (real output).</p>
+  <div id="graph-pipe"></div>
+  <aside class="notes">uniq only collapses ADJACENT duplicates, which is why sort comes first. That's a classic AI mistake: "uniq -c" without the sort. sort orders lines; uniq -c collapses identical neighbors and counts them; sort -rn orders numerically, largest first. A POST request is a web request that sends data to a server (Module 12).</aside>
+</section>
+
+<section>
+  <h2>Three streams and redirection</h2>
+  <p class="smaller">Every program has <b>stdin</b> (0), <b>stdout</b> (1), and <b>stderr</b> (2). By default they're your keyboard and terminal. Redirection rewires them.</p>
+  <div id="graph-streams"></div>
+  <aside class="notes">stdin is where a program reads input, stdout is where it writes normal results, stderr is where it writes error messages. The > symbol sends stdout to a file (overwriting it); >> appends; 2>&1 sends stderr to the same place as stdout.</aside>
+</section>
+
+<section>
+  <h2>Exit codes: how programs report success</h2>
+  <div class="cols w60">
+    <div id="term-exit"></div>
+    <div class="smaller">
+      <p><code>0</code> means success. Anything else means failure, and the number may mean something specific: <code>127</code> is "command not found".</p>
+      <p><code>echo $?</code> shows the last one.</p>
+      <div class="callout">CI systems (Module 20) decide pass or fail <b>only</b> from exit codes. A test script that prints "FAILED" but exits 0 is a green build.</div>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: CI (continuous integration) is a server that automatically runs your checks, such as tests, on every change; Module 20 covers it. A build is the process of assembling a program from its source code.</aside>
+</section>
+
+<section>
+  <h2><code>&amp;&amp;</code> and <code>||</code>: run on success, run on failure</h2>
+  <p class="smaller"><code>pytest &amp;&amp; git commit -am "pass" || echo "not committing"</code></p>
+  <div id="graph-andor"></div>
+</section>
+
+<section>
+  <h2>Environment variables and <code>PATH</code></h2>
+  <p class="smaller">Programs inherit named settings from the shell. <code>PATH</code> is the list of directories searched, in order, for a command name.</p>
+  <div id="graph-path"></div>
+  <aside class="notes">Real lookups with PATH set to /usr/local/bin:/usr/bin:/bin. The venv frame shows the key insight for later: activating a virtual environment just puts its bin directory first in PATH. An environment variable is a named setting (like HOME=/home/maya) that the shell hands to every program it starts. A virtual environment is a project-specific folder with its own Python and packages (section 6).</aside>
+</section>
+
+<section>
+  <h2>Demo: environment variables</h2>
+  <div id="term-env"></div>
+  <div class="callout warn smaller">Secrets often live in environment variables (<code>API_KEY=…</code>). Anything you run, including an AI agent, can read every variable you've exported.</div>
+</section>
+
+<section>
+  <h2>Quoting and word splitting</h2>
+  <p class="smaller">The shell splits on spaces and expands <code>*</code> <b>before</b> the program runs. Unquoted variables get split too.</p>
+  <div id="cells-quote"></div>
+  <aside class="notes">The rm error output is real: rm received two arguments, "my" and "file.txt", neither of which exists. Rule: always quote variables, "$DIR". Better still, use ${DIR:?} which aborts if DIR is empty. Plain terms: rm -rf means remove recursively (including everything inside folders) and without asking; with an empty variable, $DIR/ becomes / , the root of the whole disk. Quotes tell the shell to treat the text as one word.</aside>
+</section>
+
+<!-- ============================================================ COMMAND RISK -->
+<section class="section-slide">
+  <h2>2 · Reading AI-proposed commands</h2>
+  <p>You are the approval step. Read every command.</p>
+</section>
+
+<section>
+  <h2>A risk ladder</h2>
+  <table class="smaller">
+    <tr><th>Risk</th><th>Examples</th><th>Why</th></tr>
+    <tr><td class="risk-0"><b>Read-only</b></td><td><code>ls</code> <code>cat</code> <code>grep</code> <code>git status</code> <code>git diff</code></td><td>Looks without changing</td></tr>
+    <tr><td class="risk-1"><b>Local, reversible</b></td><td>editing tracked files, <code>git commit</code>, <code>git switch -c</code></td><td>git can undo it</td></tr>
+    <tr><td class="risk-2"><b>Local, irreversible</b></td><td><code>rm</code>, <code>git reset --hard</code>, <code>git clean -fd</code>, <code>&gt;</code> onto an untracked file</td><td>Deletes work git may not have</td></tr>
+    <tr><td class="risk-2"><b>System-wide</b></td><td><code>sudo …</code>, global <code>pip install</code>, <code>chmod -R 777</code>, editing <code>~/.zshrc</code></td><td>Affects your whole machine</td></tr>
+    <tr><td class="risk-3"><b>Remote</b></td><td><code>git push --force</code>, deploys, <code>curl -X POST</code>, publishing</td><td>Affects other people; may be impossible to take back</td></tr>
+    <tr><td class="risk-3"><b>Arbitrary code</b></td><td><code>curl … | sh</code>, unknown packages, downloaded scripts</td><td>Runs code you haven't read</td></tr>
+  </table>
+  <aside class="notes">Glossary for the table: sudo runs a command with administrator powers; chmod changes who may read or write a file (777 means everyone can do everything); curl downloads from or sends data to a web address; piping curl into sh runs whatever was downloaded immediately; deploy means publish software to the live servers real users use; ~/.zshrc is the file that configures your shell at startup; tracked files are those git is recording.</aside>
+</section>
+
+<section>
+  <h2>Practice: an agent asks permission</h2>
+  <p class="smaller">Predict the risk before stepping. Then decide: approve, approve with a change, or reject.</p>
+  <div id="cells-classify"></div>
+  <aside class="notes">Pause before each step and ask the room to call out the risk level. Note that "approve with a change" is often the right answer, e.g. a dry run first.</aside>
+</section>
+
+<section>
+  <div class="callout ai">
+    <ul class="tight">
+      <li><b>Destructive shortcuts:</b> <code>git reset --hard</code> or <code>rm -rf</code> to "clean up" when <code>git stash</code> or a targeted delete would do</li>
+      <li><b>Global installs:</b> <code>sudo pip install …</code> instead of a project environment</li>
+      <li><b>Quoting bugs:</b> commands that break on file names with spaces, or unquoted <code>$VAR</code></li>
+      <li><b>Chained surprises:</b> a long <code>&amp;&amp;</code> chain with a <code>git push</code> at the end</li>
+    </ul>
+  </div>
+  <div class="callout review">
+    <ul class="tight">
+      <li>Can I say, in my own words, what every word of this command does?</li>
+      <li>Which rung of the ladder is it on? Is there a gentler command?</li>
+      <li>If I'm unsure: ask the agent to explain, then check against <code>--help</code></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================================================ FORMATS -->
+<section class="section-slide">
+  <h2>3 · Text formats</h2>
+  <p>Config, data, and docs are all text, with strict rules</p>
+</section>
+
+<section>
+  <h2>Formats you'll read constantly</h2>
+  <table class="smaller">
+    <tr><th>Format</th><th>Used for</th><th>Gotcha</th></tr>
+    <tr><td>Markdown <code>.md</code></td><td>READMEs, docs</td><td>Rendering differs between tools</td></tr>
+    <tr><td>JSON <code>.json</code></td><td>APIs, config</td><td>No comments; trailing commas are invalid</td></tr>
+    <tr><td>YAML <code>.yml</code></td><td>CI pipelines, Kubernetes</td><td>Indentation is meaningful; in YAML 1.1 loaders, <code>no</code> and <code>on</code> become booleans</td></tr>
+    <tr><td>TOML <code>.toml</code></td><td><code>pyproject.toml</code></td><td>Strict types</td></tr>
+    <tr><td>CSV <code>.csv</code></td><td>Tabular data</td><td>Commas inside values, quoting, encodings</td></tr>
+    <tr><td><code>.env</code></td><td>Local secrets and settings</td><td>Must never be committed</td></tr>
+  </table>
+  <aside class="notes">Plain terms: JSON stores structured data as nested name: value pairs; an API is the agreed way programs request things from each other; YAML and TOML are human-friendly config formats; Kubernetes is software that runs many programs across many machines; a boolean is a true/false value; CSV is a table as plain text with commas between columns; secrets are passwords and API keys, so .env files must never be committed.</aside>
+</section>
+
+<section>
+  <h2>Demo: JSON is strict</h2>
+  <div id="term-json"></div>
+  <aside class="notes">Real Python output. AI models often emit JSON with trailing commas or comments, because JavaScript and many config dialects allow them. Parsers don't.</aside>
+</section>
+
+<section>
+  <h2>Text is bytes: encodings and line endings</h2>
+  <p class="smaller">Real bytes from <code>xxd</code>. Use <b>UTF-8</b> everywhere. Windows line endings add an extra byte that makes noisy diffs.</p>
+  <div id="cells-bytes"></div>
+  <aside class="notes">A byte is a number from 0 to 255; an encoding is the table that maps characters to bytes. xxd shows a file as raw bytes in hexadecimal (base 16). A line ending is the invisible character marking the end of a line: one byte (\n) on macOS/Linux, two (\r\n) on Windows.</aside>
+</section>
+
+<!-- ============================================================ GIT -->
+<section class="section-slide">
+  <h2>4 · Git</h2>
+  <p>Snapshots, branches, and a way back from every mistake</p>
+</section>
+
+<section>
+  <h2>Vocabulary</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Repository:</b> the project plus its full history (in <code>.git/</code>)</li>
+      <li><b>Working tree:</b> the files on disk right now</li>
+      <li><b>Staging area</b> (index): changes marked for the next commit</li>
+      <li><b>Commit:</b> a snapshot with message, author, time, and a hash ID like <code>6be02b1</code></li>
+    </ul>
+    <ul class="smaller">
+      <li><b>Branch:</b> a movable name pointing at a commit</li>
+      <li><b>HEAD:</b> "where you are": usually points at a branch</li>
+      <li><b>Remote:</b> a copy elsewhere (GitHub) you <code>push</code> to and <code>pull</code> from</li>
+      <li><b>Hash:</b> computed from the content <i>and</i> the parent, so changing history changes every later hash</li>
+    </ul>
+  </div>
+  <div class="callout smaller">The demos that follow use one real scratch repo: a tiny <code>tax.py</code>. Hashes on these slides are the real ones from that repo.</div>
+  <aside class="notes">Plain terms: git records snapshots of a project over time so you can compare, share, and undo. A hash is a short fingerprint computed from content, so the same content always gives the same ID. Push uploads commits to the remote; pull downloads them. Clone means make a full local copy of a repository.</aside>
+</section>
+
+<section>
+  <h2>Three places a change can be</h2>
+  <div id="graph-boxes"></div>
+  <aside class="notes">The staging area lets you commit part of your work. With AI agents this matters: you can stage only the changes you reviewed.</aside>
+</section>
+
+<section>
+  <h2>Demo: the first commits</h2>
+  <div id="term-git1"></div>
+</section>
+
+<section>
+  <h2>Reading a diff</h2>
+  <div class="cols w60">
+    <pre><code class="language-diff" data-trim data-line-numbers="1|3-4|5|6-8|9|10">
+diff --git a/tax.py b/tax.py
+index 117e089..cff9b9b 100644
+--- a/tax.py
++++ b/tax.py
+@@ -1,4 +1,4 @@
+ TAX_RATE = 0.08
+
+ def total(price):
+-    return price * (1 + TAX_RATE)
++    return round(price * (1 + TAX_RATE), 2)
+    </code></pre>
+    <div class="smaller">
+      <p><code>---</code> old version, <code>+++</code> new version.</p>
+      <p><code>@@ -1,4 +1,4 @@</code>: this hunk covers 4 lines starting at line 1 in both versions.</p>
+      <p>Lines starting with a space are unchanged context. <code>-</code> removed, <code>+</code> added.</p>
+      <div class="callout">Reviewing diffs is the single most frequent thing you'll do with AI output. Read the whole diff, including files you didn't expect to change.</div>
+    </div>
+  </div>
+  <aside class="notes">Real git diff output from the scratch repo. Step through the highlighted lines. A diff is a listing of what changed between two versions of a file. A hunk is one contiguous block of changes.</aside>
+</section>
+
+<section>
+  <h2>Commits, branches, and a merge</h2>
+  <div id="graph-branch"></div>
+  <aside class="notes">A branch is just a name pointing at a commit. Committing moves the branch HEAD is on. A merge commit has two parents. A merge combines one branch's commits into another. A merge commit is the new commit that joins the two lines of history.</aside>
+</section>
+
+<section>
+  <h2>Demo: the merge hits a conflict</h2>
+  <div id="term-conflict"></div>
+  <aside class="notes">Real output. Both branches changed line 1: main renamed the constant, update-tax changed the rate. A conflict means git cannot decide automatically because both branches edited the same lines; a human must choose the result.</aside>
+</section>
+
+<section>
+  <h2>Resolving a conflict: combine intents</h2>
+  <div id="cells-conflict"></div>
+  <div class="callout ai smaller">A common AI resolution: keep one side and drop the other. Here either side alone is wrong. "Keep HEAD" loses the new law; "keep theirs" breaks every use of <code>SALES_TAX_RATE</code>.</div>
+</section>
+
+<section>
+  <h2>Demo: history after the merge</h2>
+  <div id="term-log"></div>
+</section>
+
+<section>
+  <h2>Rebase: replay your commits on a new base</h2>
+  <div id="graph-rebase"></div>
+  <aside class="notes">The hashes really change (bb8308a became 2357361) because the parent changed. That's why you never rebase commits other people already have. Plain terms: rebase re-applies your commits on top of a newer starting point, creating new commits with new hashes. Do not worry about the mechanics; the take-away is the rule that you never do it to commits other people already have.</aside>
+</section>
+
+<section>
+  <h2>Merge vs. rebase</h2>
+  <div class="cols">
+    <div class="card"><h4>Merge</h4>
+      <ul class="tight">
+        <li>Adds a merge commit with two parents</li>
+        <li>History shows what really happened</li>
+        <li>Safe on shared branches</li>
+      </ul>
+    </div>
+    <div class="card"><h4>Rebase</h4>
+      <ul class="tight">
+        <li>Rewrites your commits on top of the new base</li>
+        <li>Linear history; new hashes</li>
+        <li><b>Only</b> for commits nobody else has</li>
+      </ul>
+    </div>
+  </div>
+  <div id="term-rebase" style="margin-top:12px"></div>
+</section>
+
+<section>
+  <h2>Undoing things</h2>
+  <table class="smaller">
+    <tr><th>Situation</th><th>Command</th><th>Safe?</th></tr>
+    <tr><td>Discard uncommitted edits to a file</td><td><code>git restore file.py</code></td><td class="risk-2">Loses those edits</td></tr>
+    <tr><td>Unstage a file</td><td><code>git restore --staged file.py</code></td><td class="risk-0">Safe</td></tr>
+    <tr><td>Undo a commit already shared</td><td><code>git revert &lt;hash&gt;</code></td><td class="risk-0">Safe: adds a reversing commit</td></tr>
+    <tr><td>Throw away local commits</td><td><code>git reset --hard &lt;hash&gt;</code></td><td class="risk-2">Only for unpushed work</td></tr>
+    <tr><td>Rewrite shared history</td><td><code>git push --force</code></td><td class="risk-3">Dangerous for teammates</td></tr>
+    <tr><td>Recover "lost" commits</td><td><code>git reflog</code></td><td class="risk-0">Lifesaver</td></tr>
+  </table>
+  <aside class="notes">Plain terms: staged means marked for the next commit; revert makes a new commit that cancels an old one (history is kept); reset --hard moves a branch back and discards uncommitted work; force-push overwrites the remote's history, which breaks teammates' copies; reflog is git's private log of where HEAD has been, so it can recover commits that no branch points to.</aside>
+</section>
+
+<section>
+  <h2>Revert, reset, and reflog</h2>
+  <div id="graph-undo"></div>
+</section>
+
+<section>
+  <h2>Demo: losing a commit and getting it back</h2>
+  <div id="term-undo"></div>
+  <aside class="notes">Real output. reset --hard moved main back one commit; the revert commit vanished from git log, but reflog still knew where it was. Reflog is local and expires (90 days by default for reachable entries), so it's a safety net, not a backup.</aside>
+</section>
+
+<section>
+  <h2><code>.gitignore</code>, secrets, and good commits</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-bash" data-trim>
+# .gitignore: add BEFORE the first commit
+.venv/
+__pycache__/
+.env
+build/
+*.log
+      </code></pre>
+      <div class="callout bad smaller">Committed a secret? Deleting it in a new commit is not enough: it's still in history and may already be cloned. <b>Rotate the secret first</b>, then clean history.</div>
+    </div>
+    <div class="smaller">
+      <p><b>Good commits</b> are small, about one thing, and say <i>why</i>:</p>
+      <ul class="checks tight"><li>Reject uppercase units per spec rule 2</li><li>Raise tax to 8.25% per new law</li></ul>
+      <ul class="crosses tight"><li>fix stuff</li><li>updates</li></ul>
+      <p>Small commits make review, <code>revert</code>, and <code>git bisect</code> (Module 22) far easier.</p>
+    </div>
+  </div>
+  <aside class="notes">.gitignore is a text file naming files git must not record. To rotate a secret means to generate a new password or key and disable the old one. __pycache__ holds Python's automatically generated cached files; build output is files generated from your source.</aside>
+</section>
+
+<!-- ============================================================ GIT + AI -->
+<section class="section-slide">
+  <h2>5 · Git and AI agents</h2>
+  <p>Branches are cheap. Use one per task, and throw bad attempts away.</p>
+</section>
+
+<section>
+  <h2>Branch per task</h2>
+  <div id="graph-ai"></div>
+  <aside class="notes">Aider commits each change it makes by default, which is exactly what we want: each step is a separate, reviewable, revertible commit. Aider is a terminal AI coding assistant that edits files and commits for you. An agent is an AI that takes actions (edits files, runs commands) rather than only answering.</aside>
+</section>
+
+<section>
+  <h2>The workflow</h2>
+  <div class="cols w60">
+    <ol class="smaller">
+      <li><code>git switch -c ai/parse-duration</code>: one branch per task</li>
+      <li>Let the agent commit each step, or commit after each accepted change</li>
+      <li>Review each commit: <code>git show &lt;hash&gt;</code>, or everything: <code>git diff main...HEAD</code></li>
+      <li>Throw away bad attempts: <code>git switch main &amp;&amp; git branch -D ai/parse-duration</code></li>
+      <li>Merge only after tests pass <b>and</b> you've read the whole diff</li>
+      <li>Never let an agent push without your explicit approval</li>
+    </ol>
+    <div class="callout warn smaller"><code>git diff main...HEAD</code> (three dots) shows what this branch changed since it split from main, ignoring what happened on main meanwhile. That's the view you want for review.</div>
+  </div>
+</section>
+
+<!-- ============================================================ ENVIRONMENTS -->
+<section class="section-slide">
+  <h2>6 · Environments &amp; dependencies</h2>
+  <p>Every package is code you didn't write, running with your permissions</p>
+</section>
+
+<section>
+  <h2>Why environments?</h2>
+  <p class="smaller">Two projects need different versions of the same package. One global install can't satisfy both.</p>
+  <div id="graph-envs"></div>
+  <aside class="notes">Plain terms: a package (library) is reusable code written by others; PyPI is the public catalog of Python packages and npm the JavaScript equivalent; pip and uv are tools that download and install them; a dependency is a package your project needs; global means installed for the whole machine.</aside>
+</section>
+
+<section>
+  <h2>Demo: a virtual environment is just a folder on <code>PATH</code></h2>
+  <div id="term-venv"></div>
+  <aside class="notes">Real output with a clean PATH. Activation prepends .venv/bin to PATH, so "python3" resolves to the environment's copy. uv run does the same thing without you having to activate.</aside>
+</section>
+
+<section>
+  <h2>Semantic versioning</h2>
+  <div id="cells-semver"></div>
+  <div class="callout warn smaller fragment">SemVer is a promise authors try to keep, not a guarantee. Minor releases sometimes break things. That's why we also lock.</div>
+  <aside class="notes">API in this context means the functions and settings your code calls; "breaking change" means code that worked before may stop working.</aside>
+</section>
+
+<section>
+  <h2>Version constraints</h2>
+  <p class="smaller">Which published versions does each constraint allow?</p>
+  <div id="cells-constraint"></div>
+</section>
+
+<section>
+  <h2>Lockfiles: same versions on every machine</h2>
+  <div id="graph-lock"></div>
+  <aside class="notes">The constraint on urllib3 shown here matches requests' published range. Without a lockfile, "pip install" in January and in June resolves the same file to different versions. Commit the lockfile for applications. A transitive dependency is a dependency of your dependency. The lockfile records every exact version, so everyone gets identical packages.</aside>
+</section>
+
+<section>
+  <h2>When constraints can't all be satisfied</h2>
+  <p class="smaller">Illustrative: two libraries you depend on disagree about a shared dependency.</p>
+  <div id="graph-conflict"></div>
+  <div class="callout smaller">Fixes, roughly in order: upgrade the older library, pick a different library, or isolate the two in separate services. AI agents sometimes "fix" this by deleting the constraint. That makes the error go away and the runtime bug arrive later.</div>
+</section>
+
+<section>
+  <h2>Dependency risk</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">Before adding a dependency, ask:</p>
+      <ul class="checks smaller">
+        <li>Is it needed, or would 20 lines of standard library do?</li>
+        <li>Is it maintained? Last release? Open issues?</li>
+        <li>Is it widely used?</li>
+        <li>Is the name spelled <b>exactly</b> right?</li>
+      </ul>
+    </div>
+    <div class="callout ai smaller">
+      Models suggest packages that don't exist, or typo-close names like <code>reqeusts</code>. Attackers register those names ("slopsquatting", Module 18) and wait for someone to install them.
+      <br><br>Models also write against old APIs: <code>np.float_</code> was removed in NumPy 2.0 (Lab 4.3).
+    </div>
+  </div>
+  <aside class="notes">Standard library means the tools that ship with Python itself. Slopsquatting means registering a package name that an AI tends to invent, hoping someone installs it. An API removed in a newer version, like np.float_, breaks old code; NumPy is a numeric-computing package.</aside>
+</section>
+
+<!-- ============================================================ QUALITY TOOLS -->
+<section class="section-slide">
+  <h2>7 · Quality tools &amp; debuggers</h2>
+  <p>Let machines check what machines can check</p>
+</section>
+
+<section>
+  <h2>Formatter, linter, type checker</h2>
+  <table class="smaller">
+    <tr><th>Tool</th><th>Python example</th><th>Catches</th></tr>
+    <tr><td><b>Formatter</b></td><td><code>ruff format</code></td><td>Inconsistent style. Ends style arguments forever.</td></tr>
+    <tr><td><b>Linter</b></td><td><code>ruff check</code></td><td>Unused imports, undefined names, mutable defaults, bare <code>except</code></td></tr>
+    <tr><td><b>Type checker</b></td><td><code>mypy</code>, <code>pyright</code></td><td>A <code>str</code> where an <code>int</code> is expected; possible <code>None</code> used as a number</td></tr>
+    <tr><td><b>Pre-commit hooks</b></td><td><code>pre-commit</code></td><td>Runs the above before each commit</td></tr>
+  </table>
+  <div class="pipeline" style="margin-top:18px">
+    <div><b>AI edit</b></div><div class="on"><b>format</b><small>style</small></div><div class="on"><b>lint</b><small>suspicious code</small></div><div class="on"><b>type check</b><small>wrong types, None</small></div><div><b>tests</b><small>behavior</small></div><div><b>you</b><small>logic &amp; design</small></div>
+  </div>
+  <aside class="notes">Plain terms: a formatter rewrites code into one consistent layout; a linter scans code for likely mistakes without running it; a type checker verifies that values are the kind of thing the code expects (text, number, ...); a pre-commit hook is a script git runs automatically before each commit; a mutable default is a list or dict used as a function's default value that is shared across calls; a bare except is an error handler that swallows every error; None is Python's "no value".</aside>
+</section>
+
+<section>
+  <h2>What they catch, and what they don't</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="1|4|6|9">
+import os
+from statistics import mean
+
+def average(scores: list[int], cache={}):
+    try:
+        return mean(scores) / lenght(scores)
+    except:
+        return None
+
+print(average(["90", "85"]) + 1)
+    </code></pre>
+    <div class="smaller">
+      <ul>
+        <li><b>Linter:</b> unused <code>import os</code>; mutable default <code>cache={}</code>; undefined name <code>lenght</code>; bare <code>except</code></li>
+        <li><b>Type checker:</b> <code>list[str]</code> passed as <code>list[int]</code>; <code>None + 1</code> possible</li>
+        <li><b>Neither:</b> <code>mean(...) / len(...)</code> divides <i>twice</i>. That's wrong logic, and it's still your job.</li>
+      </ul>
+      <p class="tiny muted">Illustrative: tool output was not captured for this slide. The findings are the categories ruff and mypy report; some ruff rules (e.g. mutable defaults, B006) must be enabled in config.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>A debugger is a trace table that fills itself in</h2>
+  <p class="smaller">Set a breakpoint (click left of a line number in VS Code, or add <code>breakpoint()</code>), then step and watch the variables.</p>
+  <div id="trace-debug"></div>
+  <aside class="notes">A breakpoint is a line where the program pauses so you can inspect its variables (named storage slots). VS Code is a popular code editor; pdb is Python's built-in terminal debugger.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="smaller">
+    <li><b>Shell scripting as programming</b> (loops and functions in bash): AI writes these well; you need to read them. Prefer Python beyond a few lines.</li>
+    <li><b>Advanced git</b> (interactive rebase, submodules, plumbing): useful later, rarely needed at entry level</li>
+    <li><b>Build systems in depth</b> (Make, Bazel, Gradle): every company has its own; the concepts here transfer</li>
+    <li><b>Editor customization</b>: any editor works</li>
+    <li><b>Publishing your own packages</b>: rarely an entry-level task</li>
+  </ul>
+</section>
+
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>Example</th><th>Prevention</th></tr>
+    <tr><td>Destructive shortcuts</td><td><code>git reset --hard</code> or <code>rm -rf</code> to "clean up"</td><td>Read every command; know the risk ladder</td></tr>
+    <tr><td>Global installs</td><td><code>sudo pip install …</code></td><td>Always use a project environment</td></tr>
+    <tr><td>Unpinned or invented dependencies</td><td>No constraint; a package that doesn't exist</td><td>Check PyPI; keep a lockfile; review <code>pyproject.toml</code> diffs</td></tr>
+    <tr><td>Stale APIs</td><td><code>np.float_</code>, removed in NumPy 2.0</td><td>Pin versions; read changelogs; run the code</td></tr>
+    <tr><td>Committing secrets or junk</td><td><code>.env</code>, <code>.venv/</code>, large data files</td><td><code>.gitignore</code> first; read <code>git status</code> before each commit</td></tr>
+    <tr><td>Huge, mixed commits</td><td>Feature + refactor + reformat in one commit</td><td>One concern per commit; reject mixed diffs</td></tr>
+    <tr><td>Conflict resolution by deletion</td><td>Keeps one side, silently drops the other</td><td>Review resolutions line by line</td></tr>
+    <tr><td>Quoting bugs</td><td>Breaks on file names with spaces</td><td>Quote variables; test with awkward names</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Have I read every command? Is any of it destructive, system-wide, remote, or arbitrary code?</li>
+      <li>Is this work on its own branch, in small commits with meaningful messages?</li>
+      <li>Did I review the full diff, including unexpected files?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>New dependencies: needed, real, reputable, constrained, locked?</li>
+      <li>Lockfile committed and consistent with <code>pyproject.toml</code>?</li>
+      <li>Secrets, environments, build output ignored?</li>
+      <li>Formatter, linter, type checker pass?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>4.1 Shell scavenger hunt</b><br>Answer questions about this repo with only the shell. Then ask your model for one-liners and predict each before running it.</div>
+    <div class="callout lab smaller"><b>4.2 Git workflow with an agent</b><br>Branch per task with Aider, review each commit, revert a merge, create and resolve a conflict, and recover a commit with reflog.</div>
+    <div class="callout lab smaller"><b>4.3 Environments and pinning</b><br>Watch <code>np.float_</code> work on NumPy 1.x and fail on 2.x. Use the lockfile to reproduce an exact environment.</div>
+    <div class="callout lab smaller"><b>4.4 Quality tools on AI code</b><br>Run ruff and mypy on Module 00's buggy program. Which bugs did a tool catch, and which did none?</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>You're in <code>/home/ana/project/src</code>. What does <code>../README.md</code> refer to?</li>
+      <li class="fragment" data-fragment-index="1">Why does <code>grep POST access.log | uniq -c</code> give the wrong counts?</li>
+      <li class="fragment" data-fragment-index="2">A teammate pushed a buggy commit to <code>main</code>. <code>reset --hard</code> or <code>revert</code>?</li>
+      <li class="fragment" data-fragment-index="3">A dependency goes from <code>3.4.2</code> to <code>4.0.0</code>. What does that signal?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Answers:</b> (1) <code>/home/ana/project/README.md</code>. (2) <code>uniq</code> only collapses <i>adjacent</i> duplicates; sort first. (3) <code>revert</code>: it adds a new commit and doesn't rewrite history others already have. (4) A major version: breaking changes are allowed, so read the changelog and test carefully.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>The shell is where agents act. <b>Read every command</b> and know its rung on the risk ladder.</li>
+    <li>The program sees a <b>list of words</b> after splitting and expansion. Quote your variables.</li>
+    <li>Git makes AI work safe: <b>branch per task</b>, small commits, review every diff, revert freely</li>
+    <li><code>revert</code> for shared history; <code>reset --hard</code> and <code>push --force</code> only for your own unpushed work</li>
+    <li>Isolate dependencies, <b>constrain versions, commit lockfiles</b></li>
+    <li>Every dependency is a risk: verify packages exist and are trustworthy</li>
+    <li>Tools catch style, suspicious code, and type errors. <b>Logic is still yours.</b></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const words = (list, cls) => list.map(([v, sub, c]) => ({ v, sub, cls: c || cls || '' }));
+
+  // ---------------------------------------------------------------- why: one space
+  Viz.cells('#cells-space', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: 'typed', cells: [{ v: 'rm -rf ./build', w: 6 }] }], caption: 'What the AI meant to run' },
+      { rows: [{ label: 'typed', cells: [{ v: 'rm -rf ./build', w: 6 }] }, { label: 'argv', cells: words([['rm', 'program'], ['-rf', 'options'], ['./build', 'target', 'ok']]) }], caption: 'The shell hands rm one target: the build folder. Fine.' },
+      { rows: [{ label: 'typed', cells: [{ v: 'rm -rf . /build', w: 6, cls: 'bad' }] }, { label: 'argv', cells: words([['rm', 'program'], ['-rf', 'options'], ['.', 'THIS WHOLE DIRECTORY', 'bad'], ['/build', 'target']]) }], caption: 'One extra space: now "." (the entire current directory, your whole project) is a target too' },
+      { rows: [{ label: 'typed', cells: [{ v: 'rm -rf $DIR/', w: 6, cls: 'bad' }] }, { label: 'DIR=""', cells: words([['rm', 'program'], ['-rf', 'options'], ['/', 'THE WHOLE DISK', 'bad']]) }], caption: 'An empty, unquoted variable: <code>$DIR/</code> becomes <code>/</code>. Modern rm refuses "/" by default; one level down, it would not.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- anatomy
+  Viz.cells('#cells-anatomy', {
+    interval: 1600,
+    frames: [
+      { rows: [{ label: 'line', cells: [{ v: 'ls -l src/', w: 4 }] }], caption: 'You type a line of text' },
+      { rows: [{ label: 'line', cells: [{ v: 'ls -l src/', w: 4 }] }, { label: 'argv', cells: words([['ls', 'command', 'blue'], ['-l', 'option', 'purple'], ['src/', 'argument', 'ok']]) }], caption: 'Split on spaces: program <code>ls</code>, option <code>-l</code> (long format), argument <code>src/</code>' },
+      { rows: [{ label: 'line', cells: [{ v: 'git commit -m "Fix rounding"', w: 4 }] }, { label: 'argv', cells: words([['git', 'command', 'blue'], ['commit', 'subcommand', 'blue'], ['-m', 'option', 'purple'], ['Fix rounding', 'one argument', 'ok']]) }], caption: 'Quotes group words: <code>"Fix rounding"</code> arrives as ONE argument, without the quotes' },
+      { rows: [{ label: 'line', cells: [{ v: 'wc -l *.py', w: 4 }] }, { label: 'argv', cells: words([['wc', 'command', 'blue'], ['-l', 'option', 'purple'], ['app.py', 'from *.py', 'ok'], ['test_app.py', 'from *.py', 'ok'], ['util.py', 'from *.py', 'ok']]) }], caption: 'Wildcards are expanded by the <b>shell</b>, before wc runs. wc never sees the <code>*</code>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- filesystem tree
+  (() => {
+    const N = (id, x, y, label, file) => ({ id, x, y, shape: file ? 'pill' : 'rect', w: Math.max(84, (label || id).length * 11 + 24), h: 34, label: label || id });
+    const nodes = [
+      N('root', 470, 30, '/'), N('home', 300, 96), N('usr', 680, 96), N('tmp', 860, 96),
+      N('ana', 300, 162), N('bin', 680, 162),
+      N('project', 210, 228), N('notes', 420, 228, 'notes.txt', 1), N('python3', 620, 228, 'python3', 1), N('git', 750, 228, 'git', 1),
+      N('src', 110, 294), N('tests', 260, 294), N('readme', 390, 294, 'README.md', 1),
+      N('main', 50, 360, 'main.py', 1), N('utils', 165, 360), N('testapp', 300, 360, 'test_app.py', 1),
+    ];
+    const E = (a, b) => ({ from: a, to: b });
+    const edges = [E('root', 'home'), E('root', 'usr'), E('root', 'tmp'), E('home', 'ana'), E('usr', 'bin'), E('ana', 'project'), E('ana', 'notes'), E('bin', 'python3'), E('bin', 'git'),
+      E('project', 'src'), E('project', 'tests'), E('project', 'readme'), E('src', 'main'), E('src', 'utils'), E('tests', 'testapp')];
+    const clear = Object.fromEntries(nodes.map((n) => [n.id, { cls: '', badge: '' }]));
+    const clearE = Object.fromEntries(edges.map((e) => [`${e.from}-${e.to}`, '']));
+    const pathOn = (ids, cls) => { const f = { nodes: {}, edges: {} }; ids.forEach((id, k) => { f.nodes[id] = { cls }; if (k) f.edges[`${ids[k - 1]}-${id}`] = cls === 'blue' ? 'blue' : 'active'; }); return f; };
+    const merge = (...fs) => fs.reduce((a, b) => ({ nodes: Object.assign({}, a.nodes, b.nodes), edges: Object.assign({}, a.edges, b.edges) }), { nodes: {}, edges: {} });
+    const cwd = (id) => ({ nodes: { [id]: { cls: 'current', badge: 'cwd' } } });
+    Viz.graph('#graph-fs', {
+      nodes, edges, width: 960, height: 390, interval: 1700,
+      frames: [
+        Object.assign(merge(cwd('src')), { caption: '<code>pwd</code> → <code>/home/ana/project/src</code>: the current working directory' }),
+        Object.assign(merge({ nodes: clear, edges: clearE }, pathOn(['root', 'home', 'ana', 'project', 'tests', 'testapp'], 'blue'), cwd('src')), { caption: 'Absolute: <code>/home/ana/project/tests/test_app.py</code> starts at the root and means the same thing from anywhere' }),
+        Object.assign(merge({ nodes: clear, edges: clearE }, { nodes: { project: 'frontier', tests: 'frontier', testapp: 'ok' }, edges: { 'project-src': 'active', 'project-tests': 'active', 'tests-testapp': 'active' } }, cwd('src')), { caption: 'Relative: <code>../tests/test_app.py</code> from src: up one (<code>..</code>), into tests, then the file. Same file.' }),
+        Object.assign(merge({ nodes: clear, edges: clearE }, cwd('project')), { caption: '<code>cd ..</code>: the cwd moves up to project' }),
+        Object.assign(merge({ nodes: clear, edges: clearE }, cwd('tests'), { edges: { 'project-tests': 'active' } }), { caption: '<code>cd tests</code>: the cwd moves into tests. Now <code>../tests/test_app.py</code> still works, but <code>test_app.py</code> alone does too.' }),
+        Object.assign(merge({ nodes: clear, edges: clearE }, cwd('tests'), { nodes: { ana: { cls: 'purple', badge: '~' }, notes: 'ok' }, edges: { 'ana-notes': 'active' } }), { caption: '<code>~</code> is your home directory, <code>/home/ana</code>. <code>~/notes.txt</code> works from anywhere.' }),
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- path resolution
+  (() => {
+    const frames = [];
+    const resolve = (start, path, label) => {
+      let stack = start.slice();
+      const parts = path.split('/').filter((p) => p !== '');
+      const row = (hl) => ({ label: 'path', cells: [{ v: '/', cls: 'ghost' }].concat(stack.map((s, k) => ({ v: s, cls: k === stack.length - 1 && hl ? hl : 'blue' }))) });
+      const segRow = (i) => ({ label: 'reading', cells: parts.map((p, k) => ({ v: p, cls: k === i ? 'hl' : k < i ? 'dim' : '' })) });
+      frames.push({ rows: [segRow(-1), row()], caption: `${label}: start at <code>/${stack.join('/')}</code>` });
+      parts.forEach((p, i) => {
+        let note;
+        if (p === '..') { stack.pop(); note = '<code>..</code>: go up one level (pop)'; }
+        else if (p === '.') note = '<code>.</code>: stay here (no change)';
+        else if (p === '~') { stack = ['home', 'ana']; note = '<code>~</code>: jump to the home directory'; }
+        else { stack.push(p); note = `<code>${p}</code>: go into it (push)`; }
+        frames.push({ rows: [segRow(i), row('hl')], caption: note });
+      });
+      frames.push({ rows: [segRow(parts.length), row('ok')], caption: `Result: <b><code>/${stack.join('/')}</code></b>` });
+    };
+    resolve(['home', 'ana', 'project', 'src'], '../tests/test_app.py', 'From src, resolve <code>../tests/test_app.py</code>');
+    resolve(['home', 'ana', 'project', 'src'], './utils/../main.py', 'From src, resolve <code>./utils/../main.py</code>');
+    resolve(['home', 'ana', 'project', 'src'], '~/notes.txt', 'From anywhere, resolve <code>~/notes.txt</code>');
+    Viz.cells('#cells-path', { frames, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- terminal: navigation
+  Viz.terminal('#term-nav', {
+    title: 'zsh · /tmp/slides-04/pipe', interval: 1500,
+    steps: [
+      { cmd: 'pwd', out: '/tmp/slides-04/pipe' },
+      { cmd: 'ls', out: 'access.log' },
+      { cmd: 'wc -l access.log', out: '       9 access.log', caption: 'wc -l counts lines' },
+      { cmd: 'head -3 access.log', out: 'GET /index.html 200\nGET /login 200\nPOST /login 401' },
+      { cmd: 'grep -n 403 access.log', out: '6:GET /admin 403', caption: 'grep -n prints matching lines with their line numbers' },
+      { cmd: 'grep -c POST access.log', out: '4', caption: 'grep -c counts matching lines instead of printing them' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pipeline
+  (() => {
+    const pre = (title, text) => `<div class="side-title">${title}</div><pre style="box-sizing:border-box;width:100%;font-size:14px;margin:0;background:#0f172a;color:#e2e8f0;padding:8px;border-radius:8px;white-space:pre">${Viz.util.esc(text)}</pre>`;
+    const log = 'GET /index.html 200\nGET /login 200\nPOST /login 401\nGET /index.html 200\nPOST /login 401\nGET /admin 403\nPOST /login 200\nPOST /login 401\nGET /index.html 200';
+    const grep = 'POST /login 401\nPOST /login 401\nPOST /login 200\nPOST /login 401';
+    const sort = 'POST /login 200\nPOST /login 401\nPOST /login 401\nPOST /login 401';
+    const uniq = '   1 POST /login 200\n   3 POST /login 401';
+    const sortrn = '   3 POST /login 401\n   1 POST /login 200';
+    const R = (id, x, label, sub) => ({ id, x, y: 130, shape: 'rect', w: 120, h: 58, label, sub });
+    Viz.graph('#graph-pipe', {
+      width: 960, height: 260, directed: true, side: true, interval: 1800,
+      nodes: [R('cat', 70, 'cat', 'access.log'), R('grep', 235, 'grep POST', 'keep matches'), R('sort', 400, 'sort', 'group equal'), R('uniq', 565, 'uniq -c', 'count runs'), R('rn', 730, 'sort -rn', 'biggest first'), { id: 'tty', x: 880, y: 130, shape: 'rect', w: 90, h: 58, label: 'screen' }],
+      edges: [{ from: 'cat', to: 'grep' }, { from: 'grep', to: 'sort' }, { from: 'sort', to: 'uniq' }, { from: 'uniq', to: 'rn' }, { from: 'rn', to: 'tty' }],
+      frames: [
+        { nodes: { cat: 'current' }, side: pre('cat access.log (9 lines)', log), caption: 'cat writes the whole file to its stdout' },
+        { nodes: { cat: '', grep: 'current' }, edges: { 'cat-grep': 'active' }, packets: [{ from: 'cat', to: 'grep', label: '9 lines' }], side: pre('| grep POST (4 lines)', grep), caption: 'grep keeps only lines containing POST' },
+        { nodes: { grep: '', sort: 'current' }, edges: { 'cat-grep': '', 'grep-sort': 'active' }, packets: [{ from: 'grep', to: 'sort', label: '4 lines' }], side: pre('| sort', sort), caption: 'sort puts equal lines next to each other' },
+        { nodes: { sort: '', uniq: 'current' }, edges: { 'grep-sort': '', 'sort-uniq': 'active' }, packets: [{ from: 'sort', to: 'uniq', label: '4 lines' }], side: pre('| uniq -c', uniq), caption: 'uniq -c collapses <b>adjacent</b> duplicates and counts them. Without the sort, the 401s would not be adjacent.' },
+        { nodes: { uniq: '', rn: 'current' }, edges: { 'sort-uniq': '', 'uniq-rn': 'active' }, packets: [{ from: 'uniq', to: 'rn', label: '2 lines' }], side: pre('| sort -rn', sortrn), caption: 'sort -rn: numeric (-n), reversed (-r): most frequent first' },
+        { nodes: { rn: '', tty: 'ok' }, edges: { 'uniq-rn': '', 'rn-tty': 'ok' }, packets: [{ from: 'rn', to: 'tty', label: 'result', cls: 'ok' }], side: pre('final output (real)', sortrn), caption: 'Answer: 3 failed logins (401), 1 success. Five tiny programs, none of which knows about the others.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- streams
+  Viz.graph('#graph-streams', {
+    width: 960, height: 340, directed: true, side: true, interval: 1800,
+    nodes: [
+      { id: 'kb', x: 80, y: 170, shape: 'rect', w: 120, h: 50, label: 'keyboard' },
+      { id: 'app', x: 320, y: 170, shape: 'rect', w: 170, h: 70, label: 'python3 app.py', sub: 'process' },
+      { id: 'o', x: 520, y: 100, shape: 'pill', w: 110, h: 36, label: 'stdout 1' },
+      { id: 'e', x: 520, y: 250, shape: 'pill', w: 110, h: 36, label: 'stderr 2' },
+      { id: 'tty', x: 820, y: 100, shape: 'rect', w: 130, h: 50, label: 'terminal' },
+      { id: 'file', x: 820, y: 250, shape: 'rect', w: 130, h: 50, label: 'out.txt' },
+    ],
+    edges: [{ from: 'kb', to: 'app', label: 'stdin 0' }, { from: 'app', to: 'o' }, { from: 'app', to: 'e' }, { from: 'o', to: 'tty' }, { from: 'o', to: 'file' }, { from: 'e', to: 'tty' }, { from: 'e', to: 'file' }],
+    frames: [
+      { edges: { 'o-file': { hidden: true }, 'e-file': { hidden: true } }, nodes: { file: { hidden: true } }, side: '<code>python3 app.py</code><br><br>Both outputs go to the terminal', caption: 'Default wiring', packets: [{ from: 'app', to: 'tty', via: ['o'], label: 'result' }, { from: 'app', to: 'tty', via: ['e'], label: 'warning', cls: 'bad', delay: 0.3 }] },
+      { edges: { 'o-tty': { hidden: true }, 'o-file': { hidden: false, cls: 'blue' } }, nodes: { file: { hidden: false, sub: 'overwritten!' } }, side: '<code>python3 app.py &gt; out.txt</code><br><br><code>&gt;</code> sends stdout to a file, <b>replacing</b> its contents. Errors still reach the screen.', packets: [{ from: 'app', to: 'file', via: ['o'], label: 'result' }, { from: 'app', to: 'tty', via: ['e'], label: 'warning', cls: 'bad', delay: 0.3 }], caption: '<code>&gt;</code> truncates the file first. Pointing it at the wrong file destroys it.' },
+      { nodes: { file: { sub: 'appended' } }, side: '<code>python3 app.py &gt;&gt; out.txt</code><br><br><code>&gt;&gt;</code> appends instead of overwriting', packets: [{ from: 'app', to: 'file', via: ['o'], label: 'more' }], caption: '<code>&gt;&gt;</code> appends. Real demo: <code>grep 401 access.log &gt; fails.txt</code> wrote 3 lines; <code>echo … &gt;&gt; fails.txt</code> made it 4.' },
+      { edges: { 'e-tty': { hidden: true }, 'e-file': { hidden: false, cls: 'bad' } }, nodes: { file: { sub: 'everything' } }, side: '<code>python3 app.py &gt; out.txt 2&gt;&amp;1</code><br><br><code>2&gt;&amp;1</code>: "send stream 2 wherever stream 1 goes"', packets: [{ from: 'app', to: 'file', via: ['o'], label: 'result' }, { from: 'app', to: 'file', via: ['e'], label: 'warning', cls: 'bad', delay: 0.3 }], caption: 'Capture errors too: essential for build logs, e.g. <code>make build &gt; build.log 2&gt;&amp;1</code>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- exit codes
+  Viz.terminal('#term-exit', {
+    title: 'zsh', interval: 1500,
+    steps: [
+      { cmd: 'grep DELETE access.log', out: '', caption: 'No match: grep prints nothing…' },
+      { cmd: 'echo $?', out: '1', cls: 'err', caption: '…and exits 1: "nothing found"' },
+      { cmd: 'grep -c POST access.log', out: '4' },
+      { cmd: 'echo $?', out: '0', cls: 'ok' },
+      { cmd: 'ls nope; echo $?', out: 'ls: nope: No such file or directory\n1', cls: 'err' },
+      { cmd: 'nosuchcmd; echo $?', out: 'bash: nosuchcmd: command not found\n127', cls: 'err', caption: '127 = the shell could not find the program (a PATH problem, or a typo)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- && ||
+  Viz.graph('#graph-andor', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'pt', x: 110, y: 150, shape: 'rect', w: 130, h: 56, label: 'pytest' },
+      { id: 'cm', x: 470, y: 70, shape: 'rect', w: 230, h: 56, label: 'git commit -am "pass"' },
+      { id: 'ec', x: 470, y: 235, shape: 'rect', w: 230, h: 56, label: 'echo "not committing"' },
+      { id: 'done', x: 830, y: 150, shape: 'pill', w: 110, h: 44, label: 'done' },
+    ],
+    edges: [{ from: 'pt', to: 'cm', label: '&& (exit 0)' }, { from: 'pt', to: 'ec', label: '|| (exit ≠ 0)' }, { from: 'cm', to: 'done' }, { from: 'ec', to: 'done' }, { from: 'cm', to: 'ec', id: 'cm-ec', label: '|| if commit fails', cls: 'dashed' }],
+    frames: [
+      { caption: '<code>a &amp;&amp; b</code> runs b only if a succeeded. <code>a || b</code> runs b only if a failed.' },
+      { nodes: { pt: 'ok' }, edges: { 'pt-cm': 'ok' }, packets: [{ from: 'pt', to: 'cm', label: 'exit 0', cls: 'ok' }], caption: 'All tests pass: pytest exits 0, so the commit runs' },
+      { nodes: { cm: 'ok', done: 'ok' }, edges: { 'cm-done': 'ok' }, packets: [{ from: 'cm', to: 'done', label: 'exit 0', cls: 'ok' }], caption: 'The commit succeeds, so the <code>||</code> branch is skipped' },
+      { reset: true, nodes: { pt: 'bad' }, edges: { 'pt-ec': 'bad' }, packets: [{ from: 'pt', to: 'ec', label: 'exit 1', cls: 'bad' }], caption: 'One test fails: pytest exits 1. The commit is <b>skipped</b>; the echo runs.' },
+      { nodes: { ec: 'amber', done: 'amber' }, edges: { 'ec-done': 'hl' }, caption: 'Careful: <code>a &amp;&amp; b || c</code> also runs c when <b>b</b> fails. It is not a true if/else.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- PATH lookup
+  Viz.graph('#graph-path', {
+    width: 960, height: 330, directed: true, side: true, interval: 1500,
+    nodes: [
+      { id: 'sh', x: 90, y: 165, shape: 'rect', w: 130, h: 56, label: 'shell', sub: 'python3 ?' },
+      { id: 'venv', x: 380, y: 40, shape: 'rect', w: 280, h: 60, label: '.venv/bin', sub: '' },
+      { id: 'ulb', x: 380, y: 125, shape: 'rect', w: 280, h: 60, label: '/usr/local/bin' },
+      { id: 'ub', x: 380, y: 205, shape: 'rect', w: 280, h: 60, label: '/usr/bin' },
+      { id: 'b', x: 380, y: 290, shape: 'rect', w: 280, h: 60, label: '/bin' },
+    ],
+    edges: [{ from: 'sh', to: 'venv' }, { from: 'sh', to: 'ulb' }, { from: 'sh', to: 'ub' }, { from: 'sh', to: 'b' }],
+    frames: [
+      { nodes: { venv: { hidden: true } }, side: '<code>PATH=/usr/local/bin:/usr/bin:/bin</code>', caption: 'You type <code>python3</code>. The shell checks each PATH directory in order.' },
+      { nodes: { ulb: { cls: 'bad', sub: 'no python3 ✕' } }, edges: { 'sh-ulb': 'active' }, packets: [{ from: 'sh', to: 'ulb', label: 'python3?' }], caption: '/usr/local/bin first: not there' },
+      { nodes: { ub: { cls: 'ok', sub: 'python3 ✓' } }, edges: { 'sh-ulb': 'faint', 'sh-ub': 'ok' }, packets: [{ from: 'sh', to: 'ub', label: 'python3?' }], side: '<code>$ command -v python3</code><br><code>/usr/bin/python3</code>', caption: 'Found in /usr/bin. The search stops at the first match.' },
+      { nodes: { ulb: { cls: 'bad', sub: '✕' }, ub: { cls: 'bad', sub: '✕' }, b: { cls: 'bad', sub: '✕' } }, edges: { 'sh-ub': 'faint', 'sh-b': 'bad' }, side: '<code>$ nosuchcmd</code><br><code>bash: nosuchcmd: command not found</code><br>exit 127', caption: 'Nothing anywhere: "command not found", exit code 127' },
+      { reset: true, nodes: { venv: { hidden: false, cls: 'ok', sub: 'python3 ✓ (first!)' }, ub: { sub: 'python3 (never reached)' } }, edges: { 'sh-venv': 'ok' }, packets: [{ from: 'sh', to: 'venv', label: 'python3?' }], side: '<code>PATH=…/.venv/bin:/usr/local/bin:…</code><br><code>$ command -v python3</code><br><code>…/venvdemo/bin/python3</code>', caption: 'Activating a virtual environment just puts its bin directory <b>first</b>. Same lookup, different winner.' },
+    ],
+  });
+
+  Viz.terminal('#term-env', {
+    title: 'zsh', interval: 1500,
+    steps: [
+      { cmd: 'export GREETING=hello', out: '' },
+      { cmd: 'python3 -c \'import os; print(os.environ.get("GREETING"))\'', out: 'hello', caption: 'Child processes inherit exported variables' },
+      { cmd: 'env -u GREETING python3 -c \'import os; print(os.environ.get("GREETING"))\'', out: 'None', caption: '<code>env -u</code> runs a program with a variable removed' },
+      { comment: 'what the agent sees in its environment', cmd: 'export OLLAMA_API_BASE=http://127.0.0.1:11434', out: '', caption: 'Aider reads this variable to find your local model (setup guide)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quoting
+  Viz.cells('#cells-quote', {
+    interval: 1700,
+    frames: [
+      { rows: [{ label: 'files', cells: [{ v: 'my file.txt', w: 3, cls: 'blue' }, { v: 'access.log', w: 3 }] }], caption: 'One file whose name contains a space' },
+      { rows: [{ label: 'files', cells: [{ v: 'my file.txt', w: 3, cls: 'blue' }, { v: 'access.log', w: 3 }] }, { label: 'rm my file.txt', cells: words([['rm', 'program'], ['my', 'arg 1', 'bad'], ['file.txt', 'arg 2', 'bad']]) }], caption: 'Unquoted: two arguments. Real output: <code>rm: my: No such file or directory</code> / <code>rm: file.txt: No such file or directory</code>' },
+      { rows: [{ label: 'files', cells: [{ v: 'access.log', w: 3 }] }, { label: 'rm "my file.txt"', cells: words([['rm', 'program'], ['my file.txt', 'one arg', 'ok']]) }], caption: 'Quoted: one argument, the right file' },
+      { rows: [{ label: 'DIR="my dir"', cells: [] }, { label: 'rm -rf $DIR', cells: words([['rm', 'program'], ['-rf', 'option'], ['my', 'arg', 'bad'], ['dir', 'arg', 'bad']]) }, { label: 'rm -rf "$DIR"', cells: words([['rm', 'program'], ['-rf', 'option'], ['my dir', 'one arg', 'ok']]) }], caption: 'Variables split the same way. Rule: <b>always write <code>"$VAR"</code></b>. Even safer: <code>"${DIR:?}"</code> aborts if DIR is empty.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- classify commands
+  (() => {
+    const cmds = [
+      ['git diff main...HEAD', 'Read-only', 'ok', 'Approve. Looks, changes nothing.'],
+      ['rm -rf node_modules', 'Local, irreversible', 'hl', 'Approve if you\'re in the right directory. It can be reinstalled from the lockfile.'],
+      ['sudo pip install flask', 'System-wide', 'bad', 'Reject. Install into the project environment instead: <code>uv add flask</code>.'],
+      ['git push --force origin main', 'Remote', 'bad', 'Reject. Rewrites shared history for every teammate.'],
+      ['curl -fsSL https://get.tool.dev | sh', 'Arbitrary code', 'bad', 'Reject until you\'ve downloaded and read the script.'],
+      ['git stash && git switch -c ai/fix', 'Local, reversible', 'blue', 'Approve. Stash saves work; a new branch is free.'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cmds.length; k++) {
+      frames.push({
+        rows: cmds.map(([c, r, cls], j) => ({ label: '', cells: [{ v: c, w: 5, cls: j === k ? 'cur' : '' }, { v: j < k ? r : '?', w: 2, cls: j < k ? cls : 'empty' }] })),
+        caption: k === 0 ? 'Six commands an agent wants to run' : cmds[k - 1][3],
+      });
+    }
+    Viz.cells('#cells-classify', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- JSON
+  Viz.terminal('#term-json', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { cmd: 'json.loads(\'{"port": 8080}\')', out: "{'port': 8080}", cls: 'ok' },
+      { comment: 'a trailing comma, as an AI often writes', cmd: 'json.loads(\'{"port": 8080,}\')', out: 'JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 15 (char 14)', cls: 'err' },
+      { comment: 'a comment', cmd: 'json.loads(\'{"port": 8080 // web}\')', out: "JSONDecodeError: Expecting ',' delimiter: line 1 column 15 (char 14)", cls: 'err', caption: 'Error messages point at the column. Learn to read them; they are usually exactly right.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bytes
+  Viz.cells('#cells-bytes', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: 'text', cells: ['c', 'a', 'f', { v: 'é', w: 2 }, { v: '\\n', cls: 'purple' }] }, { label: 'UTF-8 bytes', cells: ['63', '61', '66', { v: 'c3', cls: 'hl' }, { v: 'a9', cls: 'hl' }, { v: '0a', cls: 'purple' }] }], caption: '<code>café</code> is 4 characters but 5 bytes (+ newline): é takes two bytes in UTF-8' },
+      { rows: [{ label: 'text', cells: ['a', { v: '\\r', cls: 'bad' }, { v: '\\n', cls: 'purple' }, 'b', { v: '\\n', cls: 'purple' }] }, { label: 'bytes', cells: ['61', { v: '0d', cls: 'bad' }, { v: '0a', cls: 'purple' }, '62', { v: '0a', cls: 'purple' }] }], caption: 'Windows-style line ending: <code>\\r\\n</code> (0d 0a) vs. <code>\\n</code> (0a). A file converted from one to the other shows every line as changed in a diff.' },
+      { rows: [{ label: 'bytes', cells: ['63', '61', '66', { v: 'c3', cls: 'bad' }, { v: 'a9', cls: 'bad' }] }, { label: 'read as Latin-1', cells: ['c', 'a', 'f', { v: 'Ã', cls: 'bad' }, { v: '©', cls: 'bad' }] }], caption: 'Decode UTF-8 bytes with the wrong encoding and you get "cafÃ©" (mojibake). Use UTF-8 everywhere and say so explicitly: <code>open(p, encoding="utf-8")</code>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- three boxes
+  Viz.graph('#graph-boxes', {
+    width: 960, height: 360, directed: true, interval: 1700,
+    groups: [
+      { x: 20, y: 30, w: 280, h: 300, label: 'Working tree (disk)', cls: 'amber' },
+      { x: 340, y: 30, w: 280, h: 300, label: 'Staging area (index)', cls: 'blue' },
+      { x: 660, y: 30, w: 280, h: 300, label: 'Repository (history)', cls: 'green' },
+    ],
+    nodes: [
+      { id: 'wt', x: 160, y: 120, shape: 'rect', w: 140, h: 44, label: 'tax.py' }, { id: 'wg', x: 160, y: 190, shape: 'rect', w: 140, h: 44, label: '.gitignore' },
+      { id: 'st', x: 480, y: 120, shape: 'rect', w: 140, h: 44, label: 'tax.py' }, { id: 'sg', x: 480, y: 190, shape: 'rect', w: 140, h: 44, label: '.gitignore' },
+      { id: 'c1', x: 800, y: 125, label: '6be02b1', shape: 'rect', w: 230, h: 60, sub: '' },
+      { id: 'c2', x: 800, y: 225, label: '643a058', shape: 'rect', w: 230, h: 60 },
+      { id: 'wtx', x: 160, y: 270, shape: 'pill', w: 200, h: 34, label: 'git status', cls: 'ghost' },
+    ],
+    edges: [],
+    frames: [
+      { nodes: { st: { hidden: true }, sg: { hidden: true }, c1: { hidden: true }, c2: { hidden: true }, wt: { cls: 'amber', badge: '??' }, wg: { cls: 'amber', badge: '??' }, wtx: { label: '?? = untracked' } }, caption: 'New files exist only on disk. <code>git status --short</code> shows <code>?? tax.py</code>' },
+      { nodes: { st: { hidden: false, cls: 'blue', badge: 'A' }, sg: { hidden: false, cls: 'blue', badge: 'A' }, wt: { cls: '', badge: '' }, wg: { cls: '', badge: '' }, wtx: { label: 'A = added (staged)' } }, packets: [{ from: 'wt', to: 'st', label: 'git add' }, { from: 'wg', to: 'sg', label: 'git add', delay: 0.2 }], caption: '<code>git add tax.py .gitignore</code> copies the current contents into the staging area' },
+      { nodes: { c1: { hidden: false, cls: 'ok', sub: 'Add total() with 8% tax' }, st: { cls: '', badge: '' }, sg: { cls: '', badge: '' }, wtx: { label: 'clean' } }, packets: [{ from: 'st', to: 'c1', label: 'git commit' }], caption: '<code>git commit</code> saves the staged snapshot permanently, with a hash: <code>6be02b1</code>' },
+      { nodes: { wt: { cls: 'amber', badge: 'M' }, wtx: { label: ' M = modified, not staged' } }, caption: 'Edit tax.py (add rounding). The working tree now differs from the last commit. <code>git diff</code> shows exactly how.' },
+      { nodes: { st: { cls: 'blue', badge: 'M' }, wt: { cls: '', badge: '' }, wtx: { label: 'M  = staged' } }, packets: [{ from: 'wt', to: 'st', label: 'git add' }], caption: '<code>git add</code> again. <code>git diff --staged</code> now shows the change; plain <code>git diff</code> shows nothing.' },
+      { nodes: { c2: { hidden: false, cls: 'ok', sub: 'Round totals to cents' }, c1: { cls: '' }, st: { cls: '', badge: '' }, wtx: { label: 'clean' } }, packets: [{ from: 'st', to: 'c2', label: 'git commit' }], caption: 'Second commit. Going backwards: <code>git restore --staged</code> unstages; <code>git restore</code> discards working-tree edits.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- terminal: first commits
+  Viz.terminal('#term-git1', {
+    title: 'zsh · demo repo', interval: 1600,
+    steps: [
+      { cmd: 'git init -b main', out: 'Initialized empty Git repository in /tmp/demo/.git/' },
+      { cmd: 'git status --short', outHtml: '<span class="r">??</span> .gitignore\n<span class="r">??</span> tax.py' },
+      { cmd: 'git add tax.py .gitignore && git status --short', outHtml: '<span class="g">A</span>  .gitignore\n<span class="g">A</span>  tax.py' },
+      { cmd: 'git commit -m "Add total() with 8% tax"', out: '[main (root-commit) 6be02b1] Add total() with 8% tax\n 2 files changed, 7 insertions(+)\n create mode 100644 .gitignore\n create mode 100644 tax.py' },
+      { comment: 'edit tax.py to round to cents', cmd: 'git diff', outHtml: '<span class="d">@@ -1,4 +1,4 @@</span>\n TAX_RATE = 0.08\n \n def total(price):\n<span class="r">-    return price * (1 + TAX_RATE)</span>\n<span class="g">+    return round(price * (1 + TAX_RATE), 2)</span>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- commit graph helper
+  function gitFrames(all, seq) {
+    // seq: [{vis: [ids], cls: {...}, caption}] → frames with explicit hidden flags
+    return seq.map((s) => {
+      const nodes = {};
+      all.forEach((id) => { nodes[id] = { hidden: !s.vis.includes(id), cls: (s.cls && s.cls[id]) || '' }; });
+      return { nodes, caption: s.caption, packets: s.packets };
+    });
+  }
+  const C = (id, x, y, sub) => ({ id, x, y, r: 30, label: id.slice(0, 4), sub });
+  const REF = (id, x, y, label, cls) => ({ id, x, y, shape: 'pill', w: Math.max(80, label.length * 11 + 20), h: 32, label, cls: cls || 'blue' });
+
+  // branch + merge
+  (() => {
+    const L1 = 160, L2 = 300;
+    const nodes = [
+      C('6be02b1', 90, L1, 'Add total()'), C('643a058', 240, L1, 'Round'), C('091f915', 420, L2, '8.25% tax'), C('68b2594', 420, L1, 'Rename'), C('01eb094', 620, L1, 'Merge'),
+      REF('m1', 90, 70, 'HEAD → main'), REF('m2', 240, 70, 'HEAD → main'), REF('m2b', 240, 70, 'main'), REF('t2', 340, 390, 'HEAD → update-tax', 'purple'), REF('t3', 560, 390, 'HEAD → update-tax', 'purple'), REF('t3b', 560, 390, 'update-tax', 'purple'),
+      REF('m4', 420, 70, 'HEAD → main'), REF('m5', 620, 70, 'HEAD → main'), REF('m2c', 240, 70, 'HEAD → main'),
+    ];
+    const edges = [
+      { from: '643a058', to: '6be02b1' }, { from: '091f915', to: '643a058' }, { from: '68b2594', to: '643a058' }, { from: '01eb094', to: '68b2594' }, { from: '01eb094', to: '091f915' },
+      { from: 'm1', to: '6be02b1', cls: 'dashed' }, { from: 'm2', to: '643a058', cls: 'dashed' }, { from: 'm2b', to: '643a058', cls: 'dashed' }, { from: 'm2c', to: '643a058', cls: 'dashed' }, { from: 't2', to: '643a058', cls: 'dashed' },
+      { from: 't3', to: '091f915', cls: 'dashed' }, { from: 't3b', to: '091f915', cls: 'dashed' }, { from: 'm4', to: '68b2594', cls: 'dashed' }, { from: 'm5', to: '01eb094', cls: 'dashed' },
+    ];
+    const all = nodes.map((n) => n.id);
+    const frames = gitFrames(all, [
+      { vis: ['6be02b1', 'm1'], cls: { '6be02b1': 'current' }, caption: '<code>git commit</code>: the first snapshot. main points at it; HEAD points at main.' },
+      { vis: ['6be02b1', '643a058', 'm2'], cls: { '643a058': 'current' }, caption: 'Another commit. Its arrow points to its <b>parent</b>. main moves forward automatically.' },
+      { vis: ['6be02b1', '643a058', 'm2b', 't2'], caption: '<code>git switch -c update-tax</code>: a new name on the same commit. Nothing is copied. HEAD moves to the new branch.' },
+      { vis: ['6be02b1', '643a058', 'm2b', '091f915', 't3'], cls: { '091f915': 'current' }, caption: 'Commit on update-tax: "Raise tax to 8.25% per new law". Only update-tax moves.' },
+      { vis: ['6be02b1', '643a058', 'm2c', '091f915', 't3b'], caption: '<code>git switch main</code>: HEAD moves back; the files on disk change back to main\'s version' },
+      { vis: ['6be02b1', '643a058', '68b2594', 'm4', '091f915', 't3b'], cls: { '68b2594': 'current' }, caption: 'Commit on main: "Rename TAX_RATE to SALES_TAX_RATE". History has <b>diverged</b>.' },
+      { vis: ['6be02b1', '643a058', '68b2594', 'm4', '091f915', 't3b'], cls: { '68b2594': 'bad', '091f915': 'bad' }, caption: '<code>git merge update-tax</code>: both sides changed line 1 of tax.py → <b>CONFLICT</b>. Git stops and asks you.' },
+      { vis: ['6be02b1', '643a058', '68b2594', '091f915', 't3b', '01eb094', 'm5'], cls: { '01eb094': 'ok' }, caption: 'After you resolve and commit: a <b>merge commit</b> with two parents. Both lines of work are now in main.' },
+    ]);
+    Viz.graph('#graph-branch', { nodes, edges, frames, directed: true, width: 960, height: 420, interval: 1700 });
+  })();
+
+  Viz.terminal('#term-conflict', {
+    title: 'zsh · demo repo', interval: 1700,
+    steps: [
+      { cmd: 'git log --oneline --graph --all', out: '* 68b2594 Rename TAX_RATE to SALES_TAX_RATE\n| * 091f915 Raise tax to 8.25% per new law\n|/  \n* 643a058 Round totals to cents\n* 6be02b1 Add total() with 8% tax' },
+      { cmd: 'git merge update-tax', outHtml: 'Auto-merging tax.py\n<span class="r">CONFLICT (content): Merge conflict in tax.py</span>\nAutomatic merge failed; fix conflicts and then commit the result.' },
+      { cmd: 'cat tax.py', outHtml: '<span class="y">&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</span>\nSALES_TAX_RATE = 0.08\n<span class="y">=======</span>\nTAX_RATE = 0.0825\n<span class="y">&gt;&gt;&gt;&gt;&gt;&gt;&gt; update-tax</span>\n\ndef total(price):\n    return round(price * (1 + SALES_TAX_RATE), 2)', caption: 'Between <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> and <code>=======</code>: your side (HEAD). Below: theirs. Note the rest of the file already uses the new name.' },
+    ],
+  });
+
+  Viz.cells('#cells-conflict', {
+    interval: 1900,
+    frames: [
+      { rows: [{ label: 'HEAD (main)', cells: [{ v: 'SALES_TAX_RATE = 0.08', w: 5, cls: 'blue' }], note: 'renamed the constant' }, { label: 'update-tax', cells: [{ v: 'TAX_RATE = 0.0825', w: 5, cls: 'purple' }], note: 'new rate per law' }], caption: 'Two intents. Ask: what did each side mean to do?' },
+      { rows: [{ label: 'HEAD (main)', cells: [{ v: 'SALES_TAX_RATE = 0.08', w: 5, cls: 'blue' }] }, { label: 'update-tax', cells: [{ v: 'TAX_RATE = 0.0825', w: 5, cls: 'purple' }] }, { label: '"keep ours"', cells: [{ v: 'SALES_TAX_RATE = 0.08', w: 5, cls: 'bad' }], note: '✕ ignores the new law' }], caption: 'Keep HEAD: compiles, tests may pass, and charges the wrong tax' },
+      { rows: [{ label: 'HEAD (main)', cells: [{ v: 'SALES_TAX_RATE = 0.08', w: 5, cls: 'blue' }] }, { label: 'update-tax', cells: [{ v: 'TAX_RATE = 0.0825', w: 5, cls: 'purple' }] }, { label: '"keep theirs"', cells: [{ v: 'TAX_RATE = 0.0825', w: 5, cls: 'bad' }], note: '✕ NameError in total()' }], caption: 'Keep theirs: total() still says SALES_TAX_RATE, so it crashes' },
+      { rows: [{ label: 'HEAD (main)', cells: [{ v: 'SALES_TAX_RATE = 0.08', w: 5, cls: 'blue' }] }, { label: 'update-tax', cells: [{ v: 'TAX_RATE = 0.0825', w: 5, cls: 'purple' }] }, { label: 'resolved', cells: [{ v: 'SALES_TAX_RATE = 0.0825', w: 5, cls: 'ok' }], note: '✓ new name, new rate' }], caption: 'Combine: new name <b>and</b> new rate. Delete the markers, <code>git add tax.py</code>, <code>git commit</code>, then run the tests.' },
+    ],
+  });
+
+  Viz.terminal('#term-log', {
+    title: 'zsh · demo repo', interval: 1600,
+    steps: [
+      { comment: 'edit tax.py to the combined line, then', cmd: 'git add tax.py && git commit -m "Merge update-tax: keep new name, new rate"', out: '' },
+      { cmd: 'git log --oneline --graph', out: '*   01eb094 Merge update-tax: keep new name, new rate\n|\\  \n| * 091f915 Raise tax to 8.25% per new law\n* | 68b2594 Rename TAX_RATE to SALES_TAX_RATE\n|/  \n* 643a058 Round totals to cents\n* 6be02b1 Add total() with 8% tax', caption: 'Read it bottom-up: the fork after 643a058 and the join at the merge commit match the animation' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rebase
+  (() => {
+    const L1 = 150, L2 = 300;
+    const nodes = [
+      C('01eb094', 80, L1, 'Merge'), C('ab8c09d', 240, L1, 'README'),
+      C('bb8308a', 240, L2, 'receipt()'), C('4380817', 400, L2, 'receipt_line()'),
+      C('2357361', 420, L1, 'receipt()'), C('f4ff62d', 600, L1, 'receipt_line()'),
+      REF('main1', 240, 64, 'main'), REF('rc1', 540, 390, 'HEAD → receipt', 'purple'), REF('rc2', 600, 64, 'HEAD → receipt', 'purple'), REF('main2', 600, 64, 'HEAD → main, receipt'),
+    ];
+    const edges = [
+      { from: 'ab8c09d', to: '01eb094' }, { from: 'bb8308a', to: '01eb094' }, { from: '4380817', to: 'bb8308a' }, { from: '2357361', to: 'ab8c09d' }, { from: 'f4ff62d', to: '2357361' },
+      { from: 'main1', to: 'ab8c09d', cls: 'dashed' }, { from: 'rc1', to: '4380817', cls: 'dashed' }, { from: 'rc2', to: 'f4ff62d', cls: 'dashed' }, { from: 'main2', to: 'f4ff62d', cls: 'dashed' },
+    ];
+    const all = nodes.map((n) => n.id);
+    const base = ['01eb094', 'ab8c09d', 'main1'];
+    const frames = gitFrames(all, [
+      { vis: base.concat(['bb8308a', '4380817', 'rc1']), caption: 'You built receipt() on a branch. Meanwhile someone added a README to main.' },
+      { vis: base.concat(['bb8308a', '4380817', 'rc1', '2357361']), cls: { bb8308a: 'down', '2357361': 'current' }, packets: [{ from: 'bb8308a', to: '2357361', label: 'replay', cls: 'purple' }], caption: '<code>git rebase main</code>: replay each of your commits on top of main. Same change, new parent, so a <b>new hash</b>: bb8308a → 2357361.' },
+      { vis: base.concat(['bb8308a', '4380817', '2357361', 'f4ff62d', 'rc2']), cls: { bb8308a: 'down', '4380817': 'down', f4ff62d: 'current' }, packets: [{ from: '4380817', to: 'f4ff62d', label: 'replay', cls: 'purple' }], caption: '4380817 → f4ff62d. The branch name moves to the new copies.' },
+      { vis: base.concat(['2357361', 'f4ff62d', 'rc2']), caption: 'The old commits are no longer on any branch (reflog still remembers them). History is now a straight line.' },
+      { vis: ['01eb094', 'ab8c09d', '2357361', 'f4ff62d', 'main2'], cls: { f4ff62d: 'ok' }, caption: '<code>git switch main &amp;&amp; git merge receipt</code>: a <b>fast-forward</b>. main just slides forward; no merge commit needed.' },
+    ]);
+    Viz.graph('#graph-rebase', { nodes, edges, frames, directed: true, width: 960, height: 420, interval: 1800 });
+  })();
+
+  Viz.terminal('#term-rebase', {
+    title: 'zsh · demo repo', interval: 1600, className: 'compact',
+    steps: [
+      { cmd: 'git rebase main', out: 'Successfully rebased and updated refs/heads/receipt.' },
+      { cmd: 'git switch main && git merge receipt', out: 'Updating ab8c09d..f4ff62d\nFast-forward\n tax.py | 6 ++++++\n 1 file changed, 6 insertions(+)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- undo
+  (() => {
+    const y = 180;
+    const nodes = [
+      C('2357361', 120, y, 'receipt()'), C('f4ff62d', 320, y, 'receipt_line()'), C('685d0ba', 540, y, 'Revert'),
+      REF('mA', 320, 80, 'HEAD → main'), REF('mB', 540, 80, 'HEAD → main'), REF('mC', 320, 80, 'HEAD → main'),
+      { id: 'rl', x: 800, y: 180, shape: 'rect', w: 230, h: 120, label: 'reflog', sub: '' },
+    ];
+    const edges = [{ from: 'f4ff62d', to: '2357361' }, { from: '685d0ba', to: 'f4ff62d' }, { from: 'mA', to: 'f4ff62d', cls: 'dashed' }, { from: 'mB', to: '685d0ba', cls: 'dashed' }, { from: 'mC', to: 'f4ff62d', cls: 'dashed' }, { from: 'rl', to: '685d0ba', id: 'rl-685', cls: 'dashed' }];
+    const all = nodes.map((n) => n.id);
+    const frames = gitFrames(all, [
+      { vis: ['2357361', 'f4ff62d', 'mA'], caption: 'receipt_line() turns out to be buggy, and it was already pushed' },
+      { vis: ['2357361', 'f4ff62d', '685d0ba', 'mB'], cls: { '685d0ba': 'ok' }, caption: '<code>git revert f4ff62d</code>: a <b>new</b> commit that undoes it. History is preserved, so teammates just pull. Safe.' },
+      { vis: ['2357361', 'f4ff62d', '685d0ba', 'mC'], cls: { '685d0ba': 'down' }, caption: '<code>git reset --hard HEAD~1</code>: main is moved back. 685d0ba is on no branch; <code>git log</code> no longer shows it. Uncommitted edits would be gone for good.' },
+      { vis: ['2357361', 'f4ff62d', '685d0ba', 'mC', 'rl'], cls: { '685d0ba': 'down', rl: 'amber' }, caption: '<code>git reflog</code>: a local diary of where HEAD has been. It still points at 685d0ba.' },
+      { vis: ['2357361', 'f4ff62d', '685d0ba', 'mB'], cls: { '685d0ba': 'ok' }, caption: '<code>git reset --hard HEAD@{1}</code>: back where we were. Reflog is local and expires: a safety net, not a backup.' },
+    ]);
+    frames[3].nodes.rl.label = 'reflog';
+    Viz.graph('#graph-undo', { nodes, edges, frames, directed: true, width: 960, height: 300, interval: 1900 });
+  })();
+
+  Viz.terminal('#term-undo', {
+    title: 'zsh · demo repo', interval: 1600,
+    steps: [
+      { cmd: 'git revert --no-edit f4ff62d', out: '[main 685d0ba] Revert "Add receipt_line()"\n 1 file changed, 3 deletions(-)' },
+      { cmd: 'git reset --hard HEAD~1', outHtml: '<span class="y">HEAD is now at f4ff62d Add receipt_line()</span>', caption: 'Oops: the revert commit is gone from main' },
+      { cmd: 'git reflog -4', out: 'f4ff62d HEAD@{0}: reset: moving to HEAD~1\n685d0ba HEAD@{1}: revert: Revert "Add receipt_line()"\nf4ff62d HEAD@{2}: merge receipt: Fast-forward\nab8c09d HEAD@{3}: checkout: moving from receipt to main' },
+      { cmd: 'git reset --hard HEAD@{1}', outHtml: '<span class="g">HEAD is now at 685d0ba Revert "Add receipt_line()"</span>', caption: 'Recovered. Lab 4.2 has you do exactly this.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- AI branch per task
+  (() => {
+    const y1 = 150, y2 = 300;
+    const nodes = [
+      C('m1', 90, y1, ''), C('m2', 230, y1, ''),
+      { id: 'a1', x: 380, y: y2, r: 30, label: 'a1', sub: 'parse h, m' }, { id: 'a2', x: 530, y: y2, r: 30, label: 'a2', sub: 'add tests' }, { id: 'a3', x: 680, y: y2, r: 30, label: 'a3', sub: 'edit old test!' },
+      { id: 'a3f', x: 680, y: y2, r: 30, label: 'a3′', sub: 'fix bug instead' },
+      { id: 'mg', x: 830, y: y1, r: 30, label: 'merge', sub: 'reviewed' },
+      REF('rm', 230, 64, 'main'), REF('rm2', 830, 64, 'main'), REF('ra', 820, 390, 'ai/parse-duration', 'purple'),
+    ];
+    nodes[0].label = 'c1'; nodes[1].label = 'c2';
+    const edges = [{ from: 'm2', to: 'm1' }, { from: 'a1', to: 'm2' }, { from: 'a2', to: 'a1' }, { from: 'a3', to: 'a2' }, { from: 'a3f', to: 'a2' }, { from: 'mg', to: 'm2' }, { from: 'mg', to: 'a3f' }, { from: 'rm', to: 'm2', cls: 'dashed' }, { from: 'rm2', to: 'mg', cls: 'dashed' }, { from: 'ra', to: 'a3', cls: 'dashed' }];
+    const all = nodes.map((n) => n.id);
+    const frames = gitFrames(all, [
+      { vis: ['m1', 'm2', 'rm'], caption: 'main is green. You start a task for the agent.' },
+      { vis: ['m1', 'm2', 'rm', 'a1', 'ra'], cls: { a1: 'purple' }, caption: '<code>git switch -c ai/parse-duration</code>. The agent commits its first step.' },
+      { vis: ['m1', 'm2', 'rm', 'a1', 'a2', 'ra'], cls: { a1: 'ok', a2: 'purple' }, caption: 'You review a1 with <code>git show</code>: fine. The agent commits tests.' },
+      { vis: ['m1', 'm2', 'rm', 'a1', 'a2', 'a3', 'ra'], cls: { a1: 'ok', a2: 'ok', a3: 'bad' }, caption: 'a3 makes the suite pass by <b>editing an existing test\'s expected value</b>. Caught because it was its own small commit.' },
+      { vis: ['m1', 'm2', 'rm', 'a1', 'a2', 'a3f', 'ra'], cls: { a1: 'ok', a2: 'ok', a3f: 'ok' }, caption: '<code>git reset --hard HEAD~1</code> (unpushed, your own branch) and re-prompt: "fix the code, not the test"' },
+      { vis: ['m1', 'm2', 'a1', 'a2', 'a3f', 'mg', 'rm2'], cls: { mg: 'ok' }, caption: 'Tests pass and you\'ve read <code>git diff main...HEAD</code>: merge. If the whole attempt was bad: <code>git branch -D</code> and nothing touched main.' },
+    ]);
+    Viz.graph('#graph-ai', { nodes, edges, frames, directed: true, width: 960, height: 420, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- environments
+  Viz.graph('#graph-envs', {
+    width: 960, height: 360, directed: true, interval: 1800,
+    groups: [{ x: 20, y: 20, w: 430, h: 150, label: 'project-a  (needs numpy < 2)', cls: 'blue' }, { x: 510, y: 20, w: 430, h: 150, label: 'project-b  (needs numpy ≥ 2)', cls: 'green' }],
+    nodes: [
+      { id: 'pa', x: 120, y: 105, shape: 'rect', w: 140, h: 48, label: 'analysis.py' }, { id: 'pb', x: 610, y: 105, shape: 'rect', w: 140, h: 48, label: 'model.py' },
+      { id: 'g', x: 480, y: 290, shape: 'rect', w: 280, h: 60, label: 'global site-packages', sub: 'numpy ?' },
+      { id: 'va', x: 330, y: 105, shape: 'db', w: 150, h: 70, label: '.venv', sub: 'numpy 1.26' }, { id: 'vb', x: 820, y: 105, shape: 'db', w: 150, h: 70, label: '.venv', sub: 'numpy 2.x' },
+    ],
+    edges: [{ from: 'pa', to: 'g', id: 'pa-g' }, { from: 'pb', to: 'g', id: 'pb-g' }, { from: 'pa', to: 'va' }, { from: 'pb', to: 'vb' }],
+    frames: [
+      { nodes: { va: { hidden: true }, vb: { hidden: true }, g: { sub: 'numpy 1.26' } }, edges: { 'pa-g': 'ok', 'pb-g': 'bad' }, caption: 'One global install of numpy 1.26: project-a works, project-b breaks' },
+      { nodes: { g: { sub: 'numpy 2.1', cls: '' } }, edges: { 'pa-g': 'bad', 'pb-g': 'ok' }, caption: 'Upgrade globally for project-b, and now project-a breaks. "Works on my machine" starts here.' },
+      { nodes: { va: { hidden: false, cls: 'ok' }, vb: { hidden: false, cls: 'ok' }, g: { cls: 'down', sub: 'untouched' } }, edges: { 'pa-g': { hidden: true }, 'pb-g': { hidden: true }, 'pa-va': 'ok', 'pb-vb': 'ok' }, caption: 'A virtual environment per project: each has its own Python and its own packages. Both work.' },
+    ],
+  });
+
+  Viz.terminal('#term-venv', {
+    title: 'sh · clean PATH', interval: 1600,
+    steps: [
+      { cmd: 'which python3', out: '/usr/bin/python3', caption: 'Before: the system Python' },
+      { cmd: 'python3 -m venv .venv', out: '' },
+      { cmd: '. .venv/bin/activate', out: '' },
+      { cmd: 'which python3', out: '/private/tmp/slides-04/venvdemo/bin/python3', cls: 'ok', caption: 'After: the environment\'s Python, because .venv/bin is now first on PATH' },
+      { cmd: 'python3 -m pip list', out: 'Package Version\n------- -------\npip     25.0.1', caption: 'A fresh environment contains nothing but pip. Everything else you add is explicit.' },
+      { comment: 'with uv, the same idea without activating', cmd: 'uv run python app.py', out: '(runs inside the project environment)', cls: 'dim' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- semver
+  Viz.cells('#cells-semver', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: 'version', cells: [{ v: '2', sub: 'MAJOR', cls: 'bad' }, { v: '.', cls: 'ghost' }, { v: '31', sub: 'MINOR', cls: 'blue' }, { v: '.', cls: 'ghost' }, { v: '0', sub: 'PATCH', cls: 'ok' }] }], caption: '<code>MAJOR.MINOR.PATCH</code>' },
+      { rows: [{ label: '2.31.0 → 2.31.1', cells: [{ v: '2' }, { v: '.', cls: 'ghost' }, { v: '31' }, { v: '.', cls: 'ghost' }, { v: '1', cls: 'ok' }], note: 'bug fixes only' }], caption: 'PATCH: bug fixes, no API changes. Usually safe.' },
+      { rows: [{ label: '2.31.1 → 2.32.0', cells: [{ v: '2' }, { v: '.', cls: 'ghost' }, { v: '32', cls: 'blue' }, { v: '.', cls: 'ghost' }, { v: '0' }], note: 'new features, compatible' }], caption: 'MINOR: new features, backward compatible. Patch resets to 0.' },
+      { rows: [{ label: '2.32.0 → 3.0.0', cells: [{ v: '3', cls: 'bad' }, { v: '.', cls: 'ghost' }, { v: '0' }, { v: '.', cls: 'ghost' }, { v: '0' }], note: 'breaking changes allowed' }], caption: 'MAJOR: breaking changes. Code written for 2.x may not work. Read the changelog.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- constraints
+  (() => {
+    const vs = ['2.29.0', '2.30.0', '2.31.0', '2.31.1', '2.32.3', '3.0.0', '3.1.0'];
+    const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let k = 0; k < 3; k++) if (x[k] !== y[k]) return x[k] - y[k]; return 0; };
+    const rules = [
+      ['requests', () => true, 'No constraint: anything goes, including the breaking 3.x'],
+      ['requests>=2.31,<3', (v) => cmp(v, '2.31.0') >= 0 && cmp(v, '3.0.0') < 0, 'The usual application range: at least the version you tested, below the next major'],
+      ['requests==2.31.0', (v) => v === '2.31.0', 'Exact pin: maximally reproducible, but you also miss security patches like 2.31.1'],
+      ['requests~=2.31', (v) => cmp(v, '2.31.0') >= 0 && cmp(v, '3.0.0') < 0, '"Compatible release" (PEP 440): same as >=2.31, ==2.*'],
+    ];
+    const frames = rules.map(([r, ok, cap]) => ({ rows: [{ label: 'published', cells: vs.map((v) => ({ v, cls: ok(v) ? 'ok' : 'dim' })) }, { label: 'constraint', cells: [{ v: r, w: 7, cls: 'blue' }] }], caption: cap }));
+    Viz.cells('#cells-constraint', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- lockfile
+  Viz.graph('#graph-lock', {
+    width: 960, height: 380, directed: true, side: true, interval: 1900,
+    nodes: [
+      { id: 'app', x: 90, y: 190, shape: 'rect', w: 130, h: 56, label: 'your app' },
+      { id: 'req', x: 330, y: 190, shape: 'rect', w: 160, h: 56, label: 'requests', sub: '>=2.31,<3' },
+      { id: 'u', x: 590, y: 110, shape: 'rect', w: 160, h: 56, label: 'urllib3', sub: '>=1.21.1,<3' },
+      { id: 'cn', x: 590, y: 280, shape: 'rect', w: 180, h: 56, label: 'charset-normalizer', sub: '' },
+    ],
+    edges: [{ from: 'app', to: 'req', label: 'direct' }, { from: 'req', to: 'u', label: 'transitive' }, { from: 'req', to: 'cn', label: 'transitive' }],
+    frames: [
+      { side: '<b>pyproject.toml</b><br><code>requests&gt;=2.31,&lt;3</code><br><br>You wrote one line. You depend on several packages.', caption: 'Your direct dependency brings <b>transitive</b> dependencies with their own ranges' },
+      { nodes: { u: { cls: 'blue', sub: '1.26 (Dev A, January)' } }, side: 'Dev A installs in January.<br>Newest allowed urllib3: <b>1.26.x</b>', caption: 'The resolver picks the newest versions allowed <b>on the day you install</b>' },
+      { nodes: { u: { cls: 'bad', sub: '2.x (CI, June)' } }, side: 'CI installs in June.<br>urllib3 2.0 is out and still allowed by <code>&lt;3</code>.<br><br>Same pyproject.toml, <b>different code</b>.', caption: 'Nobody changed anything, and CI fails. Or worse, it passes and production behaves differently.' },
+      { nodes: { u: { cls: 'ok', sub: '== pinned in lock' }, cn: { cls: 'ok', sub: '== pinned in lock' }, req: { cls: 'ok', sub: '== pinned in lock' } }, side: '<b>uv.lock</b> records the exact version (and hash) of every package, including transitive ones.<br><br>Commit it. <code>uv sync</code> reproduces it exactly.', caption: 'A lockfile turns "any version in range" into "exactly these versions, everywhere"' },
+    ],
+  });
+
+  Viz.graph('#graph-conflict', {
+    width: 960, height: 300, directed: true, interval: 1800,
+    nodes: [
+      { id: 'app', x: 100, y: 150, shape: 'rect', w: 130, h: 56, label: 'your app' },
+      { id: 'a', x: 380, y: 70, shape: 'rect', w: 170, h: 56, label: 'old-sdk 1.4' }, { id: 'b', x: 380, y: 230, shape: 'rect', w: 170, h: 56, label: 'new-client 3.0' },
+      { id: 'p', x: 720, y: 150, shape: 'rect', w: 200, h: 60, label: 'pydantic', sub: '?' },
+    ],
+    edges: [{ from: 'app', to: 'a' }, { from: 'app', to: 'b' }, { from: 'a', to: 'p', label: '<2' }, { from: 'b', to: 'p', label: '>=2' }],
+    frames: [
+      { caption: 'Illustrative: two libraries, one shared dependency' },
+      { edges: { 'a-p': 'active' }, nodes: { p: { sub: 'must be < 2' } }, caption: 'old-sdk was written for pydantic 1.x' },
+      { edges: { 'b-p': 'active' }, nodes: { p: { cls: 'bad', sub: 'no version satisfies both ✕' } }, caption: 'new-client requires pydantic 2.x. The resolver reports a conflict, which is the honest answer.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- debugger
+  Viz.trace('#trace-debug', {
+    code: `
+TAX_RATE = 0.0825
+
+def total(price):
+    breakpoint()          # pause here
+    taxed = price * (1 + TAX_RATE)
+    return round(taxed, 2)
+
+print(total(19.99))`,
+    frames: [
+      { line: 8, vars: {}, caption: 'Run under the debugger (or with <code>breakpoint()</code>, which opens pdb)' },
+      { line: 4, vars: { price: 19.99 }, caption: 'Paused at the breakpoint. Inspect <code>price</code>.' },
+      { line: 5, vars: { price: 19.99, taxed: 21.639174999999998 }, caption: 'Step over (<code>n</code> in pdb): taxed computed' },
+      { line: 6, vars: { price: 19.99, taxed: 21.639174999999998 }, caption: 'Step: about to round' },
+      { line: 8, vars: {}, out: '21.64', caption: 'Continue (<code>c</code>). Module 22 covers systematic debugging.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

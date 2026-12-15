@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>16 · Diseño de APIs y contratos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  .cells-big .cell { min-height: 80px; min-width: 80px; }
+  .cells-big .cells-stage { font-size: 26px; }
+  .reveal pre.md { font-size: 0.62em; }
+  .lines-hl { font-family: var(--mono); font-size: 17px; background:#272822; color:#f8f8f2; border-radius:10px; padding:12px 16px; line-height:1.5; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.28); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.25); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .4; }
+  .lines-hl .tag { float: right; background: #facc15; color: #111; font-family: var(--font); font-weight: 800; font-size: 14px; padding: 0 8px; border-radius: 6px; margin-left: 12px; }
+  .term-tall .term-body { height: 410px; font-size: 14px !important; }
+  .term-mid .term-body { height: 300px; font-size: 14px !important; }
+  .reveal pre.sm { font-size: 0.48em; }
+  #cells-compat .cells-stage { font-size: 15px; }
+  #cells-compat .cell { min-height: 40px; }
+  #cells-compat .cells-label { width: 0; }
+</style>
+</head>
+<body data-footer="Módulo 16 · Diseño de APIs y contratos">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 4 · Diseño de software · Módulo 16</div>
+  <h1>Diseño de APIs y contratos</h1>
+  <p class="subtitle">Una API es una promesa que sobrevive a la persona que la hizo.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 4</p>
+  <aside class="notes">Las demostraciones en vivo de esta presentación se ejecutaron contra un pequeño servidor HTTP de la biblioteca estándar de Python (api2.py), enlazado a 127.0.0.1:8016, en un directorio temporal, y se detuvo después. Toda la salida de curl y de pytest es real. Es HTTP/1.0 porque es el valor predeterminado de BaseHTTPRequestHandler.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>Calidad del código</small></div>
+    <div><b>14</b><small>POO y funcional</small></div>
+    <div><b>15</b><small>Bases de datos</small></div>
+    <div class="on"><b>16</b><small>Diseño de APIs</small></div>
+    <div><b>P2</b><small>Servicio de entradas</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>Qué contiene un contrato · Ley de Hyrum</li>
+      <li>Diseño HTTP orientado a recursos</li>
+      <li>Códigos de estado y contratos de error</li>
+      <li>Idempotencia y reintentos</li>
+      <li>Paginación</li>
+      <li>Versionado y compatibilidad</li>
+      <li>OpenAPI y pruebas de contrato</li>
+      <li>Más allá de REST</li>
+    </ol>
+    <div class="callout smaller">En el Módulo 14 diseñamos interfaces <b>dentro</b> de un proceso. Hoy: interfaces <b>entre</b> procesos, equipos y empresas, donde no puedes refactorizar a quien llama.</div>
+  </div>
+  <aside class="notes">Términos en lenguaje sencillo para esta semana: una API es el conjunto de operaciones que un programa ofrece para que otros programas las invoquen; un cliente es el programa que hace las llamadas y el servidor es el que responde; un endpoint es una URL a la que un cliente puede llamar; el cuerpo de la solicitud son los datos que envía el cliente y la respuesta es lo que vuelve; una cabecera es una línea de metadatos con nombre adjunta a una solicitud o respuesta; JSON es un formato de texto para datos estructurados, como {"qty": 2}.</aside>
+</section>
+
+<section>
+  <h2>Por qué importa: una promesa no se cambia a la ligera</h2>
+  <div id="graph-promise"></div>
+  <aside class="notes">Dilo sin rodeos: el código de otras personas (una aplicación móvil, el sistema de un socio) llama a tu API. Si renombras un campo, su código se rompe y tú no puedes arreglarlo por ellos.</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Diseñar</b> APIs HTTP orientadas a recursos con métodos, códigos de estado y URLs apropiados</li>
+    <li><b>Especificar</b> un contrato en OpenAPI, con esquemas de solicitud/respuesta y formatos de error</li>
+    <li><b>Explicar</b> la idempotencia y <b>diseñar</b> claves de idempotencia para reservas y pagos</li>
+    <li><b>Diseñar</b> la paginación, el filtrado y el límite de tasa de las colecciones</li>
+    <li><b>Clasificar</b> cambios como compatibles o incompatibles; <b>elegir</b> una estrategia de versionado y obsolescencia</li>
+    <li><b>Escribir</b> pruebas de contrato que verifiquen que una implementación coincide con su especificación</li>
+    <li><b>Comparar</b> REST, gRPC, GraphQL y eventos para un caso de uso dado</li>
+  </ul>
+</section>
+
+<!-- ============================================================ CONTRACT -->
+<section class="section-slide">
+  <h2>1 · Qué contiene un contrato</h2>
+  <p>Diseño por contrato, en la frontera de la red</p>
+</section>
+
+<section>
+  <h2>Cinco cosas que toda operación debe especificar</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>Parte</th><th>Para <code>createBooking</code></th></tr>
+      <tr><td><b>Entradas</b></td><td><code>event_id</code> en la ruta; <code>qty</code> de 1 a 10, obligatorio; cabecera <code>Idempotency-Key</code></td></tr>
+      <tr><td><b>Salidas</b></td><td>201, un <code>Booking</code>, una cabecera <code>Location</code></td></tr>
+      <tr><td><b>Errores</b></td><td>400 validación · 404 sin evento · 409 agotado · 422 clave reutilizada · 429 límite de tasa. ¿Cuáles se pueden reintentar?</td></tr>
+      <tr><td><b>Semántica</b></td><td>Retiene los asientos 10 min; idempotente por clave y por usuario durante 24 h</td></tr>
+      <tr><td><b>No funcional</b></td><td>p99 &lt; 300 ms; 10 sol./s por usuario; cuerpo ≤ 1 KB</td></tr>
+    </table>
+    <div class="smaller">
+      <p>Las mismas preguntas que el docstring de una función (Módulo 14):</p>
+      <ul>
+        <li><b>Precondiciones</b>: lo que debe garantizar quien llama</li>
+        <li><b>Poscondiciones</b>: lo que garantiza el servidor a cambio</li>
+        <li><b>Invariantes</b>: lo que siempre es cierto (nunca se sobrevende)</li>
+      </ul>
+      <div class="callout ai">Los endpoints generados por IA suelen acertar la salida del camino feliz y omitir errores, semántica y límites.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos: un esquema es una descripción de la forma permitida de los datos (qué campos existen y de qué tipo es cada uno). Un docstring es el texto explicativo al inicio de una función. Reintentable significa que volver a hacer la misma llamada podría funcionar. p99 &lt; 300 ms significa que 99 de cada 100 solicitudes terminan en menos de 300 milisegundos. Límite de tasa es un tope de cuántas solicitudes puede enviar un cliente por segundo.</aside>
+</section>
+
+<section>
+  <h2>La ley de Hyrum</h2>
+  <p class="smaller"><i>«Con un número suficiente de usuarios de una API, alguien dependerá de todos los comportamientos observables de tu sistema.»</i></p>
+  <div id="graph-hyrum"></div>
+</section>
+
+<!-- ============================================================ REST -->
+<section class="section-slide">
+  <h2>2 · Diseño HTTP orientado a recursos</h2>
+  <p>Sustantivos para los recursos, métodos HTTP para los verbos</p>
+</section>
+
+<section>
+  <h2>Modelar P2 como recursos</h2>
+  <div id="graph-resources"></div>
+  <aside class="notes">Un recurso es aquello de lo que trata la API (un evento, una reserva), designado con un sustantivo y con su propia URL. El método HTTP es el verbo: GET lee, POST crea o dispara una acción, PUT reemplaza, PATCH modifica una parte y DELETE elimina (Módulo 12).</aside>
+</section>
+
+<section>
+  <h2>Métodos: seguros, idempotentes o ninguno de los dos</h2>
+  <table class="smaller">
+    <tr><th>Operación</th><th>Método y ruta</th><th>Éxito</th><th>Segura</th><th>Idempotente</th></tr>
+    <tr><td>Listar eventos</td><td><code>GET /v1/events?limit=20</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>Obtener un evento</td><td><code>GET /v1/events/{id}</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>Crear una reserva</td><td><code>POST /v1/events/{id}/bookings</code></td><td>201 + <code>Location</code></td><td class="bad">✕</td><td class="bad">✕ (salvo con clave)</td></tr>
+    <tr><td>Reemplazar preferencias</td><td><code>PUT /v1/users/{id}/preferences</code></td><td>200 / 204</td><td class="bad">✕</td><td class="good">✓</td></tr>
+    <tr><td>Actualización parcial</td><td><code>PATCH /v1/bookings/{id}</code></td><td>200</td><td class="bad">✕</td><td>no necesariamente</td></tr>
+    <tr><td>Cancelar una reserva</td><td><code>POST /v1/bookings/{id}/cancel</code></td><td>200</td><td class="bad">✕</td><td class="good">debería serlo</td></tr>
+  </table>
+  <p class="smaller"><b>Segura</b>: no cambia el estado. <b>Idempotente</b>: mismo efecto se llame una vez o cinco. «Cancelar» no encaja en CRUD, así que es una acción como subrecurso.</p>
+  <aside class="notes">CRUD significa crear, leer, actualizar y eliminar (en inglés: create, read, update, delete), las cuatro operaciones básicas con datos. Una cabecera Location le dice al cliente la URL de lo que se acaba de crear. Idempotente: hacerlo dos veces tiene el mismo efecto que hacerlo una, como pulsar dos veces el botón de un ascensor.</aside>
+</section>
+
+<section>
+  <h2>Nunca pongas efectos secundarios detrás de un GET</h2>
+  <div id="seq-unsafe-get"></div>
+  <aside class="notes">Los precargadores de enlaces, los rastreadores, los bots de vista previa de enlaces de las aplicaciones de chat y los proxies que reintentan los GET asumen que GET es seguro. La IA genera «GET /bookings/{id}/cancel» porque es cómodo de pulsar en un navegador.</aside>
+</section>
+
+<section>
+  <h2>Anatomía de una solicitud y una respuesta</h2>
+  <div id="frames-anatomy"></div>
+  <aside class="notes">Un código de estado es un número de tres dígitos que devuelve el servidor (200 significa OK). Content-Type indica el formato del cuerpo. curl, que se usa en las demostraciones, es un comando de terminal que envía una solicitud web e imprime la respuesta.</aside>
+</section>
+
+<section>
+  <h2>Demostración: crear una reserva</h2>
+  <div id="term-create" class="term-mid"></div>
+  <aside class="notes">Salida real de curl 8.x contra api2.py en 127.0.0.1:8016. El servidor son ~80 líneas de Python con la biblioteca estándar, escritas para esta demostración.</aside>
+</section>
+
+<!-- ============================================================ ERRORS -->
+<section class="section-slide">
+  <h2>3 · Códigos de estado y contratos de error</h2>
+  <p>La lógica de reintentos de los clientes depende de ellos</p>
+</section>
+
+<section>
+  <h2>Los códigos que importan</h2>
+  <div class="cols">
+    <table class="tiny">
+      <tr><th>Código</th><th>Úsalo cuando</th></tr>
+      <tr><td>200 / 201 / 204</td><td>Éxito / creado / sin contenido</td></tr>
+      <tr><td>400</td><td>Entrada mal formada, validación fallida</td></tr>
+      <tr><td>401</td><td>Credenciales ausentes o inválidas</td></tr>
+      <tr><td>403</td><td>Autenticado pero sin permiso</td></tr>
+      <tr><td>404</td><td>No existe (o quien llama no puede verlo)</td></tr>
+      <tr><td>409</td><td>Conflicto de estado: agotado, ya cancelado, versión que no coincide</td></tr>
+      <tr><td>422</td><td>Bien formada pero semánticamente inválida</td></tr>
+      <tr><td>429</td><td>Límite de tasa alcanzado; envía <code>Retry-After</code></td></tr>
+      <tr><td>500</td><td>Error del servidor; nunca es intencional</td></tr>
+      <tr><td>503</td><td>Sobrecargado o caído temporalmente</td></tr>
+    </table>
+    <div>
+      <div class="callout ok"><b>4xx</b>: el cliente debe cambiar algo antes de reintentar.</div>
+      <div class="callout warn"><b>5xx</b>: falló el servidor; un reintento podría funcionar.</div>
+      <p class="smaller">Equivocarse aquí rompe la lógica de reintentos de todos los clientes. Siguiente diapositiva.</p>
+    </div>
+  </div>
+  <aside class="notes">Familias de códigos de estado: 2xx éxito, 4xx el cliente hizo algo mal, 5xx falló el servidor. Validar significa comprobar que la entrada es aceptable. Las credenciales son lo que demuestra quién eres, como una contraseña o un token.</aside>
+</section>
+
+<section>
+  <h2>Un código de estado equivocado se convierte en una tormenta de reintentos</h2>
+  <div id="seq-storm"></div>
+  <aside class="notes">Una tormenta de reintentos es cuando muchos clientes repiten automáticamente una llamada fallida, lo que añade carga a un servidor que ya está en apuros.</aside>
+</section>
+
+<section>
+  <h2>Un contrato de error: RFC 9457 Problem Details</h2>
+  <div class="cols w60">
+    <div id="frames-problem"></div>
+    <ul class="smaller">
+      <li>Los clientes se guían por el <b><code>code</code></b> estable, nunca por texto para personas</li>
+      <li>Campos adicionales legibles por máquinas (<code>remaining</code>) permiten que los clientes se recuperen</li>
+      <li>Un <code>request_id</code> permite correlacionar con los registros (Módulo 19)</li>
+      <li><b>Nunca filtres detalles internos</b>: ni trazas de pila, ni SQL, ni rutas de archivos (Módulo 18)</li>
+      <li>Una misma forma para <b>todos</b> los errores, en todos los endpoints</li>
+    </ul>
+  </div>
+  <aside class="notes">Una RFC es un documento de estándares público y numerado. Una traza de pila es la lista impresa de llamadas a funciones que llevó a un fallo; revela detalles internos a los atacantes. SQL es el lenguaje con el que se habla con una base de datos.</aside>
+</section>
+
+<section>
+  <h2>Demostración: errores del servidor en ejecución</h2>
+  <div id="term-errors" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · Idempotencia y reintentos</h2>
+  <p>Las redes fallan de forma ambigua</p>
+</section>
+
+<section>
+  <h2>El fallo ambiguo</h2>
+  <div id="seq-ambiguous"></div>
+  <aside class="notes">Este es el problema de los dos generales en miniatura (Módulo 12). Ninguna astucia del lado del cliente lo resuelve; el servidor tiene que hacer seguros los reintentos. Tiempo de espera agotado: el cliente se cansa de esperar. Ambiguo significa que el cliente no puede saber si el servidor hizo el trabajo antes de que se perdiera la respuesta.</aside>
+</section>
+
+<section>
+  <h2>Reintento sin clave: reserva doble</h2>
+  <div id="seq-double"></div>
+</section>
+
+<section>
+  <h2>Demostración: un tiempo de espera agotado y luego un reintento, sin clave</h2>
+  <div id="term-nokey" class="term-tall"></div>
+  <aside class="notes">X-Test-Delay es un fallo solo para pruebas en el servidor de la demostración: espera después de confirmar la reserva y antes de responder, de modo que salta el tiempo límite de 1 segundo de curl. Es exactamente el caso de «respuesta perdida tras el commit». Salida real.</aside>
+</section>
+
+<section>
+  <h2>La solución: una clave de idempotencia</h2>
+  <div id="seq-idem"></div>
+  <aside class="notes">Una clave de idempotencia es una etiqueta única (un ID aleatorio) que el cliente adjunta a una operación lógica y reutiliza en cada reintento, para que el servidor pueda reconocer las repeticiones.</aside>
+</section>
+
+<section>
+  <h2>Demostración: el mismo tiempo de espera agotado, con clave</h2>
+  <div id="term-idem" class="term-tall"></div>
+  <aside class="notes">Salida real. Sé transparente: el servidor de la demostración guarda las claves en un diccionario en memoria, por brevedad. Es exactamente el atajo contra el que advierten las siguientes diapositivas: se pierde al reiniciar y no se comparte entre servidores. El Laboratorio 16.2 lo hace bien en Postgres.</aside>
+</section>
+
+<section>
+  <h2>Del lado del servidor: una pequeña máquina de estados</h2>
+  <div class="cols w60">
+    <div id="graph-idem"></div>
+    <pre class="sm"><code class="language-sql" data-trim>
+CREATE TABLE idempotency_keys (
+  user_id       BIGINT NOT NULL,
+  key           TEXT   NOT NULL,
+  request_hash  TEXT   NOT NULL,
+  status        TEXT   NOT NULL,  -- in_progress | completed
+  response_code INTEGER,
+  response_body JSONB,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, key)      -- reclamo atómico
+);
+    </code></pre>
+  </div>
+  <aside class="notes">Una máquina de estados es algo que siempre está en exactamente un estado con nombre (aquí in_progress o completed) y pasa de un estado a otro según reglas fijas. PRIMARY KEY significa que la base de datos rechaza valores duplicados, lo que hace atómico el reclamo: o ocurre por completo o no ocurre. Una transacción agrupa cambios de la base de datos para que todos se apliquen o todos fallen. JSONB es un tipo de columna de base de datos para JSON.</aside>
+</section>
+
+<section>
+  <h2>Cinco detalles de diseño que importan</h2>
+  <ul class="smaller">
+    <li class="fragment"><b>Reclamo atómico</b>: la inserción con clave primaria decide quién va primero (otra vez la restricción de unicidad del Módulo 15)</li>
+    <li class="fragment"><b>Misma transacción</b>: crea la reserva y guarda la respuesta en una sola transacción de base de datos</li>
+    <li class="fragment"><b>Limitada a cada usuario</b>: <code>(user_id, key)</code>, para que la clave de un usuario no pueda colisionar con el resultado de otro ni revelarlo</li>
+    <li class="fragment"><b>Hash de la solicitud</b>: misma clave + cuerpo distinto → 422; es un error del cliente, no un reintento</li>
+    <li class="fragment"><b>Expiración</b>: conserva las claves durante una ventana (p. ej., 24 h) y luego bórralas</li>
+  </ul>
+  <div class="callout ai smaller fragment">Si le pides a una IA que «haga idempotentes las reservas», lo habitual es que te dé un diccionario en memoria (se pierde al reiniciar, no se comparte entre servidores) o una condición de carrera de comprobar y luego insertar (dos reintentos concurrentes ven ambos «no hay clave»).</div>
+  <aside class="notes">Una condición de carrera es un error que depende del momento exacto de dos operaciones simultáneas (Módulo 11). Comprobar y luego insertar significa buscar una clave y después añadirla en dos pasos separados; otra solicitud puede colarse en medio. Un diccionario en memoria es una tabla de búsqueda de Python que vive solo en la RAM, así que desaparece cuando el servidor se reinicia.</aside>
+</section>
+
+<section>
+  <h2>La ventana de fallo</h2>
+  <div id="seq-crash"></div>
+</section>
+
+<section>
+  <h2>Idempotencia hasta el último servicio</h2>
+  <div id="graph-downstream"></div>
+</section>
+
+<!-- ============================================================ PAGINATION -->
+<section class="section-slide">
+  <h2>5 · Colecciones y paginación</h2>
+  <p>Nunca devuelvas listas sin límite</p>
+</section>
+
+<section>
+  <h2>Paginación por offset: una inserción desplaza todas las páginas</h2>
+  <div id="cells-offset" class="cells-big"></div>
+  <aside class="notes">Paginar es devolver una lista larga en páginas pequeñas. Offset significa saltar N elementos; el enfoque con cursor, en cambio, significa continuar después del último elemento que viste. Base64 es una forma de codificar datos como caracteres de texto plano; hace que el cursor parezca ininteligible.</aside>
+</section>
+
+<section>
+  <h2>Paginación con cursor (keyset): estable ante inserciones</h2>
+  <div id="cells-cursor" class="cells-big"></div>
+</section>
+
+<section>
+  <h2>Demostración: ambos estilos, con una inserción entre páginas</h2>
+  <div id="term-pages" class="term-tall"></div>
+  <aside class="notes">Salida real. El evento 8 empieza el primero, así que se ordena primero. La página 2 por offset ahora empieza una posición antes y repite el evento 3. La página con cursor continúa estrictamente después de (2026-01-04, id 3), sin verse afectada.</aside>
+</section>
+
+<section>
+  <h2>Por qué el cursor necesita un criterio de desempate</h2>
+  <div id="cells-tie" class="cells-big"></div>
+  <aside class="notes">Un criterio de desempate es una segunda columna de ordenamiento (el id único) que decide el orden cuando dos filas tienen valores iguales en la primera columna.</aside>
+</section>
+
+<section>
+  <h2>Offset frente a cursor</h2>
+  <table class="smaller">
+    <tr><th></th><th>Offset <code>?limit=20&amp;offset=40</code></th><th>Cursor <code>?limit=20&amp;cursor=…</code></th></tr>
+    <tr><td>Saltar a la página N</td><td class="good">✓</td><td class="bad">✕</td></tr>
+    <tr><td>Páginas profundas</td><td class="bad">Lento: la BD aún recorre las filas omitidas</td><td class="good">Rápido: búsqueda por índice (Módulo 15)</td></tr>
+    <tr><td>Inserciones concurrentes</td><td class="bad">Duplicados y omisiones</td><td class="good">Estable</td></tr>
+    <tr><td>SQL</td><td><code>ORDER BY … LIMIT 20 OFFSET 40</code></td><td><code>WHERE (starts_at, id) &gt; (:s, :id) ORDER BY starts_at, id LIMIT 20</code></td></tr>
+  </table>
+  <ul class="smaller">
+    <li>Haz el cursor <b>opaco</b> (base64), para que los clientes no dependan de su estructura (Hyrum)</li>
+    <li>Especifica un <code>limit</code> <b>predeterminado y uno máximo</b>, un <b>orden predeterminado documentado</b> y los <b>filtros permitidos</b> (solo columnas con índice)</li>
+  </ul>
+  <aside class="notes">Un índice es una estructura de búsqueda que permite a la base de datos encontrar filas rápidamente sin recorrer toda la tabla (Módulo 15). Una búsqueda por índice es un salto directo a un punto de esa estructura.</aside>
+</section>
+
+<!-- ============================================================ VERSIONING -->
+<section class="section-slide">
+  <h2>6 · Versionado y compatibilidad</h2>
+  <p>Identifica qué cambios rompen a los clientes</p>
+</section>
+
+<section>
+  <h2>¿Compatible o incompatible?</h2>
+  <div id="cells-compat"></div>
+  <aside class="notes">Detente en cada uno y pregunta al grupo antes de avanzar. El del enum depende de lo que les dijiste a los clientes. Endurecer la validación sorprende: solicitudes que antes funcionaban ahora fallan. Retrocompatible significa que los clientes existentes siguen funcionando sin cambios. Incompatible significa que algún cliente existente fallará. Un enum es un campo limitado a un conjunto fijo de valores permitidos.</aside>
+</section>
+
+<section>
+  <h2>El principio de robustez para los clientes</h2>
+  <div class="cols">
+    <div>
+      <ul class="smaller">
+        <li><b>Ignora los campos desconocidos</b> de las respuestas</li>
+        <li><b>Maneja con elegancia los valores de enum desconocidos</b> (una rama por defecto)</li>
+        <li>Documenta esta expectativa, para que los cambios aditivos sean de verdad compatibles</li>
+      </ul>
+      <div class="callout warn smaller">Un cliente generado con deserialización estricta (falla ante una propiedad desconocida) convierte cada adición «compatible» de un campo en una caída.</div>
+    </div>
+    <pre class="md"><code class="language-python" data-trim>
+# frágil: falla con el estado "waitlisted" (agregado en la v1.4)
+LABEL = {"held": "Held", "paid": "Paid",
+         "cancelled": "Cancelled"}
+label = LABEL[booking["status"]]
+
+# robusto
+label = LABEL.get(booking["status"], "Updating…")
+    </code></pre>
+  </div>
+  <aside class="notes">Deserializar significa convertir el texto recibido (JSON) de nuevo en objetos del programa. La deserialización estricta rechaza cualquier campo que no esperaba.</aside>
+</section>
+
+<section>
+  <h2>Estrategias de versionado</h2>
+  <div class="cols c3">
+    <div class="card"><h4>URL</h4><code>/v1/…</code>, <code>/v2/…</code><br>Explícito, fácil de enrutar y de registrar. La opción habitual en las APIs públicas.</div>
+    <div class="card"><h4>Cabecera / tipo de medio</h4><code>Accept: application/vnd.example.v2+json</code><br>URLs más limpias, menos visible.</div>
+    <div class="card"><h4>Basado en fecha</h4><code>API-Version: 2025-06-01</code><br>Los clientes fijan una fecha; el servidor transforma las respuestas para las fechas antiguas.</div>
+  </div>
+  <p class="smaller" style="margin-top:16px">Dentro de una versión: <b>solo cambios compatibles</b>. Internamente: <b>expandir/contraer</b>, como en las migraciones de esquema del Módulo 15.</p>
+  <aside class="notes">Un tipo de medio es la etiqueta de formato en una cabecera como Accept. Expandir/contraer: primero agrega lo nuevo junto a lo antiguo, pasa a todos los usuarios y luego elimina lo antiguo.</aside>
+</section>
+
+<section>
+  <h2>La obsolescencia es la parte difícil</h2>
+  <div id="plot-deprecate"></div>
+  <aside class="notes">Declarar la obsolescencia es anunciar que algo va a desaparecer. La cabecera Sunset indica la fecha en que dejará de funcionar.</aside>
+</section>
+
+<!-- ============================================================ OPENAPI + TESTS -->
+<section class="section-slide">
+  <h2>7 · OpenAPI y pruebas de contrato</h2>
+  <p>Una única fuente de verdad legible por máquinas</p>
+</section>
+
+<section>
+  <h2>El contrato, en OpenAPI 3.1</h2>
+  <div id="frames-openapi"></div>
+  <aside class="notes">OpenAPI es un formato de archivo estándar (escrito en YAML, un formato de texto que usa sangría) para describir una API HTTP de modo que las herramientas puedan generar a partir de él documentación, clientes y pruebas. $ref significa reutilizar una definición escrita en otra parte del archivo.</aside>
+</section>
+
+<section>
+  <h2>Delegar con la especificación primero</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>tú escribes / revisas la especificación</small></div>
+    <div><b>2</b><small>la IA busca huecos</small></div>
+    <div class="on"><b>3</b><small>la IA implementa según ella</small></div>
+    <div><b>4</b><small>las pruebas de contrato verifican</small></div>
+    <div><b>5</b><small>diff de la especificación en la CI</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">Frameworks como FastAPI generan la especificación <b>a partir del</b> código. Es útil, pero entonces la especificación generada <b>es</b> tu promesa: revísala como tal. Cada campo que expone es un compromiso tuyo.</div>
+    <div class="callout ai smaller">Prompt: <i>"List ambiguities, missing error cases, and inconsistencies in this OpenAPI spec."</i> Luego acepta o rechaza cada sugerencia con una razón (Laboratorio 16.1).</div>
+  </div>
+  <aside class="notes">FastAPI es una biblioteca de Python para construir APIs web. La CI (integración continua) es un servidor que compila y prueba automáticamente cada cambio. Un diff de la especificación compara dos versiones de ella y lista lo que cambió.</aside>
+</section>
+
+<section>
+  <h2>Cuatro tipos de prueba de contrato</h2>
+  <div class="cols">
+    <div class="card"><h4>Validación de esquema</h4>Cada respuesta coincide con la especificación. Schemathesis genera muchas solicitudes a partir de ella e informa de las violaciones, incluidos los 500 ante entradas extrañas.</div>
+    <div class="card"><h4>De comportamiento</h4>La misma clave dos veces → una reserva. Recorrer todas las páginas → cada elemento exactamente una vez. Agotado → 409 <code>SOLD_OUT</code>.</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h4>Dirigidas por el consumidor (Pact)</h4>Cada cliente registra de qué depende; la CI del proveedor verifica que sigue cumpliéndose.</div>
+    <div class="card"><h4>Diff de compatibilidad</h4><code>oasdiff breaking old.yaml new.yaml</code> señala los cambios incompatibles antes de fusionar.</div>
+  </div>
+  <aside class="notes">Una prueba de contrato comprueba que un servicio real se comporta como promete su especificación. Schemathesis es una herramienta que genera muchas solicitudes extrañas a partir de una especificación e informa de cualquier respuesta que la incumpla. Pact es una herramienta en la que cada cliente registra de qué depende.</aside>
+</section>
+
+<section>
+  <h2>Demostración: pruebas de contrato de comportamiento contra el servidor</h2>
+  <div class="cols w40">
+    <pre class="sm"><code class="language-python" data-trim>
+def test_same_key_twice_creates_one_booking():
+    k = {"Idempotency-Key": str(uuid.uuid4())}
+    s1, _, b1 = call("POST", BOOK, {"qty": 1}, k)
+    s2, _, b2 = call("POST", BOOK, {"qty": 1}, k)
+    assert (s1, s2) == (201, 201) and b1 == b2
+
+def test_offset_walk_with_insert():
+    seen = []
+    for off in (0, 3, 6, 9):
+        _, _, page = call("GET",
+            f"/v1/events?limit=3&amp;offset={off}")
+        seen += [e["id"] for e in page["data"]]
+        if off == 0:
+            insert_event(starts_at="2025-11-01")
+    assert len(seen) == len(set(seen))
+    </code></pre>
+    <div id="term-contract" class="term-tall"></div>
+  </div>
+  <aside class="notes">Ejecución real: pytest 9.2 con 7 pruebas contra un servidor recién iniciado (capacidad 11 para que pueda dispararse la prueba de agotado). La prueba de offset falla a propósito: es el error de paginación, detectado por una prueba y no por un cliente. El código de la izquierda es una versión condensada de test_contract.py (BOOK e insert_event sustituyen a la ruta literal y al POST de administración).</aside>
+</section>
+
+<section>
+  <h2>Contratos dirigidos por el consumidor</h2>
+  <div id="graph-pact"></div>
+  <aside class="notes">Consumidor significa un cliente de la API; proveedor significa el servicio que la ofrece. Cada consumidor anota de qué depende, y las pruebas del proveedor comprueban que esas promesas siguen cumpliéndose.</aside>
+</section>
+
+<!-- ============================================================ BEYOND REST -->
+<section class="section-slide">
+  <h2>8 · Más allá de REST</h2>
+  <p>Elige el estilo de interfaz según quién la llama y cómo</p>
+</section>
+
+<section>
+  <h2>Cuatro estilos</h2>
+  <table class="tiny">
+    <tr><th>Estilo</th><th>Forma</th><th>Bueno para</th><th>Cuidado con</th></tr>
+    <tr><td><b>REST/JSON</b></td><td>Recursos sobre HTTP</td><td>APIs públicas, amplia compatibilidad con clientes</td><td>Obtención de datos de más o de menos; tipado laxo</td></tr>
+    <tr><td><b>gRPC</b></td><td>RPC tipado sobre HTTP/2, Protobuf</td><td>Llamadas internas entre servicios; streaming; esquemas estrictos</td><td>Más difícil desde navegadores; cargas binarias más difíciles de inspeccionar</td></tr>
+    <tr><td><b>GraphQL</b></td><td>El cliente elige los campos</td><td>Muchos clientes con necesidades de datos distintas</td><td>Las consultas costosas necesitan límites; caché y autorización por campo</td></tr>
+    <tr><td><b>Eventos</b></td><td>Publicación/suscripción asíncrona</td><td>Reacciones desacopladas («compra → correo»)</td><td>Orden, duplicados, evolución de esquemas (Módulo 24)</td></tr>
+  </table>
+  <div class="callout smaller" style="margin-top:14px">Protobuf tiene las mismas reglas de compatibilidad, aplicadas por herramientas: <b>nunca reutilices un número de campo</b>; agrega los campos nuevos como opcionales.</div>
+  <aside class="notes">REST sobre JSON es el estilo web por defecto. gRPC es una forma de llamar a funciones en otra máquina usando un formato binario compacto (Protocol Buffers, Protobuf) sobre HTTP/2, una versión más rápida de HTTP. GraphQL permite al cliente nombrar exactamente los campos que quiere en una sola consulta. Los eventos son mensajes publicados en un tema (publicación/suscripción); los receptores reaccionan de forma asíncrona, es decir, el emisor no espera una respuesta. Over-fetching es recibir más datos de los necesarios.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Qué omitimos (y por qué)</h2>
+  <ul class="crosses smaller">
+    <li>Debates doctrinales sobre REST (HATEOAS, niveles de madurez de Richardson): rara vez afectan la calidad del diseño</li>
+    <li>SOAP/WSDL y XML-RPC: heredados; los reconocerás</li>
+    <li>Escribir a mano manejadores y serializadores: lo hacen los frameworks y la IA. Tuyo es el contrato y sus pruebas.</li>
+    <li>Construir en profundidad un servidor GraphQL o una cadena de herramientas gRPC: vemos cuándo elegirlos</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Cómo se ve</th><th>Detectar / prevenir</th></tr>
+    <tr><td>Creaciones no idempotentes</td><td><code>POST /bookings</code> sin clave; los reintentos duplican</td><td>Exige claves en la especificación; prueba «la misma solicitud dos veces»</td></tr>
+    <tr><td>Códigos de estado equivocados</td><td>200 con <code>{"error": …}</code>; 500 para validación</td><td>Especifica cada error; las pruebas de contrato verifican los códigos</td></tr>
+    <tr><td>Listas sin límite</td><td><code>GET /events</code> devuelve todo</td><td><code>limit</code> obligatorio con un máximo</td></tr>
+    <tr><td>Paginación inestable</td><td>Offset sin criterio de desempate</td><td>Cursor + criterio de desempate; prueba de recorrido de páginas con inserciones</td></tr>
+    <tr><td>Filtrar detalles internos</td><td>Modelos del ORM serializados (<code>password_hash</code>); trazas de pila</td><td>Esquemas de respuesta separados; <code>additionalProperties: false</code></td></tr>
+    <tr><td>Asignación masiva</td><td><code>PATCH</code> acepta <code>role</code> o <code>price</code></td><td>Lista de campos actualizables permitidos (Módulo 18)</td></tr>
+    <tr><td>Cambios incompatibles silenciosos</td><td>Una «limpieza» renombra <code>starts_at</code> → <code>start_time</code></td><td>Diff de la especificación en la CI</td></tr>
+    <tr><td>Convenciones inconsistentes</td><td>camelCase aquí, snake_case allá; formas de error mezcladas</td><td>Guía de estilo en el contexto; lint de la especificación (Spectral)</td></tr>
+    <tr><td>GET inseguros</td><td><code>GET /bookings/{id}/cancel</code></td><td>Revisa cada GET en busca de efectos secundarios</td></tr>
+  </table>
+  <aside class="notes">Asignación masiva: un cliente envía campos adicionales (como role) que el servidor guarda sin cuestionarlos. ORM: una biblioteca que mapea filas de la base de datos a objetos del código. Serializar significa convertir objetos a JSON. Hacer lint es revisar el estilo automáticamente; Spectral es un linter para especificaciones de API. camelCase y snake_case son dos estilos de nombres (startsAt frente a starts_at).</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para la revisión</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="checks tiny">
+        <li>Entradas, salidas y errores de cada operación especificados (OpenAPI)</li>
+        <li>Los métodos coinciden con la semántica: sin efectos secundarios en GET; PUT/DELETE idempotentes</li>
+        <li>Los códigos de estado separan los errores del cliente de los del servidor</li>
+        <li>Un único formato de error legible por máquinas, sin detalles internos</li>
+        <li>Creaciones y pagos con clave; las llamadas posteriores también</li>
+      </ul>
+      <ul class="checks tiny">
+        <li>Colecciones paginadas, con tamaño máximo de página y orden estable y documentado</li>
+        <li>Validación estricta de solicitudes; campos actualizables permitidos explícitamente</li>
+        <li>Esquemas de respuesta desacoplados de los modelos de la BD</li>
+        <li>¿Retrocompatible? Si no: versión + plan de obsolescencia</li>
+        <li>Las pruebas de contrato se ejecutan en la CI</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>16.1 Primero la especificación</b><br>Escribe la especificación OpenAPI 3.1 de P2, pide al modelo que la revise, haz que el agente la implemente y ejecuta Schemathesis contra <code>127.0.0.1:8000</code>. Corrige cada violación.</div>
+    <div class="callout lab smaller"><b>16.2 Reservas idempotentes</b><br>Primero las pruebas: la misma clave dos veces, clave + cuerpo distinto, dos solicitudes <b>concurrentes</b> con la misma clave, dos usuarios con la misma clave. Luego un fallo tras el commit.</div>
+    <div class="callout lab smaller"><b>16.3 ¿Incompatible o no?</b><br>Clasifica tú 12 cambios, luego el modelo y luego <code>oasdiff breaking</code>. Escribe un plan de migración para un cambio incompatible.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>El endpoint de una IA devuelve <code>500</code> con <code>{"error": "sold out"}</code>. ¿Qué se rompe para los clientes?</li>
+      <li class="fragment" data-fragment-index="1">Un cliente móvil agota el tiempo de espera en <code>POST /bookings</code> y reintenta con una clave de idempotencia <b>nueva</b> en cada intento. ¿Es seguro?</li>
+      <li class="fragment" data-fragment-index="2">Agregas un estado de reserva <code>waitlisted</code>. ¿Es compatible?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (1) 5xx indica a los clientes que falló el servidor y que un reintento podría ayudar, así que los clientes bien portados reintentan una condición permanente: carga desperdiciada y usuarios confundidos. Además oculta errores reales del servidor en los paneles. Usa 409 con el código <code>SOLD_OUT</code>. (2) No. Una clave debe identificar la <b>operación lógica</b>, generarse una sola vez y reutilizarse en cada reintento; una clave nueva por intento equivale a no tener clave. (3) Solo si se indicó a los clientes que toleren valores de enum desconocidos, y lo hacen. Si no, los clientes con coincidencia exhaustiva fallan. Ley de Hyrum: prueba con clientes reales.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Una API es una <b>promesa que sobrevive a su autor</b>: especifica entradas, salidas, errores y semántica</li>
+    <li>Los códigos de estado y los formatos de error son parte del contrato; <b>la lógica de reintentos depende de ellos</b></li>
+    <li>Las redes son ambiguas: <b>claves de idempotencia</b> para las operaciones no idempotentes, hasta el último servicio</li>
+    <li>Pagina cada colección con un <b>orden estable y un criterio de desempate</b>; prefiere los cursores</li>
+    <li>Identifica qué cambios rompen a los clientes; evoluciona de forma compatible y <b>declara la obsolescencia con deliberación</b></li>
+    <li><b>Primero la especificación</b>, la IA implementa, las pruebas de contrato verifican</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Lecturas complementarias</h2>
+  <ul class="smaller">
+    <li>JJ Geewax, <i>API Design Patterns</i> (2021)</li>
+    <li>Google, API Improvement Proposals (google.aip.dev)</li>
+    <li>OpenAPI Specification 3.1 y RFC 9457: Problem Details for HTTP APIs</li>
+    <li>Stripe Engineering, "Designing robust and predictable APIs with idempotency"</li>
+    <li>Ley de Hyrum (hyrumslaw.com); <i>Software Engineering at Google</i> (2020), capítulo 1</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList, sideTable } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c, tag]) => `<span class="${c || ''}">${esc(t) || ' '}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- promise graph
+  Viz.graph('#graph-promise', {
+    height: 380, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'api', x: 380, y: 190, shape: 'rect', w: 210, h: 80, label: 'API de entradas', sub: 'GET /v1/events', cls: 'blue' },
+      { id: 'web', x: 100, y: 60, shape: 'rect', w: 160, h: 50, label: 'app web', sub: 'se despliega cada hora' },
+      { id: 'ios', x: 100, y: 190, shape: 'rect', w: 160, h: 50, label: 'app iOS 2.1', sub: '2 años de antigüedad' },
+      { id: 'and', x: 100, y: 320, shape: 'rect', w: 160, h: 50, label: 'Android 3.0', sub: 'revisión de la tienda' },
+      { id: 'partner', x: 660, y: 90, shape: 'rect', w: 170, h: 50, label: 'sitio del socio', sub: 'otra empresa' },
+      { id: 'script', x: 660, y: 300, shape: 'rect', w: 170, h: 50, label: 'script del recinto', sub: 'que no conoces' },
+    ],
+    edges: [{ from: 'web', to: 'api', id: 'w' }, { from: 'ios', to: 'api', id: 'i' }, { from: 'and', to: 'api', id: 'a' }, { from: 'partner', to: 'api', id: 'p' }, { from: 'script', to: 'api', id: 's' }],
+    frames: [
+      { caption: 'Cinco consumidores. Controlas el calendario de despliegue de exactamente uno de ellos.', side: sideList('consumidores', ['web', 'iOS 2.1', 'Android 3.0', 'socio', 'script']) },
+      { nodes: { api: { cls: 'amber', sub: 'starts_at → start_time' } }, caption: 'Un PR de «limpieza» de una IA renombra un campo de la respuesta por coherencia. Las pruebas pasan: se actualizaron en el mismo PR.', side: sideList('cambio', ['renombrar starts_at']) },
+      { nodes: { web: 'ok', ios: 'bad', and: 'bad', partner: 'bad', script: 'bad' }, edges: { w: 'ok', i: 'bad', a: 'bad', p: 'bad', s: 'bad' }, caption: 'La app web se actualiza en el mismo despliegue. Todos los demás leen <code>starts_at</code>, no obtienen nada y muestran «Fecha no válida».', side: sideList('roto', ['iOS 2.1', 'Android 3.0', 'socio', 'script']) },
+      { caption: 'Las apps móviles pueden seguir instaladas años sin actualizarse. El nombre de un campo puede sobrevivir a quien lo eligió.', side: sideList('lección', ['solo cambios aditivos', 'dentro de una versión']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Hyrum
+  Viz.graph('#graph-hyrum', {
+    height: 340, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'doc', x: 140, y: 70, shape: 'rect', w: 230, h: 56, label: 'documentado', sub: 'campos, tipos, códigos', cls: 'blue' },
+      { id: 'undoc', x: 140, y: 230, shape: 'rect', w: 230, h: 90, label: 'observable', sub: 'orden · tamaño de página · tiempos', cls: 'amber' },
+      { id: 'c1', x: 560, y: 60, shape: 'rect', w: 230, h: 46, label: 'lee el primer elemento como «siguiente»' },
+      { id: 'c2', x: 560, y: 160, shape: 'rect', w: 230, h: 46, label: 'analiza el texto del mensaje de error' },
+      { id: 'c3', x: 560, y: 260, shape: 'rect', w: 230, h: 46, label: 'supone 20 por página' },
+    ],
+    edges: [{ from: 'c1', to: 'undoc', id: 'e1' }, { from: 'c2', to: 'undoc', id: 'e2' }, { from: 'c3', to: 'undoc', id: 'e3' }],
+    frames: [
+      { caption: 'La especificación cubre solo una parte de lo que los clientes pueden observar', side: sideList('documentado', ['campos', 'tipos', 'códigos de estado']) },
+      { edges: { e1: 'active', e2: 'active', e3: 'active' }, caption: 'Los clientes se apoyan en todo lo que pueden ver: el orden predeterminado (sin ORDER BY = arbitrario), la redacción de los errores, el tamaño de página', side: sideList('dependen de', ['orden', 'texto del mensaje', 'tamaño de página']) },
+      { nodes: { undoc: { cls: 'bad', sub: 'índice nuevo → orden de filas nuevo' }, c1: 'bad' }, edges: { e1: 'bad' }, caption: 'Un cambio de índice en la BD altera el orden no especificado. El widget del «próximo evento» ahora muestra un evento al azar.', side: sideList('roto', ['widget «próximo evento»']) },
+      { nodes: { undoc: { cls: 'ok', sub: 'documentado: ORDER BY starts_at, id' }, c1: 'ok' }, edges: { e1: 'ok' }, caption: 'Defensa: especifica con deliberación (documenta un orden predeterminado) y expón lo mínimo posible (cursores opacos, códigos estables)', side: sideList('solución', ['especificar el valor predeterminado', 'exponer menos']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- resources
+  (() => {
+    const N = (id, x, y, label, sub, cls) => ({ id, x, y, shape: 'pill', w: Math.max(150, label.length * 9.5), h: 44, label, sub, cls });
+    Viz.graph('#graph-resources', {
+      height: 400, interval: 1500, directed: true, side: true,
+      nodes: [
+        N('root', 340, 30, '/v1', ' ', 'blue'),
+        N('ev', 150, 120, '/events', 'colección'), N('evid', 150, 220, '/events/{id}', 'un evento'), N('evb', 150, 330, '/events/{id}/bookings', 'subcolección'),
+        N('bk', 540, 120, '/bookings', ''), N('bkid', 540, 220, '/bookings/{id}', 'una reserva'), N('cancel', 540, 330, '/bookings/{id}/cancel', 'acción', 'purple'),
+      ],
+      edges: [{ from: 'root', to: 'ev' }, { from: 'ev', to: 'evid' }, { from: 'evid', to: 'evb' }, { from: 'root', to: 'bk' }, { from: 'bk', to: 'bkid' }, { from: 'bkid', to: 'cancel' }],
+      frames: [
+        { nodes: { bk: { hidden: true }, bkid: { hidden: true }, cancel: { hidden: true }, evb: { hidden: true } }, caption: 'Sustantivos, no verbos: /events y /events/{id}', side: sideTable(['método', 'ruta'], [['GET', '/v1/events'], ['GET', '/v1/events/{id}']]) },
+        { nodes: { evb: { hidden: false, cls: 'ok' } }, caption: 'Una reserva se crea <i>para</i> un evento: POST a la subcolección', side: sideTable(['método', 'ruta'], [['POST', '…/events/{id}/bookings']]) },
+        { nodes: { bk: { hidden: false }, bkid: { hidden: false, cls: 'ok' } }, caption: 'Una vez creada, una reserva tiene su propia URL canónica: la cabecera Location apunta aquí', side: sideTable(['método', 'ruta'], [['GET', '/v1/bookings/{id}'], ['PATCH', '/v1/bookings/{id}']]) },
+        { nodes: { cancel: { hidden: false } }, caption: 'Cancelar tiene efectos secundarios (reembolso, liberar asientos) que no encajan en CRUD: una acción como subrecurso es más clara que deformar PATCH', side: sideTable(['método', 'ruta'], [['POST', '…/{id}/cancel']]) },
+        { nodes: { root: { cls: 'amber', sub: 'versión en la ruta' } }, caption: 'Síntomas que señalar en la revisión: /getEvents, /createBooking, /bookings/delete?id=7', side: sideList('evitar', ['verbos en las rutas', 'GET con efectos secundarios']) },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- unsafe GET sequence
+  Viz.sequence('#seq-unsafe-get', {
+    actors: [{ id: 'u', label: 'Usuario', cls: 'blue' }, { id: 'bot', label: 'Vista previa de enlaces del chat', cls: 'amber' }, { id: 's', label: 'API' }],
+    rowHeight: 40, interval: 1300,
+    intro: 'La IA generó GET /bookings/101/cancel para que el correo pueda tener un enlace «Cancelar»',
+    steps: [
+      { from: 'u', to: 'u', label: 'pega el enlace de su reserva en un chat grupal', caption: 'El usuario comparte un enlace a su reserva' },
+      { from: 'bot', to: 's', label: 'GET /bookings/101/cancel', cls: 'amber', caption: 'La app de chat consulta cada enlace para generar una vista previa. Se supone que GET es seguro.' },
+      { from: 's', to: 'bot', label: '200 cancelada, reembolso emitido', dashed: true, cls: 'red' },
+      { note: 'Nadie pulsó nada. La reserva ya no existe.', over: ['u', 's'], cls: 'bad' },
+      { from: 'u', to: 's', label: 'POST /bookings/101/cancel  (desde una página de confirmación)', cls: 'green', caption: 'Solución: el enlace abre una página de confirmación; la cancelación en sí es un POST' },
+      { note: 'Los rastreadores, los precargadores y los proxies que reintentan asumen que GET es seguro', over: ['u', 's'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- anatomy frames
+  const REQ = [
+    ['POST /v1/events/7/bookings HTTP/1.1'], ['Host: api.example.com'], ['Authorization: Bearer eyJhbGciOi…'], ['Content-Type: application/json'], ['Idempotency-Key: 3f6c1e1a-9a4b-4f0e-9d41-2b7e5c0a1d22'], [''], ['{"qty": 2}'],
+  ];
+  const RESP = [
+    ['HTTP/1.1 201 Created'], ['Location: /v1/bookings/101'], ['Content-Type: application/json'], [''], ['{"id": 101, "event_id": 7, "qty": 2, "status": "held"}'],
+  ];
+  const mark = (lines, on, tag) => lines.map(([t], k) => [t, on.includes(k) ? 'on' : 'dim', on[0] === k ? tag : '']);
+  Viz.frames('#frames-anatomy', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(mark(REQ, [0], 'método + ruta')), caption: '<b>Método</b> (el verbo) y <b>ruta</b> (el recurso, incluida la versión de la API)' },
+      { html: codeBlock(mark(REQ, [2], 'quién')), caption: '<b>Autenticación</b>: quién llama (Módulo 18). Ausente o inválida → 401.' },
+      { html: codeBlock(mark(REQ, [3, 6], 'cuerpo')), caption: '<b>Cuerpo</b> y su <b>tipo de medio</b>: la entrada, validada contra un esquema' },
+      { html: codeBlock(mark(REQ, [4], 'seguridad ante reintentos')), caption: '<b>Idempotency-Key</b>: una clave por operación lógica, reutilizada en cada reintento' },
+      { html: codeBlock(mark(RESP, [0], 'estado')), caption: 'Respuesta: el <b>código de estado</b> es lo primero en lo que se apoya cada cliente' },
+      { html: codeBlock(mark(RESP, [1], 'dónde vive')), caption: '201 Created + <b>Location</b>: la URL del nuevo recurso' },
+      { html: codeBlock(mark(RESP, [4], 'esquema de respuesta')), caption: 'El cuerpo de la respuesta: un <b>esquema de respuesta</b>, no la fila de la base de datos. Sin hashes de contraseña, sin campos internos.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- create terminal (real)
+  Viz.terminal('#term-create', {
+    title: 'zsh · /tmp/slides-16 · servidor en 127.0.0.1:8016', prompt: '$', interval: 1700,
+    steps: [{ cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Content-Type: application/json' -d '{\"qty\": 2}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nServer: BaseHTTP/0.6 Python/3.12.13\nDate: Thu, 10 Dec 2026 19:08:16 GMT\nContent-Type: application/json\n<span class="y">Location: /v1/bookings/101</span>\nContent-Length: 54\n\n{"id": 101, "event_id": 7, "qty": 2, "status": "held"}', caption: 'Salida real: 201, una cabecera Location y un esquema de respuesta con exactamente cuatro campos' }],
+  });
+
+  // ---------------------------------------------------------------- retry storm sequence
+  Viz.sequence('#seq-storm', {
+    actors: [{ id: 'c', label: 'Client', cls: 'blue' }, { id: 's', label: 'API' }],
+    rowHeight: 36, interval: 1100, width: 760,
+    intro: 'El cliente sigue las reglas: reintentar los 5xx con retroceso, no reintentar nunca los 4xx',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}' },
+      { from: 's', to: 'c', label: '500 {"error": "sold out"}', dashed: true, cls: 'red', caption: 'El manejador escrito por la IA lanza una excepción para «agotado», así que el framework devuelve 500' },
+      { from: 'c', to: 's', label: 'reintento tras 1 s', cls: 'amber', time: 't=1s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { from: 'c', to: 's', label: 'reintento tras 2 s', cls: 'amber', time: 't=3s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { note: '× cada cliente × cada evento agotado; los paneles muestran un pico de «error del servidor»', over: ['c', 's'], cls: 'bad', caption: 'Una condición permanente reintentada como si fuera transitoria: carga desperdiciada, un usuario confundido y una falsa alarma' },
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}', cls: 'green' },
+      { from: 's', to: 'c', label: '409 Conflict · code SOLD_OUT · remaining 0', dashed: true, cls: 'green', caption: 'Correcto: 409 le dice al cliente que cambie algo. Se detiene y muestra «agotado».' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- problem frames
+  const PROB = [
+    ['HTTP/1.1 409 Conflict'], ['Content-Type: application/problem+json'], [''], ['{'],
+    ['  "type": "https://api.example.com/errors/sold-out",'], ['  "title": "Not enough seats available",'], ['  "status": 409,'],
+    ['  "detail": "Requested 4 seats; 2 remain.",'], ['  "code": "SOLD_OUT",'], ['  "remaining": 2,'], ['  "request_id": "req_8f3a…"'], ['}'],
+  ];
+  Viz.frames('#frames-problem', {
+    interval: 2000,
+    frames: [
+      { html: codeBlock(PROB.map(([t]) => [t])), caption: 'Una misma forma para todos los errores, según la RFC 9457' },
+      { html: codeBlock(mark(PROB, [1], 'tipo de medio')), caption: '<code>application/problem+json</code> le dice a los clientes qué forma esperar' },
+      { html: codeBlock(mark(PROB, [4, 5, 6], 'estándar')), caption: 'Miembros estándar: un URI que identifica el tipo de problema, un título corto y el estado' },
+      { html: codeBlock(mark(PROB, [7], 'para personas')), caption: '<code>detail</code>: para personas y registros. Su redacción puede cambiar en cualquier momento.' },
+      { html: codeBlock(mark(PROB, [8, 9], 'para el código')), caption: 'Extensiones para máquinas: un <code>code</code> estable y datos para recuperarse' },
+      { html: codeBlock(mark(PROB, [10], 'para soporte')), caption: '<code>request_id</code>: la persona usuaria lo cita y el soporte encuentra la traza' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- errors terminal (real)
+  Viz.terminal('#term-errors', {
+    title: 'zsh · /tmp/slides-16 · cabeceras recortadas', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 4}'", outHtml: '<span class="r">HTTP/1.0 409 Conflict</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/sold-out", "title": "Not enough seats available", "status": 409, <span class="y">"code": "SOLD_OUT"</span>, "detail": "Requested 4 seats; 0 remain.", "remaining": 0}', caption: 'Agotado: 409 con un código estable' },
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": \"two\"}'", outHtml: '<span class="r">HTTP/1.0 400 Bad Request</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/validation-failed", "title": "qty must be an integer from 1 to 10", "status": 400, <span class="y">"code": "VALIDATION_FAILED"</span>}', caption: 'Validación: 400, no 500. La misma forma que cualquier otro error.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency sequences
+  const CS = [{ id: 'c', label: 'Client', cls: 'blue' }, { id: 's', label: 'API server' }, { id: 'db', label: 'Database' }];
+  Viz.sequence('#seq-ambiguous', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: 'POST /bookings y se corta la conexión. ¿Cuál de estas cosas ocurrió?',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings', lost: true, caption: 'Caso A: la solicitud nunca llegó. No se reservó nada.' },
+      { note: 'Caso A: no pasó nada → el cliente debería reintentar', over: ['c', 'db'] },
+      { from: 'c', to: 's', label: 'POST /bookings', cls: 'blue', caption: 'Caso B: la solicitud llegó…' },
+      { from: 's', to: 'db', label: 'INSERT booking; COMMIT' },
+      { from: 's', to: 'c', label: '201 Created', lost: true, dashed: true, caption: '…la reserva se confirmó y la respuesta se perdió' },
+      { note: 'Caso B: reservado → el cliente NO debe reservar de nuevo', over: ['c', 'db'], cls: 'bad' },
+      { note: 'Desde el lado del cliente, A y B son idénticos: un tiempo de espera agotado', over: ['c', 'db'], cls: 'bad', caption: 'El cliente no puede saberlo. Reintentar puede duplicar la reserva; no reintentar puede perderla.' },
+    ],
+  });
+  Viz.sequence('#seq-double', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: 'Caso B, y el cliente reintenta (como debe hacer ante un tiempo de espera agotado)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1}', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT booking 103; COMMIT' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '… tiempo de espera del cliente tras 1 s …', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1}  (reintento)', cls: 'amber', caption: 'Para el servidor, el reintento es solo otra solicitud de reserva' },
+      { from: 's', to: 'db', label: 'INSERT booking 104; COMMIT', cls: 'red' },
+      { from: 's', to: 'c', label: '201 {id: 104}', dashed: true },
+      { note: 'Un clic, dos reservas, dos cobros', over: ['c', 'db'], cls: 'bad' },
+    ],
+  });
+  Viz.terminal('#term-nokey', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'fallo solo para pruebas: el servidor espera 2 s tras confirmar, antes de responder', cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>', caption: 'El cliente ve un tiempo de espera agotado' },
+      { comment: 'reintento, sin clave', cmd: "curl -s -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 1}'", out: '{"id": 104, "event_id": 7, "qty": 1, "status": "held"}', caption: 'El reintento «tiene éxito» con el id 104…' },
+      { cmd: 'curl -s http://127.0.0.1:8016/v1/bookings', outHtml: '{"data": [{"id": 101, …, "qty": 2}, {"id": 102, …, "qty": 1}, <span class="r">{"id": 103, "event_id": 7, "qty": 1, "status": "held"}, {"id": 104, "event_id": 7, "qty": 1, "status": "held"}</span>]}', caption: '…pero la solicitud que agotó el tiempo de espera se había confirmado como la 103. Una acción del usuario, dos reservas. Salida real.' },
+    ],
+  });
+  Viz.sequence('#seq-idem', {
+    actors: CS, rowHeight: 38, interval: 1300,
+    intro: 'El cliente genera una clave por operación lógica y la reutiliza en cada reintento',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT key (in_progress) + booking 102; COMMIT', caption: 'La clave se reclama de forma atómica, en la misma transacción que la reserva' },
+      { from: 's', to: 'db', label: 'guardar la respuesta de la clave 3f6c…' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '… tiempo de espera del cliente …', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…  (reintento)', cls: 'amber' },
+      { from: 's', to: 'db', label: 'la clave existe, mismo hash de solicitud', cls: 'green', caption: 'El servidor reconoce la operación' },
+      { from: 's', to: 'c', label: '201 {id: 102} · Idempotent-Replayed: true', dashed: true, cls: 'green', caption: 'Devuelve la respuesta almacenada. No hay segunda reserva.' },
+      { note: 'Los reintentos ahora son seguros: exactamente una reserva, y el cliente recibe la respuesta original', over: ['c', 'db'], cls: 'ok' },
+    ],
+  });
+  Viz.terminal('#term-idem', {
+    title: 'zsh · /tmp/slides-16 · cabeceras recortadas', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>' },
+      { comment: 'reintento con la MISMA clave', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 1}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nContent-Type: application/json\n<span class="g">Idempotent-Replayed: true</span>\n\n{"id": 102, "event_id": 7, "qty": 1, "status": "held"}', caption: 'La respuesta almacenada de la reserva que se confirmó durante el tiempo de espera agotado' },
+      { comment: 'misma clave, cuerpo distinto: un error del cliente', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 3}'", outHtml: '<span class="r">HTTP/1.0 422 Unprocessable Entity</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/idempotency-key-reused", "title": "Idempotency-Key reused with a different request", "status": 422, "code": "IDEMPOTENCY_KEY_REUSED"}', caption: 'Salida real. Comparar un hash del cuerpo de la solicitud detecta la reutilización de la clave.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency state machine
+  Viz.graph('#graph-idem', {
+    width: 600, height: 400, interval: 1400, directed: true,
+    nodes: [
+      { id: 'req', x: 300, y: 30, shape: 'pill', w: 220, h: 40, label: 'solicitud (user, key, hash)' },
+      { id: 'ins', x: 300, y: 120, shape: 'rect', w: 260, h: 50, label: 'INSERT … in_progress', cls: 'blue' },
+      { id: 'do', x: 110, y: 230, shape: 'rect', w: 190, h: 56, label: 'reservar + guardar respuesta', sub: 'misma transacción' },
+      { id: 'ex', x: 470, y: 230, shape: 'rect', w: 190, h: 50, label: 'la clave ya existe' },
+      { id: 'r201', x: 110, y: 360, shape: 'pill', w: 120, h: 40, label: '201', cls: 'ok' },
+      { id: 'replay', x: 300, y: 360, shape: 'pill', w: 140, h: 40, label: 'reenviar 201', cls: 'ok' },
+      { id: 'r422', x: 440, y: 360, shape: 'pill', w: 90, h: 40, label: '422', cls: 'bad' },
+      { id: 'r409', x: 550, y: 360, shape: 'pill', w: 90, h: 40, label: '409', cls: 'amber' },
+    ],
+    edges: [
+      { from: 'req', to: 'ins' }, { from: 'ins', to: 'do', id: 'ok', label: 'insertada' }, { from: 'ins', to: 'ex', id: 'dup', label: 'conflicto de PK' },
+      { from: 'do', to: 'r201', id: 'a' }, { from: 'ex', to: 'replay', id: 'b', label: 'completada, mismo hash' }, { from: 'ex', to: 'r422', id: 'c' }, { from: 'ex', to: 'r409', id: 'd' },
+    ],
+    frames: [
+      { caption: 'Cada solicitud intenta primero reclamar su clave' },
+      { edges: { ok: 'ok', a: 'ok' }, nodes: { do: 'current' }, caption: 'Clave nueva: haz el trabajo y guarda la respuesta, de forma atómica' },
+      { edges: { ok: '', a: '', dup: 'active', b: 'ok' }, nodes: { do: '', ex: 'current' }, caption: 'Completada, mismo hash de solicitud → devuelve la respuesta almacenada' },
+      { edges: { b: '', c: 'bad' }, caption: 'Completada, hash distinto → 422: el cliente reutilizó una clave para otra operación' },
+      { edges: { c: '', d: 'active' }, caption: 'Aún en curso (un duplicado concurrente) → 409: reintenta más tarde' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- crash window
+  Viz.sequence('#seq-crash', {
+    actors: [{ id: 's', label: 'Servidor de la API', cls: 'blue' }, { id: 'db', label: 'Base de datos' }],
+    rowHeight: 38, interval: 1300, width: 760,
+    intro: 'Una implementación de IA: la reserva y la respuesta almacenada en dos transacciones separadas',
+    steps: [
+      { from: 's', to: 'db', label: 'tx 1: INSERT clave (in_progress); COMMIT' },
+      { from: 's', to: 'db', label: 'tx 2: INSERT reserva 103; COMMIT' },
+      { note: '💥 el proceso se cae aquí (despliegue, OOM kill)', over: ['s', 'db'], cls: 'bad', caption: 'Entre los dos commits' },
+      { from: 's', to: 'db', label: 'tx 3: guardar respuesta, marcar completada', lost: true },
+      { note: 'Clave atascada en "in_progress" sin respuesta; la reserva 103 existe', over: ['s', 'db'], cls: 'bad', caption: 'Los reintentos ahora reciben 409 para siempre o, si se limpian las claves obsoletas, una segunda reserva' },
+      { from: 's', to: 'db', label: 'SOLUCIÓN: una tx: reclamar clave + reserva + respuesta; COMMIT', cls: 'green', caption: 'Pon las tres escrituras en una sola transacción: se confirman juntas o no se confirman (la atomicidad del Módulo 15)' },
+      { note: 'Si falla en cualquier punto → o no pasó nada (reintentar es seguro) o pasó todo (se reenvía la respuesta)', over: ['s', 'db'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- downstream
+  Viz.graph('#graph-downstream', {
+    height: 360, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 100, y: 180, shape: 'rect', w: 150, h: 56, label: 'cliente', sub: 'clave K' },
+      { id: 's', x: 430, y: 180, shape: 'rect', w: 200, h: 70, label: 'API de entradas', sub: 'idempotente según K', cls: 'blue' },
+      { id: 'p', x: 800, y: 180, shape: 'rect', w: 200, h: 70, label: 'proveedor de pagos', sub: ' ' },
+    ],
+    edges: [{ from: 'c', to: 's', id: 'cs' }, { from: 's', to: 'p', id: 'sp' }],
+    frames: [
+      { packets: [{ from: 'c', to: 's', label: 'K' }], caption: 'Tu API elimina los reintentos duplicados del cliente con K' },
+      { packets: [{ from: 's', to: 'p', label: 'cobro', lost: true }], nodes: { p: { sub: '¿cobrado? se desconoce' } }, caption: 'Pero tu llamada al proveedor de pagos también puede agotar el tiempo de espera: la misma ambigüedad, un salto más abajo' },
+      { packets: [{ from: 's', to: 'p', label: 'cobro (reintento)', cls: 'bad' }], nodes: { p: { cls: 'bad', sub: 'cobrado dos veces' } }, caption: 'Reintentar sin clave ahí cobra dos veces la tarjeta, aunque tu propia API fuera idempotente' },
+      { reset: true, packets: [{ from: 's', to: 'p', label: 'clave = hash(K, "charge")', cls: 'ok' }], nodes: { s: 'blue', p: { cls: 'ok', sub: 'elimina duplicados con la clave derivada' } }, caption: 'Pasa una clave derivada de la tuya a cada llamada posterior, para que tus reintentos también sean seguros' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- offset pagination
+  (() => {
+    const before = [1, 2, 3, 4, 5, 6, 7];
+    const after = [8, 1, 2, 3, 4, 5, 6, 7];
+    const row = (list, lo, hi, label, extra) => ({ label, cells: list.map((id, k) => ({ v: 'E' + id, top: '#' + k, cls: k >= lo && k < hi ? 'blue' : id === 8 ? 'purple' : '', sub: extra && extra[id] })) });
+    Viz.cells('#cells-offset', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, 0, 3, 'eventos')], html: '<code>GET /v1/events?limit=3&amp;offset=0</code> → E1, E2, E3', caption: 'Página 1: posiciones 0–2, ordenadas por starts_at' },
+        { rows: [row(after, -1, -1, 'eventos', { 8: 'nuevo, el primero' })], html: 'Mientras tanto: se crea el evento E8 con la fecha de inicio más temprana', caption: 'Una inserción antes de la posición del cliente desplaza una posición a la derecha todas las filas posteriores' },
+        { rows: [row(after, 3, 6, 'events', { 3: '¡otra vez!' })], html: '<code>GET /v1/events?limit=3&amp;offset=3</code> → <b>E3</b>, E4, E5', caption: 'La página 2 es «posiciones 3–5», que ahora vuelve a empezar con E3. El cliente muestra E3 dos veces. (Una eliminación haría que se omitiera uno.)' },
+        { rows: [row(after, 3, 6, 'events', { 3: '¡otra vez!', 8: 'nunca visto' })], caption: 'Y a este cliente nunca se le muestra E8. Los offsets también son lentos en profundidad: la base de datos aún recorre las filas omitidas.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cursor pagination
+  (() => {
+    const after = [[8, '01-01'], [1, '01-02'], [2, '01-03'], [3, '01-04'], [4, '01-05'], [5, '01-06'], [6, '01-07'], [7, '01-08']];
+    const before = after.slice(1);
+    const row = (list, pick, label) => ({ label, cells: list.map(([id, d]) => ({ v: 'E' + id, sub: d, cls: pick(id) ? 'ok' : id === 8 ? 'purple' : '' })) });
+    Viz.cells('#cells-cursor', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, (id) => id <= 3, 'eventos')], html: '<code>GET /v1/events?limit=3</code> → E1–E3 + <code>next_cursor</code> = base64 de <code>{"s": "2026-01-04", "id": 3}</code>', caption: 'El cursor registra la clave de ordenamiento del último elemento, no una posición' },
+        { rows: [row(after, (id) => id <= 3 && id !== 8, 'eventos')], html: 'Se inserta E8, el primero de todos', caption: 'Las posiciones se desplazan; las claves de ordenamiento no' },
+        { rows: [row(after, (id) => id >= 4 && id <= 6, 'eventos')], html: '<code>WHERE (starts_at, id) &gt; (\'2026-01-04\', 3) ORDER BY starts_at, id LIMIT 3</code> → E4, E5, E6', caption: 'La página 2 continúa estrictamente después de E3. Sin duplicados ni omisiones, y es una búsqueda por índice a cualquier profundidad.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- pagination terminal (real)
+  Viz.terminal('#term-pages', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=0'", out: '{"data": [{"id": 1, …, "starts_at": "2026-01-02"}, {"id": 2, …}, {"id": 3, …, "starts_at": "2026-01-04"}]}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3'", out: '{"data": [{"id": 1, …}, {"id": 2, …}, {"id": 3, …}], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=="}' },
+      { comment: 'otro cliente crea un evento anterior', cmd: "curl -s -X POST http://127.0.0.1:8016/admin/events -d '{\"id\": 8, \"name\": \"Event 8\", \"starts_at\": \"2026-01-01\"}'", out: '{"id": 8, "name": "Event 8", "starts_at": "2026-01-01"}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=3'", outHtml: '{"data": [<span class="r">{"id": 3, "name": "Event 3", "starts_at": "2026-01-04"}</span>, {"id": 4, …}, {"id": 5, …}]}', caption: 'La página 2 por offset repite el evento 3' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&cursor=eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=='", outHtml: '{"data": [<span class="g">{"id": 4, …}, {"id": 5, …}, {"id": 6, "name": "Event 6", "starts_at": "2026-01-07"}</span>], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDciLCAiaWQiOiA2fQ=="}', caption: 'La página 2 con cursor continúa correctamente. Salida real (el JSON largo se abrevia con …).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- tiebreaker
+  (() => {
+    const rows = [['E1', '19:00'], ['E2', '20:00'], ['E3', '20:00'], ['E4', '20:00'], ['E5', '21:00'], ['E6', '21:30']];
+    const r = (cls, label) => ({ label, cells: rows.map(([id, t], k) => ({ v: id, sub: t, cls: cls[k] || '' })) });
+    Viz.cells('#cells-tie', {
+      interval: 2100,
+      frames: [
+        { rows: [r({}, 'ordenado')], caption: 'Tres eventos empiezan a las 20:00. Si ordenas solo por starts_at, su orden relativo es arbitrario.' },
+        { rows: [r({ 0: 'ok', 1: 'ok' }, 'página 1')], html: '<code>ORDER BY starts_at LIMIT 2</code> → E1, E2; cursor = <code>20:00</code>', caption: 'La página 1 termina en medio del empate' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'bad', 3: 'bad', 4: 'ok', 5: 'ok' }, 'página 2')], html: '<code>WHERE starts_at &gt; \'20:00\'</code> → E5, E6', caption: '✕ Con <code>&gt;</code>, se omiten E3 y E4. Con <code>&gt;=</code>, E2 se repite. En ambos casos, mal.' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'ok', 3: 'ok' }, 'página 2')], html: '<code>WHERE (starts_at, id) &gt; (\'20:00\', 2) ORDER BY starts_at, id</code> → E3, E4', caption: '✓ Un criterio de desempate único (id) hace total el orden, así que «después de este elemento» queda bien definido' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- compatibility cells
+  (() => {
+    const changes = [
+      ['Agregar un campo opcional a la solicitud', 1], ['Agregar un campo a la respuesta', 1], ['Agregar un endpoint nuevo', 1], ['Relajar una validación (qty máx. 10 → 20)', 1],
+      ['Agregar un valor de enum (estado "waitlisted")', 2], ['Renombrar starts_at → start_time', 0], ['Hacer obligatorio un campo opcional', 0], ['Cambiar un 404 por un 403', 0],
+      ['Endurecer la validación (qty máx. 10 → 6)', 0], ['Cambiar el orden predeterminado', 0], ['Cambiar el tamaño de página predeterminado 20 → 50', 0], ['Cambiar el tipo de un campo (id: int → string)', 0],
+    ];
+    const lab = ['✕ incompatible', '✓ compatible', '? solo si los clientes toleran valores desconocidos'];
+    const cls = ['bad', 'ok', 'hl'];
+    const frames = [{ rows: changes.map(([c]) => ({ label: '', cells: [{ v: c, w: 5 }, { v: '?', cls: 'ghost', w: 3 }] })), caption: 'Doce cambios propuestos. Clasifica cada uno antes de avanzar.' }];
+    const groups = [[0, 1, 2, 3], [4], [5, 6, 7], [8, 9, 10, 11]];
+    const caps = ['Los cambios aditivos son compatibles: los clientes antiguos ignoran lo que no conocen', 'Enums: compatibles solo si indicaste a los clientes que manejen valores desconocidos, y lo hacen', 'Eliminar, renombrar, exigir, recodificar: los clientes escritos contra el contrato antiguo se rompen', 'Los sorprendentes: endurecer la validación y cambiar los valores predeterminados también rompen a los clientes existentes'];
+    const shown = new Set();
+    groups.forEach((g, k) => {
+      g.forEach((i) => shown.add(i));
+      frames.push({ rows: changes.map(([c, v], i) => ({ label: '', cells: [{ v: c, w: 5, cls: shown.has(i) ? cls[v] : '' }, { v: shown.has(i) ? lab[v] : '?', cls: shown.has(i) ? cls[v] : 'ghost', w: 3 }] })), caption: caps[k] });
+    });
+    Viz.cells('#cells-compat', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- deprecation plot
+  Viz.plot('#plot-deprecate', {
+    x: [0, 52], y: [0, 100], mode: 'reveal', interval: 1600,
+    xlabel: 'semanas desde el lanzamiento de v2', ylabel: '% del tráfico en v1 (ilustrativo)',
+    series: [
+      { label: 'anunciar + cabecera Deprecation', f: (w) => 100 * Math.exp(-w / 30), color: 6, dashed: true, caption: 'Anuncia y agrega las cabeceras Deprecation y Sunset. El tráfico baja despacio: algunos clientes nunca leen los anuncios.' },
+      { label: 'medir quién sigue llamando, contactarlos', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6)), color: 0, caption: 'Métricas por cliente de las llamadas a v1 y luego contacto directo. Aquí es donde se mueve de verdad la mayor parte del tráfico.' },
+      { label: 'Sunset: retirar v1 con ~0%', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : w < 40 ? 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6) : 0), color: 1, caption: 'Retira solo cuando se conozca y se acepte el tráfico restante. Curvas ilustrativas, no datos.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OpenAPI frames
+  const OA = [
+    ['paths:'], ['  /v1/events/{event_id}/bookings:'], ['    post:'], ['      operationId: createBooking'],
+    ['      parameters:'], ['        - {name: event_id, in: path, required: true, schema: {type: integer}}'],
+    ['        - {name: Idempotency-Key, in: header, required: true,'], ['           schema: {type: string, maxLength: 64}}'],
+    ['      requestBody:'], ['        content: {application/json: {schema:'], ['          {type: object, required: [qty], additionalProperties: false,'], ['           properties: {qty: {type: integer, minimum: 1, maximum: 10}}}}}'],
+    ['      responses:'], ['        "201": {description: Booking created (seats held), …Booking}'], ['        "409": {description: Sold out, or key in progress, …Problem}'], ['        "422": {description: Idempotency key reused with a different request}'], ['        "429": {description: Rate limited}'],
+  ];
+  Viz.frames('#frames-openapi', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(OA.map(([t]) => [t])), caption: 'La misma operación que hemos estado llamando con curl, como contrato legible por máquinas' },
+      { html: codeBlock(mark(OA, [6, 7], 'obligatorio')), caption: 'La clave de idempotencia es <b>obligatoria</b> según el contrato, no queda a la disciplina del cliente' },
+      { html: codeBlock(mark(OA, [10, 11], 'entrada estricta')), caption: '<code>additionalProperties: false</code> y rangos: los campos desconocidos (como <code>price</code>) se rechazan, no se guardan en silencio' },
+      { html: codeBlock(mark(OA, [13, 14, 15, 16], 'cada resultado')), caption: 'Se listan todas las respuestas, errores incluidos. Con esto se construyen los clientes generados, la documentación y las pruebas de contrato.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- contract tests (real)
+  Viz.terminal('#term-contract', {
+    title: 'zsh · /tmp/slides-16 · servidor en 127.0.0.1:8016', prompt: '$', interval: 1800,
+    steps: [{ cmd: 'python3 -m pytest -q test_contract.py', outHtml: '<span class="g">.....</span><span class="r">F</span><span class="g">.</span>                                   [100%]\n=================== FAILURES ===================\n_________ test_offset_walk_with_insert _________\n&gt;   assert len(seen) == len(set(seen)), f"duplicates in {seen}"\n<span class="r">E   AssertionError: duplicates in [99, 1, 2, 2, 3, 4, 5, 6, 7]</span>\n<span class="r">E   assert 9 == 8</span>\n\ntest_contract.py:51: AssertionError\n=========== short test summary info ============\nFAILED test_contract.py::test_offset_walk_with_insert\n<span class="r">1 failed</span>, <span class="g">6 passed</span> in 0.04s', caption: 'Ejecución real. Pasan la idempotencia, los códigos de error, el recorrido con cursor y los campos de la respuesta. Falla el recorrido por offset: el error de la sección anterior, detectado por una prueba.' }],
+  });
+
+  // ---------------------------------------------------------------- Pact
+  Viz.graph('#graph-pact', {
+    height: 360, interval: 1600, directed: true,
+    nodes: [
+      { id: 'ios', x: 110, y: 80, shape: 'rect', w: 170, h: 50, label: 'pruebas de la app iOS' },
+      { id: 'web', x: 110, y: 280, shape: 'rect', w: 170, h: 50, label: 'pruebas de la app web' },
+      { id: 'broker', x: 450, y: 180, shape: 'db', w: 200, h: 90, label: 'broker de contratos', sub: 'lo que usa cada cliente' },
+      { id: 'ci', x: 800, y: 180, shape: 'rect', w: 210, h: 70, label: 'CI del proveedor', sub: 'API de entradas' },
+    ],
+    edges: [{ from: 'ios', to: 'broker', id: 'ib' }, { from: 'web', to: 'broker', id: 'wb' }, { from: 'broker', to: 'ci', id: 'bc' }],
+    frames: [
+      { packets: [{ from: 'ios', to: 'broker', label: 'usa starts_at, code' }, { from: 'web', to: 'broker', label: 'usa next_cursor', delay: 0.4 }], caption: 'La suite de pruebas de cada cliente registra las solicitudes que hace y los campos de respuesta de los que depende' },
+      { packets: [{ from: 'broker', to: 'ci', label: 'todos los contratos de consumidores' }], nodes: { ci: 'current' }, caption: 'La CI del proveedor reproduce las expectativas de cada consumidor contra la nueva compilación' },
+      { nodes: { ci: { cls: 'bad', sub: 'falla el contrato de iOS' }, ios: 'bad' }, edges: { ib: 'bad' }, caption: 'Un PR que renombra starts_at falla en la CI y nombra al cliente al que rompería, antes del despliegue (Módulo 21)' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

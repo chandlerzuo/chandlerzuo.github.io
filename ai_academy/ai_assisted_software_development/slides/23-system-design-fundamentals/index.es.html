@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>23 · Fundamentos del diseño de sistemas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .svgframe svg, .viz-frame svg, .ring-stage svg { width: 100%; height: auto; max-height: 420px; display: block; }
+  .shards .cell { min-width: 38px; min-height: 52px; font-size: 18px; }
+  .shards .cells-wrap { gap: 3px; }
+  .shards .cells-label { width: 120px; font-size: 15px; }
+  .ranges .cell { min-width: 64px; font-size: 14px; }
+  .ranges .cells-label { width: 210px; font-size: 15px; text-align: left; }
+  .quorum .cell { min-width: 170px; min-height: 52px; font-size: 20px; }
+  .short-term .term-body { height: 165px; }
+  .quorum .cells-label { width: 200px; font-size: 16px; }
+  .ladder .cell { font-size: 15px; }
+  .ladder .cells-label { width: 220px; font-size: 16px; text-align: left; font-family: var(--font); font-weight: 700; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+  .bignum { font-size: 1.6em; font-weight: 800; color: var(--accent); }
+</style>
+</head>
+<body data-footer="Módulo 23 · Fundamentos del diseño de sistemas">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 6 · Sistemas a escala · Módulo 23</div>
+  <h1>Fundamentos del diseño de sistemas</h1>
+  <p class="subtitle">Balanceadores de carga, cachés, CDN, replicación, particionamiento y la consistencia que puedes permitirte.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 2, semana 11</p>
+  <aside class="notes">Aquí es donde la ayuda de la IA es más débil: puede escribir un manejador, pero no puede conocer tu tráfico, tu presupuesto de fallos ni qué inconsistencia tolerarán tus usuarios. Hoy se trata de los números y del criterio.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>15</b><small>Bases de datos</small></div>
+    <div><b>19</b><small>Fiabilidad</small></div>
+    <div><b>22</b><small>Depuración</small></div>
+    <div class="on"><b>23</b><small>Diseño de sistemas</small></div>
+    <div><b>24</b><small>Patrones distribuidos</small></div>
+    <div><b>25</b><small>Documentos de diseño</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Qué significa «escala», en números</li>
+        <li>Vertical frente a horizontal; ausencia de estado</li>
+        <li>Balanceo de carga y comprobaciones de salud</li>
+        <li>Caché: patrones, invalidación, modos de fallo</li>
+        <li>CDN</li>
+        <li>Replicación y anomalías por retraso</li>
+        <li>Particionamiento y hashing consistente</li>
+        <li>CAP, PACELC, modelos de consistencia</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Requisitos previos</h4>
+      <ul class="smaller">
+        <li>10 SO, 11 Concurrencia, 12 Redes</li>
+        <li>15 Modelado de datos y bases de datos</li>
+        <li>19 SLO y percentiles</li>
+      </ul>
+      <div class="callout smaller">Las terminales muestran <b>salida real</b> de pequeñas simulaciones en Python con la biblioteca estándar, escritas para esta presentación (no hacen falta Redis ni Docker). Los nombres de archivo están en las notas del orador.</div>
+    </div>
+  </div>
+  <aside class="notes">Los laboratorios usan Redis y nginx en Docker. Las simulaciones de estas diapositivas usan solo la biblioteca estándar para que todo el estudiantado pueda volver a ejecutarlas. Términos básicos: un servidor es una computadora que responde solicitudes; un balanceador de carga reparte las solicitudes entre servidores; una caché guarda copias de respuestas para reutilizarlas; una CDN (red de distribución de contenido) guarda copias cerca de los usuarios de todo el mundo; la replicación mantiene copias de los datos en varias máquinas; el particionamiento reparte los datos entre máquinas; Redis es una base de datos en memoria que se usa a menudo como caché; nginx es un servidor web que puede actuar como balanceador de carga; Docker ejecuta programas en contenedores; un SLO es un objetivo de rendimiento prometido; los percentiles describen la fracción más lenta de las solicitudes.</aside>
+</section>
+
+<section>
+  <h2>Por qué importa: 10:00:00, salida a la venta</h2>
+  <div class="pipeline">
+    <div><b>200k</b><small>personas pulsan actualizar</small></div>
+    <div><b>CPU 100%</b><small>un solo proceso</small></div>
+    <div><b>pool vacío</b><small>conexiones a la BD</small></div>
+    <div><b>50 ms → 30 s</b><small>latencia</small></div>
+    <div class="on"><b>reintentos ×2</b><small>la carga se duplica</small></div>
+    <div><b>caído</b><small>todo</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">Nada en el código estaba «mal». El <b>sistema</b> no se había diseñado para la carga que recibió.</div>
+    <div class="callout ai smaller">La IA escribe un buen manejador de solicitudes. No puede conocer tu tráfico, tu presupuesto de fallos ni qué inconsistencia tolerarán tus usuarios. <b>Esas decisiones son tuyas.</b></div>
+  </div>
+  <p class="smaller muted" style="margin-top:12px">Además: toda ronda de entrevistas de ingeniería de software incluye una prueba de diseño. Las rondas para recién egresados esperan un razonamiento claro sobre un sistema pequeño. Esa es la profundidad de hoy.</p>
+  <aside class="notes">Recorre la cascada. El paso de los reintentos es el que el estudiantado no anticipa: los clientes que agotan el tiempo y reintentan convierten una lentitud en una caída. El Módulo 24 cubre el backoff y la contrapresión. Términos básicos: una solicitud es un mensaje que pide a un servidor que haga algo; la latencia es lo que tarda una solicitud; un pool de conexiones es un conjunto limitado de conexiones reutilizables con la base de datos; un tiempo de espera (timeout) es rendirse tras esperar demasiado; una ronda de entrevistas SDE es la serie de entrevistas para un puesto de ingeniero de desarrollo de software.</aside>
+</section>
+
+<!-- ============================================================ SCALE -->
+<section class="section-slide">
+  <h2>1 · Qué significa «escala»</h2>
+  <p>«Escalable» no significa nada sin números.</p>
+</section>
+
+<section>
+  <h2>Primero, define los números</h2>
+  <table class="compact">
+    <tr><th>Dimensión</th><th>Pregunta</th><th>Ejemplo de venta de entradas</th></tr>
+    <tr><td>Carga</td><td>Solicitudes/s, proporción lectura:escritura, pico frente a promedio</td><td>2,000 RPS de promedio, <b>50,000 RPS</b> de pico en la venta, 95% lecturas</td></tr>
+    <tr><td>Datos</td><td>Tamaño total, crecimiento, tamaño de los objetos</td><td>10M eventos × 2 KB = 20 GB, +1 GB/mes</td></tr>
+    <tr><td>Latencia</td><td><b>Percentil</b> objetivo, no el promedio</td><td>p99 &lt; 300 ms «ver evento»; p99 &lt; 1 s «reservar asiento»</td></tr>
+    <tr><td>Disponibilidad</td><td>Tiempo de inactividad permitido</td><td>99.9% ≈ 43 min/mes; 99.99% ≈ 4.3 min/mes</td></tr>
+    <tr><td>Consistencia</td><td>¿Qué grado de datos desactualizados es aceptable?</td><td>El mapa de asientos puede ir 5 s retrasado; un asiento <b>nunca</b> puede venderse dos veces</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><span class="bignum">50k</span> RPS ÷ ~2k RPS por servidor de aplicación ≈ <b>25 servidores</b> en el pico</div>
+    <div class="card smaller"><span class="bignum">20 GB</span> caben en la RAM de una sola máquina. No hace falta fragmentar por tamaño.</div>
+    <div class="card smaller"><span class="bignum">95%</span> lecturas → la caché y las réplicas de lectura son lo que más rinde</div>
+  </div>
+  <aside class="notes">La aritmética «de servilleta» es la primera herramienta de diseño. Los 2k RPS por servidor son un supuesto que medirías (pruebas de carga del Módulo 21). Fíjate en que 20 GB es muy poco: lo difícil de la venta de entradas es el punto caliente de escritura al salir a la venta, no el tamaño de los datos. Términos básicos: RPS son solicitudes por segundo; la proporción lectura:escritura es cuántas lecturas hay por cada cambio; el «pico» es el momento de mayor actividad; p99 significa que el 99% de las solicitudes son más rápidas que ese número; una disponibilidad del 99.9% es la proporción del tiempo en que el sistema debe funcionar; consistencia aquí significa si todos ven los mismos datos más recientes.</aside>
+</section>
+
+<section>
+  <h2>Por qué percentiles: el fan-out amplifica la cola</h2>
+  <div id="viz-fanout"></div>
+  <aside class="notes">1 − 0.99ⁿ. Con 10 llamadas paralelas al backend, cada una lenta el 1% de las veces, cerca del 9.6% de las páginas esperan al menos una llamada lenta. Tu p99 del backend se convierte aproximadamente en el p90 de la página. Por eso los grandes servicios persiguen el p99.9 en sus backends.</aside>
+</section>
+
+<!-- ============================================================ SCALING -->
+<section class="section-slide">
+  <h2>2 · Escalado vertical frente a horizontal</h2>
+  <p>¿Una máquina más grande o más máquinas?</p>
+</section>
+
+<section>
+  <h2>Escalar hacia arriba o hacia fuera</h2>
+  <div id="viz-scale"></div>
+  <aside class="notes">No descartes el escalado vertical. Un servidor moderno con 64 núcleos y 512 GB de RAM soporta una cantidad sorprendente de tráfico, y «simplemente compra una base de datos más grande» suele ser la respuesta correcta durante años. El escalado horizontal no tiene un techo rígido y sobrevive al fallo de una máquina, pero solo si la aplicación no tiene estado. Términos básicos: escalar hacia arriba (scale up) es una máquina más grande (vertical); escalar hacia fuera (scale out) es más máquinas (horizontal); los núcleos son las unidades de trabajo independientes de un procesador; la RAM es la memoria de trabajo; un punto único de fallo es un componente cuya avería lo detiene todo; sin estado (stateless) significa que un servidor no guarda nada entre solicitudes.</aside>
+</section>
+
+<section>
+  <h2>Ausencia de estado: el error del estado oculto</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="1|4-6|8-10">
+sessions = {}           # a nivel de módulo: una por proceso
+
+@app.post("/login")
+def login(user):
+    token = new_token()
+    sessions[token] = user
+    return token
+
+@app.get("/my-tickets")
+def my_tickets(token):
+    if token not in sessions: abort(401)
+      </code></pre>
+      <p class="smaller">Funciona perfectamente en un servidor. Se rompe sin avisar con dos.</p>
+    </div>
+    <div id="viz-term-stateless"></div>
+  </div>
+  <aside class="notes">Salida real de stateless.py: tres objetos de aplicación en proceso detrás de un round robin. El inicio de sesión llega a app-1; la siguiente solicitud va a app-2, que nunca ha oído hablar del token. Lo mismo ocurre con los archivos subidos al disco local, los contadores de límite de frecuencia en memoria y las tareas cron que ahora se ejecutan tres veces. Términos básicos: una sesión registra quién ha iniciado sesión; un token es una cadena secreta que se entrega al usuario como prueba; una variable a nivel de módulo vive solo en un proceso en ejecución; 401 es el estado HTTP de no autorizado; round robin significa tomar los servidores por turnos.</aside>
+</section>
+
+<section>
+  <h2>Traslada el estado a almacenes compartidos</h2>
+  <div id="viz-stateless"></div>
+  <aside class="notes">Las sesiones van a Redis o a la base de datos; los archivos, al almacenamiento de objetos; los contadores, a Redis; las tareas programadas tienen un único ejecutor elegido (Módulo 24). Después de eso, cualquier servidor puede atender cualquier solicitud y el LB puede añadir o quitar servidores libremente. Términos básicos: el almacenamiento de objetos guarda archivos como blobs con nombre (como Amazon S3); un ejecutor elegido significa escoger exactamente una instancia para ejecutar una tarea programada.</aside>
+</section>
+
+<!-- ============================================================ LOAD BALANCING -->
+<section class="section-slide">
+  <h2>3 · Balanceo de carga</h2>
+  <p>Reparte las solicitudes y deja de enviar tráfico a los servidores enfermos.</p>
+</section>
+
+<section>
+  <h2>¿L4 o L7?</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>L4 (transporte)</h4>
+      <ul>
+        <li>Enruta conexiones TCP por IP y puerto</li>
+        <li>No lee HTTP; rápido e indiferente al protocolo</li>
+        <li>Una conexión de larga duración = un servidor durante toda su vida</li>
+      </ul>
+    </div>
+    <div class="card smaller">
+      <h4>L7 (aplicación)</h4>
+      <ul>
+        <li>Entiende HTTP: enruta por ruta o cabecera</li>
+        <li>Termina TLS, puede reintentar, añade IDs de solicitud</li>
+        <li><code>/api/*</code> → servidores de aplicación, <code>/static/*</code> → almacenamiento de objetos</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:16px">El propio LB no debe ser un punto único de fallo. Los LB gestionados de la nube se encargan de esto; los autoalojados se ejecutan como un par redundante.</div>
+  <aside class="notes">La mayoría de los servicios web usan balanceadores L7. L4 importa para protocolos que no son HTTP y para un rendimiento muy alto. Términos básicos: L4 y L7 son las capas 4 y 7 de la pila de red (Módulo 12); TCP es el protocolo de flujo fiable bajo la web; la dirección IP y el puerto indican qué máquina y qué punto de conexión numerado; HTTP es el protocolo de solicitudes de la web; una cabecera es una línea con etiqueta de información adicional; TLS es el cifrado detrás de HTTPS, y terminarlo significa descifrar en el balanceador de carga; /api/* es un patrón de URL que coincide con toda ruta que empiece por /api/.</aside>
+</section>
+
+<section>
+  <h2>Round robin frente a menos conexiones, y un fallo</h2>
+  <div id="viz-lb"></div>
+  <aside class="notes">Round robin supone que todas las solicitudes cuestan más o menos lo mismo. Cuando unas pocas son lentas (una exportación de informe), sigue encolando solicitudes rápidas detrás de ellas. Menos conexiones mira lo que está haciendo cada servidor en este momento. Después un servidor muere: las comprobaciones de salud fallan tres veces seguidas y el LB deja de enrutarle tráfico. Términos básicos: una comprobación de salud es una solicitud periódica de «¿estás bien?»; menos conexiones significa enviar al servidor con menos solicitudes en curso.</aside>
+</section>
+
+<section>
+  <h2>Medido: cuando el costo de las solicitudes varía</h2>
+  <div id="viz-term-lb"></div>
+  <aside class="notes">Salida real de lb_sim.py, una simulación de eventos discretos: 4 servidores, llegadas de Poisson con una utilización de aproximadamente el 70%, el 5% de las solicitudes tarda 200 ms y el resto 8 ms. Menos conexiones reduce a la mitad el p99 y baja la mediana de 72 ms a 8 ms, porque las solicitudes rápidas dejan de esperar detrás de las lentas. Términos básicos: una simulación de eventos discretos recorre en un programa una lista de eventos con marca de tiempo; las llegadas de Poisson son llegadas aleatorias con una tasa media constante; la utilización es la fracción de capacidad en uso; la mediana es p50, el valor central.</aside>
+</section>
+
+<section>
+  <h2>Comprobaciones de salud: vitalidad frente a disponibilidad para atender</h2>
+  <div id="viz-health"></div>
+  <aside class="notes">La trampa clásica: /health comprueba la base de datos. La BD tiene un fallo breve de 10 segundos, todos los servidores fallan su comprobación al mismo tiempo y el LB los retira a todos. Una interrupción parcial se volvió total. Vitalidad (liveness): ¿el proceso está en marcha? Disponibilidad para atender (readiness): ¿puedo atender ahora mismo? Y nunca dejes que una dependencia compartida haga fallar la comprobación de todas las instancias. Términos básicos: la vitalidad pregunta «¿el proceso se está ejecutando?» (si no, reinícialo); la disponibilidad para atender pregunta «¿puede atender tráfico ahora mismo?» (si no, deja de enviarle solicitudes); una dependencia es algo que tu servicio necesita, como una base de datos.</aside>
+</section>
+
+<!-- ============================================================ CACHING -->
+<section class="section-slide">
+  <h2>4 · Caché</h2>
+  <p>Las mayores mejoras de rendimiento y la mayoría de los errores de datos obsoletos.</p>
+</section>
+
+<section>
+  <h2>Por qué funciona la caché: el sesgo</h2>
+  <div id="viz-zipf"></div>
+  <aside class="notes">Números reales de sim.py: 10,000 claves, 200,000 solicitudes extraídas de una distribución de Zipf con s = 1.1. El 1% superior de las claves recibe el 65% de las solicitudes. Una caché LRU que guarda el 1% de las claves acierta el 53% de las veces. El tráfico real suele ser aproximadamente de Zipf: unos pocos eventos, productos o usuarios son calientes. Términos básicos: sesgo significa desigual; Zipf es un patrón en el que el n-ésimo elemento más popular recibe un tráfico proporcional a 1/n^s; LRU (menos recientemente usado) expulsa la entrada que lleva más tiempo sin usarse; s es el exponente que controla cuán sesgado es; un acierto (hit) es una consulta que responde la caché; MD5 es una función hash.</aside>
+</section>
+
+<section>
+  <h2>Cache-aside: acierto y fallo</h2>
+  <div id="viz-cacheaside"></div>
+  <aside class="notes">El patrón por defecto. En un acierto, un solo viaje rápido. En un fallo, la aplicación lee la base de datos y rellena la caché con un TTL. Fíjate en quién hace qué: la aplicación es dueña de la lógica, la caché es un almacenamiento tonto. Términos básicos: un fallo (miss) significa que la caché no tenía la entrada; el TTL (time to live) es cuánto tiempo puede conservarse una entrada antes de que expire; un viaje de ida y vuelta (round trip) es una solicitud y su respuesta.</aside>
+</section>
+
+<section>
+  <h2>Qué te da la tasa de aciertos</h2>
+  <div class="cols c3 middle">
+    <div class="smaller">Tasa de aciertos \(h\), latencia de caché \(c\), backend \(b\):$$\bar{t} = h\,c + (1-h)\,b$$</div>
+    <div class="smaller">\(c = 1\) ms, \(b = 50\) ms, \(h = 0.95\):<br>\(0.95 + 2.5 = 3.45\) ms</div>
+    <div class="callout smaller">Del 95% al 99% de aciertos: la BD pasa de recibir el 5% al 1% de las solicitudes, una reducción de <b>5×</b> con «4 puntos más».</div>
+  </div>
+  <div id="viz-hitlat"></div>
+  <aside class="notes">Mueve el barrido. La curva es lineal en h, pero la carga del backend (1 − h) se reduce de forma multiplicativa cerca del extremo superior. Por eso los equipos pelean por los últimos puntos porcentuales de la tasa de aciertos. Términos básicos: la fórmula promedia el tiempo de caché y el del backend según la frecuencia con que se usa cada uno; ms son milisegundos; el símbolo t con barra significa latencia promedio.</aside>
+</section>
+
+<section>
+  <h2>Patrones de caché</h2>
+  <table class="compact">
+    <tr><th>Patrón</th><th>Cómo funciona</th><th>Bueno para</th><th>Riesgo</th></tr>
+    <tr><td><b>Cache-aside</b></td><td>La aplicación consulta la caché; si falla, lee la BD y rellena la caché</td><td>La mayoría de las cargas con muchas lecturas (por defecto)</td><td>Datos obsoletos hasta el TTL o la invalidación; la primera lectura es lenta</td></tr>
+    <tr><td>Read-through</td><td>La biblioteca de caché carga desde la BD cuando hay un fallo</td><td>Igual, con código más limpio</td><td>Igual</td></tr>
+    <tr><td>Write-through</td><td>Las escrituras van a la caché y a la BD de forma síncrona</td><td>Datos que se leen justo después de escribirse</td><td>Escrituras más lentas; guarda datos que no se leen</td></tr>
+    <tr><td>Write-behind</td><td>Se escribe en la caché y se vuelca a la BD más tarde</td><td>Tasas de escritura muy altas (contadores)</td><td class="bad"><b>Pérdida de datos</b> si la caché muere antes</td></tr>
+  </table>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><b>Expulsión:</b> LRU es la opción por defecto. LFU conviene a conjuntos calientes estables. El <b>TTL</b> acota la obsolescencia independientemente de la expulsión.</div>
+    <div class="card smaller"><b>Invalidación</b>, de la más simple a la más precisa: solo TTL → borrar al escribir → eventos de cambio (Módulo 24) → claves con versión <code>event:42:v7</code>.</div>
+  </div>
+  <aside class="notes">Borra en lugar de actualizar al escribir: dos actualizaciones concurrentes pueden escribir valores en la caché en el orden equivocado. Borrar significa que el siguiente lector recarga la verdad. Términos básicos: síncrono significa que quien llama espera a que termine; asíncrono significa que ocurre más tarde, en segundo plano; la expulsión es elegir qué descartar cuando está llena; LFU conserva lo usado con más frecuencia; la invalidación consiste en eliminar o actualizar las entradas desactualizadas.</aside>
+</section>
+
+<section>
+  <h2>La condición de carrera de lectura obsoleta (incluso borrando al escribir)</h2>
+  <div id="viz-race"></div>
+  <aside class="notes">El lector A tiene un fallo y lee el valor antiguo. El escritor B actualiza la BD y borra la clave. Después A escribe su valor antiguo en la caché. Ahora el valor obsoleto vive hasta su TTL. Por eso siempre defines un TTL, incluso cuando también invalidas.</aside>
+</section>
+
+<section>
+  <h2>Reproducción de la condición de carrera</h2>
+  <div id="viz-term-race"></div>
+  <aside class="notes">Salida real de cache_race.py, que reproduce de forma determinista el entrelazado exacto. El paso 4 del laboratorio 23.1 lo reproduce con Redis real añadiendo un sleep en el lector. Términos básicos: de forma determinista significa que el resultado es el mismo en cada ejecución; un entrelazado (interleaving) es el orden en que ocurren los pasos concurrentes.</aside>
+</section>
+
+<section>
+  <h2>Estampida (thundering herd): expira una clave caliente</h2>
+  <div id="viz-stampede"></div>
+  <aside class="notes">Salida real de stampede.py, más el mismo modelo graficado cada 10 ms. 2000 solicitudes por segundo, una carga de BD de 50 ms, un TTL de 1 s. Sin coalescencia, toda solicitud que llega durante los 50 ms de recarga también falla: 100 consultas a la BD por expiración. Con un solo cargador por clave, 1. Términos básicos: una estampida (thundering herd) son muchas solicitudes que fallan a la vez y golpean todas la base de datos; coalescencia significa dejar que una solicitud haga el trabajo mientras las demás esperan su resultado; jitter es una variación aleatoria en los tiempos de expiración.</aside>
+</section>
+
+<section>
+  <h2>Más modos de fallo de la caché</h2>
+  <div class="cols">
+    <ul class="crosses smaller">
+      <li><b>Estampida</b>: se corrige con coalescencia de solicitudes, TTL con jitter y servir datos obsoletos mientras se revalida</li>
+      <li><b>Arranque en frío</b>: tras un vaciado la tasa de aciertos es 0%. ¿Puede la BD soportar el 100% del tráfico? Si no, precalienta o aumenta el tráfico gradualmente</li>
+      <li><b>Dependencia oculta</b>: si el sistema no puede funcionar sin la caché, es una base de datos sin replicar</li>
+      <li><b>Datos privados con clave compartida</b>: los datos de un usuario se sirven a otro. Un incidente de seguridad real y recurrente</li>
+    </ul>
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="2|7">
+def get_profile(request):
+    key = "profile"                       # ✗
+    cached = redis.get(key)
+    if cached:
+        return json.loads(cached)
+    profile = db.query(..., request.user_id)
+    redis.set(key, json.dumps(profile))   # ✗
+    return profile
+      </code></pre>
+      <p class="tiny muted">Ejercicio 3: enumera todos los problemas. (Al menos tres.)</p>
+    </div>
+  </div>
+  <aside class="notes">No reveles el ejercicio 3, pero señala las dos líneas resaltadas: ¿de qué depende la clave y cuándo expira la entrada? Términos básicos: arranque en frío significa una caché vacía tras un reinicio; los TTL con jitter evitan la expiración sincronizada; servir datos obsoletos mientras se revalida (serve-stale-while-revalidate) devuelve el valor antiguo mientras una solicitud lo actualiza; la clave es el nombre bajo el que se guardan las entradas; json.loads convierte texto JSON en datos.</aside>
+</section>
+
+<!-- ============================================================ CDN -->
+<section class="section-slide">
+  <h2>5 · CDN</h2>
+  <p>Una caché distribuida globalmente delante de tu origen.</p>
+</section>
+
+<section>
+  <h2>Atender a Tokio desde Tokio</h2>
+  <div id="viz-cdn"></div>
+  <aside class="notes">La luz en la fibra viaja a unos 200,000 km/s. De Tokio al este de EE. UU. hay unos 11,000 km, así que son aproximadamente 55 ms en un sentido y 110 ms de ida y vuelta antes de cualquier procesamiento, y la carga de una página necesita varios viajes de ida y vuelta. El edge sirve el contenido en caché localmente y protege al origen de los picos. Términos básicos: un origen es tu propio servidor que guarda el contenido original; un servidor edge es una máquina de la CDN cerca de los usuarios; purgar la caché significa borrar las copias guardadas; un viaje de ida y vuelta es solicitud más respuesta.</aside>
+</section>
+
+<section>
+  <h2>Controlar la CDN con cabeceras HTTP</h2>
+  <div class="cols">
+    <pre><code class="language-http" data-trim data-line-numbers="1-2|4-5|7-8">
+GET /assets/app.3f9a1c.js
+Cache-Control: public, max-age=31536000, immutable
+
+GET /events/42            (página pública del evento)
+Cache-Control: public, max-age=30
+
+GET /api/me               (¡por usuario!)
+Cache-Control: private, no-store
+    </code></pre>
+    <div>
+      <ul class="checks smaller">
+        <li><b>Los nombres de archivo con hash de contenido</b> pueden guardarse en caché para siempre: una compilación nueva recibe un nombre nuevo, así que nunca purgas</li>
+        <li>Respuestas públicas: un <code>max-age</code> corto acota la obsolescencia</li>
+        <li>Todo lo específico de un usuario: <code>private, no-store</code></li>
+      </ul>
+      <div class="callout ai smaller">Las configuraciones de CDN generadas por IA suelen guardar en caché solo por la ruta de la URL, incluido <code>/api/me</code>. Comprueba qué incluye la clave de caché en las respuestas autenticadas.</div>
+    </div>
+  </div>
+  <aside class="notes">Esta es la versión CDN del error de la clave compartida. La URL /api/me es idéntica para todos los usuarios; la respuesta no. Términos básicos: una cabecera HTTP es una línea con etiqueta de información adicional que se envía con una respuesta; Cache-Control indica a las cachés qué pueden almacenar; public significa que cualquier caché puede guardarlo; private significa solo el navegador del propio usuario; no-store significa no guardar en absoluto; max-age son los segundos que una copia sigue siendo válida; immutable promete que el contenido nunca cambia; un hash de contenido es una huella de los bytes del archivo incluida en su nombre.</aside>
+</section>
+
+<!-- ============================================================ REPLICATION -->
+<section class="section-slide">
+  <h2>6 · Replicación</h2>
+  <p>Copias para disponibilidad, escalado de lecturas y latencia, a costa del retraso.</p>
+</section>
+
+<section>
+  <h2>Líder-seguidor: la reserva que desaparece</h2>
+  <div id="viz-repl"></div>
+  <aside class="notes">Replicación asíncrona: el líder confirma antes de que el seguidor tenga la escritura. Una lectura enrutada al seguidor retrasado justo después de la escritura no la ve. El usuario cree que su reserva desapareció y vuelve a reservar. Solución: leer tus propias escrituras, por ejemplo enrutando las lecturas de un usuario al líder durante unos segundos después de que escriba. Términos básicos: un líder (primario) acepta escrituras y un seguidor (réplica) las copia; el retraso de replicación es la demora hasta que un seguidor tiene una escritura; confirmar (acknowledge) significa decirle al cliente que la escritura está hecha.</aside>
+</section>
+
+<section>
+  <h2>Lecturas monótonas: el tiempo va hacia atrás</h2>
+  <div id="viz-monotonic"></div>
+  <aside class="notes">Dos réplicas con retrasos distintos. Lecturas sucesivas llegan a réplicas distintas y el conteo de comentarios pasa de 5 a 3. Solución: fijar a cada usuario (o sesión) a una réplica.</aside>
+</section>
+
+<section>
+  <h2>Síncrona frente a asíncrona, y conmutación por error</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>Síncrona</h4>
+      <p>El líder espera a un seguidor antes de confirmar.</p>
+      <p class="good">✓ no se pierde ninguna escritura confirmada</p>
+      <p class="bad">✗ más lenta; las escrituras se detienen si el seguidor está caído</p>
+    </div>
+    <div class="card smaller">
+      <h4>Asíncrona</h4>
+      <p>El líder confirma de inmediato.</p>
+      <p class="good">✓ rápida</p>
+      <p class="bad">✗ los seguidores se retrasan; si el líder falla se pierden escrituras recientes</p>
+    </div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="callout warn smaller"><b>Conmutación por error (failover)</b>: se promueve a un seguidor cuando el líder muere. Peligro 1: se pierden las escrituras no replicadas. Peligro 2: el <b>cerebro dividido (split brain)</b>, dos nodos creen que son el líder (Módulo 24: fencing).</div>
+    <div class="callout smaller"><b>Multilíder</b> (p. ej., uno por región): escrituras locales rápidas, pero hay que resolver las escrituras concurrentes en conflicto, y el último que escribe gana descarta datos. Solo si de verdad lo necesitas.</div>
+  </div>
+  <aside class="notes">La mayoría de las configuraciones relacionales son líder-seguidor con réplicas asíncronas, a veces con una réplica síncrona («semisíncrona»). Términos básicos: un nodo es una máquina del sistema; el fencing es una técnica para impedir que un líder antiguo actúe después de que se elija uno nuevo (Módulo 24); semisíncrona significa esperar a un seguidor, no a todos.</aside>
+</section>
+
+<section>
+  <h2>Cuórums sin líder: R + W &gt; N</h2>
+  <div id="viz-quorum" class="quorum"></div>
+  <div id="viz-term-quorum" class="short-term" style="margin-top:6px"></div>
+  <aside class="notes">Estilo Dynamo: escribir en W de N réplicas, leer de R. Si R + W > N, cualquier conjunto de lectura se solapa con cualquier conjunto de escritura, así que al menos una réplica de la lectura tiene la última escritura confirmada. La terminal enumera todos los conjuntos posibles de lectura y escritura para N = 3. El ejercicio 6 pide dos configuraciones con N = 5. Términos básicos: Dynamo es el diseño de base de datos de Amazon sin un único líder; N es el número de copias, W cuántas deben confirmar una escritura, R a cuántas se pregunta en una lectura; un cuórum es un grupo lo bastante grande como para que dos cualesquiera se solapen.</aside>
+</section>
+
+<!-- ============================================================ PARTITIONING -->
+<section class="section-slide">
+  <h2>7 · Particionamiento (sharding)</h2>
+  <p>Cuando los datos o la carga de escritura superan a una máquina.</p>
+</section>
+
+<section>
+  <h2>Particionamiento por rangos frente a por hash</h2>
+  <div id="viz-partition" class="ranges"></div>
+  <aside class="notes">El particionamiento por rangos mantiene juntos a los vecinos, así que los escaneos de rango son baratos, pero las claves secuenciales como las marcas de tiempo envían todas las escrituras nuevas al último fragmento. El particionamiento por hash reparte las escrituras de forma uniforme pero pierde las consultas por rango, y con mod N casi todas las claves se mueven cuando N cambia. Términos básicos: un fragmento (shard) es una partición de los datos en una máquina; un hash es una función que convierte una clave en un número; mod N es el resto de dividir entre N, el número de fragmentos; un escaneo de rango lee todas las claves entre dos valores.</aside>
+</section>
+
+<section>
+  <h2>Hashing consistente</h2>
+  <div id="viz-ring"></div>
+  <aside class="notes">Los servidores y las claves se transforman con hash sobre el mismo anillo; cada clave pertenece al siguiente servidor en el sentido de las agujas del reloj. Añadir un servidor solo le quita claves a su vecino en ese sentido. Las fracciones movidas del panel lateral se calculan en vivo en tu navegador sobre 10,000 claves. Con un punto por servidor la carga es irregular; los nodos virtuales lo corrigen. Términos básicos: un anillo de hash son los valores de hash doblados en círculo; un nodo virtual es uno de los muchos puntos del anillo que posee un único servidor físico, para igualar la carga.</aside>
+</section>
+
+<section>
+  <h2>Medido: mod N frente al anillo</h2>
+  <div id="viz-term-ring"></div>
+  <aside class="notes">Salida real de sim.py con hashes MD5 y 100,000 claves. Lo ideal para pasar de 4 a 5 es 1/5 = 20% movido. Con un vnode por servidor hubo suerte en el movimiento (8%) pero está muy desequilibrado: un servidor posee el 47% de las claves. Con 100 vnodes: 21% movido y todos los servidores entre el 15.6% y el 21.7%.</aside>
+</section>
+
+<section>
+  <h2>El problema de la clave caliente</h2>
+  <div id="viz-hotkey" class="shards"></div>
+  <aside class="notes">Particionar por event_id es lo correcto para la venta de entradas: reservar un asiento toca un solo evento, así que es una transacción de un solo fragmento. Pero un único evento gigante en venta cae en un fragmento sin importar cuántos fragmentos tengas. Mitigaciones: capacidad dedicada para ese evento, dividirlo por sección o poner una cola delante (Módulo 24). Términos básicos: una clave caliente es un elemento que recibe mucho más tráfico que los demás; una transacción de un solo fragmento es un grupo de cambios en la base de datos que se completan todos o fallan todos en una sola máquina; una cola retiene el trabajo que espera ser procesado.</aside>
+</section>
+
+<section>
+  <h2>Elegir la clave de partición</h2>
+  <div class="cols">
+    <div>
+      <ul class="checks smaller">
+        <li>Las consultas que tocan una entidad deben llegar a <b>un solo fragmento</b></li>
+        <li>Cardinalidad alta, repartida de forma uniforme</li>
+        <li>Pregunta: «¿cuál es la <b>clave más caliente</b>?»</li>
+        <li>Pregunta: «¿qué operaciones pasan a ser <b>entre fragmentos</b>?»</li>
+      </ul>
+    </div>
+    <table class="compact">
+      <tr><th>Clave para las reservas</th><th>Veredicto</th></tr>
+      <tr><td><code>event_id</code></td><td class="good">los asientos de un evento juntos; cuidado con el evento caliente</td></tr>
+      <tr><td><code>user_id</code></td><td>«mis entradas» es local; reservar un asiento cruza fragmentos</td></tr>
+      <tr><td>mes de <code>created_at</code></td><td class="bad">todas las escrituras van al fragmento de este mes</td></tr>
+      <tr><td><code>venue_country</code></td><td class="bad">baja cardinalidad; un país domina</td></tr>
+    </table>
+  </div>
+  <div class="callout ai smaller" style="margin-top:12px">La IA elige el campo más obvio, a menudo una marca de tiempo o una columna de estado. Haz que responda las dos preguntas anteriores.</div>
+  <aside class="notes">El ejercicio 7 critica el mes de created_at. La tabla de aquí da la forma de la respuesta sin la crítica completa. Términos básicos: la cardinalidad es el número de valores distintos que tiene una columna; una operación entre fragmentos toca datos de varias máquinas; created_at es la columna de marca de tiempo que registra cuándo se creó una fila.</aside>
+</section>
+
+<!-- ============================================================ CAP -->
+<section class="section-slide">
+  <h2>8 · CAP, PACELC, consistencia</h2>
+  <p>Qué ocurre durante una partición y cuánto cuesta la consistencia el resto del tiempo.</p>
+</section>
+
+<section>
+  <h2>CAP: durante una partición, elige</h2>
+  <div id="viz-cap"></div>
+  <aside class="notes">Enunciado con precisión: cuando ocurre una partición de red, un nodo que no puede alcanzar a los demás debe negarse (mantenerse consistente, es decir, linealizable) o responder con datos posiblemente obsoletos (mantenerse disponible). Las particiones no son opcionales, así que «CA» no es una elección real en un sistema distribuido. Términos básicos: una partición de red es un fallo que aísla a algunas máquinas de otras (no es lo mismo que el particionamiento de datos); consistencia aquí significa linealizabilidad, en la que toda lectura ve la última escritura; disponibilidad significa que toda solicitud a un nodo en funcionamiento recibe respuesta.</aside>
+</section>
+
+<section>
+  <h2>Interpretaciones erróneas de CAP que debes evitar</h2>
+  <div class="cols c3">
+    <div class="callout bad smaller"><b>«Elige dos de tres».</b><br>Las particiones no son opcionales. CAP es una pregunta sobre qué haces <em>durante</em> una.</div>
+    <div class="callout bad smaller"><b>«NoSQL es AP, SQL es CP».</b><br>Depende de la configuración y de la operación, a menudo solicitud por solicitud.</div>
+    <div class="callout bad smaller"><b>«C» = la C de ACID.</b><br>La C de CAP es linealizabilidad. La C de ACID es «se cumplen las invariantes».</div>
+  </div>
+  <div class="callout ok smaller" style="margin-top:16px">Haz la pregunta útil para cada <b>operación</b>: «Si este nodo no puede alcanzar al líder, ¿<code>book_seat</code> debe fallar o continuar?» (Fallar.) «¿Y <code>view_count</code>?» (Continuar.)</div>
+  <aside class="notes">«Elegimos CA» en un documento de diseño generado por IA es una señal de alarma. También lo es «MongoDB es AP» sin decir qué read y write concerns se usan. Términos básicos: NoSQL son las bases de datos que no son SQL basadas en tablas; ACID es el conjunto de garantías que dan las transacciones (atomicidad, consistencia, aislamiento, durabilidad); una invariante es una regla que debe cumplirse siempre; un líder es el nodo que acepta escrituras.</aside>
+</section>
+
+<section>
+  <h2>PACELC: el compromiso que pagas a diario</h2>
+  <div id="viz-pacelc"></div>
+  <aside class="notes">PACELC de Abadi: si hay Partición, elige Disponibilidad (Availability) o Consistencia; Else (en caso contrario), elige Latencia o Consistencia. Las particiones son raras; la rama «else» es cada solicitud. La coordinación síncrona cuesta un viaje de ida y vuelta incluso cuando nada está roto.</aside>
+</section>
+
+<section>
+  <h2>La escalera de la consistencia</h2>
+  <div id="viz-ladder" class="ladder"></div>
+  <aside class="notes">Lo más fuerte arriba. Cada escalón hacia abajo es más barato y más disponible. La heurística: gasta consistencia fuerte en las pocas invariantes que nunca deben romperse y usa modelos más débiles en todo lo demás. Términos básicos: linealizable significa que se comporta como una sola copia; causal significa que los eventos relacionados causalmente aparecen en el mismo orden para todos; leer tus propias escrituras significa que ves tus propios cambios; lecturas monótonas significa que para ti el tiempo nunca va hacia atrás; eventual significa que las copias convergen si las escrituras se detienen.</aside>
+</section>
+
+<section>
+  <h2>Un sistema real es una mezcla</h2>
+  <table class="compact">
+    <tr><th>Función de venta de entradas</th><th>Lo más débil aceptable</th><th>Cómo lo conseguirías</th></tr>
+    <tr><td>Asignar el asiento 14C</td><td><b>Linealizable</b></td><td>BD líder, restricción de unicidad / bloqueo de fila, un solo fragmento</td></tr>
+    <tr><td>Sombreado del mapa de asientos</td><td>Eventual (≤ 5 s)</td><td>Caché con TTL de 5 s, réplicas</td></tr>
+    <tr><td>Descripción del evento</td><td>Eventual (minutos)</td><td>CDN, <code>max-age=300</code></td></tr>
+    <tr><td>«Personas viendo ahora»</td><td>Eventual</td><td>Contador aproximado, cualquier réplica</td></tr>
+  </table>
+  <p class="smaller muted">El ejercicio 5 te pide hacer esto para «mis entradas», la búsqueda y los cambios de contraseña.</p>
+  <aside class="notes">Señala que solo una fila necesita la garantía costosa. Es lo habitual. Términos básicos: un bloqueo de fila impide que otros cambien una fila hasta que termines; una restricción de unicidad es una regla de la base de datos que rechaza duplicados; un contador aproximado cambia exactitud por velocidad.</aside>
+</section>
+
+<!-- ============================================================ PUTTING IT TOGETHER -->
+<section>
+  <h2>Todo junto: la arquitectura web estándar</h2>
+  <div id="viz-arch"></div>
+  <aside class="notes">Aprende a dibujar esto de memoria y a justificar cada caja con un número. El Módulo 24 cubre la cola y los workers; el Módulo 25 lo convierte en un documento de diseño escrito.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA en esto (1/2)</h2>
+  <table class="compact">
+    <tr><th>Modo de fallo</th><th>Qué aspecto tiene</th><th>Cómo detectarlo</th></tr>
+    <tr><td>Arquitecturas de palabras de moda</td><td>100 usuarios → Kubernetes, Kafka, microservicios, tres bases de datos</td><td>«¿Qué carga justifica cada componente?» Elimina lo que no esté justificado</td></tr>
+    <tr><td>Estado oculto</td><td>Sesiones en memoria, archivos subidos en local, límites de frecuencia por proceso</td><td>«¿Qué se rompe con 3 copias detrás de un LB?»</td></tr>
+    <tr><td>Cachés sin TTL ni invalidación</td><td><code>cache.set(k, v)</code>, las rutas de escritura ignoran la caché</td><td>Revisa cada ruta de escritura; exige un TTL en cada set</td></tr>
+    <tr><td>Datos privados con clave compartida</td><td>Guardar <code>/api/me</code> por ruta</td><td>¿Qué incluye la clave en las respuestas autenticadas?</td></tr>
+  </table>
+  <aside class="notes">La primera fila es la más común en las críticas de diseño (laboratorio 23.3). Pide números y luego elimina cajas. Términos básicos: Kubernetes ejecuta contenedores en varias máquinas; Kafka es un sistema de transmisión de mensajes; los microservicios son muchos servicios pequeños desplegados por separado.</aside>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en esto (2/2)</h2>
+  <table class="compact">
+    <tr><th>Modo de fallo</th><th>Qué aspecto tiene</th><th>Cómo detectarlo</th></tr>
+    <tr><td>Errores al enunciar CAP</td><td>«Elegimos CA»; «MongoDB es AP»</td><td>Pregunta qué ocurre durante una partición para <em>esta</em> operación</td></tr>
+    <tr><td>Lectura tras escritura desde réplicas</td><td>Enrutamiento a réplicas añadido «para escalar»</td><td>Sigue los recorridos de usuario frente al retraso de replicación</td></tr>
+    <tr><td>Malas claves de fragmento</td><td>Marca de tiempo o campo de baja cardinalidad</td><td>«¿Clave más caliente?» «¿Qué consultas van entre fragmentos?»</td></tr>
+    <tr><td>Números poco realistas</td><td>«Redis hace millones de ops/s» para cualquier carga</td><td>Haz que enuncie sus supuestos; contrástalos con benchmarks</td></tr>
+    <tr><td>«Soluciones» de un solo proceso</td><td><code>threading.Lock</code> para detener una estampida entre 3 servidores</td><td>Pregunta: ¿esto coordina entre máquinas?</td></tr>
+  </table>
+  <aside class="notes">La última fila aparece en el paso 5 del laboratorio 23.1: un lock de Python solo coordina hilos dentro de un proceso.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Carga, datos, percentil de latencia, disponibilidad: <b>números</b></li>
+      <li>Cada componente justificado; ¿funcionaría algo más simple?</li>
+      <li>¿Servidores de aplicación sin estado? ¿Dónde viven sesiones, archivos y contadores?</li>
+      <li>Vitalidad frente a disponibilidad para atender; ninguna dependencia compartida hace fallar todas las comprobaciones</li>
+      <li>TTL en cada entrada de caché; invalidación para cada escritura</li>
+      <li>La clave de caché incluye usuario, configuración regional, parámetros de consulta</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>¿Caché fría? ¿Expiración de una clave caliente?</li>
+      <li>¿Datos específicos de un usuario en una caché o CDN compartida?</li>
+      <li>¿Qué lecturas van a réplicas? ¿Hay flujos que lean sus propias escrituras?</li>
+      <li>Clave de partición, clave más caliente, operaciones entre fragmentos</li>
+      <li>La consistencia que necesita cada invariante, realmente proporcionada</li>
+      <li>El punto único de fallo y qué ocurre cuando falla</li>
+    </ul>
+  </div>
+  <aside class="notes">Usa esta lista en el laboratorio 23.3 para anotar el diseño de la IA.</aside>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>23.1 La caché, medida</b><br>Carga de Zipf sobre <code>slow_service.py</code>. Añade cache-aside con Redis mediante el agente y revisa el diff. Mide la tasa de aciertos frente a \(hc + (1-h)b\). Reproduce la lectura obsoleta y la estampida; prueba la solución de la IA.</div>
+    <div class="callout lab smaller"><b>23.2 Escalar horizontalmente</b><br>nginx + 3 réplicas en Docker Compose (puertos en 127.0.0.1). Encuentra todo el estado oculto. Mata un contenedor en mitad de la carga; añade comprobaciones de salud y reintentos; mide de nuevo.</div>
+    <div class="callout lab smaller"><b>23.3 Crítica de un diseño</b><br>Pide a un modelo local un diseño para la venta de entradas del campus. Marca cada caja como justificada, injustificada o faltante. Vuelve a pedirlo con números y compara.</div>
+  </div>
+  <aside class="notes">La regla de enlace del laboratorio 23.2 importa: los puertos publicados se enlazan a 127.0.0.1 para que nada quede expuesto a la red.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Una página hace 5 llamadas paralelas al backend, cada una más lenta que su p99 el 1% de las veces. ¿Qué fracción de las cargas de página incluye una llamada lenta?</li>
+      <li class="fragment" data-fragment-index="1">Caché 2 ms, BD 40 ms. ¿Qué tasa de aciertos mantiene la latencia promedio por debajo de 6 ms? ¿Cuánta carga de BD elimina pasar del 90% al 98%?</li>
+      <li class="fragment" data-fragment-index="2">10 fragmentos con <code>hash mod N</code>. Se añade un fragmento 11: ¿qué fracción de las claves se mueve? ¿Y con hashing consistente?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (1) \(1 - 0.99^5 \approx 4.9\%\). (2) \(2h + 40(1-h) < 6 \Rightarrow h > 34/38 \approx 89.5\%\). El tráfico a la BD baja del 10% al 2% de las solicitudes, una reducción de 5×. (3) Aproximadamente 10/11 ≈ 91% (sim.py midió 90.9%). Con hashing consistente, aproximadamente 1/11 ≈ 9%.</p>
+  </div>
+  <aside class="notes">La pregunta 2 es el ejercicio 2. Muestra el álgebra en la pizarra.</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>N = 3 réplicas, W = 1, R = 1. ¿Puede una lectura no ver la última escritura? ¿Y con W = 2, R = 2?</li>
+      <li class="fragment" data-fragment-index="1">«Usamos un primario de Postgres con réplicas asíncronas, así que somos CP.» Evalúa.</li>
+      <li class="fragment" data-fragment-index="2">Una aplicación se ejecuta en 3 servidores. La IA corrige una estampida de caché con <code>threading.Lock()</code>. ¿Funciona?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (4) Sí: R + W = 2 ≤ 3, y quorum.py encuentra que 6 de 9 pares lectura/escritura no se solapan. Con 2 + 2 > 3, todos los pares se solapan. (5) No como afirmación general: las lecturas de réplicas asíncronas pueden ser obsoletas (no linealizables) y una conmutación por error puede perder escrituras confirmadas. Las escrituras al primario durante una partición son casi CP solo si el primario es alcanzable. Pregunta por operación. (6) Solo en parte: coalesce dentro de un proceso, así que hasta 3 cargas por expiración, y no ayuda si hay más procesos por servidor. Usa un lock distribuido o single-flight en la caché, o sirve datos obsoletos mientras una solicitud los actualiza.</p>
+  </div>
+  <aside class="notes">La pregunta 5 es el ejercicio 8 en forma breve; el ejercicio completo también pregunta por la conmutación por error.</aside>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Toda afirmación de diseño necesita <b>números</b>: «escalable» significa «cumple estos objetivos con esta carga»</li>
+    <li>Los servidores de aplicación <b>sin estado</b> más almacenes con estado compartidos son la base del escalado horizontal</li>
+    <li>Caché: las mayores mejoras, la mayoría de los errores. <b>Define siempre un TTL</b>; invalida borrando</li>
+    <li>La replicación compra disponibilidad y escalado de lecturas; diseña los flujos en torno a <b>leer tus propias escrituras</b></li>
+    <li>La <b>clave de partición</b> decide tu escalabilidad, tus puntos calientes y lo que resulta difícil</li>
+    <li>CAP trata de las particiones; <b>PACELC</b> recuerda que la consistencia cuesta latencia todo el tiempo</li>
+    <li>Gasta consistencia fuerte solo en las <b>invariantes que nunca deben romperse</b></li>
+  </ul>
+  <aside class="notes">Siguiente: patrones de sistemas distribuidos. Colas, idempotencia, sagas, límite de frecuencia y elección de líder: las herramientas para las cajas que dejamos como «cola» y «workers».</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+  const line = (x1, y1, x2, y2, o = {}) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${o.stroke || '#94a3b8'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- fan-out tail
+  Viz.plot('#viz-fanout', {
+    x: [1, 100], y: [0, 100], xlabel: 'llamadas paralelas al backend por página', ylabel: '% de páginas que alcanzan una llamada lenta', mode: 'sweep', sweepSteps: 60, height: 360,
+    series: [
+      { label: 'cada llamada es lenta el 1% de las veces (p99)', f: (n) => 100 * (1 - Math.pow(0.99, n)), color: 3 },
+      { label: 'cada llamada es lenta el 0.1% de las veces (p99.9)', f: (n) => 100 * (1 - Math.pow(0.999, n)), color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((n) => { n = Math.max(1, Math.round(n)); return `${n} llamada${n > 1 ? 's' : ''} en paralelo: <b>${(100 * (1 - Math.pow(0.99, n))).toFixed(1)}%</b> de las páginas esperan una lenta si los backends son lentos el 1% de las veces; ${(100 * (1 - Math.pow(0.999, n))).toFixed(1)}% con el 0.1%.`; })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- vertical vs horizontal
+  (() => {
+    const W = 960, H = 400;
+    const meter = (x, frac, label, color) => rect(x, 60, 60, 280, { fill: '#f1f5f9', stroke: '#cbd5e1', rx: 6 }) + `<rect x="${x}" y="${60 + 280 * (1 - frac)}" width="60" height="${280 * frac}" rx="6" fill="${color}"/>` + text(x + 30, 365, label, { size: 15, fill: '#5b6475' });
+    const server = (x, y, w, h, label, sub, o = {}) => rect(x, y, w, h, { fill: o.fill || '#eef4ff', stroke: o.stroke || '#2563eb' }) + text(x + w / 2, y + h / 2 + 2, label, { size: 18, weight: 800 }) + (sub ? text(x + w / 2, y + h / 2 + 22, sub, { size: 14, fill: '#5b6475' }) : '');
+    const ceiling = line(120, 70, 560, 70, { stroke: '#dc2626', dash: true }) + text(560, 60, 'la máquina más grande que puedes comprar', { size: 15, anchor: 'end', fill: '#dc2626' });
+    const vert = (s, label, frac, extra = '') => svg(W, H, text(330, 30, 'Vertical: escalar hacia arriba', { size: 20, weight: 800, fill: '#2563eb' }) + server(330 - s / 2, 340 - s, s, s, label.split('|')[0], label.split('|')[1]) + meter(820, frac, 'capacidad', '#2563eb') + extra);
+    const horiz = (n, frac, extra = '', down = -1) => {
+      let g = text(400, 30, 'Horizontal: escalar hacia fuera', { size: 20, weight: 800, fill: '#059669' }) + server(40, 175, 130, 60, 'LB', '');
+      for (let k = 0; k < n; k++) {
+        const y = 60 + k * (300 / n), hh = Math.min(56, 300 / n - 10);
+        g += line(170, 205, 330, y + hh / 2, { stroke: k === down ? '#fca5a5' : '#94a3b8' }) + server(330, y, 170, hh, k === down ? '✕ caído' : `app-${k + 1}`, '', k === down ? { fill: '#fee2e2', stroke: '#dc2626' } : { fill: '#ecfdf5', stroke: '#059669' });
+      }
+      return svg(W, H, g + meter(820, frac, 'capacidad', '#059669') + extra);
+    };
+    const frames = [
+      { html: vert(90, '4 núcleos|16 GB', 0.15), caption: 'Un servidor. Simple: sin cambios de código, nada distribuido.' },
+      { html: vert(170, '16 núcleos|64 GB', 0.4), caption: 'Escalar hacia arriba: una máquina más grande. Todavía sin cambios de código.' },
+      { html: vert(250, '64 núcleos|512 GB', 0.85, ceiling), caption: 'Llega sorprendentemente lejos: una máquina grande soporta mucho. Pero hay un <b>techo</b>, y sigue siendo un <b>punto único de fallo</b>.' },
+      { html: horiz(2, 0.3), caption: 'Escalar hacia fuera: más máquinas detrás de un balanceador de carga.' },
+      { html: horiz(5, 0.75), caption: 'Sin techo rígido: añade servidores a medida que crece la carga y quítalos después de la venta.' },
+      { html: horiz(5, 0.6, text(600, 380, 'un fallo = 1/5 de la capacidad, no el 100%', { size: 16, fill: '#dc2626', anchor: 'middle' }), 2), caption: 'Tolerancia a fallos: si pierdes un servidor, pierdes una fracción de la capacidad. <b>Requiere servidores de aplicación sin estado.</b>' },
+    ];
+    Viz.frames('#viz-scale', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- stateless terminal (REAL)
+  Viz.terminal('#viz-term-stateless', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'tres copias de la aplicación, round robin', cmd: 'python3 stateless.py', outHtml: 'POST /login        -> app-1: <span class="g">200</span>\nGET  /my-tickets   -> app-2: <span class="r">401 not logged in</span>\nGET  /my-tickets   -> app-3: <span class="r">401 not logged in</span>\nGET  /my-tickets   -> app-1: <span class="g">200 tickets for ada</span>\nGET  /my-tickets   -> app-2: <span class="r">401 not logged in</span>', caption: 'Salida real. Sesión iniciada en app-1; dos de cada tres solicitudes fallan. En una laptop con un solo proceso nunca lo verías.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stateless graph
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: 'usuarios', cls: 'blue' },
+      { id: 'lb', x: 240, y: 200, shape: 'rect', w: 120, h: 60, label: 'LB', sub: 'round robin' },
+      { id: 'a1', x: 460, y: 80, shape: 'rect', w: 170, h: 60, label: 'app-1', sub: 'sesiones{ada}' },
+      { id: 'a2', x: 460, y: 200, shape: 'rect', w: 170, h: 60, label: 'app-2', sub: 'sesiones{}' },
+      { id: 'a3', x: 460, y: 320, shape: 'rect', w: 170, h: 60, label: 'app-3', sub: 'sesiones{}' },
+      { id: 'redis', x: 760, y: 120, shape: 'db', w: 160, h: 84, label: 'Redis', sub: 'sesiones, contadores' },
+      { id: 'obj', x: 760, y: 300, shape: 'db', w: 160, h: 84, label: 'almacenamiento de objetos', sub: 'archivos subidos' },
+    ];
+    const edges = [{ from: 'u', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' },
+      { from: 'a1', to: 'redis' }, { from: 'a2', to: 'redis' }, { from: 'a3', to: 'redis' }, { from: 'a1', to: 'obj' }, { from: 'a2', to: 'obj' }, { from: 'a3', to: 'obj' }];
+    const shared = Object.fromEntries(['a1-redis', 'a2-redis', 'a3-redis', 'a1-obj', 'a2-obj', 'a3-obj'].map((e) => [e, { hidden: true }]));
+    const frames = [
+      { nodes: { redis: { hidden: true }, obj: { hidden: true } }, edges: shared, packets: [{ from: 'u', to: 'a1', via: ['lb'], label: 'login' }], caption: 'El inicio de sesión llega a app-1, que guarda la sesión en su propia memoria.' },
+      { nodes: { a2: { cls: 'bad', badge: '401' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'bad' }], caption: 'La siguiente solicitud va a app-2. Nunca ha visto esta sesión.' },
+      { reset: true, nodes: { a1: { sub: 'sin estado local' }, a2: { sub: 'sin estado local' }, a3: { sub: 'sin estado local' }, redis: { cls: 'ok' }, obj: { cls: 'ok' } }, edges: {}, packets: [{ from: 'a1', to: 'redis', label: 'SET session' }], caption: 'Solución: sesiones y contadores en Redis, archivos en almacenamiento de objetos. Los servidores de aplicación no guardan nada entre solicitudes.' },
+      { nodes: { a2: { cls: 'ok', badge: '200' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'ok' }, { from: 'a2', to: 'redis', label: 'GET session', delay: 2 }], caption: 'Ahora cualquier servidor puede atender cualquier solicitud. El LB puede añadir, quitar o reemplazar servidores libremente.' },
+    ];
+    Viz.graph('#viz-stateless', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- load balancer: RR vs LC + failure
+  (() => {
+    const S = ['s1', 's2', 's3', 's4'];
+    const nodes = [
+      { id: 'c', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: 'clientes', cls: 'blue' },
+      { id: 'lb', x: 260, y: 200, shape: 'rect', w: 130, h: 64, label: 'LB' },
+    ].concat(S.map((id, k) => ({ id, x: 560, y: 50 + k * 100, shape: 'rect', w: 150, h: 56, label: `servidor ${k + 1}` })));
+    const edges = [{ from: 'c', to: 'lb' }].concat(S.map((s) => ({ from: 'lb', to: s })));
+    const q = (arr) => Object.fromEntries(S.map((s, k) => [s, { sub: arr[k] ? '▮'.repeat(arr[k]) + ` ${arr[k]} en curso` : 'libre', cls: arr[k] >= 2 ? 'amber' : '' }]));
+    const tbl = (policy, arr, note) => Viz.util.sideTable(['servidor', 'en curso'], S.map((s, k) => [`${k + 1}`, String(arr[k])])) + `<p style="font-size:14px;margin-top:8px"><b>${policy}</b><br>${note}</p>`;
+    const pk = (to, label, cls) => ({ from: 'c', to, via: ['lb'], label, cls });
+    const frames = [
+      { nodes: { ...q([0, 0, 0, 0]), lb: { sub: 'round robin' } }, side: tbl('round robin', [0, 0, 0, 0], '1, 2, 3, 4, 1, 2…'), caption: '<b>Round robin</b>: el siguiente servidor por turno. Solicitudes: una lenta (exportar un informe, 200 ms), luego rápidas (8 ms).' },
+      { nodes: q([1, 0, 0, 0]), packets: [pk('s1', 'LENTA', 'amber'), { ...pk('s2', 'rápida'), delay: 0.5 }, { ...pk('s3', 'rápida'), delay: 1 }, { ...pk('s4', 'rápida'), delay: 1.5 }], side: tbl('round robin', [1, 0, 0, 0], 'las rápidas terminan enseguida'), caption: 'Cuatro solicitudes, una por servidor. La lenta mantiene ocupado al servidor 1.' },
+      { nodes: q([2, 0, 0, 0]), packets: [pk('s1', 'LENTA', 'amber')], side: tbl('round robin', [2, 0, 0, 0], 'turno 5 → servidor 1'), caption: 'Otra solicitud lenta. Le toca al servidor 1, así que se encola detrás de la primera.' },
+      { nodes: { ...q([3, 0, 0, 0]), s1: { cls: 'bad', sub: '▮▮▮ 3 en curso', badge: 'solicitud rápida espera 400 ms' } }, packets: [{ ...pk('s2', 'rápida'), delay: 0 }, { ...pk('s3', 'rápida'), delay: 0.4 }, { ...pk('s4', 'rápida'), delay: 0.8 }, { ...pk('s1', 'rápida', 'bad'), delay: 1.2 }], side: tbl('round robin', [3, 0, 0, 0], 'ciego a la carga'), caption: 'Una solicitud rápida también va al servidor 1 y espera detrás de dos lentas. Tres servidores libres, una cola larga: eso es el p99.' },
+      { reset: true, nodes: { ...q([1, 0, 0, 0]), lb: { sub: 'menos conexiones' } }, side: tbl('menos conexiones', [1, 0, 0, 0], 'elige el servidor con menos solicitudes en curso'), caption: '<b>Menos conexiones</b>: las mismas solicitudes, pero el LB elige el servidor con menos solicitudes en curso.' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s2', 'LENTA', 'amber')], side: tbl('menos conexiones', [1, 1, 0, 0], 'el servidor 1 está ocupado → servidor 2'), caption: 'La segunda solicitud lenta evita al servidor 1, que está ocupado.' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s3', 'rápida', 'ok'), { ...pk('s4', 'rápida', 'ok'), delay: 0.5 }, { ...pk('s3', 'rápida', 'ok'), delay: 1 }], side: tbl('menos conexiones', [1, 1, 0, 0], 'las solicitudes rápidas fluyen a los servidores libres'), caption: 'Las solicitudes rápidas van a los servidores libres 3 y 4. Nadie espera detrás de una exportación de informe.' },
+      { nodes: { s3: { cls: 'down', badge: 'caído', sub: '' } }, edges: { 'lb-s3': 'bad' }, packets: [{ ...pk('s3', 'rápida'), lost: true }], side: tbl('menos conexiones', [1, 1, 0, 0], 'el servidor 3 parece libre: ¡recibe todo!'), caption: 'El servidor 3 se cae. Peor aún: con menos conexiones, un servidor muerto que falla rápido parece estar <b>libre</b>, así que atrae tráfico.' },
+      { nodes: { s3: { cls: 'down', badge: 'salud ✕✕✕ → retirado' } }, edges: { 'lb-s3': { cls: 'faint', label: 'fuera de rotación' } }, packets: [pk('s4', 'rápida', 'ok'), { ...pk('s4', 'rápida', 'ok'), delay: 0.5 }], side: tbl('menos conexiones', [1, 1, '–', 1], 'las comprobaciones de salud retiraron al servidor 3'), caption: 'El LB consulta <code>/health</code>; tras 3 fallos seguidos retira al servidor 3. El tráfico fluye a los demás; vuelve a entrar cuando pasa de nuevo la comprobación.' },
+    ];
+    Viz.graph('#viz-lb', { nodes, edges, frames, width: 960, height: 400, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- lb sim terminal (REAL)
+  Viz.terminal('#viz-term-lb', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '4 servidores, ~70% de utilización, el 5% de las solicitudes cuesta 200 ms, el resto 8 ms; 40,000 solicitudes', cmd: 'python3 lb_sim.py', outHtml: 'round robin        mean  137.4 ms   p50  <span class="r">71.8 ms</span>   p99  <span class="r">737.8 ms</span>\nleast connections  mean   45.8 ms   p50   <span class="g">8.0 ms</span>   p99  <span class="g">360.5 ms</span>', caption: 'Salida real. Los mismos servidores, las mismas solicitudes. Solo cambió la elección del servidor.' },
+      { comment: '¿qué haría que round robin funcionara bien?', cmd: '# todas las solicitudes cuestan más o menos lo mismo, o hay muchos más servidores que solicitudes en curso', out: '', cls: 'dim', caption: 'Regla: round robin para solicitudes uniformes y baratas; menos conexiones (o menos solicitudes pendientes) cuando los costos varían.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- health checks
+  (() => {
+    const nodes = [
+      { id: 'lb', x: 120, y: 200, shape: 'rect', w: 140, h: 64, label: 'LB', sub: 'consulta /health' },
+      { id: 'a1', x: 440, y: 80, shape: 'rect', w: 160, h: 56, label: 'app-1' },
+      { id: 'a2', x: 440, y: 200, shape: 'rect', w: 160, h: 56, label: 'app-2' },
+      { id: 'a3', x: 440, y: 320, shape: 'rect', w: 160, h: 56, label: 'app-3' },
+      { id: 'db', x: 800, y: 200, shape: 'db', w: 150, h: 84, label: 'base de datos', sub: 'primaria' },
+    ];
+    const edges = [{ from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' }, { from: 'a3', to: 'db' }];
+    const all = (cls, badge) => ({ a1: { cls, badge }, a2: { cls, badge }, a3: { cls, badge } });
+    const frames = [
+      { nodes: all('ok', '/health ✓'), caption: 'El <code>/health</code> de cada aplicación ejecuta <code>SELECT 1</code> contra la base de datos. «¡Qué minucioso!»' },
+      { nodes: { db: { cls: 'down', badge: 'fallo de 10 s (conmutación)' } }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: 'La base de datos tiene un fallo de 10 segundos durante una conmutación por error.' },
+      { nodes: all('down', '/health ✕'), edges: { 'lb-a1': 'faint', 'lb-a2': 'faint', 'lb-a3': 'faint' }, caption: '<b>Todas</b> las aplicaciones fallan su comprobación de salud al mismo tiempo, y el LB las retira <b>a todas</b>.' },
+      { nodes: { lb: { cls: 'bad', badge: '503 para todos' } }, caption: 'Incluso las páginas que no necesitaban la BD (páginas de eventos en caché, contenido estático) fallan ahora. Una interrupción parcial se volvió total, y la recuperación espera a los intervalos de las comprobaciones de salud.' },
+      { reset: true, nodes: { ...all('ok', 'viva ✓  lista ✓'), lb: { sub: 'enruta según disponibilidad' } }, caption: 'Solución: <b>vitalidad</b> = «el proceso está en marcha» (reiníciame si no). <b>Disponibilidad para atender</b> = «puedo atender ahora» (envíame tráfico).' },
+      { nodes: { db: { cls: 'down', badge: 'fallo de 10 s' }, ...all('amber', 'viva ✓  degradada') }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: 'La disponibilidad para atender no falla de forma tajante por una dependencia compartida. Las aplicaciones siguen en rotación y sirven lo que pueden (páginas en caché), devolviendo errores solo en las llamadas que dependen de la BD.' },
+      { nodes: { db: { cls: 'ok', badge: '' }, ...all('ok', 'viva ✓  lista ✓') }, edges: { 'a1-db': '', 'a2-db': '', 'a3-db': '' }, caption: 'La BD se recupera y las aplicaciones ya están en rotación. Sin una reincorporación en estampida.' },
+    ];
+    Viz.graph('#viz-health', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- Zipf + LRU (REAL measured points)
+  (() => {
+    const N = 10000, s = 1.1;
+    const cum = new Float64Array(N + 1);
+    for (let r = 1; r <= N; r++) cum[r] = cum[r - 1] + Math.pow(r, -s);
+    const H = cum[N];
+    Viz.plot('#viz-zipf', {
+      x: [1, 10000], y: [0, 100], logX: true, xlabel: 'k (número de claves, de la más popular a la menos)', ylabel: '% de solicitudes', mode: 'reveal', height: 360,
+      series: [
+        { label: 'Zipf s=1.1: proporción de solicitudes a las k claves principales', f: (k) => 100 * cum[Math.max(1, Math.min(N, Math.round(k)))] / H, color: 0, caption: 'Zipf: la r-ésima clave más popular recibe un tráfico ∝ 1/r^1.1. La teoría dice que una cabeza diminuta soporta la mayor parte de la carga.' },
+        { label: 'medido (200,000 solicitudes)', points: [[10, 40.8], [100, 64.8], [1000, 84.6]], color: 1, caption: 'Salida real de sim.py: las 10 claves principales (0.1%) reciben el <b>40.8%</b>, las 100 principales (1%) el <b>64.8%</b>, las 1000 principales el 84.6%.' },
+        { label: 'tasa de aciertos de LRU con una caché de k entradas (medida)', points: [[10, 22.8], [100, 53.0], [1000, 77.8], [5000, 92.5]], color: 2, caption: 'Una caché LRU de k entradas, reproducida con las mismas solicitudes: 1% de las claves en caché → <b>53%</b> de aciertos; 10% → 77.8%. LRU queda por debajo del ideal porque también admite claves de un solo uso.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache-aside sequence
+  Viz.sequence('#viz-cacheaside', {
+    actors: [{ id: 'c', label: 'cliente', cls: 'blue' }, { id: 'a', label: 'aplicación' }, { id: 'r', label: 'caché (Redis)', cls: 'purple' }, { id: 'd', label: 'base de datos', cls: 'amber' }],
+    intro: 'GET /events/42 dos veces',
+    steps: [
+      { from: 'c', to: 'a', label: 'GET /events/42' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: 'nil (fallo)', dashed: true, cls: 'red', caption: 'Primera solicitud: fallo.' },
+      { from: 'a', to: 'd', label: 'SELECT … WHERE id=42', time: '50 ms' },
+      { from: 'd', to: 'a', label: 'row', dashed: true },
+      { from: 'a', to: 'r', label: 'SET event:42 … EX 60', cls: 'purple', caption: 'Rellena la caché, <b>con un TTL</b> (aquí 60 s).' },
+      { from: 'a', to: 'c', label: '200 (≈ 52 ms)', dashed: true },
+      { from: 'c', to: 'a', label: 'GET /events/42', time: 'más tarde' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: 'acierto', dashed: true, cls: 'green' },
+      { from: 'a', to: 'c', label: '200 (≈ 2 ms)', dashed: true, cls: 'green', caption: 'Segunda solicitud: acierto. Nunca se toca la base de datos.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency vs hit rate
+  Viz.plot('#viz-hitlat', {
+    x: [0, 1], y: [0, 50], xlabel: 'tasa de aciertos h', ylabel: 'latencia promedio (ms)', mode: 'sweep', sweepSteps: 50, height: 290,
+    series: [{ label: 'h·1 ms + (1−h)·50 ms', f: (h) => h * 1 + (1 - h) * 50, color: 0 }],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((h) => `h = ${(100 * h).toFixed(0)}%: promedio <b>${(h + (1 - h) * 50).toFixed(1)} ms</b>; la BD recibe el ${(100 * (1 - h)).toFixed(0)}% de las solicitudes.`)(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- stale-read race
+  Viz.sequence('#viz-race', {
+    actors: [{ id: 'a', label: 'lector A', cls: 'blue' }, { id: 'r', label: 'caché', cls: 'purple' }, { id: 'd', label: 'base de datos', cls: 'amber' }, { id: 'b', label: 'escritor B', cls: 'green' }],
+    intro: 'seats_left:42 vale 10; B reserva un asiento',
+    steps: [
+      { from: 'a', to: 'r', label: 'GET seats_left:42' },
+      { from: 'r', to: 'a', label: 'fallo', dashed: true },
+      { from: 'a', to: 'd', label: 'SELECT' },
+      { from: 'd', to: 'a', label: '10', dashed: true, caption: 'A tiene el valor 10… y se detiene (GC, red lenta).' },
+      { from: 'b', to: 'd', label: 'UPDATE → 9', cls: 'green' },
+      { from: 'b', to: 'r', label: 'DELETE seats_left:42', cls: 'green', caption: 'B hace todo bien: actualiza la BD, borra la clave.' },
+      { from: 'a', to: 'r', label: 'SET seats_left:42 = 10', cls: 'red', caption: 'A se reanuda y escribe su valor <b>antiguo</b> en la caché.' },
+      { note: 'la caché dice 10, la base de datos dice 9: obsoleto hasta que expire el TTL', over: ['a', 'b'], cls: 'bad' },
+      { note: 'define siempre un TTL, incluso con invalidación; para los conteos, uno corto', over: ['a', 'b'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- race terminal (REAL)
+  Viz.terminal('#viz-term-race', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: 'reproducir el entrelazado de forma determinista', cmd: 'python3 cache_race.py', outHtml: 'reader A | GET cache -> None (miss)\nreader A | SELECT from DB -> 10   ...then pauses (GC, slow network)\n<span class="g">writer B | UPDATE DB -> 9\nwriter B | DELETE cache key</span>\n<span class="r">reader A | SET cache = 10</span>\n<span class="y">reader C | GET cache -> 10   (DB says 9: stale until TTL)</span>', caption: 'Salida real. Cada paso individual es correcto; el entrelazado es el error.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stampede plot (same model as stampede.py) + real output
+  (() => {
+    const sim = (coalesce) => {
+      const rps = 2000, ttl = 1000, load = 50, T = 3000;
+      let expires = 0, loadingUntil = -1;
+      const buckets = new Array(T / 10).fill(0);
+      for (let t = 0; t < T; t++) {
+        if (t === loadingUntil) expires = t + ttl;
+        for (let r = 0; r < rps / 1000; r++) {
+          if (t < expires) continue;
+          if (coalesce && t < loadingUntil) continue;
+          buckets[Math.floor(t / 10)]++;
+          if (loadingUntil < t) loadingUntil = t + load;
+        }
+      }
+      return buckets.map((v, k) => [k * 10, v]);
+    };
+    const a = sim(false), b = sim(true);
+    const totA = a.reduce((s, p) => s + p[1], 0), totB = b.reduce((s, p) => s + p[1], 0);
+    Viz.plot('#viz-stampede', {
+      x: [0, 3000], y: [0, 24], xlabel: 'tiempo (ms)', ylabel: 'consultas a la BD por 10 ms', mode: 'reveal', height: 330,
+      series: [
+        { label: 'sin coalescencia', points: a, color: 3, caption: `Una clave caliente con TTL de 1 s, 2000 solicitudes/s, recarga de 50 ms. En cada expiración, toda solicitud dentro de la ventana de recarga de 50 ms también falla (${totA} consultas a la BD en 3 s).` },
+        { label: 'con coalescencia de solicitudes (un cargador por clave)', points: b, color: 1, caption: `Con coalescencia, las demás esperan la única carga en curso: ${totB} consultas a la BD en 3 s. El stampede.py real: 100 frente a 1 por segundo.` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- CDN
+  (() => {
+    const nodes = [
+      { id: 'ut', x: 80, y: 90, shape: 'pill', w: 130, h: 48, label: 'usuario, Tokio', cls: 'blue' },
+      { id: 'ul', x: 80, y: 310, shape: 'pill', w: 140, h: 48, label: 'usuario, Londres', cls: 'blue' },
+      { id: 'et', x: 330, y: 90, shape: 'rect', w: 150, h: 56, label: 'edge Tokio', sub: 'PoP de la CDN', cls: 'purple' },
+      { id: 'el', x: 330, y: 310, shape: 'rect', w: 150, h: 56, label: 'edge Londres', sub: 'PoP de la CDN', cls: 'purple' },
+      { id: 'o', x: 760, y: 200, shape: 'rect', w: 170, h: 70, label: 'origen', sub: 'us-east' },
+    ];
+    const edges = [
+      { from: 'ut', to: 'o', id: 'direct', label: '~110 ms de RTT', cls: 'dashed' },
+      { from: 'ut', to: 'et', label: '~5 ms' }, { from: 'ul', to: 'el', label: '~5 ms' },
+      { from: 'et', to: 'o', label: 'solo en fallo' }, { from: 'el', to: 'o', label: 'solo en fallo' },
+    ];
+    const frames = [
+      { nodes: { et: { hidden: true }, el: { hidden: true } }, packets: [{ from: 'ut', to: 'o', label: 'GET app.js' }], caption: 'Sin CDN, Tokio cruza el Pacífico: ~110 ms de ida y vuelta a la velocidad de la luz en fibra, varias veces por página.' },
+      { nodes: { et: { hidden: false }, el: { hidden: false } }, edges: { direct: { hidden: true } }, packets: [{ from: 'ut', to: 'et', label: 'GET app.js' }, { from: 'et', to: 'o', label: 'fallo', cls: 'amber', delay: 1 }], caption: 'Con una CDN: la primera solicitud falla en el edge de Tokio, que la obtiene del origen una sola vez…' },
+      { nodes: { et: { badge: 'en caché' } }, packets: [{ from: 'ut', to: 'et', label: 'acierto', cls: 'ok' }], caption: '…y todas las solicitudes posteriores desde Tokio se atienden desde Tokio en unos pocos milisegundos.' },
+      { nodes: { el: { badge: 'en caché' }, o: { badge: 'casi ocioso' } }, packets: [{ from: 'ul', to: 'el', label: 'acierto', cls: 'ok' }, { from: 'ut', to: 'et', label: 'acierto', cls: 'ok', delay: 0.3 }], caption: 'Cada región calienta su propio edge. El origen ve un goteo, lo que también absorbe los picos de tráfico y parte de los DDoS.' },
+      { nodes: { et: { badge: 'SIN CACHÉ' } }, packets: [{ from: 'ut', to: 'o', via: ['et'], label: 'GET /api/me', cls: 'amber' }], caption: 'Las respuestas por usuario (<code>Cache-Control: private</code>) atraviesan el edge sin guardarse. Solo el contenido público pertenece a la CDN.' },
+    ];
+    Viz.graph('#viz-cdn', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- replication lag (read-your-writes)
+  Viz.sequence('#viz-repl', {
+    actors: [{ id: 'u', label: 'usuario', cls: 'blue' }, { id: 'a', label: 'aplicación' }, { id: 'l', label: 'líder', cls: 'amber' }, { id: 'f', label: 'seguidor', cls: 'purple' }],
+    intro: 'replicación asíncrona, lecturas enrutadas al seguidor «para escalar»',
+    steps: [
+      { from: 'u', to: 'a', label: 'reservar asiento 14C' },
+      { from: 'a', to: 'l', label: 'INSERT booking' },
+      { from: 'l', to: 'a', label: 'OK (antes de replicar)', dashed: true, caption: 'Asíncrona: el líder confirma de inmediato.' },
+      { from: 'a', to: 'u', label: '¡Reservado!', dashed: true, cls: 'green' },
+      { from: 'u', to: 'a', label: 'GET /my-tickets', time: '+200 ms' },
+      { from: 'a', to: 'f', label: 'SELECT bookings' },
+      { from: 'f', to: 'a', label: '[] (retrasado)', dashed: true, cls: 'red', caption: 'El seguidor todavía no ha recibido la escritura.' },
+      { from: 'a', to: 'u', label: 'sin entradas', dashed: true, cls: 'red', caption: '«¡Mi reserva desapareció!» El usuario vuelve a reservar o llama a soporte.' },
+      { from: 'l', to: 'f', label: 'replicar INSERT', dashed: true, time: '+800 ms' },
+      { note: 'solución: leer tus propias escrituras, p. ej. leer del líder durante 5 s después de que un usuario escriba', over: ['u', 'f'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- monotonic reads
+  Viz.sequence('#viz-monotonic', {
+    actors: [{ id: 'u', label: 'usuario', cls: 'blue' }, { id: 'r1', label: 'réplica 1 (retraso 0.1 s)', cls: 'green' }, { id: 'r2', label: 'réplica 2 (retraso 5 s)', cls: 'purple' }],
+    intro: 'Cada carga de página elige una réplica al azar',
+    steps: [
+      { from: 'u', to: 'r1', label: 'GET comments' },
+      { from: 'r1', to: 'u', label: '5 comentarios', dashed: true, cls: 'green' },
+      { from: 'u', to: 'r2', label: 'actualizar', time: '+1 s' },
+      { from: 'r2', to: 'u', label: '3 comentarios', dashed: true, cls: 'red', caption: 'Dos comentarios desaparecen: el tiempo fue hacia atrás.' },
+      { from: 'u', to: 'r1', label: 'actualizar', time: '+2 s' },
+      { from: 'r1', to: 'u', label: '5 comentarios', dashed: true, caption: '…y vuelven. Los usuarios reportan datos que «parpadean».' },
+      { note: 'solución: fijar a cada usuario (sesión) a una réplica, p. ej. hash(user_id) → réplica', over: ['u', 'r2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quorum cells
+  (() => {
+    const N = ['nodo A', 'nodo B', 'nodo C'];
+    const W = [0, 1];
+    const mk = (label, readSet, R, caption, Wset = W) => {
+      const write = { label: `escritura W=${Wset.length}`, cells: N.map((n, k) => ({ v: Wset.includes(k) ? `${n}: v7` : `${n}: v6`, cls: Wset.includes(k) ? 'ok' : 'dim' })) };
+      const rows = [write];
+      if (readSet) {
+        const hit = readSet.some((k) => Wset.includes(k));
+        rows.push({ label: `lectura R=${R}`, cells: N.map((n, k) => ({ v: readSet.includes(k) ? (Wset.includes(k) ? 'v7 ✓' : 'v6') : '', cls: readSet.includes(k) ? (Wset.includes(k) ? 'ok' : 'bad') : 'ghost' })), note: hit ? 've v7' : '¡obsoleto!' });
+      }
+      return { rows, caption };
+    };
+    const frames = [
+      mk(null, null, 0, 'N = 3. La última escritura (v7) fue confirmada por W = 2 réplicas; C todavía tiene v6.'),
+      mk(null, [0, 1], 2, 'Lectura R = 2 de {A, B}: ambas tienen v7.'),
+      mk(null, [0, 2], 2, 'Lectura de {A, C}: C está obsoleta, pero A tiene v7. Se toma la versión más reciente.'),
+      mk(null, [1, 2], 2, 'Lectura de {B, C}: B tiene v7. Todo conjunto de lectura de 2 de 3 se solapa con todo conjunto de escritura de 2 de 3.'),
+      mk(null, [2], 1, 'Ahora R = 1: R + W = 3, no &gt; 3. Leer solo C devuelve v6, <b>obsoleta</b>.'),
+      mk(null, [2], 1, 'W = 1, R = 1 es lo más rápido, pero la mayoría de los pares lectura/escritura fallan (6 de 9 en la terminal).', [0]),
+    ];
+    Viz.cells('#viz-quorum', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#viz-term-quorum', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: 'enumerar todos los conjuntos de lectura × de escritura', cmd: 'python3 quorum.py', outHtml: 'N=3 R=1 W=1  R+W>N: <span class="r">False</span>  miss: <span class="r">6/9</span>\nN=3 R=1 W=2  R+W>N: <span class="r">False</span>  miss: <span class="r">3/9</span>\nN=3 R=2 W=2  R+W>N: <span class="g">True </span>  miss: <span class="g">0/9</span>\nN=3 R=1 W=3  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>\nN=3 R=3 W=1  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>', caption: 'Salida real (encabezado de columna abreviado). W=3 abarata las lecturas, pero las escrituras fallan si algún nodo está caído; R=3 es lo contrario.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- range vs hash partitioning
+  (() => {
+    const keys = ['ada', 'bob', 'cy', 'dee', 'eve', 'fay', 'gus', 'hal', 'ivy', 'jo', 'kim', 'lu'];
+    const hash = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995) >>> 0; h ^= h >>> 15; return h >>> 0; };
+    const colors = ['blue', 'ok', 'purple', 'hl'];
+    const rangeOf = (k) => Math.min(3, Math.floor((k.charCodeAt(0) - 97) / 3));
+    const row = (label, list, fn, note) => ({ label, cells: list.map((k) => ({ v: k, cls: colors[fn(k)], sub: `S${fn(k) + 1}` })), note });
+    const days = ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06', '06-07', '06-08', '06-09', '06-10', '06-11', '06-12'];
+    const dayShard = (d) => Math.min(3, Math.floor((+d.slice(3) - 1) / 3));
+    const frames = [
+      { rows: [row('rango: a–c, d–f, g–i, j–l', keys, rangeOf, 'vecinos juntos')], caption: '<b>Particionamiento por rangos</b>: rangos contiguos de claves por fragmento. «Todos los usuarios de la a a la c» está en un fragmento: los escaneos de rango son baratos.' },
+      { rows: [row('rango: a–c, d–f, g–i, j–l', keys, rangeOf), row('rango por marca de tiempo', days, dayShard, '')], caption: 'Particionemos mejor por marca de tiempo: cada fragmento posee un rango de fechas…' },
+      { rows: [row('rango: a–c, d–f, g–i, j–l', keys, rangeOf), { label: 'rango por marca de tiempo', cells: days.map((d) => ({ v: d, cls: dayShard(d) === 3 ? 'bad' : 'dim', sub: `S${dayShard(d) + 1}` })), note: 'toda escritura nueva → S4' }], caption: '…y <b>cada escritura nueva</b> cae en el fragmento más reciente. Tres fragmentos ociosos, uno en llamas.' },
+      { rows: [row('rango: a–c, d–f, g–i, j–l', keys, rangeOf), row('hash(clave) mod 4', keys, (k) => hash(k) % 4, 'reparto uniforme')], caption: '<b>Particionamiento por hash</b>: hash(clave) mod N reparte las claves de forma uniforme, pero «de la a a la c» ahora toca todos los fragmentos.' },
+      { rows: [row('hash(clave) mod 4', keys, (k) => hash(k) % 4), { label: 'hash(clave) mod 5', cells: keys.map((k) => ({ v: k, cls: hash(k) % 4 === hash(k) % 5 ? 'dim' : 'bad', sub: hash(k) % 4 === hash(k) % 5 ? 'se queda' : `→ S${hash(k) % 5 + 1}` })), note: `${keys.filter((k) => hash(k) % 4 !== hash(k) % 5).length}/${keys.length} se mueven` }], caption: 'Añade un quinto fragmento y <b>la mayoría de las claves se mueven</b> (en rojo), porque el resto de casi todas cambia. Esperado: 80%.' },
+    ];
+    Viz.cells('#viz-partition', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistent hashing ring (custom SVG, live stats)
+  (() => {
+    const fmix = (h) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; return h >>> 0; };
+    const hash = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return fmix(h); };
+    const pos = (s) => hash(s) / 4294967296;
+    const COL = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626'];
+    const ring = (n, v) => {
+      const pts = [];
+      for (let s = 0; s < n; s++) for (let k = 0; k < v; k++) pts.push({ p: pos(`S${s}#${k}/15`), s });
+      return pts.sort((a, b) => a.p - b.p);
+    };
+    const owner = (pts, p) => { for (const x of pts) if (x.p >= p) return x.s; return pts[0].s; };
+    // live stats over 10,000 keys
+    const K = 10000;
+    const kp = Array.from({ length: K }, (_, k) => pos(`key${k}`));
+    const kh = Array.from({ length: K }, (_, k) => hash(`key${k}`));
+    const stat = (v) => {
+      const a = ring(4, v), b = ring(5, v);
+      let moved = 0; const load = [0, 0, 0, 0, 0];
+      kp.forEach((p) => { const o = owner(b, p); if (owner(a, p) !== o) moved++; load[o]++; });
+      return { moved: moved / K, min: Math.min(...load) / K, max: Math.max(...load) / K };
+    };
+    const modMoved = kh.filter((h) => h % 4 !== h % 5).length / K;
+    const s1 = stat(1), s32 = stat(32);
+    const pct = (x) => (100 * x).toFixed(1) + '%';
+    const keys = Array.from({ length: 36 }, (_, k) => ({ name: `k${k}`, p: pos(`k${k}`), h: hash(`k${k}`) }));
+    const CX = 250, CY = 205, R = 165;
+    const xy = (p, r) => [CX + r * Math.sin(2 * Math.PI * p), CY - r * Math.cos(2 * Math.PI * p)];
+    const draw = (f) => {
+      const pts = ring(f.n, f.v);
+      const before = f.compare ? ring(4, f.v) : null;
+      let g = `<circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#cbd5e1" stroke-width="6"/>`;
+      g += text(CX, CY - 6, 'anillo de hash', { size: 18, fill: '#5b6475' }) + text(CX, CY + 16, '0 … 2³²', { size: 14, fill: '#94a3b8', weight: 500 });
+      if (f.keys) keys.forEach((k) => {
+        let o = owner(pts, k.p), moved = false;
+        if (f.mode === 'mod') { o = k.h % 5; moved = k.h % 4 !== k.h % 5; }
+        else if (before) moved = owner(before, k.p) !== o;
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="${moved ? 8 : 6}" fill="${COL[o]}" ${moved ? 'stroke="#111827" stroke-width="3"' : 'stroke="#fff" stroke-width="1.5"'}/>`;
+      });
+      pts.forEach((x) => {
+        const [px, py] = xy(x.p, R);
+        g += `<circle cx="${px}" cy="${py}" r="${f.v > 1 ? 6 : 13}" fill="${COL[x.s]}" stroke="#fff" stroke-width="3"/>`;
+        if (f.v === 1) { const [lx, ly] = xy(x.p, R + 30); g += text(lx, ly + 6, `S${x.s + 1}`, { size: 17, weight: 800, fill: COL[x.s] }); }
+      });
+      if (f.walk) {
+        const k = keys[f.walk];
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="#111827" stroke-width="3"/>`;
+        const o = pts.find((q) => q.p >= k.p) || pts[0];
+        const [ox, oy] = xy(o.p, R);
+        g += `<circle cx="${ox}" cy="${oy}" r="19" fill="none" stroke="#111827" stroke-width="3" stroke-dasharray="4 3"/>`;
+      }
+      const lines = f.side.map((t, k) => `<text x="520" y="${70 + k * 34}" font-size="${t.big ? 22 : 18}" font-weight="${t.big ? 800 : 500}" fill="${t.c || '#1d2433'}">${t.html}</text>`).join('');
+      return svg(960, 410, g + lines);
+    };
+    const frames = [
+      { n: 4, v: 1, side: [{ html: 'Aplica hash a cada servidor sobre un anillo de 2³² posiciones.', big: true }, { html: 'S1–S4 caen donde les toque su hash.' }], caption: 'Cuatro servidores, un punto cada uno.' },
+      { n: 4, v: 1, keys: true, side: [{ html: 'Aplica hash a cada clave sobre el mismo anillo.', big: true }, { html: 'Una clave pertenece al siguiente servidor <tspan font-weight="800">en el sentido horario</tspan>.' }, { html: 'Color del punto = servidor propietario.' }], caption: 'Las claves van en sentido horario hasta el primer servidor que encuentran.' },
+      { n: 4, v: 1, keys: true, walk: 5, side: [{ html: 'Ejemplo: la clave rodeada', big: true }, { html: 'avanza en sentido horario hasta el servidor con trazo discontinuo.' }], caption: 'Encontrar al propietario: una búsqueda binaria sobre las posiciones ordenadas de los servidores.' },
+      { n: 5, v: 1, keys: true, compare: true, side: [{ html: 'Añade S5.', big: true }, { html: 'Solo se mueven las claves entre S5 y su predecesor.' }, { html: `Sobre 10,000 claves (calculado ahora): <tspan font-weight="800" fill="#059669">${pct(s1.moved)} se mueven</tspan>`, c: '#1d2433' }, { html: `hash mod N, de 4 a 5: <tspan font-weight="800" fill="#dc2626">${pct(modMoved)} se mueven</tspan>` }], caption: 'Las claves con borde negro se movieron, todas a S5. Todo lo demás se queda donde estaba.' },
+      { n: 5, v: 1, keys: true, mode: 'mod', side: [{ html: 'Comparación: hash mod N', big: true }, { html: 'Las mismas claves, fragmento = hash mod 5 en lugar de mod 4.' }, { html: `<tspan font-weight="800" fill="#dc2626">${pct(modMoved)}</tspan> de las claves cambian de fragmento (con borde).` }, { html: 'Añadir capacidad = reorganizar casi todo.' }], caption: 'mod N: casi todas las claves se mueven. Eso es una migración completa de datos.' },
+      { n: 5, v: 1, keys: true, side: [{ html: 'Pero mira los arcos.', big: true }, { html: 'Con un punto por servidor, los arcos son desiguales.' }, { html: `Carga por servidor: <tspan font-weight="800" fill="#dc2626">${pct(s1.min)} … ${pct(s1.max)}</tspan>` }, { html: 'Ideal: 20.0% cada uno.' }], caption: 'Un punto por servidor: propiedad irregular.' },
+      { n: 5, v: 32, keys: true, side: [{ html: 'Nodos virtuales', big: true }, { html: 'Cada servidor posee 32 puntos del anillo.' }, { html: `Carga por servidor: <tspan font-weight="800" fill="#059669">${pct(s32.min)} … ${pct(s32.max)}</tspan>` }, { html: `De 4 a 5 mueve ${pct(s32.moved)} (ideal 20%)` }, { html: 'El servidor nuevo toma un poco de cada uno.' }], caption: 'Muchos arcos pequeños se compensan. Los sistemas reales usan de 100 a 256 vnodes por servidor.' },
+    ];
+    Viz.custom('#viz-ring', {
+      frames, interval: 2200,
+      init(stage) { stage.classList.add('ring-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- ring terminal (REAL)
+  Viz.terminal('#viz-term-ring', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'tráfico de Zipf, LRU, mod N y el anillo (MD5, 100,000 claves)', cmd: 'python3 sim.py', outHtml: `<span class="d">top 0.1% of keys (  10) receive 40.8% of requests
+top 1.0% of keys ( 100) receive 64.8% of requests
+top 10.0% of keys (1000) receive 84.6% of requests
+LRU cache of   10 entries (0.1% of keys): hit ratio 22.8%
+LRU cache of  100 entries (1.0% of keys): hit ratio 53.0%
+LRU cache of 1000 entries (10.0% of keys): hit ratio 77.8%
+LRU cache of 5000 entries (50.0% of keys): hit ratio 92.5%</span>
+hash mod N, 4 -> 5 shards: <span class="r">80.0% of keys move</span>
+hash mod N, 10 -> 11 shards: <span class="r">90.9% of keys move</span>
+consistent hashing,   1 vnode(s), 4 -> 5: 8.2% move; load min/max <span class="r">5.3%/47.2%</span>
+consistent hashing, 100 vnode(s), 4 -> 5: <span class="g">21.0% move</span>; load min/max <span class="g">15.6%/21.7%</span>`, caption: 'Salida real. El movimiento ideal para 4 → 5 es 1/5 = 20%. mod N mueve 4 veces eso; el anillo con vnodes se acerca al ideal y queda repartido de forma uniforme.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hot key
+  (() => {
+    const mk = (loads, caption, hotCol) => ({
+      rows: loads.map((row, s) => ({ label: `fragmento ${s + 1}`, cells: row.map((v, k) => ({ v: v === 'H' ? '🔥' : '', cls: v === 'H' ? 'bad' : v === 'x' ? 'blue' : v === 's' ? 'purple' : 'ghost' })), note: `${row.filter((v) => v !== '.').length * 5}%` })),
+      caption,
+    });
+    const pad = (arr) => arr.concat(new Array(24 - arr.length).fill('.'));
+    const r = (n, ch = 'x') => new Array(n).fill(ch);
+    const frames = [
+      mk([pad(r(7)), pad(r(6)), pad(r(7)), pad(r(6))], 'Reservas particionadas por <code>event_id</code>: miles de eventos pequeños repartidos de forma uniforme. Cada celda ≈ 5% de la capacidad de un fragmento.'),
+      mk([pad(r(7)), pad(r(6)), r(6).concat(r(18, 'H')), pad(r(6))], 'Salida a la venta de un evento enorme. Todas sus reservas comparten una clave, así que caen todas en el <b>fragmento 3</b>, muy por encima del 100%. Añadir fragmentos no ayuda.'),
+      mk([pad(r(7).concat(r(5, 's'))), pad(r(6).concat(r(4, 's'))), pad(r(6).concat(r(5, 's'))), pad(r(6).concat(r(4, 's')))], 'Mitigación: particiona el evento caliente por <code>(event_id, sección)</code>, de modo que sus secciones (en morado) se reparten entre todos los fragmentos. Reservar un asiento sigue siendo de un solo fragmento.'),
+      mk([pad(r(7)), pad(r(6)), pad(r(6).concat(r(6, 'H'))), pad(r(6))], 'O pon una <b>cola</b> delante del evento caliente y admite compradores al ritmo que el fragmento pueda sostener (Módulo 24). O dale capacidad dedicada.'),
+    ];
+    Viz.cells('#viz-hotkey', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- CAP with a cut link
+  (() => {
+    const nodes = [
+      { id: 'ca', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: 'cliente 1', cls: 'blue' },
+      { id: 'n1', x: 330, y: 200, shape: 'rect', w: 160, h: 70, label: 'nodo 1', sub: 'asiento 14C: libre' },
+      { id: 'n2', x: 630, y: 200, shape: 'rect', w: 160, h: 70, label: 'nodo 2', sub: 'asiento 14C: libre' },
+      { id: 'cb', x: 880, y: 200, shape: 'pill', w: 120, h: 50, label: 'cliente 2', cls: 'blue' },
+    ];
+    const edges = [{ from: 'ca', to: 'n1' }, { from: 'n1', to: 'n2', label: 'replicación', directed: false, id: 'link' }, { from: 'cb', to: 'n2' }];
+    const frames = [
+      { packets: [{ from: 'n1', to: 'n2', label: 'sinc.' }], caption: 'Dos réplicas del mapa de asientos, normalmente sincronizadas.' },
+      { edges: { link: { cls: 'bad', label: '✕ partición' } }, packets: [{ from: 'n1', to: 'n2', lost: true, label: 'sinc.' }], caption: 'El enlace entre ellos falla. Ambos nodos están en funcionamiento; simplemente no pueden comunicarse.' },
+      { nodes: { n1: { sub: 'asiento 14C: cliente 1', cls: 'amber' } }, packets: [{ from: 'ca', to: 'n1', label: 'reservar 14C' }], caption: 'El cliente 1 reserva el 14C en el nodo 1. El nodo 1 no puede avisar al nodo 2.' },
+      { nodes: { n2: { badge: '¡elegir!' } }, packets: [{ from: 'cb', to: 'n2', label: '¿reservar 14C?' }], caption: 'El cliente 2 pide al nodo 2 el mismo asiento. El nodo 2 debe elegir…' },
+      { nodes: { n2: { cls: 'bad', badge: 'C: rechazar (error)' } }, packets: [{ from: 'n2', to: 'cb', label: '503 inténtalo luego', cls: 'bad' }], caption: '<b>Consistente</b>: el nodo 2 se niega porque no puede confirmar el estado más reciente. Sin doble reserva, pero el cliente 2 recibe un error.' },
+      { nodes: { n2: { cls: 'amber', sub: 'asiento 14C: cliente 2', badge: 'A: responder igual' }, n1: { badge: '¡conflicto!' } }, packets: [{ from: 'n2', to: 'cb', label: 'reservado ✓', cls: 'ok' }], caption: '<b>Disponible</b>: el nodo 2 responde con lo que sabe. El cliente 2 también «consigue» el 14C. Cuando el enlace se repare: un asiento vendido dos veces.' },
+      { nodes: { n2: { cls: '', sub: 'vistas: 1.204', badge: '' }, n1: { badge: '', sub: 'vistas: 1.198', cls: '' } }, caption: 'Para los asientos, elige C. Para un contador de «personas viendo», elige A: cifras ligeramente erróneas no importan. <b>La elección es por operación.</b>' },
+    ];
+    Viz.graph('#viz-cap', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- PACELC tree
+  (() => {
+    const W = 960, H = 400;
+    const box = (x, y, w, h, label, o = {}) => rect(x - w / 2, y - h / 2, w, h, { fill: o.fill || '#fff', stroke: o.stroke || '#64748b' }) + text(x, y + 6, label, { size: o.size || 18, weight: 800, fill: o.color || '#1d2433' });
+    const pieces = [
+      () => box(480, 40, 280, 52, '¿Partición de red?'),
+      () => line(400, 66, 230, 124) + text(305, 96, 'sí (raro)', { size: 15, fill: '#5b6475', anchor: 'end' }) + box(230, 150, 300, 52, 'PA o PC', { stroke: '#dc2626', color: '#dc2626' }) + text(230, 205, 'disponible frente a consistente', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => line(560, 66, 730, 124) + text(655, 96, 'si no (cada solicitud)', { size: 15, fill: '#5b6475', anchor: 'start' }) + box(730, 150, 300, 52, 'EL o EC', { stroke: '#2563eb', color: '#2563eb' }) + text(730, 205, 'baja latencia frente a consistente', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => box(730, 260, 380, 46, 'EC: esperar a una réplica síncrona / cuórum', { size: 16 }) + text(730, 300, '+1 viaje de ida y vuelta en cada escritura, incluso sin fallos', { size: 15, fill: '#dc2626', weight: 500 }),
+      () => box(730, 345, 380, 46, 'EL: confirmar en local, replicar de forma asíncrona', { size: 16 }) + text(730, 385, 'rápido, pero las réplicas se retrasan (lecturas obsoletas)', { size: 15, fill: '#059669', weight: 500 }),
+      () => box(230, 300, 360, 120, '', { fill: '#f8fafc', stroke: '#cbd5e1' }) + text(230, 262, 'Combinaciones típicas', { size: 17, weight: 800 }) + text(230, 292, 'asignación de asientos: PC / EC', { size: 16, weight: 600, fill: '#dc2626' }) + text(230, 318, 'conteos de me gusta / vistas: PA / EL', { size: 16, weight: 600, fill: '#059669' }) + text(230, 344, 'almacén estilo Dynamo: PA / EL por defecto', { size: 15, weight: 500, fill: '#5b6475' }),
+    ];
+    const caps = [
+      'PACELC (Abadi, 2012) empieza con la pregunta de CAP…',
+      '…si hay una Partición: Disponibilidad (Availability) o Consistencia.',
+      'Si no (Else), en funcionamiento normal: Latencia o Consistencia. Esta rama se aplica a <b>cada</b> solicitud.',
+      'La consistencia cuesta latencia incluso cuando nada está roto: una réplica síncrona o un cuórum añade un viaje de ida y vuelta a cada escritura.',
+      'Si te saltas la espera, ganas velocidad, a costa de las anomalías por retraso que acabamos de ver.',
+      'Muchos almacenes te dejan elegir por solicitud (tamaño del cuórum, read concern). Elige por operación, no por base de datos.',
+    ];
+    const frames = pieces.map((_, k) => ({ html: svg(W, H, pieces.slice(0, k + 1).map((f) => f()).join('')), caption: caps[k] }));
+    Viz.frames('#viz-pacelc', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistency ladder
+  (() => {
+    const L = [
+      ['Linealizable', 'se comporta como una sola copia; las lecturas ven la última escritura completada', 'asignación de asientos, saldos, bloqueos', 'bad'],
+      ['Causal', 'las operaciones relacionadas causalmente aparecen en orden en todas partes', 'una respuesta nunca aparece antes que su comentario', 'purple'],
+      ['Leer tus escrituras', 'siempre ves tus propias escrituras', '«mis entradas», ediciones de perfil', 'blue'],
+      ['Lecturas monótonas', 'nunca ves el tiempo ir hacia atrás', 'feeds, paneles', 'blue'],
+      ['Eventual', 'las réplicas convergen si las escrituras se detienen', 'conteos de me gusta, índice de búsqueda, recomendaciones', 'ok'],
+    ];
+    const frames = [];
+    for (let k = L.length - 1; k >= -1; k--) {
+      const shown = k < 0 ? L.map((_, j) => j) : L.map((_, j) => j).filter((j) => j >= k);
+      frames.push({
+        rows: L.map(([name, g, ex, cls], j) => ({ label: name, cells: shown.includes(j) ? [{ v: g, cls, w: 3.2 }, { v: ex, cls: 'dim', w: 2.4 }] : [{ v: '', cls: 'ghost', w: 3.2 }, { v: '', cls: 'ghost', w: 2.4 }] })),
+        caption: k < 0 ? '<b>Subiendo la escalera:</b> más coordinación, más latencia, menos disponibilidad. Gástalo solo donde una invariante lo necesite.' : (k === L.length - 1 ? '<b>Eventual</b>: lo más barato. Cualquier réplica responde; acaban de acuerdo con el tiempo.' : `<b>${L[k][0]}</b>: ${L[k][1]}.`),
+      });
+    }
+    Viz.cells('#viz-ladder', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- standard architecture, built up
+  (() => {
+    const nodes = [
+      { id: 'u', x: 60, y: 200, shape: 'pill', w: 100, h: 48, label: 'usuarios', cls: 'blue' },
+      { id: 'cdn', x: 190, y: 200, shape: 'rect', w: 100, h: 56, label: 'CDN', cls: 'purple' },
+      { id: 'lb', x: 320, y: 200, shape: 'rect', w: 100, h: 56, label: 'LB' },
+      { id: 'a1', x: 470, y: 130, shape: 'rect', w: 120, h: 50, label: 'app' },
+      { id: 'a2', x: 470, y: 270, shape: 'rect', w: 120, h: 50, label: 'app' },
+      { id: 'cache', x: 650, y: 60, shape: 'db', w: 130, h: 70, label: 'caché' },
+      { id: 'db', x: 650, y: 200, shape: 'db', w: 130, h: 70, label: 'BD primaria' },
+      { id: 'rep', x: 850, y: 200, shape: 'db', w: 130, h: 70, label: 'réplica' },
+      { id: 'q', x: 650, y: 340, shape: 'rect', w: 110, h: 48, label: 'cola', cls: 'amber' },
+      { id: 'w', x: 850, y: 340, shape: 'rect', w: 120, h: 48, label: 'workers' },
+      { id: 'obj', x: 850, y: 60, shape: 'db', w: 130, h: 70, label: 'almac. objetos' },
+    ];
+    const edges = [
+      { from: 'u', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' },
+      { from: 'a1', to: 'cache' }, { from: 'a2', to: 'cache' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' },
+      { from: 'db', to: 'rep', label: 'asíncrona' }, { from: 'a2', to: 'q' }, { from: 'q', to: 'w' }, { from: 'a1', to: 'obj' },
+    ];
+    const ids = nodes.map((n) => n.id);
+    const order = [
+      [['u', 'a1', 'db'], 'Inicio: un servidor de aplicación y una base de datos. Soporta más de lo que crees.'],
+      [['lb', 'a2'], '<b>LB + segunda aplicación</b>: hacen falta por encima de ~2k RPS por servidor y para sobrevivir al fallo de un servidor. Requiere ausencia de estado.'],
+      [['cache'], '<b>Caché</b>: 95% de lecturas con sesgo de Zipf; guardar unos pocos puntos porcentuales de las claves absorbe la mayoría de las lecturas.'],
+      [['rep'], '<b>Réplica de lectura</b>: más capacidad de lectura y un destino para la conmutación por error. Cuidado con leer tus propias escrituras.'],
+      [['cdn', 'obj'], '<b>CDN + almacenamiento de objetos</b>: recursos estáticos e imágenes cerca de los usuarios; las subidas fuera de los servidores de aplicación.'],
+      [['q', 'w'], '<b>Cola + workers</b>: los correos, los recibos y todo lo lento salen del camino de la solicitud (Módulo 24).'],
+    ];
+    let shown = new Set();
+    const vis = () => Object.fromEntries(ids.map((id) => [id, { hidden: !shown.has(id) }]));
+    const frames = order.map(([add, caption]) => {
+      add.forEach((x) => shown.add(x));
+      const nodesState = vis();
+      add.forEach((x) => { nodesState[x].cls = 'current'; });
+      ids.filter((x) => shown.has(x) && !add.includes(x)).forEach((x) => { nodesState[x].cls = nodes.find((n) => n.id === x).cls || ''; });
+      const f = { nodes: nodesState, caption };
+      if (add.includes('u')) f.edges = { 'u-a1': { hidden: false } };
+      return f;
+    });
+    edges.push({ from: 'u', to: 'a1', id: 'u-a1' }, { from: 'u', to: 'lb', id: 'u-lb' });
+    frames[0].edges = { 'u-a1': { hidden: false }, 'u-lb': { hidden: true } };
+    frames[1].edges = { 'u-a1': { hidden: true }, 'u-lb': { hidden: false } };
+    frames[4].edges = { 'u-lb': { hidden: true } };
+    frames.push({ nodes: Object.fromEntries(ids.map((id) => [id, { hidden: false, cls: nodes.find((n) => n.id === id).cls || '' }])), caption: 'Cada caja está justificada por un número. En una revisión de diseño, toda caja sin uno se elimina.' });
+    Viz.graph('#viz-arch', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

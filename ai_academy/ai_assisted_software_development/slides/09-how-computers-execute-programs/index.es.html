@@ -1,0 +1,1358 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>09 · Cómo ejecutan las computadoras los programas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .stage-out { font-size: 30px; }
+  .stage-out .pipeline { margin-bottom: 10px; }
+  .stage-out pre { font-size: 0.5em; margin: 0; }
+  .stage-out pre code { max-height: 330px; overflow: auto; padding: 10px 14px; }
+  .stage-out .note { font-size: 0.55em; color: var(--muted); margin-top: 6px; }
+  .asm-cols pre code { max-height: 470px; font-size: 0.82em; }
+  .latbar { display: grid; grid-template-columns: 300px 1fr 230px; gap: 10px; align-items: center; font-size: 17px; margin: 5px 0; transition: opacity 300ms; }
+  .latbar .lb { text-align: right; font-weight: 600; }
+  .latbar .track { background: var(--surface); height: 22px; border-radius: 4px; position: relative; }
+  .latbar .fill { height: 100%; border-radius: 4px; background: var(--accent); transition: width 600ms ease-out; }
+  .latbar .hum { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .latbar.off { opacity: 0.12; }
+  .latbar.new .fill { background: var(--amber); }
+  .bitgrid .cell { min-width: 64px; }
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  #cells-cache .cell, #cells-cache .ptr { min-width: 60px; font-size: 16px; }
+  #cells-cache .cells-wrap { gap: 3px; }
+  .wheel text { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+  .wheel .slot { fill: #fff; stroke: #94a3b8; stroke-width: 2; }
+  .wheel .slot.neg { fill: var(--bad-soft); }
+  .wheel .slot.pos { fill: var(--ok-soft); }
+  .wheel .slot.cur { fill: #fde68a; stroke: var(--amber); stroke-width: 4; }
+  .wheel .bits { font-size: 12px; fill: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body data-footer="Módulo 09 · Cómo ejecutan las computadoras los programas">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unidad 3 · Sistemas de cómputo · Módulo 09</div>
+  <h1>Cómo ejecutan las computadoras los programas</h1>
+  <p class="subtitle">Lo que el código <i>dice</i> frente a lo que la máquina <i>hace</i></p>
+  <p class="meta">Desarrollo de software asistido por IA · Semestre 1, semana 10</p>
+  <aside class="notes">Este módulo abre la Unidad 3. Todo lo de hoy trata de la brecha entre el código fuente y la máquina: representación, memoria y ejecución.</aside>
+</section>
+
+<section>
+  <h2>Dónde estamos</h2>
+  <div class="pipeline">
+    <div><b>08</b><small>Algoritmos</small></div>
+    <div class="on"><b>09</b><small>Ejecución</small></div>
+    <div><b>10</b><small>Sistemas operativos</small></div>
+    <div><b>11</b><small>Concurrencia</small></div>
+    <div><b>12</b><small>Redes</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Hoy</h4>
+      <ol class="smaller">
+        <li>Bits, bytes y bases</li>
+        <li>Enteros y desbordamiento</li>
+        <li>Punto flotante</li>
+        <li>Texto: Unicode y UTF-8</li>
+        <li>La jerarquía de memoria</li>
+        <li>Del código fuente al programa en ejecución</li>
+        <li>Pila, montículo y recolección de basura</li>
+        <li>El tiempo también son datos</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">Toda demostración de terminal de esta presentación es una <b>salida real</b> capturada en una Mac ARM64 (Apple clang 21, Python 3.12, Node 20). Tus números pueden diferir un poco; las lecciones, no.</div>
+      <div class="callout smaller">Controles de animación: <b>▶</b> reproducir, <b>▶|</b> avanzar un paso. Teclado: <code>]</code> avanzar, <code>[</code> retroceder, <code>\</code> reproducir/pausar.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Por qué importa</h2>
+  <div class="cols c3" style="margin-top:10px">
+    <div class="card fragment"><h4>Ariane 5, 1996</h4>Un flotante de 64 bits se convirtió en un entero de 16 bits que no podía contenerlo. El cohete se autodestruyó 37 segundos después del lanzamiento.</div>
+    <div class="card fragment"><h4>$0.30000000000000004</h4>Carritos de compra, facturas y libros contables que se desvían por una fracción de centavo, lo que suma dinero de verdad.</div>
+    <div class="card fragment"><h4>IDs que cambian</h4>Un ID de usuario de 64 bits analizado por JavaScript se convierte en silencio en un número <i>distinto</i>.</div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="card fragment"><h4>Cadenas de aspecto idéntico</h4>«José» ≠ «José»: los mismos píxeles, bytes distintos. Cuentas duplicadas y búsquedas fallidas.</div>
+    <div class="card fragment"><h4>El precipicio de 100×</h4>Un servicio es rápido hasta que sus datos dejan de caber en la memoria; entonces el rendimiento se desploma.</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:14px"><b>Ninguno de estos errores es visible en el código fuente.</b> Los asistentes de IA escriben al nivel de lo que «dice» y prueban con valores amables como <code>1.0</code> y <code>"hello"</code>.</p>
+  <aside class="notes">Términos para principiantes: flotante = un número con parte decimal almacenado en binario; entero = un número sin parte decimal; analizar (parse) = leer texto y convertirlo en un valor; JavaScript es el lenguaje que se ejecuta en los navegadores web; «memoria» significa la RAM, el almacenamiento de trabajo rápido de la computadora; «código fuente» es el texto que escriben los programadores.</aside>
+</section>
+
+<section>
+  <h2>Objetivos de aprendizaje</h2>
+  <ul class="checks smaller">
+    <li><b>Convertir</b> entre binario, decimal y hexadecimal; explicar los enteros de ancho fijo</li>
+    <li><b>Predecir</b> el desbordamiento de enteros y cómo difiere entre Python, JavaScript, C/Java y las bases de datos</li>
+    <li><b>Explicar</b> los flotantes IEEE 754 lo bastante bien como para predecir errores de redondeo; elegir tipos para dinero e IDs</li>
+    <li><b>Explicar</b> Unicode, UTF-8 y la normalización, y dónde falla el manejo de texto</li>
+    <li><b>Usar</b> la jerarquía de latencias (caché, RAM, SSD, red) para estimar el rendimiento</li>
+    <li><b>Describir</b> la compilación, la interpretación, el bytecode, la compilación JIT y la pila frente al montículo</li>
+    <li><b>Explicar</b> la recolección de basura y diagnosticar fugas en lenguajes con recolección de basura</li>
+    <li><b>Manejar</b> el tiempo correctamente: UTC, zonas horarias, relojes de pared frente a relojes monótonos</li>
+  </ul>
+</section>
+
+<!-- ============================================================ BITS -->
+<section class="section-slide">
+  <h2>1 · Bits, bytes y bases</h2>
+  <p>Todo son números. Los números son bits.</p>
+</section>
+
+<section>
+  <h2>El binario es valor posicional en base 2</h2>
+  <p class="smaller">Cada bit vale el doble que el que tiene a su derecha. Activa bits y observa el valor.</p>
+  <div id="cells-binary" class="bitgrid"></div>
+  <aside class="notes">Es la misma idea que el valor posicional decimal (unidades, decenas, centenas), pero con potencias de dos. 8 bits = 1 byte = 256 valores (de 0 a 255). Términos para principiantes: un bit es un dígito binario, 0 o 1 (un interruptor apagado o encendido); un byte son 8 bits. «Base 2» significa que cada posición vale una potencia de 2, igual que la base 10 usa potencias de 10.</aside>
+</section>
+
+<section>
+  <h2>Hexadecimal: 4 bits por dígito</h2>
+  <div class="cols w60">
+    <div id="cells-hex" class="bitgrid"></div>
+    <div class="smaller">
+      <p>Un dígito hexadecimal = exactamente 4 bits, así que un byte = dos dígitos hexadecimales: <code>0xff</code> = 255.</p>
+      <p>Verás el hexadecimal en colores (<code>#ff8800</code>), direcciones de memoria, hashes, UUID y volcados de bytes.</p>
+      <table class="smaller">
+        <tr><th>bits</th><th>valores</th><th>≈</th></tr>
+        <tr><td>2¹⁰</td><td>1,024</td><td>10³ (kilo)</td></tr>
+        <tr><td>2²⁰</td><td>1,048,576</td><td>10⁶ (mega)</td></tr>
+        <tr><td>2³⁰</td><td>≈ 1.07 × 10⁹</td><td>10⁹ (giga)</td></tr>
+        <tr><td>2³²</td><td>≈ 4.3 × 10⁹</td><td>«4,300 millones»</td></tr>
+        <tr><td>2⁶⁴</td><td>≈ 1.8 × 10¹⁹</td><td></td></tr>
+      </table>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: el hexadecimal (base 16) usa los dígitos 0-9 y a-f; dirección de memoria = la ubicación numerada de un lugar de la memoria; hash = una huella digital de tamaño fijo de ciertos datos; UUID = un identificador único largo de aspecto aleatorio; «kilo/mega/giga» son mil/millón/mil millones.</aside>
+</section>
+
+<!-- ============================================================ INTEGERS -->
+<section class="section-slide">
+  <h2>2 · Enteros y desbordamiento</h2>
+  <p>Ancho fijo significa rango fijo</p>
+</section>
+
+<section>
+  <h2>Enteros de ancho fijo</h2>
+  <p class="smaller">Un entero <b>sin signo</b> de <i>k</i> bits contiene $0 \ldots 2^k - 1$. Un entero <b>con signo</b> de <i>k</i> bits (complemento a dos) contiene $-2^{k-1} \ldots 2^{k-1} - 1$.</p>
+  <table>
+    <tr><th>Tipo</th><th>Bits</th><th>Rango con signo</th><th>Uso típico</th></tr>
+    <tr><td><code>int8</code> / byte</td><td>8</td><td>−128 … 127</td><td>bytes sin procesar, píxeles</td></tr>
+    <tr><td><code>int16</code></td><td>16</td><td>−32,768 … 32,767</td><td>muestras de audio (y la conversión fatal del Ariane 5)</td></tr>
+    <tr><td><code>int32</code></td><td>32</td><td>−2,147,483,648 … 2,147,483,647</td><td><code>int</code> de Java/C#, muchos <code>INTEGER</code> de SQL</td></tr>
+    <tr><td><code>int64</code></td><td>64</td><td>≈ ±9.2 × 10¹⁸</td><td><code>long</code> de Java, <code>BIGINT</code>, marcas de tiempo en ns</td></tr>
+  </table>
+  <div class="callout warn smaller fragment">Pregunta por cada contador, ID y columna: <b>«¿Cuál es el valor más grande dentro de cinco años?»</b> 2³¹ milisegundos son solo <b>24.9 días</b>.</div>
+  <aside class="notes">Términos para principiantes: «ancho fijo» = el número siempre usa exactamente esa cantidad de bits, así que hay un valor máximo y uno mínimo; con signo = puede ser negativo; sin signo = de cero hacia arriba; BIGINT/INTEGER son tipos de columna de bases de datos (una base de datos almacena registros organizados; Módulo 15); «ns» = nanosegundos, milmillonésimas de segundo.</aside>
+</section>
+
+<section>
+  <h2>Complemento a dos: cómo se almacenan los negativos</h2>
+  <p class="smaller">Para negar: <b>invierte cada bit y luego suma 1</b>. El bit superior vale $-2^{k-1}$ en lugar de $+2^{k-1}$.</p>
+  <div id="cells-twos" class="bitgrid"></div>
+  <aside class="notes">Python lo confirma: bin(-5 &amp; 0xFF) es 0b11111011. Lo bonito: el mismo circuito sumador sirve para números con signo y sin signo. Nunca tendrás que hacerlo a mano en el trabajo, pero explica por qué el desbordamiento da la vuelta hasta un número negativo grande.</aside>
+</section>
+
+<section>
+  <h2>El desbordamiento da la vuelta</h2>
+  <div class="cols w60 middle">
+    <div id="wheel"></div>
+    <div class="smaller">
+      <p>Un entero de 4 bits con signo tiene solo 16 casillas: −8 … 7. Sumar 1 al valor más grande cae en el más pequeño.</p>
+      <p>32 bits: <code>2,147,483,647 + 1 → −2,147,483,648</code>.</p>
+      <div class="callout bad">En C/C++, el desbordamiento con signo es <b>comportamiento indefinido</b>: el compilador puede asumir que nunca ocurre y optimizar tu comprobación de límites hasta eliminarla.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: desbordamiento = un resultado demasiado grande para los bits disponibles; «comportamiento indefinido» = el lenguaje no promete nada sobre lo que ocurre; un compilador es el programa que traduce el código fuente a instrucciones de máquina (diapositivas 30-33).</aside>
+</section>
+
+<section>
+  <h2>Demo: desbordamiento entre lenguajes</h2>
+  <div id="term-int"></div>
+  <aside class="notes">Salidas reales. ctypes simula desde Python los tipos de ancho fijo de C. El ejemplo de Node es el clásico: JSON.parse convierte un ID de 64 bits en un flotante y lo redondea en silencio a un número par vecino. Términos para principiantes: ctypes = un módulo de Python que ofrece números de tamaño fijo al estilo de C; Node es un programa que ejecuta JavaScript fuera de un navegador; JSON es un formato de texto para enviar datos estructurados entre programas.</aside>
+</section>
+
+<section>
+  <h2>El mismo número, distintos lenguajes</h2>
+  <table class="smaller">
+    <tr><th>Lenguaje / sistema</th><th>Comportamiento de los enteros</th></tr>
+    <tr><td>Python</td><td>Precisión arbitraria. Nunca se desborda; solo se vuelve más lento.</td></tr>
+    <tr><td>JavaScript</td><td>Los números son flotantes de 64 bits. Exactos solo hasta $2^{53} - 1$ = 9,007,199,254,740,991. Más allá, pérdida de precisión en silencio.</td></tr>
+    <tr><td>Java, C#, Go</td><td>Ancho fijo; dan la vuelta al desbordarse.</td></tr>
+    <tr><td>C / C++</td><td>El desbordamiento con signo es comportamiento indefinido.</td></tr>
+    <tr><td>Bases de datos SQL</td><td><code>INTEGER</code> suele ser de 32 bits; los valores demasiado grandes dan error o se truncan, según la configuración.</td></tr>
+  </table>
+  <div class="callout smaller fragment">Los sistemas con varios lenguajes heredan el eslabón <b>más débil</b>. Back end en Python + front end en JavaScript = IDs de 53 bits a menos que <b>envíes los IDs grandes como cadenas</b> (Twitter añadió <code>id_str</code> exactamente por esta razón).</div>
+  <aside class="notes">Términos para principiantes: un back end es el programa del lado del servidor; un front end es la parte que ve el usuario, aquí en el navegador; «enviar los IDs como cadenas» significa ponerlos entre comillas para que se traten como texto y no como números.</aside>
+</section>
+
+<!-- ============================================================ FLOATS -->
+<section class="section-slide">
+  <h2>3 · Punto flotante</h2>
+  <p>Notación científica, en base 2, con 53 bits de precisión</p>
+</section>
+
+<section>
+  <h2>Anatomía de un flotante de 64 bits</h2>
+  <p class="smaller">$\text{valor} = (-1)^{\text{signo}} \times 1.\text{fracción}_2 \times 2^{\text{exponente} - 1023}$. Estos son los bits reales de <code>0.1</code>:</p>
+  <div id="cells-floatbits"></div>
+  <aside class="notes">Bits obtenidos con struct.pack('>d', 0.1). Exponente 01111111011 = 1019, menos el sesgo 1023 = -4. La fracción es 1001 1001 1001 … repetida, redondeada al final (…1010). Ese redondeo es la razón por la que 0.1 no es exactamente 0.1. En Python: (0.1).hex() = 0x1.999999999999ap-4. Términos para principiantes: IEEE 754 es el estándar que define cómo casi todas las computadoras almacenan números con punto decimal; signo, exponente y fracción son las tres partes, como la notación científica (1.5 x 10^3) en base 2; el «sesgo» (bias) es un desplazamiento fijo que se suma al exponente.</aside>
+</section>
+
+<section>
+  <h2>Por qué 0.1 no puede ser exacto</h2>
+  <p class="smaller">Convierte una fracción a binario duplicándola repetidamente: la parte entera es el siguiente bit. Con 0.1 el patrón <b>se repite para siempre</b>, igual que 1/3 = 0.333… en decimal.</p>
+  <div id="cells-tenth"></div>
+</section>
+
+<section>
+  <h2>Las separaciones entre flotantes crecen con el tamaño</h2>
+  <p class="smaller">Solo hay 2⁵² flotantes entre cada par de potencias de dos. La separación entre vecinos (un «ulp») se duplica con cada potencia de dos.</p>
+  <div id="plot-ulp"></div>
+  <aside class="notes">En 1e16 la separación entre dobles adyacentes es 2, así que 1e16 + 1 se redondea de vuelta a 1e16. Por eso los enteros por encima de 2^53 no son exactos en JavaScript: la separación supera 1. Términos para principiantes: ulp = «unit in the last place» (unidad en el último lugar), la separación entre un flotante y el siguiente; la separación crece a medida que los números se hacen más grandes, así que los flotantes grandes no pueden representar todos los enteros.</aside>
+</section>
+
+<section>
+  <h2>Demo: flotantes en Python real</h2>
+  <div id="term-float"></div>
+</section>
+
+<section>
+  <h2>Dinero: nunca flotantes</h2>
+  <div class="cols">
+    <div id="term-money"></div>
+    <div class="smaller">
+      <ul>
+        <li>Guarda <b>unidades menores enteras</b> (centavos) o un <b>tipo decimal</b> (<code>Decimal</code>, <code>NUMERIC</code> de SQL)</li>
+        <li>Decide la <b>regla de redondeo</b> de forma explícita: ¿half-up? ¿bancario? ¿por línea o por pedido?</li>
+        <li>Ojo: <code>round(2.675, 2) == 2.67</code> porque 2.675 en realidad es 2.67499999…</li>
+      </ul>
+      <div class="callout ok">Los flotantes están bien para <b>mediciones</b>: estadística, gráficos, aprendizaje automático, datos de sensores. En cualquier lugar donde un pequeño error relativo sea aceptable.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: unidades menores = la unidad monetaria más pequeña (centavos); Decimal / NUMERIC de SQL almacenan dígitos en base 10 de forma exacta; el redondeo bancario redondea una mitad exacta al dígito par más cercano; half-up redondea .5 hacia arriba.</aside>
+</section>
+
+<section>
+  <h2>Reglas para los flotantes</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li><b>Nunca compares con <code>==</code>.</b> Usa <code>math.isclose(a, b, rel_tol=1e-9)</code>.</li>
+      <li><b>Nunca guardes dinero en flotantes.</b></li>
+      <li><b>Cuidado con grande + pequeño.</b> <code>1e16 + 1 == 1e16</code>. Usa <code>math.fsum</code> para sumas largas.</li>
+      <li><b>Valores especiales:</b> <code>inf</code>, <code>-inf</code>, <code>NaN</code>.</li>
+    </ol>
+    <div class="callout bad smaller">
+      <b>NaN es contagioso y rompe la igualdad.</b><br>
+      <code>NaN != NaN</code> es <code>True</code>, así que la ordenación, la deduplicación, la pertenencia a conjuntos y las comprobaciones con <code>==</code> se comportan mal (el Módulo 08 mostró una ordenación que devolvía basura). JSON no puede representar NaN ni inf en absoluto; muchos codificadores emiten JSON no válido.
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: NaN = «not a number» (no es un número); inf = infinito; deduplicación = eliminar duplicados; un conjunto es una colección que no guarda duplicados.</aside>
+</section>
+
+<!-- ============================================================ TEXT -->
+<section class="section-slide">
+  <h2>4 · Texto: Unicode y UTF-8</h2>
+  <p>El texto también son números</p>
+</section>
+
+<section>
+  <h2>Puntos de código → bytes</h2>
+  <p class="smaller">Unicode da a cada carácter un número (un <b>punto de código</b>). UTF-8 lo codifica con 1–4 bytes. Salida real de <code>.encode('utf-8')</code>:</p>
+  <div id="cells-utf8"></div>
+  <aside class="notes">Términos para principiantes: Unicode es la lista que da a cada carácter un número (punto de código); UTF-8 es la regla que convierte esos números en 1-4 bytes para almacenarlos; ASCII es el antiguo subconjunto solo para inglés.</aside>
+</section>
+
+<section>
+  <h2>Cómo empaqueta UTF-8 un punto de código</h2>
+  <p class="smaller">Los bits de prefijo indican cuántos bytes siguen. Codificación de <b>é</b> = U+00E9:</p>
+  <div id="cells-utf8bits" class="bitgrid"></div>
+  <aside class="notes">ASCII sigue ocupando 1 byte (0xxxxxxx), por eso el texto en inglés sencillo es idéntico en ASCII y en UTF-8. Los bytes de continuación siempre empiezan con 10, por eso truncar a la mitad produce una secuencia no válida. Términos para principiantes: «byte de continuación» = un byte siguiente de un carácter de varios bytes; «secuencia no válida» = bytes que no se decodifican en ningún carácter.</aside>
+</section>
+
+<section>
+  <h2>Demo: dónde falla el texto</h2>
+  <div id="term-text"></div>
+</section>
+
+<section>
+  <h2>Trampas del texto, en resumen</h2>
+  <table class="tiny">
+    <tr><th>Problema</th><th>Ejemplo</th><th>Solución</th></tr>
+    <tr><td>Bytes frente a caracteres</td><td>«é» son 2 bytes; una columna de 10 <i>bytes</i> no puede contener 10 caracteres con acento</td><td>Ten claro a qué límite te refieres</td></tr>
+    <tr><td>¿Qué es un «carácter»?</td><td><code>len("👍🏽") == 2</code>; en JS <code>"😀".length === 2</code></td><td>Cuenta los grupos de grafemas para los límites de cara al usuario</td></tr>
+    <tr><td>Normalización</td><td>U+00E9 frente a «e» + U+0301: se ven idénticos, <code>==</code> es False</td><td><code>unicodedata.normalize("NFC", s)</code> para identificadores</td></tr>
+    <tr><td>Mayúsculas y minúsculas</td><td><code>"ß".upper() == "SS"</code>; la ı turca sin punto</td><td><code>str.casefold()</code> para comparar</td></tr>
+    <tr><td>Mojibake</td><td>«cafÃ©»: UTF-8 leído como Latin-1</td><td>Pasa siempre <code>encoding="utf-8"</code></td></tr>
+    <tr><td>Truncamiento</td><td>Cortar bytes a mitad de un carácter → UTF-8 no válido</td><td>Trunca caracteres, no bytes</td></tr>
+    <tr><td>Caracteres parecidos</td><td>La «а» cirílica frente a la «a» latina en nombres de usuario</td><td>Problema de seguridad (Módulo 18)</td></tr>
+  </table>
+  <aside class="notes">Términos para principiantes: normalización = convertir a una única forma canónica las escrituras equivalentes de un mismo texto; casefold = una comparación sin distinguir mayúsculas de minúsculas hecha correctamente para todos los idiomas; grupo de grafemas = lo que un usuario ve como un solo carácter; mojibake = texto ilegible por decodificar con la codificación equivocada; Latin-1 es una codificación antigua de un solo byte; homoglifo = carácter parecido a otro.</aside>
+</section>
+
+<!-- ============================================================ MEMORY HIERARCHY -->
+<section class="section-slide">
+  <h2>5 · La jerarquía de memoria</h2>
+  <p>Calcular es barato. Traer datos no lo es.</p>
+</section>
+
+<section>
+  <h2>Números de latencia que todo ingeniero debería conocer</h2>
+  <p class="smaller">Escala logarítmica. Órdenes de magnitud aproximados; las cifras reales varían según el hardware. Columna derecha: si 1 ns fuera 1 segundo.</p>
+  <div id="lat-bars"></div>
+  <aside class="notes">Avanza despacio. El salto de la RAM a la red es el que más importa en el trabajo diario: una llamada entre regiones cuesta tanto como aproximadamente un millón de accesos a la RAM. Términos para principiantes: latencia = cuánto tarda una operación; registro y caché = memoria diminuta y muy rápida dentro o junto a la CPU (el chip que ejecuta las instrucciones); RAM = memoria principal; SSD = unidad de estado sólido, almacenamiento flash para archivos; NVMe = una conexión rápida para SSD; «centro de datos» = un edificio lleno de servidores; µs = millonésima de segundo, ms = milésima.</aside>
+</section>
+
+<section>
+  <h2>Las cachés cargan la memoria en líneas</h2>
+  <p class="smaller">La CPU trae una <b>línea de caché</b> completa cada vez (64 bytes en la mayoría de los chips x86, 128 en los Apple serie M). Los vecinos llegan gratis.</p>
+  <div id="cells-cache"></div>
+  <aside class="notes">Términos para principiantes: una línea de caché es el bloque de memoria que la CPU carga de una vez; «fallo de caché» (cache miss) significa que el dato no estaba en la caché rápida y hubo que traerlo de la RAM, más lenta; x86 y Apple serie M son dos familias de CPU.</aside>
+</section>
+
+<section>
+  <h2>Demo: el mismo trabajo, distinto orden</h2>
+  <div class="cols w60">
+    <div id="term-locality"></div>
+    <div class="smaller">
+      <p>Suma una cuadrícula de 4096 × 4096 enteros (64 MB) de dos maneras. Las mismas sumas, el mismo resultado.</p>
+      <p>El <b>orden por filas</b> recorre la memoria de forma secuencial. El <b>orden por columnas</b> salta 16 KB en cada paso, así que casi todos los accesos son fallos de caché.</p>
+      <p class="good">≈ 10× de diferencia, solo por la disposición en memoria.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Consecuencias que sí usarás</h2>
+  <div class="cols c3">
+    <div class="card"><h4>La localidad importa</h4>Los arreglos contiguos superan a las estructuras que siguen punteros (listas enlazadas, árboles de objetos pequeños) mucho más a menudo de lo que sugiere el Big-O (Módulo 07).</div>
+    <div class="card"><h4>Caber en memoria es un precipicio</h4>Conjunto de trabajo en RAM: rápido. Desbordado al disco (swapping): el rendimiento puede desplomarse 100×.</div>
+    <div class="card"><h4>La red es lo más lento</h4>Agrupa las llamadas de red. Una consulta a la base de datos dentro de un bucle es el error de rendimiento más común en el código escrito por IA.</div>
+  </div>
+  <div id="plot-cliff"></div>
+  <aside class="notes">Términos para principiantes: contiguo = almacenado uno junto a otro; seguir punteros = seguir referencias dispersas por la memoria; lista enlazada y árbol = estructuras de datos formadas por objetos pequeños que se apuntan entre sí (Módulo 07); conjunto de trabajo = los datos que un programa está usando activamente; swapping = el sistema operativo mueve memoria al disco cuando la RAM está llena (Módulo 10).</aside>
+</section>
+
+<!-- ============================================================ EXECUTION -->
+<section class="section-slide">
+  <h2>6 · Del código fuente al programa en ejecución</h2>
+  <p>La CPU solo ejecuta código máquina</p>
+</section>
+
+<section>
+  <h2>Tres maneras de llegar al código máquina</h2>
+  <table class="smaller">
+    <tr><th></th><th>Compilado anticipadamente</th><th>Interpretado (VM de bytecode)</th><th>Compilado JIT</th></tr>
+    <tr><td>Ejemplos</td><td>C, C++, Rust, Go</td><td>CPython, Ruby</td><td>Java (JVM), JavaScript (V8), PyPy</td></tr>
+    <tr><td>Cuándo se traduce</td><td>Antes de ejecutar</td><td>A bytecode, y luego se ejecuta una instrucción a la vez</td><td>Primero se interpreta; el código caliente se compila en tiempo de ejecución</td></tr>
+    <tr><td>Velocidad</td><td>Rápido desde el principio</td><td>A menudo 10–100× más lento en bucles intensivos</td><td>Rápido <b>tras el calentamiento</b></td></tr>
+    <tr><td>Errores detectados</td><td>Muchos en tiempo de compilación</td><td>En tiempo de ejecución</td><td>Depende del lenguaje</td></tr>
+    <tr><td>Portabilidad</td><td>Recompilar por plataforma (ARM frente a x86)</td><td>Se ejecuta donde se ejecute la VM</td><td>Se ejecuta donde se ejecute la VM</td></tr>
+  </table>
+  <aside class="notes">Términos para principiantes: código máquina = las instrucciones binarias que ejecuta una CPU; AOT = compilado a código máquina antes de ejecutar; VM (máquina virtual) = un programa que simula una computadora sencilla para ejecutar bytecode; bytecode = instrucciones compactas para esa VM; JIT = «just in time» (justo a tiempo), compilado mientras se ejecuta; CPython es el Python estándar; la JVM ejecuta Java; V8 ejecuta JavaScript en Chrome; ARM y x86 son familias de CPU que necesitan código máquina distinto.</aside>
+</section>
+
+<section>
+  <h2>Demo: el pipeline de C, etapa por etapa</h2>
+  <div id="frames-c" class="stage-out"></div>
+  <aside class="notes">Todas las salidas son reales: clang -E, clang -S con -O0, nm sobre el archivo objeto y la ejecución del binario enlazado. Avanza paso a paso y señala qué añade cada etapa. Términos para principiantes: clang es un compilador de C; las etapas son: preprocesamiento (pegar los archivos #include, expandir macros), compilación a ensamblador (instrucciones de máquina legibles), ensamblado en un archivo objeto (código máquina de un archivo fuente, con huecos para las referencias externas) y enlazado (unir archivos objeto y bibliotecas en un único programa ejecutable). Un símbolo es el nombre de una función o variable dentro de un archivo objeto.</aside>
+</section>
+
+<section>
+  <h2>Lo que hizo el optimizador</h2>
+  <div class="cols asm-cols">
+    <div>
+      <h4>-O0: una traducción literal</h4>
+<pre><code class="language-x86asm" data-trim>
+_scaled_sum:
+	sub	sp, sp, #16
+	str	w0, [sp, #12]     ; n -> stack
+	str	wzr, [sp, #8]     ; total = 0
+	mov	w8, #1
+	str	w8, [sp, #4]      ; i = 1
+	b	LBB0_1
+LBB0_1:                   ; loop test
+	ldr	w8, [sp, #4]
+	ldr	w9, [sp, #12]
+	subs	w8, w8, w9
+	b.gt	LBB0_4
+	b	LBB0_2
+LBB0_2:                   ; total += i * 3
+	ldr	w8, [sp, #4]
+	mov	w9, #3
+	mul	w9, w8, w9
+	ldr	w8, [sp, #8]
+	add	w8, w8, w9
+	str	w8, [sp, #8]
+	b	LBB0_3
+LBB0_3:                   ; i++
+	ldr	w8, [sp, #4]
+	add	w8, w8, #1
+	str	w8, [sp, #4]
+	b	LBB0_1
+LBB0_4:
+	ldr	w0, [sp, #8]
+	add	sp, sp, #16
+	ret
+</code></pre>
+    </div>
+    <div>
+      <h4>-O2: el bucle desapareció</h4>
+<pre><code class="language-x86asm" data-trim>
+_scaled_sum:
+	subs	w8, w0, #1
+	b.lt	LBB0_2            ; n &lt; 1 -> return 0
+	mov	w9, #6
+	sub	w10, w0, #2
+	umull	x8, w8, w10
+	lsr	x8, x8, #1
+	add	w8, w8, w8, lsl #1
+	madd	w8, w0, w9, w8
+	sub	w0, w8, #3
+	ret
+LBB0_2:
+	mov	w0, #0
+	ret
+</code></pre>
+      <div class="callout smaller">El compilador reconoció $\sum_{i=1}^{n} 3i$ y reemplazó el bucle por una fórmula cerrada: <b>O(n) se volvió O(1)</b>. Ensamblador ARM64; los comentarios tras <code>;</code> en el listado -O0 son nuestros, las instrucciones son reales.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: ensamblador = la forma de texto legible de las instrucciones de máquina; -O0 y -O2 son opciones del compilador que significan «sin optimización» y «optimizar»; los registros (w8, w9, x8) son las diminutas ranuras de almacenamiento con nombre de la CPU; la pila aquí es la pila de llamadas (diapositiva 43); «fórmula cerrada» = un cálculo directo que sustituye a un bucle.</aside>
+</section>
+
+<section>
+  <h2>El enlazador conecta las piezas</h2>
+  <p class="smaller"><code>nm</code> muestra los símbolos de cada archivo objeto: <b>T</b> = definido aquí, <b>U</b> = indefinido, hace falta de otro lugar.</p>
+  <div id="graph-link"></div>
+  <aside class="notes">Términos para principiantes: el enlazador (linker) une archivos objeto y bibliotecas en un único programa haciendo coincidir cada símbolo «indefinido» con un lugar donde está definido; una biblioteca es un paquete de código reutilizable escrito por otras personas.</aside>
+</section>
+
+<section>
+  <h2>Demo: cuando falla el enlazado</h2>
+  <div id="term-link"></div>
+  <div class="callout ai smaller">Cuando una IA dice «añade esta función» y obtienes <code>Undefined symbols</code> o <code>undefined reference</code>, el código se compiló bien. Un archivo o una biblioteca no se incluyó en la compilación. Es un problema de configuración de la compilación, no un error del código.</div>
+</section>
+
+<section>
+  <h2>Demo: el pipeline de Python</h2>
+  <div id="frames-py" class="stage-out"></div>
+  <aside class="notes">Salidas reales de python3.12: python -m tokenize, ast.dump con indent=2 y dis.dis. CPython guarda el bytecode en caché en archivos __pycache__/*.pyc. Términos para principiantes: tokenizar = dividir el texto fuente en palabras y símbolos; el analizador sintáctico (parser) construye un árbol (AST, árbol de sintaxis abstracta) que muestra cómo se anidan; dis (desensamblador) imprime el bytecode; los archivos .pyc son bytecode en caché; __pycache__ es la carpeta donde Python los guarda.</aside>
+</section>
+
+<section>
+  <h2>El árbol de sintaxis de <code>total += i * 3</code></h2>
+  <p class="smaller">El analizador convierte los tokens en un árbol. La precedencia de operadores (× antes que +) ahora es <b>estructura</b>, no texto.</p>
+  <div id="graph-ast"></div>
+</section>
+
+<section>
+  <h2>El intérprete es una máquina de pila</h2>
+  <p class="smaller">Avanzamos por el bytecode real de <code>total += i * 3</code> con <code>total = 3</code>, <code>i = 2</code>. Cada instrucción hace push o pop en la <b>pila de valores</b>.</p>
+  <div id="trace-bytecode"></div>
+  <aside class="notes">Cada una de estas instrucciones pasa por el bucle principal del intérprete: obtener el opcode, despacharlo, comprobar los tipos en tiempo de ejecución, reservar los objetos de resultado. Esa sobrecarga por instrucción es la razón por la que los bucles en Python puro son lentos. Términos para principiantes: una «máquina de pila» mantiene un montón de valores: las instrucciones hacen push de valores y pop para sacarlos; ese montón es la «pila de valores», distinta de la pila de llamadas.</aside>
+</section>
+
+<section>
+  <h2>Por qué los bucles en Python puro son lentos</h2>
+  <div class="cols w60">
+    <div id="term-numpy"></div>
+    <div class="smaller">
+      <p>La misma suma de 10 millones de enteros. El bucle de Python ejecuta ~6 instrucciones de bytecode por iteración, cada una con comprobaciones de tipo y reserva de objetos.</p>
+      <p>NumPy ejecuta un único bucle compilado en C sobre un arreglo contiguo de enteros crudos de 64 bits.</p>
+      <div class="callout ai">La IA escribe con gusto bucles en Python puro sobre 10⁸ elementos. Vectoriza (NumPy) o traslada el trabajo a la base de datos.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: NumPy es una biblioteca de cálculo rápido con arreglos escrita en C; «vectorizar» = hacer el trabajo sobre un arreglo entero de una vez; reserva (allocation) = apartar memoria para un objeto nuevo.</aside>
+</section>
+
+<section>
+  <h2>Compilación JIT (ilustrativo)</h2>
+  <p class="smaller">Los motores de JavaScript como V8 empiezan interpretando, cuentan con qué frecuencia se ejecuta el código y compilan las funciones <b>calientes</b> con optimizaciones basadas en los tipos que han visto.</p>
+  <div id="graph-jit"></div>
+  <div class="callout smaller">Por eso los benchmarks necesitan <b>ejecuciones de calentamiento</b> (Módulo 06): las primeras mil llamadas miden el intérprete, no el código optimizado.</div>
+  <aside class="notes">Términos para principiantes: el código «caliente» se ejecuta con mucha frecuencia; calentamiento = el periodo inicial antes de que el JIT haya optimizado; benchmark = una prueba de medición de tiempo.</aside>
+</section>
+
+<section>
+  <h2>Tipado estático frente a dinámico</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>Estático</b> (Java, Go, Rust, TypeScript): los tipos se comprueban <b>antes</b> de ejecutar.</p>
+      <p><b>Dinámico</b> (Python, JavaScript): los tipos se comprueban <b>en tiempo de ejecución</b>, cuando se ejecuta la línea errónea. Quizá en producción.</p>
+      <p>Las <b>anotaciones de tipo</b> de Python + un verificador (<code>mypy</code>, <code>pyright</code>) te dan comprobación estática gratis.</p>
+    </div>
+    <div>
+<pre><code class="language-python" data-trim>
+def total_cents(prices: list[int]) -> int:
+    return sum(prices)
+
+# An AI "fix" elsewhere in the codebase:
+total_cents([19.99, 5.00])
+# A type checker flags this before it runs:
+# list[float] is not list[int]
+</code></pre>
+      <div class="callout ok smaller">Para el código generado por IA, un verificador de tipos es un <b>revisor automático y gratuito</b>. Actívalo en CI (Módulo 20).</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: tipo = la clase de valor (número, texto, lista); una anotación de tipo es una etiqueta opcional como x: int; mypy y pyright son herramientas que leen el código e informan de incoherencias de tipos sin ejecutarlo; CI (integración continua, Módulo 20) ejecuta comprobaciones automáticamente en cada cambio.</aside>
+</section>
+
+<!-- ============================================================ STACK & HEAP -->
+<section class="section-slide">
+  <h2>7 · Pila, montículo y recolección de basura</h2>
+  <p>Dónde viven realmente tus variables</p>
+</section>
+
+<section>
+  <h2>Marcos de pila y objetos del montículo</h2>
+  <p class="smaller">En Python, las variables son <b>nombres en la pila</b> enlazados a <b>referencias a objetos en el montículo</b>.</p>
+  <div id="graph-stackheap"></div>
+  <aside class="notes">La pila es pequeña (1–8 MB por hilo), rápida, y se libera automáticamente cuando una función retorna. El montículo contiene todo lo que tiene un tiempo de vida no ligado a una sola llamada. Fíjate en que y = x copia la referencia, no la lista. Eso es aliasing (Módulo 07). Salida real de Python: tras y.append(4), x es [1, 2, 3, 4]. Términos para principiantes: pila = memoria rápida para las variables locales de cada llamada a función en ejecución, liberada automáticamente al retornar; montículo = memoria para objetos de vida más larga; referencia = un puntero que indica dónde vive un objeto; hilo = una línea de ejecución independiente dentro de un programa (Módulo 11); alias = dos nombres para el mismo objeto.</aside>
+</section>
+
+<section>
+  <h2>¿Quién libera la memoria del montículo?</h2>
+  <table class="smaller">
+    <tr><th>Estrategia</th><th>Lenguajes</th><th>Cómo</th><th>Modo de fallo</th></tr>
+    <tr><td>Manual</td><td>C</td><td><code>malloc</code> / <code>free</code></td><td>Fugas; agujeros de seguridad por <b>use-after-free</b></td></tr>
+    <tr><td>Conteo de referencias</td><td>CPython, Swift</td><td>Se libera cuando la cuenta llega a 0</td><td>Los ciclos necesitan un recolector aparte</td></tr>
+    <tr><td>GC por rastreo</td><td>Java, Go, JS, C#</td><td>Marca todo lo alcanzable desde las raíces, libera el resto</td><td>Pausas del GC → picos de latencia (Módulo 19)</td></tr>
+    <tr><td>Propiedad (ownership)</td><td>Rust</td><td>El compilador demuestra cuándo liberar</td><td>Curva de aprendizaje más empinada</td></tr>
+  </table>
+  <p class="smaller fragment">Los errores de seguridad de memoria son una gran parte de las vulnerabilidades de seguridad graves, y por eso gobiernos y grandes empresas impulsan ahora los <b>lenguajes con seguridad de memoria</b> para el código nuevo.</p>
+  <aside class="notes">Términos para principiantes: malloc/free = pedir/devolver memoria en C; fuga = memoria que nunca se devuelve; use-after-free = usar memoria que ya se devolvió; conteo de referencias = cada objeto lleva la cuenta de cuántas cosas apuntan a él; «raíces» = las variables globales y la pila, desde donde empieza la alcanzabilidad; latencia = retraso.</aside>
+</section>
+
+<section>
+  <h2>Conteo de referencias</h2>
+  <div id="graph-refcount"></div>
+</section>
+
+<section>
+  <h2>GC por rastreo: marcar desde las raíces</h2>
+  <div id="graph-gc"></div>
+</section>
+
+<section>
+  <h2>La recolección de basura no previene las fugas</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">Si <b>algo sigue haciendo referencia</b> a un objeto, este permanece vivo para siempre.</p>
+      <ul class="smaller">
+        <li>Cachés sin límite de tamaño ni caducidad</li>
+        <li>Oyentes de eventos que se añaden pero nunca se eliminan</li>
+        <li>Registros globales indexados por solicitud o por usuario</li>
+        <li>Objetos grandes capturados en clausuras</li>
+      </ul>
+<pre><code class="language-python" data-trim>
+_cache = {}
+def get_user(user_id):
+    if user_id not in _cache:        # grows forever
+        _cache[user_id] = load(user_id)
+    return _cache[user_id]
+</code></pre>
+    </div>
+    <div id="plot-leak"></div>
+  </div>
+  <aside class="notes">Términos para principiantes: un oyente/callback es una función registrada para ejecutarse cuando ocurre algo; una clausura es una función que recuerda variables del lugar donde se definió; un registro es una tabla de búsqueda compartida; «caché» aquí significa resultados guardados, no la caché de la CPU.</aside>
+</section>
+
+<!-- ============================================================ TIME -->
+<section class="section-slide">
+  <h2>8 · El tiempo también son datos</h2>
+  <p>Una fuente clásica de incidentes en producción</p>
+</section>
+
+<section>
+  <h2>Cómo almacenar el tiempo correctamente</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Tiempo Unix</b>: segundos desde 1970-01-01 00:00 UTC. Un solo número, sin zona horaria. La forma correcta de almacenar un <b>instante</b>.</li>
+      <li><b>Almacena en UTC, muestra en hora local.</b> Convierte en los bordes.</li>
+      <li>Usa datetimes con zona horaria (<b>aware</b>): <code>datetime.now(timezone.utc)</code>, nunca un <code>datetime.now()</code> a secas.</li>
+      <li>Las zonas horarias son políticas. Usa la base de datos IANA (<code>zoneinfo</code>), nunca desfases escritos a mano como <code>-5</code>.</li>
+    </ul>
+    <div id="term-2038"></div>
+  </div>
+  <aside class="notes">Términos para principiantes: UTC = la zona horaria de referencia mundial; tiempo Unix = segundos desde 1970-01-01 UTC; datetime «naive» (ingenuo) = no tiene zona horaria asociada; «aware» = sí la tiene; la base de datos IANA = la lista compartida con las reglas de cada zona horaria.</aside>
+</section>
+
+<section>
+  <h2>Demo: una trampa del horario de verano en Python real</h2>
+  <div class="cols w60">
+    <div id="term-dst"></div>
+    <div class="smaller">
+      <p>El 2025-03-09 los relojes de Nueva York saltaron de la 01:59 a las 03:00. Así que de 01:00 a 03:00 es <b>una</b> hora real.</p>
+      <p>Python resta dos datetimes que comparten un <code>tzinfo</code> como horas de <b>reloj de pared</b> y obtiene 2 horas. Convertir primero a UTC da el tiempo transcurrido real.</p>
+      <div class="callout ai">Pídele a una IA «horas entre dos horas locales» y normalmente obtendrás la respuesta de 2 horas. Prueba a través de un límite de horario de verano.</div>
+    </div>
+  </div>
+  <aside class="notes">Términos para principiantes: DST = horario de verano (daylight saving time); tzinfo = la zona horaria asociada a un datetime de Python; «hora de reloj de pared» = la hora que muestra un reloj colgado en la pared.</aside>
+</section>
+
+<section>
+  <h2>Reloj de pared frente a reloj monótono (ilustrativo)</h2>
+  <p class="smaller">Una corrección de NTP atrasa el reloj de pared 2 segundos a mitad de una solicitud. Un tiempo de espera medido con <code>time.time()</code> ahora es incorrecto; <code>time.monotonic()</code> solo avanza.</p>
+  <div id="plot-clock"></div>
+  <aside class="notes">Términos para principiantes: NTP = protocolo de tiempo de red (network time protocol), la forma en que una computadora corrige su reloj por la red; reloj de pared = la hora del sistema, que se puede ajustar; reloj monótono = un contador que solo avanza, para medir duraciones.</aside>
+</section>
+
+<section>
+  <h2>Los relojes de distintas máquinas no coinciden (ilustrativo)</h2>
+  <p class="smaller">El reloj del servidor B va 40 ms atrasado. Ordenar los eventos por marca de tiempo coloca la respuesta <b>antes</b> de la solicitud.</p>
+  <div id="seq-clock"></div>
+  <div class="callout smaller">No ordenes eventos entre máquinas solo por la marca de tiempo del reloj de pared. Usa números de secuencia, una única fuente de orden o relojes lógicos (Módulo 24).</div>
+  <aside class="notes">Términos para principiantes: «reloj lógico» = un contador que sirve para ordenar eventos sin fiarse del tiempo real.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Lo que omitimos (y por qué)</h2>
+  <ul class="crosses smaller">
+    <li><b>Escribir ensamblador.</b> Ahora puedes reconocer lo que produce un compilador; escribirlo no es una habilidad de nivel inicial.</li>
+    <li><b>Lógica digital y diseño de CPU</b> (pipelines, predicción de saltos). Rara vez accionables fuera de la ingeniería de rendimiento. Conservamos la jerarquía de latencias, que <i>sí</i> es accionable.</li>
+    <li><b>Detalles de los flotantes a nivel de bits</b> más allá de «53 bits de precisión» y sus consecuencias.</li>
+    <li><b>Escribir un compilador o un intérprete.</b> Una excelente optativa; aquí solo necesitamos el modelo de ejecución.</li>
+    <li><b>Administración manual de memoria en C.</b> Explicamos por qué es peligrosa; no la practicamos.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Cómo se equivoca la IA en esto</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Detectar / prevenir</th></tr>
+    <tr><td>Flotantes para dinero</td><td><code>price: float</code>, <code>sum(prices)</code></td><td>Exige <code>Decimal</code> o centavos enteros en la especificación</td></tr>
+    <tr><td>Igualdad de flotantes</td><td><code>if balance == 0.0</code></td><td>Busca <code>==</code> sobre flotantes calculados</td></tr>
+    <tr><td>IDs grandes a través de JavaScript</td><td><code>JSON.parse</code> de IDs de 64 bits</td><td>Los IDs son cadenas en JSON; prueba IDs &gt; 2⁵³</td></tr>
+    <tr><td>Columnas o contadores de 32 bits</td><td>Claves primarias <code>INT</code>, temporizadores de ms de 32 bits</td><td>«¿Cuál es el valor máximo dentro de 5 años?»</td></tr>
+    <tr><td>Ignorar las codificaciones</td><td><code>open(path)</code> sin <code>encoding=</code></td><td>Prueba con no ASCII, emojis, marcas combinantes</td></tr>
+    <tr><td>Datetimes ingenuos</td><td><code>datetime.now()</code>, desfases escritos a mano</td><td>Exige UTC, datetimes con zona horaria, <code>zoneinfo</code></td></tr>
+    <tr><td>Reloj de pared para duraciones</td><td><code>start = time.time()</code> para tiempos de espera</td><td>Exige <code>time.monotonic()</code></td></tr>
+    <tr><td>Memoria sin límite</td><td>Cachés y listas de oyentes que solo crecen</td><td>«¿Qué desaloja esto?»; prueba de resistencia</td></tr>
+    <tr><td>Velocidad de Python = velocidad de C</td><td>Bucles en Python puro sobre 10⁸ elementos</td><td>Vectoriza o traslada el trabajo a la base de datos</td></tr>
+    <tr><td>Solo valores de prueba amables</td><td>Pruebas con 1.0, 2.0, "hello"</td><td>Exige valores adversarios en las especificaciones de las pruebas</td></tr>
+  </table>
+  <aside class="notes">Términos para principiantes: ORM, JSON y términos similares aparecen más adelante; clave primaria INT = una columna de base de datos de enteros de 32 bits que identifica de forma única cada fila.</aside>
+</section>
+
+<section>
+  <h2>Lista de verificación para revisión</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Dinero:</b> ¿centavos enteros o decimal, con una regla de redondeo explícita?</li>
+      <li><b>Flotantes:</b> ¿sin <code>==</code> sobre valores calculados; NaN/inf manejados?</li>
+      <li><b>Enteros:</b> ¿valores máximos considerados; IDs grandes como cadenas para JS?</li>
+      <li><b>Texto:</b> ¿codificación en toda la E/S; NFC para identificadores; <code>casefold()</code>; límites en bytes frente a caracteres?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Tiempo:</b> ¿UTC, datetimes con zona horaria, zonas IANA, monótono para duraciones?</li>
+      <li><b>Memoria:</b> ¿están acotadas las colecciones de larga vida?</li>
+      <li><b>Rendimiento:</b> ¿bucles ajustados en Python puro? ¿Llamadas de red dentro de bucles?</li>
+      <li><b>Pruebas:</b> ¿números grandes, no ASCII, límites del horario de verano?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios de esta semana</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>9.1 Punto flotante y dinero</b><br>Predice las salidas con flotantes y luego pide a un modelo local el total de un carrito de compra con impuestos, sin mencionar el manejo de dinero. Rómpelo y vuelve a darle el prompt con una especificación en centavos enteros.</div>
+    <div class="callout lab smaller"><b>9.2 Enteros entre lenguajes</b><br>Observa el desbordamiento circular de 32 bits y el límite de 2⁵³ de JavaScript. Pide a la IA un servicio en Python más un cliente JS y comprueba si su «corrección» para los IDs grandes realmente funciona.</div>
+  </div>
+  <div class="cols">
+    <div class="callout lab smaller"><b>9.3 Trampas del texto y del tiempo</b><br>Rompe una comprobación de nombres de usuario sin distinguir mayúsculas con «José» escrito de dos maneras y «straße», y luego una función de horas entre dos horas locales a través del horario de verano.</div>
+    <div class="callout lab smaller"><b>9.4 (opcional) Jerarquía de memoria</b><br>Mide el tiempo del acceso secuencial frente al aleatorio en <code>lab/experiments.py</code>, con y sin NumPy.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Un servicio guarda «milisegundos desde el inicio del proceso» en un entero de 32 bits con signo. ¿Cuándo falla?</li>
+      <li class="fragment" data-fragment-index="1">Un panel de JavaScript muestra al usuario 9007199254740993 como 9007199254740992. ¿Por qué, y cuál es la solución?</li>
+      <li class="fragment" data-fragment-index="2">Dos nombres de usuario se ven idénticos, pero la comprobación de «ya está en uso» dice que son distintos. Nombra dos causas posibles.</li>
+      <li class="fragment" data-fragment-index="3">¿Por qué la compilación <code>-O2</code> de <code>scaled_sum</code> puede ser más rápida con <i>n</i> grande sin importar lo rápida que sea la CPU?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Respuestas:</b> (1) Tras 2³¹ ms ≈ <b>24.9 días</b> de funcionamiento continuo da la vuelta a negativo. (2) Los números de JS son flotantes de 64 bits, exactos solo hasta 2⁵³ − 1; envía los IDs como <b>cadenas</b>. (3) Normalización Unicode (acento precompuesto frente a combinante), caracteres parecidos de otra escritura o diferencias de mayúsculas sin <code>casefold()</code>. (4) El optimizador reemplazó el bucle O(n) por una fórmula O(1); hace menos trabajo, no el mismo trabajo más rápido.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas principales</h2>
+  <ul class="checks">
+    <li>Los enteros de ancho fijo <b>dan la vuelta</b>; JavaScript es exacto solo hasta <b>2⁵³</b>. Envía los IDs grandes como cadenas.</li>
+    <li>Los flotantes son <b>aproximaciones</b>: nada de <code>==</code>, nada de dinero. Usa centavos o <code>Decimal</code>.</li>
+    <li>El texto son bytes: <b>normaliza</b>, usa <b>casefold</b> y especifica siempre <b>UTF-8</b></li>
+    <li>La <b>localidad</b> y la <b>jerarquía de latencias</b> explican la mayor parte de la lentitud «misteriosa»</li>
+    <li>Los compiladores traducen y optimizan anticipadamente; CPython ejecuta <b>bytecode</b> en una VM; los JIT necesitan <b>calentamiento</b></li>
+    <li>El GC libera los objetos inalcanzables, pero <b>la basura alcanzable es una fuga</b></li>
+    <li>Almacena <b>UTC</b>; mide las duraciones con un reloj <b>monótono</b></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- binary place value
+  (() => {
+    const weights = [128, 64, 32, 16, 8, 4, 2, 1];
+    const frames = [];
+    const show = (bits, cap) => {
+      const val = bits.reduce((s, b, k) => s + b * weights[k], 0);
+      frames.push({
+        rows: [
+          { label: 'peso', cells: weights.map((w) => ({ v: w, cls: 'ghost' })) },
+          { label: 'bit', cells: bits.map((b) => ({ v: b, cls: b ? 'blue' : '' })), note: `= <b>${val}</b>` },
+        ],
+        caption: cap.replace('$V', val),
+      });
+    };
+    let bits = [0, 0, 0, 0, 0, 0, 0, 0];
+    show(bits, 'Todos los bits apagados: 0');
+    [[7, 'Activa el bit de los 1: $V'], [6, 'Suma el bit de los 2: 1 + 2 = $V'], [4, 'Suma el bit de los 8: 8 + 2 + 1 = $V, que es 1011₂ = once'], [0, 'El bit superior vale 128: 128 + 11 = $V']].forEach(([k, cap]) => { bits = bits.slice(); bits[k] = 1; show(bits, cap); });
+    show([1, 1, 1, 1, 1, 1, 1, 1], 'Los ocho bits encendidos: 128 + 64 + … + 1 = 2⁸ − 1 = $V, el byte más grande');
+    Viz.cells('#cells-binary', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- hex nibbles
+  (() => {
+    const bin = (n, w) => n.toString(2).padStart(w, '0');
+    const frames = [];
+    const color = [0xff, 0x88, 0x00];
+    frames.push({ rows: [{ label: 'byte', cells: [{ v: '11111111', w: 4 }] }], caption: 'Un byte: 8 bits. Difícil de leer.' });
+    frames.push({ rows: [{ label: 'nibbles', cells: [{ v: '1111', cls: 'blue' }, { v: '1111', cls: 'purple' }] }, { label: 'hex', cells: [{ v: 'f', cls: 'blue' }, { v: 'f', cls: 'purple' }] }], caption: 'Se divide en dos mitades de 4 bits. Cada una es un dígito hexadecimal: 1111₂ = 15 = f' });
+    frames.push({ rows: [{ label: 'hex', cells: [{ v: '0xff', w: 2, cls: 'ok' }] }, { label: 'decimal', cells: [{ v: 255, w: 2 }] }], caption: '0xff = 15 × 16 + 15 = 255' });
+    frames.push({
+      html: '<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span style="display:inline-block;width:64px;height:40px;border-radius:8px;background:#ff8800"></span><code>#ff8800</code> naranja</div>',
+      rows: [
+        { label: 'hex', cells: color.map((c) => ({ v: c.toString(16).padStart(2, '0'), sub: ['rojo', 'verde', 'azul'][color.indexOf(c)] })) },
+        { label: 'bits', cells: color.map((c) => ({ v: bin(c, 8), cls: 'dim' })) },
+        { label: 'decimal', cells: color.map((c) => c) },
+      ],
+      caption: 'Un color CSS son tres bytes escritos en hexadecimal: rojo 255, verde 136, azul 0',
+    });
+    Viz.cells('#cells-hex', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- two's complement
+  (() => {
+    const row = (label, bits, cls, note) => ({ label, cells: bits.split('').map((b) => ({ v: b, cls: b === '1' ? cls : '' })), note });
+    Viz.cells('#cells-twos', {
+      interval: 1700,
+      frames: [
+        { rows: [{ label: 'peso', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue', '= 4 + 1 = 5')], caption: 'Empieza con +5 en 8 bits' },
+        { rows: [{ label: 'peso', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('invertir', '11111010', 'amber', 'cada bit invertido')], caption: 'Paso 1: invierte cada bit' },
+        { rows: [{ label: 'peso', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('invertir', '11111010', 'amber'), row('+1', '11111011', 'bad', '= −128 + 123 = <b>−5</b>')], caption: 'Paso 2: suma 1. Al leerlo de vuelta: −128 + 64 + 32 + 16 + 8 + 2 + 1 = −5. Python coincide: bin(-5 &amp; 0xFF) = 0b11111011' },
+        { rows: [{ label: 'peso', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('−5', '11111011', 'bad'), row('suma', '00000000', 'ok', '(el acarreo que sale por arriba se descarta)')], caption: 'Comprobación: 5 + (−5) en binario es 1 00000000. El noveno bit se cae, y queda 0. El mismo sumador sirve para números con signo y sin signo.' },
+        { rows: [{ label: 'peso', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('127', '01111111', 'blue', 'el mayor'), row('−128', '10000000', 'bad', 'el menor')], caption: 'Rango: 01111111 = 127 es el mayor; 10000000 = −128 el menor. Hay un negativo más que positivos.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- overflow wheel (custom)
+  (() => {
+    const vals = Array.from({ length: 16 }, (_, k) => k); // unsigned 0..15 around the circle
+    const signed = (u) => (u >= 8 ? u - 16 : u);
+    const seq = [4, 5, 6, 7, 8, 9];
+    const frames = seq.map((u, k) => ({
+      u,
+      caption: k === 0 ? 'Empieza en 4. Cuenta de 1 en 1…' : u === 8 ? '<b>7 + 1 = −8.</b> 0111 + 1 = 1000: el patrón de bits simplemente cuenta hacia arriba, pero el bit superior ahora significa −8.' : u === 9 ? 'Sigue: −7. Con 32 bits ocurre lo mismo en 2,147,483,647 + 1.' : `${signed(seq[k - 1])} + 1 = ${signed(u)}`,
+    }));
+    Viz.custom('#wheel', {
+      frames, interval: 1300,
+      init(stage) {
+        const s = Viz.util.s;
+        const svg = s('svg', { viewBox: '0 0 440 440', class: 'wheel', style: 'width:100%;max-height:420px' });
+        this.slots = vals.map((u) => {
+          const ang = (u / 16) * 2 * Math.PI - Math.PI / 2;
+          const x = 220 + 165 * Math.cos(ang), y = 220 + 165 * Math.sin(ang);
+          const g = s('g');
+          const c = s('circle', { cx: x, cy: y, r: 30, class: 'slot ' + (u >= 8 ? 'neg' : 'pos') });
+          const t = s('text', { x, y: y + 2, 'text-anchor': 'middle' }); t.textContent = signed(u);
+          const b = s('text', { x, y: y + 16, 'text-anchor': 'middle', class: 'bits' }); b.textContent = u.toString(2).padStart(4, '0');
+          g.append(c, t, b); svg.append(g);
+          return c;
+        });
+        const mid = s('text', { x: 220, y: 214, 'text-anchor': 'middle', style: 'font-size:18px;fill:#5b6475' }); mid.textContent = '4 bits con signo';
+        const mid2 = s('text', { x: 220, y: 238, 'text-anchor': 'middle', style: 'font-size:15px;fill:#9aa3b2' }); mid2.textContent = 'verde ≥ 0, rojo < 0';
+        svg.append(mid, mid2);
+        stage.append(svg);
+      },
+      render(f) { this.slots.forEach((c, u) => c.setAttribute('class', 'slot ' + (u === f.u ? 'cur' : u >= 8 ? 'neg' : 'pos'))); },
+    });
+  })();
+
+  Viz.terminal('#term-int', {
+    title: 'python3.12 · node 20', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: 'Los enteros de Python nunca se desbordan', cmd: '2**64', out: '18446744073709551616', cls: 'ok' },
+      { comment: 'Simula los tipos de ancho fijo de C con ctypes', cmd: 'ctypes.c_int32(2147483647 + 1).value', out: '-2147483648', cls: 'err' },
+      { cmd: 'ctypes.c_uint8(255 + 1).value', out: '0', cls: 'err' },
+      { comment: 'JavaScript: un ID de 64 bits llega como JSON', prompt: '$', cmd: `node -e 'console.log(JSON.parse("{\\"id\\": 9007199254740993}").id)'`, out: '9007199254740992', cls: 'err', caption: 'En silencio, un ID de usuario distinto. Sin error, sin advertencia.' },
+      { prompt: '$', cmd: "node -e 'console.log(Number.MAX_SAFE_INTEGER)'", out: '9007199254740991', caption: '2⁵³ − 1: más allá de esto, los números de JavaScript se saltan enteros' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- float bits of 0.1 (real)
+  (() => {
+    const sign = '0', exp = '01111111011', frac = '1001100110011001100110011001100110011001100110011010';
+    const grp = (s, n) => s.match(new RegExp(`.{1,${n}}`, 'g'));
+    const fracCells = (cls) => grp(frac, 4).map((g, k, arr) => ({ v: g, cls: k === arr.length - 1 ? (cls === 'last' ? 'bad' : 'purple') : 'purple' }));
+    Viz.cells('#cells-floatbits', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: 'signo', cells: [{ v: sign, cls: 'blue' }], note: '1 bit' }, { label: 'exp.', cells: [{ v: exp, cls: 'amber', w: 3 }], note: '11 bits' }, { label: 'fracción', cells: fracCells(), note: '52 bits' }], caption: 'Los 64 bits reales de 0.1 (de struct.pack)' },
+        { rows: [{ label: 'signo', cells: [{ v: 0, cls: 'blue' }], note: 'positivo' }, { label: 'exp.', cells: [{ v: exp, cls: 'amber', w: 3, sub: '= 1019' }], note: '1019 − 1023 = <b>−4</b>' }, { label: 'fracción', cells: fracCells(), note: '1.1001 1001 1001 …₂' }], caption: 'Exponente 1019 menos el sesgo 1023 = −4, así que el valor es 1.1001100…₂ × 2⁻⁴ = 1.6 × 1/16 ≈ 0.1' },
+        { rows: [{ label: 'signo', cells: [{ v: 0, cls: 'blue' }] }, { label: 'exp.', cells: [{ v: exp, cls: 'amber', w: 3 }] }, { label: 'fracción', cells: fracCells('last'), note: '…1001 redondeado a …1010' }], caption: 'El patrón 1001 se repite para siempre, pero solo hay 52 bits. El último grupo se redondea. Valor almacenado: 0.1000000000000000055511151231257827…' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- 0.1 to binary by doubling
+  (() => {
+    const frames = [];
+    let x = 1, d = 10; // x/d = 0.1 exactly, as a fraction
+    const bits = [];
+    const seen = {};
+    frames.push({ rows: [{ label: 'valor', cells: [{ v: '0.1', cls: 'blue' }] }, { label: 'bits', cells: [{ v: '0.', cls: 'ghost' }] }], caption: 'Duplica la fracción; la parte entera (0 o 1) es el siguiente dígito binario' });
+    for (let k = 0; k < 10; k++) {
+      const before = (x / d).toFixed(1);
+      x *= 2;
+      const bit = x >= d ? 1 : 0;
+      if (bit) x -= d;
+      bits.push(bit);
+      const after = (x / d).toFixed(1);
+      const rep = seen[after] != null;
+      if (!rep) seen[after] = k;
+      frames.push({
+        rows: [
+          { label: 'paso', cells: [{ v: `${before} × 2 = ${(2 * +before).toFixed(1)}`, w: 4, cls: bit ? 'amber' : '' }] },
+          { label: 'bits', cells: [{ v: '0.', cls: 'ghost' }].concat(bits.map((b, j) => ({ v: b, cls: j === bits.length - 1 ? 'hl' : b ? 'blue' : '' }))) },
+        ],
+        caption: `${(2 * +before).toFixed(1)}: bit <b>${bit}</b>, seguimos con ${after}` + (k >= 5 && after === '0.2' ? '. <b>Ya vimos 0.2 antes: los dígitos 0011 se repiten para siempre.</b>' : ''),
+      });
+    }
+    frames.push({ rows: [{ label: '0.1 =', cells: [{ v: '0.0 0011 0011 0011 0011 0011 …₂', w: 8, cls: 'bad' }] }], caption: 'Una fracción binaria periódica infinita. Con 53 bits de precisión hay que cortarla y redondearla, así que 0.1 se almacena como un número cercano.' });
+    Viz.cells('#cells-tenth', { frames, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- ulp plot
+  Viz.plot('#plot-ulp', {
+    x: [1, 1e17], y: [1e-16, 100], logX: true, logY: true, mode: 'sweep', sweepSteps: 34, interval: 220,
+    xlabel: 'magnitud del número', ylabel: 'separación hasta el siguiente flotante',
+    series: [
+      { label: 'separación entre dobles adyacentes', f: (x) => Math.pow(2, Math.floor(Math.log2(x)) - 52), color: 0 },
+      { label: 'separación = 1 (los enteros dejan de ser exactos)', f: () => 1, color: 3, dashed: true },
+    ],
+    sweepCaption: (x) => {
+      const g = Math.pow(2, Math.floor(Math.log2(x)) - 52);
+      return `Cerca de ${x.toExponential(0)}, el siguiente flotante está a ${g.toExponential(1)}` + (g >= 2 ? '. Sumar 1 no hace nada: <b>1e16 + 1 == 1e16</b>.' : g >= 1 ? '. Pasado 2⁵³ la separación llega a 1.' : '');
+    },
+  });
+
+  Viz.terminal('#term-float', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: '0.1 + 0.2', out: '0.30000000000000004', cls: 'err' },
+      { cmd: '0.1 + 0.2 == 0.3', out: 'False', cls: 'err' },
+      { comment: 'lo que realmente se almacena', cmd: "f'{0.1:.20f}'", out: "'0.10000000000000000555'" },
+      { cmd: 'math.isclose(0.1 + 0.2, 0.3)', out: 'True', cls: 'ok', caption: 'Compara con una tolerancia, nunca con ==' },
+      { cmd: '1e16 + 1 == 1e16', out: 'True', cls: 'err', caption: 'El 1 es menor que la separación entre flotantes de ese tamaño' },
+      { cmd: "float('nan') == float('nan')", out: 'False', cls: 'err' },
+    ],
+  });
+
+  Viz.terminal('#term-money', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: 'sum([0.10, 0.10, 0.10])', out: '0.30000000000000004', cls: 'err' },
+      { comment: 'centavos enteros', cmd: 'sum([10, 10, 10])', out: '30', cls: 'ok' },
+      { cmd: "sum([Decimal('0.10')] * 3)", out: "Decimal('0.30')", cls: 'ok' },
+      { comment: 'Impuesto del 7.25 % sobre $19.99, half-up al centavo', cmd: "(Decimal('19.99') * Decimal('0.0725')).quantize(Decimal('0.01'), ROUND_HALF_UP)", out: "Decimal('1.45')", cls: 'ok' },
+      { cmd: 'round(2.675, 2)', out: '2.67', cls: 'err', caption: 'No 2.68: el flotante más cercano a 2.675 está ligeramente por debajo' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- UTF-8 cells (real bytes)
+  (() => {
+    const chars = [
+      { c: 'A', cp: 'U+0041', bytes: ['41'] },
+      { c: 'é', cp: 'U+00E9', bytes: ['c3', 'a9'] },
+      { c: '€', cp: 'U+20AC', bytes: ['e2', '82', 'ac'] },
+      { c: '😀', cp: 'U+1F600', bytes: ['f0', '9f', '98', '80'] },
+    ];
+    const frames = [];
+    for (let k = 0; k <= chars.length; k++) {
+      const rows = chars.slice(0, k).map((ch, j) => ({
+        label: `${ch.c} ${ch.cp}`,
+        cells: ch.bytes.map((b) => ({ v: b, cls: ['blue', 'ok', 'amber', 'purple'][j] })),
+        note: `${ch.bytes.length} byte${ch.bytes.length > 1 ? 's' : ''}`,
+      }));
+      frames.push({ rows: rows.length ? rows : [{ label: '', cells: [] }], caption: k === 0 ? 'Cuatro caracteres, cuatro tamaños muy distintos' : ['Los caracteres ASCII ocupan 1 byte: idénticos a ASCII', 'Letras latinas con acento: 2 bytes', 'La mayoría de las demás escrituras y símbolos: 3 bytes', 'Emojis y escrituras poco comunes: 4 bytes. len("😀") es 1 en Python pero "😀".length es 2 en JavaScript (UTF-16)'][k - 1] });
+    }
+    Viz.cells('#cells-utf8', { frames, interval: 1500, cellWidth: 70 });
+  })();
+
+  (() => {
+    const row = (label, cells, note) => ({ label, cells, note });
+    const b = (s, cls) => s.split('').map((x) => ({ v: x, cls }));
+    Viz.cells('#cells-utf8bits', {
+      interval: 1900,
+      frames: [
+        { rows: [row('U+00E9', b('00011101001', 'blue'), '= 233, necesita 11 bits')], caption: 'é es el punto de código 233 = 11101001₂. Se rellena hasta 11 bits.' },
+        { rows: [row('U+00E9', b('00011', 'amber').concat(b('101001', 'purple')), 'dividido en 5 + 6 bits')], caption: 'Una secuencia de 2 bytes lleva 11 bits de carga: 5 en el primer byte, 6 en el segundo' },
+        { rows: [row('byte 1', b('110', 'ghost').concat(b('00011', 'amber')), '110xxxxx = «inicio de 2 bytes»'), row('byte 2', b('10', 'ghost').concat(b('101001', 'purple')), '10xxxxxx = «continuación»')], caption: 'Añade los prefijos: 110 significa «inicio de un carácter de 2 bytes», 10 significa «continuación»' },
+        { rows: [row('byte 1', b('11000011', 'amber'), '= <b>0xc3</b>'), row('byte 2', b('10101001', 'purple'), '= <b>0xa9</b>')], caption: "Resultado: c3 a9, exactamente lo que imprimió 'é'.encode('utf-8') en Python. Si cortas después de c3 obtienes UTF-8 no válido." },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-text', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { comment: 'dos formas de escribir é', cmd: "'\\u00e9' == 'e\\u0301'", out: 'False', cls: 'err' },
+      { cmd: "unicodedata.normalize('NFC', 'e\\u0301') == '\\u00e9'", out: 'True', cls: 'ok' },
+      { cmd: "len('👍🏽')", out: '2', caption: 'Pulgar hacia arriba + modificador de tono de piel: dos puntos de código, un carácter visible' },
+      { cmd: "'ß'.upper()", out: "'SS'" },
+      { comment: 'Bytes UTF-8 decodificados con la codificación equivocada', cmd: "'café'.encode('utf-8').decode('latin-1')", out: "'cafÃ©'", cls: 'err' },
+      { comment: 'truncando por bytes', cmd: "'é'.encode('utf-8')[:1].decode('utf-8')", out: "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 in position 0: unexpected end of data", cls: 'err' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency bars (custom, log scale)
+  (() => {
+    const rows = [
+      ['Referencia a caché L1', 1, '1 segundo'],
+      ['Caché L2', 4, '4 segundos'],
+      ['Caché L3', 20, '~20 segundos'],
+      ['Memoria principal (RAM)', 100, '~2 minutos'],
+      ['Leer 1 MB de la RAM', 25e3, '~7 horas'],
+      ['Lectura aleatoria en SSD NVMe', 50e3, '~14 horas'],
+      ['Ida y vuelta en el mismo centro de datos', 500e3, '~6 días'],
+      ['Leer 1 MB de un SSD', 500e3, '~6 días'],
+      ['Búsqueda en disco giratorio', 7e6, '~3 meses'],
+      ['Ida y vuelta EE. UU. (este) ↔ Europa', 80e6, '~2.5 años'],
+    ];
+    const fmt = (ns) => ns < 1e3 ? `${ns} ns` : ns < 1e6 ? `${ns / 1e3} µs` : `${ns / 1e6} ms`;
+    const frames = rows.map((r, k) => ({ k, caption: `${r[0]}: ~${fmt(r[1])}` + (k === 3 ? '. 100× más lenta que L1.' : k === 6 ? '. Un salto de red ≈ 5,000 accesos a la RAM.' : k === 9 ? '. ≈ 800,000 accesos a la RAM. Agrupa tus llamadas de red.' : '') }));
+    Viz.custom('#lat-bars', {
+      frames, interval: 1300,
+      init(stage) {
+        const h = Viz.util.h;
+        const max = Math.log10(80e6) + 0.3;
+        this.els = rows.map((r) => {
+          const fill = h('div', { class: 'fill' });
+          const el = h('div', { class: 'latbar off' }, h('div', { class: 'lb', text: r[0] }), h('div', { class: 'track' }, fill), h('div', { class: 'hum', html: `${fmt(r[1])} · <b>${r[2]}</b>` }));
+          el._w = Math.max(1.5, ((Math.log10(r[1]) + 0.3) / max) * 100);
+          el._fill = fill;
+          stage.append(el);
+          return el;
+        });
+      },
+      render(f) {
+        this.els.forEach((el, k) => {
+          el.className = 'latbar' + (k > f.k ? ' off' : '') + (k === f.k ? ' new' : '');
+          el._fill.style.width = k <= f.k ? el._w + '%' : '0%';
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache line cells
+  (() => {
+    const N = 16;
+    const frames = [];
+    const mk = (state, ptr, cap, extra) => ({
+      rows: [{ label: 'memoria', cells: Array.from({ length: N }, (_, k) => ({ v: `a[${k}]`, top: `+${k * 8}`, cls: state[k] || '' })) }].concat(extra || []),
+      pointers: ptr != null ? [{ col: ptr, label: 'lectura' }] : [],
+      caption: cap,
+    });
+    let st = {};
+    frames.push(mk(st, null, 'Un arreglo de números de 8 bytes, contiguo en memoria. Aquí las líneas de caché contienen 8 elementos (64 bytes).'));
+    st = {}; frames.push(mk(Object.assign(st, { 0: 'bad' }), 0, 'Lee a[0]: <b>fallo</b>, viaje de ~100 ns a la RAM…'));
+    st = {}; for (let k = 0; k < 8; k++) st[k] = k === 0 ? 'bad' : 'blue'; frames.push(mk(st, 0, '…que trae la línea completa de 64 bytes: a[0]…a[7]'));
+    for (let k = 1; k < 8; k++) { st = Object.assign({}, st); st[k - 1] = 'ok'; st[k] = 'hl'; frames.push(mk(st, k, `Lee a[${k}]: <b>acierto</b>, ~1 ns`)); }
+    st = Object.assign({}, st); st[7] = 'ok'; st[8] = 'bad'; frames.push(mk(st, 8, 'a[8] está en la línea siguiente: un fallo y luego 7 aciertos más. 1 fallo por cada 8 lecturas.'));
+    frames.push({ rows: [{ label: 'lista enlazada', cells: [{ v: 'n1', cls: 'bad', top: '0x1a40' }, { v: '', cls: 'ghost' }, { v: '', cls: 'ghost' }, { v: 'n3', cls: 'bad', top: '0x9f00' }, { v: '', cls: 'ghost' }, { v: 'n2', cls: 'bad', top: '0x4c80' }, { v: '', cls: 'ghost' }, { v: 'n4', cls: 'bad', top: '0x7310' }] }], caption: 'Seguir punteros: cada nodo vive en otro lugar, así que <b>cada</b> lectura puede fallar. El mismo O(n), hasta ~100× más lento.' });
+    Viz.cells('#cells-cache', { frames, interval: 900 });
+  })();
+
+  Viz.terminal('#term-locality', {
+    title: 'zsh · clang -O1 locality.c', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'clang -O1 locality.c -o locality', out: '' },
+      { cmd: './locality', out: 'row order:    0.006 s (sum=16777216)\ncolumn order: 0.055 s (sum=16777216)' },
+      { cmd: './locality', out: 'row order:    0.005 s (sum=16777216)\ncolumn order: 0.054 s (sum=16777216)', caption: 'Repetible: unas 10× más lento para las mismas 16.7 millones de sumas' },
+    ],
+  });
+
+  Viz.plot('#plot-cliff', {
+    x: [0, 64], y: [0, 110], height: 230, interval: 1500,
+    frames: [{ show: 1, caption: 'El rendimiento es constante mientras los datos caben en la RAM, y luego se desploma cuando el sistema operativo empieza a hacer swapping al disco' }],
+    xlabel: 'conjunto de trabajo (GB) en una máquina de 32 GB · ilustrativo', ylabel: 'solicitudes/s (miles)',
+    series: [{ label: 'rendimiento', f: (gb) => (gb <= 30 ? 100 - gb * 0.3 : Math.max(1, 91 * Math.exp(-(gb - 30) * 0.9))), color: 0, caption: 'El rendimiento es constante mientras los datos caben en la RAM, y luego se desploma cuando el sistema operativo empieza a hacer swapping al disco' }],
+  });
+
+  // ---------------------------------------------------------------- C pipeline (real outputs)
+  (() => {
+    const SRC = `#define SCALE 3
+
+int scaled_sum(int n) {
+    int total = 0;
+    for (int i = 1; i <= n; i++)
+        total += i * SCALE;
+    return total;
+}`;
+    const PRE = `int scaled_sum(int n) {
+    int total = 0;
+    for (int i = 1; i <= n; i++)
+        total += i * 3;
+    return total;
+}`;
+    const ASM = `_scaled_sum:
+	sub	sp, sp, #16
+	str	w0, [sp, #12]
+	str	wzr, [sp, #8]
+	mov	w8, #1
+	str	w8, [sp, #4]
+	b	LBB0_1
+LBB0_1:
+	ldr	w8, [sp, #4]
+	ldr	w9, [sp, #12]
+	subs	w8, w8, w9
+	b.gt	LBB0_4
+	...                (33 lines in total)`;
+    const OBJ = `$ clang -c -O2 add.c -o add.o
+$ file add.o
+add.o: Mach-O 64-bit object arm64
+$ xxd add.o | head -2
+00000000: cffa edfe 0c00 0001 0000 0000 0100 0000  ................
+00000010: 0400 0000 6801 0000 0020 0000 0000 0000  ....h.... ......
+$ nm add.o
+0000000000000000 T _scaled_sum`;
+    const LINK = `$ clang -c -O2 main.c -o main.o
+$ nm main.o
+0000000000000000 T _main
+                 U _printf
+                 U _scaled_sum
+$ clang add.o main.o -o app
+$ ./app
+30
+$ ls -l add.c add.o app        (sizes in bytes)
+141 add.c   560 add.o   33456 app`;
+    const stages = ['Fuente', 'Preprocesar', 'Compilar', 'Ensamblar', 'Enlazar y ejecutar'];
+    const sub = ['add.c', 'clang -E', 'clang -S', 'clang -c', 'clang *.o'];
+    const pipe = (on) => '<div class="pipeline">' + stages.map((s, k) => `<div class="${k === on ? 'on' : ''}"><b>${s}</b><small>${sub[k]}</small></div>`).join('') + '</div>';
+    const block = (lang, code) => `<pre><code class="hljs">${esc(code)}</code></pre>`;
+    Viz.frames('#frames-c', {
+      interval: 2600,
+      frames: [
+        { html: pipe(0) + block('c', SRC), caption: 'Entrada: un archivo C con una macro. Esto lo escribes tú.' },
+        { html: pipe(1) + block('c', PRE) + '<div class="note">Salida real de <code>clang -E -P add.c</code>: el preprocesador hizo una sustitución de texto. SCALE desapareció; ahora es literalmente 3.</div>', caption: 'Preprocesamiento: macros expandidas, #includes pegados. Sigue siendo C.' },
+        { html: pipe(2) + block('asm', ASM) + '<div class="note">Salida real de <code>clang -S -O0</code> (ARM64). Instrucciones de máquina legibles: cargar, almacenar, multiplicar, sumar, saltar.</div>', caption: 'Compilación: C se convierte en ensamblador para una arquitectura de CPU concreta' },
+        { html: pipe(3) + block('', OBJ) + '<div class="note"><code>cffa edfe</code> es el número mágico de Mach-O. En Linux verías <code>7f 45 4c 46</code> («ELF»).</div>', caption: 'Ensamblado: el ensamblador se convierte en código máquina binario dentro de un archivo objeto, con una tabla de símbolos' },
+        { html: pipe(4) + block('', LINK) + '<div class="note">main.o necesita dos símbolos que no define (U). El enlazador encuentra _scaled_sum en add.o y _printf en la biblioteca C del sistema.</div>', caption: 'Enlazado: los archivos objeto y las bibliotecas se unen en un ejecutable. Se ejecuta: scaled_sum(4) = 3 + 6 + 9 + 12 = 30.' },
+      ],
+    });
+  })();
+
+  Viz.graph('#graph-link', {
+    width: 960, height: 330, directed: true, interval: 1500,
+    nodes: [
+      { id: 'main', x: 150, y: 165, shape: 'rect', w: 200, h: 90, label: 'main.o', sub: 'T _main · U _printf · U _scaled_sum' },
+      { id: 'add', x: 520, y: 70, shape: 'rect', w: 200, h: 64, label: 'add.o', sub: 'T _scaled_sum' },
+      { id: 'libc', x: 520, y: 270, shape: 'rect', w: 200, h: 64, label: 'libSystem (biblioteca C)', sub: 'T _printf' },
+      { id: 'app', x: 840, y: 165, shape: 'rect', w: 150, h: 64, label: 'app', sub: 'ejecutable' },
+    ],
+    edges: [{ from: 'main', to: 'add', label: '_scaled_sum?' }, { from: 'main', to: 'libc', label: '_printf?' }, { from: 'add', to: 'app' }, { from: 'libc', to: 'app', dashed: true }],
+    frames: [
+      { nodes: { app: { hidden: true } }, caption: 'Cada archivo objeto se compiló por separado y no sabe nada de los demás' },
+      { nodes: { main: 'current' }, edges: { 'main-add': 'active' }, packets: [{ from: 'main', to: 'add', label: '_scaled_sum?' }], caption: 'El enlazador resuelve el _scaled_sum indefinido de main.o…' },
+      { nodes: { add: 'ok' }, edges: { 'main-add': 'ok' }, caption: '…lo encuentra, definido (T) en add.o' },
+      { edges: { 'main-libc': 'active' }, packets: [{ from: 'main', to: 'libc', label: '_printf?' }], caption: '_printf viene de la biblioteca C del sistema (enlazada dinámicamente, al cargar)' },
+      { nodes: { libc: 'ok', main: 'ok', app: { hidden: false, cls: 'blue' } }, edges: { 'main-libc': 'ok', 'add-app': 'ok', 'libc-app': 'ok' }, caption: 'Todos los símbolos resueltos: un ejecutable' },
+    ],
+  });
+
+  Viz.terminal('#term-link', {
+    title: 'zsh', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'olvida incluir add.o', cmd: 'clang main.o -o broken', out: 'Undefined symbols for architecture arm64:\n  "_scaled_sum", referenced from:\n      _main in main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)', cls: 'err' },
+      { cmd: 'clang add.o main.o -o app && ./app', out: '30', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Python pipeline (real outputs)
+  (() => {
+    const SRC = `def scaled_sum(n):
+    total = 0
+    for i in range(1, n + 1):
+        total += i * 3
+    return total`;
+    const TOK = `4,8-4,13:           NAME           'total'
+4,14-4,16:          OP             '+='
+4,17-4,18:          NAME           'i'
+4,19-4,20:          OP             '*'
+4,21-4,22:          NUMBER         '3'
+4,22-4,23:          NEWLINE        '\\n'
+   … (the whole file: 39 tokens, including INDENT and DEDENT)`;
+    const AST = `Module(
+  body=[
+    AugAssign(
+      target=Name(id='total', ctx=Store()),
+      op=Add(),
+      value=BinOp(
+        left=Name(id='i', ctx=Load()),
+        op=Mult(),
+        right=Constant(value=3)))],
+  type_ignores=[])`;
+    const DIS = `  2           2 LOAD_CONST               1 (0)
+              4 STORE_FAST               1 (total)
+
+  3           6 LOAD_GLOBAL              1 (NULL + range)
+             16 LOAD_CONST               2 (1)
+             18 LOAD_FAST                0 (n)
+             20 LOAD_CONST               2 (1)
+             22 BINARY_OP                0 (+)
+             26 CALL                     2
+             34 GET_ITER
+        >>   36 FOR_ITER                10 (to 60)
+             40 STORE_FAST               2 (i)
+
+  4          42 LOAD_FAST                1 (total)
+             44 LOAD_FAST                2 (i)
+             46 LOAD_CONST               3 (3)
+             48 BINARY_OP                5 (*)
+             52 BINARY_OP               13 (+=)
+             56 STORE_FAST               1 (total)
+             58 JUMP_BACKWARD           12 (to 36)`;
+    const stages = ['Fuente', 'Tokens', 'AST', 'Bytecode', 'La VM ejecuta'];
+    const sub = ['scaled.py', 'python -m tokenize', 'ast.dump', 'dis.dis', 'ceval loop'];
+    const pipe = (on) => '<div class="pipeline">' + stages.map((s, k) => `<div class="${k === on ? 'on' : ''}"><b>${s}</b><small>${sub[k]}</small></div>`).join('') + '</div>';
+    const block = (code) => `<pre><code class="hljs">${esc(code)}</code></pre>`;
+    Viz.frames('#frames-py', {
+      interval: 2600,
+      frames: [
+        { html: pipe(0) + block(SRC), caption: 'La misma función en Python' },
+        { html: pipe(1) + block(TOK) + '<div class="note">Salida real de <code>python -m tokenize scaled.py</code>, solo la línea 4. Cada token tiene un tipo, una posición (línea,columna) y un texto.</div>', caption: 'Tokenización: los caracteres se convierten en palabras: nombres, operadores, números' },
+        { html: pipe(2) + block(AST) + '<div class="note">Salida real de <code>ast.dump(ast.parse("total += i * 3"), indent=2)</code>.</div>', caption: 'Análisis sintáctico: los tokens se convierten en un árbol que captura la estructura y la precedencia' },
+        { html: pipe(3) + block(DIS) + '<div class="note">Salida real de <code>dis.dis(scaled_sum)</code> en Python 3.12. Columna izquierda: número de línea del código fuente. Se guarda en caché en <code>__pycache__/*.pyc</code>.</div>', caption: 'Compilación: CPython compila el árbol a bytecode para su propia máquina virtual, no para la CPU' },
+        { html: pipe(4) + '<div class="callout" style="font-size:0.6em">El intérprete de CPython (un programa en C, compilado anticipadamente) ejecuta un bucle: <b>obtiene</b> la siguiente instrucción de bytecode, la <b>despacha</b> según su opcode, la <b>ejecuta</b> (comprobando tipos en tiempo de ejecución) y repite. La CPU nunca ve tu código Python, solo el código máquina del intérprete.</div>', caption: 'Ejecución: no se genera código máquina para tu función. Esa es la diferencia con C.' },
+      ],
+    });
+  })();
+
+  Viz.graph('#graph-ast', {
+    width: 960, height: 360, directed: true, interval: 1200,
+    nodes: [
+      { id: 'aug', x: 480, y: 40, shape: 'rect', w: 150, h: 46, label: 'AugAssign' },
+      { id: 'tgt', x: 210, y: 150, shape: 'rect', w: 170, h: 46, label: "Name 'total'", sub: 'Store' },
+      { id: 'op', x: 480, y: 150, shape: 'pill', w: 90, h: 40, label: 'Add' },
+      { id: 'bin', x: 750, y: 150, shape: 'rect', w: 130, h: 46, label: 'BinOp' },
+      { id: 'l', x: 590, y: 280, shape: 'rect', w: 130, h: 46, label: "Name 'i'", sub: 'Load' },
+      { id: 'm', x: 750, y: 280, shape: 'pill', w: 90, h: 40, label: 'Mult' },
+      { id: 'r', x: 900, y: 280, shape: 'rect', w: 110, h: 46, label: 'Constant 3' },
+    ],
+    edges: [{ from: 'aug', to: 'tgt', label: 'target' }, { from: 'aug', to: 'op', label: 'op' }, { from: 'aug', to: 'bin', label: 'value' }, { from: 'bin', to: 'l', label: 'left' }, { from: 'bin', to: 'm' }, { from: 'bin', to: 'r', label: 'right' }],
+    frames: [
+      { nodes: { tgt: { hidden: true }, op: { hidden: true }, bin: { hidden: true }, l: { hidden: true }, m: { hidden: true }, r: { hidden: true } }, caption: 'Raíz: una asignación aumentada (+=)' },
+      { nodes: { tgt: { hidden: false, cls: 'blue' }, op: { hidden: false } }, caption: 'Dónde almacenar (total) y qué operador (Add)' },
+      { nodes: { bin: { hidden: false, cls: 'amber' } }, caption: 'El valor que se suma es en sí una expresión…' },
+      { nodes: { l: { hidden: false }, m: { hidden: false }, r: { hidden: false } }, caption: '…i × 3. Como Mult está más profundo en el árbol, se evalúa primero. La precedencia ahora es estructura.' },
+      { nodes: { l: 'visited', m: 'visited', r: 'visited', bin: 'visited', tgt: '', aug: 'visited' }, caption: 'El compilador recorre este árbol de abajo arriba para emitir el bytecode: cargar i, cargar 3, multiplicar y luego sumar a total' },
+    ],
+  });
+
+  Viz.trace('#trace-bytecode', {
+    lang: '',
+    code: `LOAD_FAST                1 (total)
+LOAD_FAST                2 (i)
+LOAD_CONST               3 (3)
+BINARY_OP                5 (*)
+BINARY_OP               13 (+=)
+STORE_FAST               1 (total)`,
+    varsLabel: 'Estado del intérprete',
+    frames: [
+      { line: null, vars: { locals: '{total: 3, i: 2}', stack: '[]' }, caption: 'Antes: total = 3, i = 2. La pila de valores está vacía.' },
+      { line: 1, vars: { locals: '{total: 3, i: 2}', stack: '[3]' }, caption: 'Push del valor de la variable local total' },
+      { line: 2, vars: { locals: '{total: 3, i: 2}', stack: '[3, 2]' }, caption: 'Push de i' },
+      { line: 3, vars: { locals: '{total: 3, i: 2}', stack: '[3, 2, 3]' }, caption: 'Push de la constante 3' },
+      { line: 4, vars: { locals: '{total: 3, i: 2}', stack: '[3, 6]' }, caption: 'Pop de dos, multiplica (tras comprobar en tiempo de ejecución que ambos son enteros), push de 6' },
+      { line: 5, vars: { locals: '{total: 3, i: 2}', stack: '[9]' }, caption: 'Pop de dos, suma, push de 9' },
+      { line: 6, vars: { locals: '{total: 9, i: 2}', stack: '[]' }, caption: 'Pop hacia total. Seis despachos del bucle del intérprete para una línea de Python.' },
+    ],
+  });
+
+  Viz.terminal('#term-numpy', {
+    title: 'python3.12 · numpy 2.5', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'suma de 0 … 9,999,999', cmd: 'python3 loop_vs_numpy.py', out: 'python loop: 0.465 s   numpy: 0.0010 s   ratio 452x  equal=True', caption: 'Medición real: la misma respuesta, unas 450× más rápido' },
+    ],
+  });
+
+  Viz.graph('#graph-jit', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'src', x: 90, y: 150, shape: 'rect', w: 130, h: 52, label: 'Código JS' },
+      { id: 'interp', x: 330, y: 150, shape: 'rect', w: 170, h: 64, label: 'Intérprete', sub: 'bytecode + contadores' },
+      { id: 'base', x: 590, y: 60, shape: 'rect', w: 180, h: 60, label: 'JIT base', sub: 'código máquina rápido' },
+      { id: 'opt', x: 850, y: 150, shape: 'rect', w: 170, h: 64, label: 'JIT optimizador', sub: 'asume los tipos vistos' },
+    ],
+    edges: [{ from: 'src', to: 'interp' }, { from: 'interp', to: 'base', label: 'tibio' }, { from: 'base', to: 'opt', label: 'caliente' }, { from: 'opt', to: 'interp', label: 'desoptimizar', cls: 'dashed' }],
+    frames: [
+      { caption: 'Empieza rápido: analiza e interpreta de inmediato, contando con qué frecuencia se ejecuta cada función' },
+      { nodes: { interp: 'current' }, packets: [{ from: 'src', to: 'interp', label: 'llamada ×1' }], caption: 'El código frío se queda en el intérprete' },
+      { nodes: { interp: '', base: 'current' }, packets: [{ from: 'interp', to: 'base', label: 'llamada ×100' }], caption: 'El código tibio recibe código máquina barato' },
+      { nodes: { base: '', opt: 'ok' }, packets: [{ from: 'base', to: 'opt', label: 'llamada ×10,000' }], caption: 'El código caliente recibe código máquina muy optimizado, especializado para los tipos que ha visto (p. ej., «x siempre es un entero»)' },
+      { nodes: { opt: 'bad', interp: 'amber' }, edges: { 'opt-interp': 'bad' }, packets: [{ from: 'opt', to: 'interp', label: '¡¿x es una cadena?!', cls: 'bad' }], caption: 'Si una suposición se rompe, el motor desoptimiza y vuelve al intérprete. Los nombres de los niveles y los umbrales varían según el motor (ilustrativo).' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stack & heap
+  Viz.graph('#graph-stackheap', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    groups: [{ x: 20, y: 20, w: 300, h: 340, label: 'PILA (marcos)', cls: 'blue' }, { x: 380, y: 20, w: 560, h: 340, label: 'MONTÍCULO (objetos)', cls: 'amber' }],
+    nodes: [
+      { id: 'mod', x: 170, y: 310, shape: 'rect', w: 250, h: 60, label: '<module>', sub: 'x, y' },
+      { id: 'fn', x: 170, y: 200, shape: 'rect', w: 250, h: 60, label: 'add_item(items)', sub: 'items' },
+      { id: 'list', x: 560, y: 260, shape: 'rect', w: 220, h: 60, label: '[1, 2, 3]', sub: 'objeto lista' },
+      { id: 'str', x: 800, y: 120, shape: 'rect', w: 160, h: 56, label: "'hello'", sub: 'objeto str' },
+    ],
+    edges: [
+      { from: 'mod', to: 'list', id: 'x', label: 'x' },
+      { from: 'mod', to: 'list', id: 'y', label: '' },
+      { from: 'fn', to: 'list', id: 'items', label: 'items' },
+      { from: 'fn', to: 'str', id: 's', label: 's' },
+    ],
+    frames: [
+      { nodes: { fn: { hidden: true }, str: { hidden: true } }, edges: { y: { hidden: true } }, caption: '<code>x = [1, 2, 3]</code>: la lista vive en el montículo; el nombre x del marco del módulo se refiere a ella' },
+      { edges: { y: { hidden: false, cls: 'amber', label: 'y' } }, caption: '<code>y = x</code> copia la <b>referencia</b>, no la lista. Dos nombres, un objeto.' },
+      { nodes: { list: { label: '[1, 2, 3, 4]', cls: 'amber' } }, caption: '<code>y.append(4)</code>, y luego <code>print(x)</code> → <code>[1, 2, 3, 4]</code> (salida real). Eso es aliasing.' },
+      { nodes: { fn: { hidden: false, cls: 'current' }, str: { hidden: false } }, edges: { items: 'blue', s: 'blue' }, caption: 'Llamar a una función apila un marco. Sus nombres locales también se refieren a objetos del montículo, incluida la misma lista.' },
+      { nodes: { fn: { hidden: true }, str: 'down' }, caption: "Al retornar se desapila el marco. Nada hace referencia ya a 'hello', así que se puede liberar. La lista sobrevive: x e y aún se refieren a ella." },
+    ],
+  });
+
+  Viz.graph('#graph-refcount', {
+    width: 960, height: 360, directed: true, interval: 1500,
+    nodes: [
+      { id: 'a', x: 120, y: 90, shape: 'rect', w: 110, h: 50, label: 'nombre a', cls: 'blue' },
+      { id: 'b', x: 120, y: 270, shape: 'rect', w: 110, h: 50, label: 'nombre b', cls: 'blue' },
+      { id: 'o', x: 450, y: 180, shape: 'rect', w: 170, h: 60, label: 'objeto dict' },
+      { id: 'p', x: 760, y: 90, shape: 'rect', w: 150, h: 56, label: 'nodo P' },
+      { id: 'q', x: 760, y: 280, shape: 'rect', w: 150, h: 56, label: 'nodo Q' },
+    ],
+    edges: [{ from: 'a', to: 'o' }, { from: 'b', to: 'o' }, { from: 'p', to: 'q', id: 'pq', label: 'next' }, { from: 'q', to: 'p', id: 'qp' }, { from: 'o', to: 'p', id: 'op' }],
+    frames: [
+      { nodes: { b: { hidden: true }, p: { hidden: true }, q: { hidden: true }, o: { badge: 'refs = 1' } }, caption: '<code>a = {}</code>: una referencia' },
+      { nodes: { b: { hidden: false }, o: { badge: 'refs = 2' } }, caption: '<code>b = a</code>: dos referencias' },
+      { nodes: { a: { hidden: true }, o: { badge: 'refs = 1' } }, caption: '<code>del a</code>: de vuelta a una' },
+      { nodes: { b: { hidden: true }, o: { badge: 'refs = 0', cls: 'down' } }, caption: '<code>del b</code>: cero referencias, se libera de inmediato' },
+      { reset: true, nodes: { a: { hidden: true }, b: { hidden: true }, o: { hidden: true }, p: { badge: 'refs = 1' }, q: { badge: 'refs = 1' } }, caption: 'Un ciclo: P hace referencia a Q y Q hace referencia a P. Ninguna variable hace referencia a ninguno…' },
+      { nodes: { a: { hidden: true }, b: { hidden: true }, o: { hidden: true }, p: { badge: 'refs = 1', cls: 'bad' }, q: { badge: 'refs = 1', cls: 'bad' } }, caption: '…pero cada cuenta es 1, nunca 0. El conteo de referencias puro tiene una fuga aquí; CPython ejecuta un recolector de ciclos aparte para encontrarlo.' },
+    ],
+  });
+
+  (() => {
+    const nodes = [
+      { id: 'roots', x: 90, y: 190, shape: 'rect', w: 120, h: 70, label: 'Raíces', sub: 'globales, pilas', cls: 'blue' },
+      { id: 'A', x: 300, y: 90 }, { id: 'B', x: 300, y: 290 }, { id: 'C', x: 500, y: 90 }, { id: 'D', x: 500, y: 290 },
+      { id: 'E', x: 720, y: 90 }, { id: 'F', x: 720, y: 290 }, { id: 'G', x: 880, y: 190 },
+    ];
+    const edges = [{ from: 'roots', to: 'A' }, { from: 'roots', to: 'B' }, { from: 'A', to: 'C' }, { from: 'B', to: 'D' }, { from: 'D', to: 'C' }, { from: 'E', to: 'F' }, { from: 'F', to: 'G' }, { from: 'G', to: 'E' }];
+    Viz.graph('#graph-gc', {
+      nodes, edges, directed: true, width: 960, height: 380, interval: 1300,
+      frames: [
+        { caption: 'El montículo: algunos objetos son alcanzables desde el programa y otros no' },
+        { nodes: { A: 'frontier', B: 'frontier' }, edges: { 'roots-A': 'tree', 'roots-B': 'tree' }, caption: 'Fase de marcado: empieza en las raíces (variables globales, la pila de cada hilo)' },
+        { nodes: { A: 'visited', B: 'visited', C: 'frontier', D: 'frontier' }, edges: { 'A-C': 'tree', 'B-D': 'tree' }, caption: 'Sigue cada referencia, marcando lo que alcances' },
+        { nodes: { C: 'visited', D: 'visited' }, edges: { 'D-C': 'tree' }, caption: 'C se alcanza dos veces; márcalo una sola vez. Marcar es un recorrido de grafo (BFS o DFS del Módulo 08).' },
+        { nodes: { E: 'bad', F: 'bad', G: 'bad' }, caption: 'Fase de barrido: E, F y G nunca se marcaron. Se refieren entre sí, pero nada alcanzable se refiere a ellos: basura.' },
+        { nodes: { E: { hidden: true }, F: { hidden: true }, G: { hidden: true } }, caption: 'Liberados. Los ciclos no son un problema para el GC por rastreo. El costo: el trabajo ocurre a ráfagas y causa pausas.' },
+      ],
+    });
+  })();
+
+  Viz.plot('#plot-leak', {
+    x: [0, 48], y: [0, 4], height: 330, interval: 1500,
+    frames: [{ show: 2, caption: 'La memoria sube con cada nuevo ID de usuario hasta que llega al límite y el sistema operativo mata el proceso (OOM, Módulo 10)…' }, { show: 3, caption: '…una caché acotada (functools.lru_cache(maxsize=…)) se estabiliza' }],
+    xlabel: 'horas desde el despliegue (ilustrativo)', ylabel: 'memoria (GB)',
+    series: [
+      { label: 'caché sin límite', f: (h) => Math.min(3.9, 0.4 + h * 0.08), color: 3, caption: 'La memoria sube con cada nuevo ID de usuario hasta que el sistema operativo mata el proceso (OOM, Módulo 10)…' },
+      { label: 'límite de memoria', f: () => 3.9, color: 6, dashed: true },
+      { label: 'Caché LRU, máx. 10,000 entradas', f: (h) => 0.4 + 0.6 * (1 - Math.exp(-h / 3)), color: 1, caption: '…una caché acotada (functools.lru_cache(maxsize=…)) se estabiliza' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- time
+  Viz.terminal('#term-2038', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: 'mayor tiempo Unix de 32 bits con signo', cmd: 'datetime.fromtimestamp(2**31 - 1, timezone.utc)', out: 'datetime.datetime(2038, 1, 19, 3, 14, 7, tzinfo=datetime.timezone.utc)', caption: 'El problema del año 2038: un segundo después, un time_t de 32 bits da la vuelta a 1901' },
+      { comment: '2^31 milisegundos, en días', cmd: '2**31 / 1000 / 86400', out: '24.855134814814814', caption: 'El error de «se cae tras ~25 días de funcionamiento continuo»' },
+    ],
+  });
+
+  Viz.terminal('#term-dst', {
+    title: 'python3.12', prompt: '>>>', interval: 1800,
+    steps: [
+      { cmd: 'ny = ZoneInfo("America/New_York")', out: '' },
+      { cmd: 'a = datetime(2025, 3, 9, 1, 0, tzinfo=ny)', out: '' },
+      { cmd: 'b = datetime(2025, 3, 9, 3, 0, tzinfo=ny)', out: '' },
+      { cmd: 'b - a', out: 'datetime.timedelta(seconds=7200)', cls: 'err', caption: '2 horas: aritmética de reloj de pared' },
+      { cmd: 'b.astimezone(timezone.utc) - a.astimezone(timezone.utc)', out: 'datetime.timedelta(seconds=3600)', cls: 'ok', caption: '1 hora: el tiempo transcurrido real' },
+    ],
+  });
+
+  Viz.plot('#plot-clock', {
+    x: [0, 10], y: [0, 10], height: 340, interval: 1500,
+    frames: [{ show: 1, caption: 'Un reloj monótono avanza de forma constante. Úsalo para duraciones, tiempos de espera y benchmarks.' }, { show: 2, caption: 'En t = 5 s una corrección de NTP atrasa el reloj de pared. Un tiempo de espera calculado como time.time() − start ahora es 2 s demasiado corto, e incluso una duración puede salir negativa.' }],
+    xlabel: 'tiempo real transcurrido (s)', ylabel: 'lectura del reloj (s)',
+    series: [
+      { label: 'time.monotonic(): solo avanza', f: (t) => t, color: 1, caption: 'Un reloj monótono avanza de forma constante. Úsalo para duraciones, tiempos de espera y benchmarks.' },
+      { label: 'time.time(): reloj de pared, NTP lo atrasa 2 s en t = 5', f: (t) => (t < 5 ? t + 0.0 : t - 2), color: 3, caption: 'En t = 5 s una corrección de NTP atrasa el reloj de pared. Un tiempo de espera calculado como time.time() − start ahora es 2 s demasiado corto, e incluso una duración puede salir negativa.' },
+    ],
+  });
+
+  Viz.sequence('#seq-clock', {
+    actors: [{ id: 'a', label: 'Servidor A (correcto)', cls: 'blue' }, { id: 'b', label: 'Servidor B (−40 ms)', cls: 'amber' }, { id: 'log', label: 'Agregador de registros' }],
+    steps: [
+      { from: 'a', to: 'b', label: 'solicitud', time: 'A: 12:00:00.000', caption: 'A envía una solicitud a las 12:00:00.000 según su propio reloj' },
+      { from: 'b', to: 'b', label: 'procesar (5 ms)' },
+      { from: 'b', to: 'a', label: 'respuesta', dashed: true, time: 'B: 11:59:59.975', caption: 'B responde 10 ms después en tiempo real, pero el reloj de B marca 11:59:59.975' },
+      { from: 'a', to: 'log', label: 'evento @ .000' },
+      { from: 'b', to: 'log', label: 'evento @ 59.975' },
+      { note: 'Ordenado por marca de tiempo: respuesta (59.975) antes que la solicitud (.000) ✕', over: ['b', 'log'], cls: 'bad', caption: 'El registro combinado muestra la respuesta ocurriendo antes que la solicitud. Depurar con este registro te confundirá.' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

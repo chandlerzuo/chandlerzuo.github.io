@@ -1,0 +1,1154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>06 · 成本模型与复杂度</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-n1 .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-n1 .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  #cells-pairs .cell { min-width: 44px; min-height: 40px; }
+  #cells-ladder .cell, #cells-hours .cell { min-height: 38px; }
+  #cells-ai .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-ai .cell-v { font-size: 16px; text-align: left; }
+  #cells-shift .cell, #cells-grow .cell { min-width: 46px; }
+  #cells-stack .cell { min-height: 34px; padding: 2px 8px; }
+  #cells-stack .cell-v { font-size: 15px; }
+  #term-mem .term-body, #term-deep .term-body, #term-ops .term-body, #term-fib .term-body, #term-lies .term-body, #term-queue .term-body { height: auto; min-height: 60px; }
+</style>
+</head>
+<body data-footer="模块 06 · 成本模型与复杂度">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 1 单元 · 基础 · 模块 06</div>
+  <h1>成本模型与复杂度</h1>
+  <p class="subtitle">它如何扩展?我怎么知道?</p>
+  <p class="meta">AI 辅助软件开发 · 第 1 学期,第 7 周</p>
+  <aside class="notes">本课件中的每一项计时都是在同一台笔记本电脑(Python 3.12)上、在一个临时目录中,用实验的 bench.py 加上一些小脚本测得的。绝对数值在你的机器上会有所不同。可以迁移的是比值和斜率。</aside>
+</section>
+
+<section>
+  <h2>我们走到哪里了</h2>
+  <div class="pipeline">
+    <div><b>04</b><small>工具</small></div>
+    <div><b>05</b><small>测试</small></div>
+    <div class="on"><b>06</b><small>成本模型</small></div>
+    <div><b>07</b><small>数据结构</small></div>
+    <div><b>08</b><small>算法</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>数步骤,而不是数秒</li>
+        <li>大 O:增长的形状</li>
+        <li>复杂度阶梯</li>
+        <li>从代码中读出复杂度</li>
+        <li>看似无害的调用中的隐藏成本</li>
+        <li>最坏、平均、摊还</li>
+        <li>空间</li>
+        <li>常数与 I/O 何时占上风</li>
+        <li>正确地测量</li>
+      </ol>
+    </div>
+    <div class="callout q smaller">
+      <b>评审时的两个问题</b><br>
+      1. 它如何扩展?<br>
+      2. 我怎么知道?<br><br>
+      分析几秒钟就能回答第一个问题。测量则解决第二个。
+    </div>
+  </div>
+  <aside class="notes">通俗地说:复杂度描述的是程序的成本(步骤数或内存)如何随输入变大而增长。n 始终表示输入规模,例如列表中的元素个数。扩展(scale)指的是“数据变得大得多时会发生什么”。</aside>
+</section>
+
+<section>
+  <h2>为什么重要</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>通过每一项测试</h4>AI 写的函数在你的 20 项测试列表上是正确的……</div>
+    <div class="card fragment"><h4>……却无法用于生产环境</h4>……处理用户上传的 200 万行文件却要花 11 分钟。</div>
+    <div class="card fragment"><h4>看不出任何问题</h4>循环里套循环,读起来和单层循环一样自然。<code>x in seen</code> 看起来像一个步骤。</div>
+  </div>
+  <div class="callout warn fragment smaller" style="margin-top:20px">本课件后面会测量:把 <code>seen = []</code> 换成 <code>seen = set()</code>,使一个函数从 <b>2.07 秒降到 0.004 秒</b>。差异只有一个词。</div>
+  <aside class="notes">首次使用时的定义:循环(loop)是重复执行一段步骤的代码;集合(set)是一种能快速回答“它在这里面吗?”、且每个值只保存一次的容器(模块 07);列表(list)是有序序列;x in seen 询问 x 是否已在其中,对列表而言意味着逐项检查。</aside>
+</section>
+
+<section>
+  <h2>学习目标</h2>
+  <ul class="checks smaller">
+    <li><b>解释</b>大 O、大 Θ、大 Ω,以及为什么要舍去常数和低阶项</li>
+    <li><b>判定</b>短程序的时间和空间复杂度,包括库函数调用</li>
+    <li><b>识别</b> O(1)、O(log n)、O(n)、O(n log n)、O(n²)、O(2ⁿ),以及每一类能处理的输入规模</li>
+    <li><b>发现</b>隐藏成本:对列表使用 <code>in</code>、字符串拼接、<code>pop(0)</code>、重复排序</li>
+    <li><b>区分</b>最坏情况、平均情况和摊还成本</li>
+    <li><b>正确地测量</b>运行时间:重复、输入规模递增、对数-对数图</li>
+    <li><b>判断</b>何时优化重要,何时不重要</li>
+  </ul>
+  <aside class="notes">通俗地说:大 O、大 Theta 和大 Omega 是描述成本增长速度的记号(上界、紧确界、下界)。摊还(amortized)指在一系列操作上取平均。优化(optimization)指让代码更快或更小。</aside>
+</section>
+
+<!-- ============================================================ 1 COUNTING -->
+<section class="section-slide">
+  <h2>1 · 数步骤,而不是数秒</h2>
+  <p>秒数取决于机器。步骤数只取决于输入规模 n。</p>
+</section>
+
+<section>
+  <h2>最好情况与最坏情况</h2>
+  <div id="trace-contains"></div>
+  <aside class="notes">最坏情况通常是默认的度量,因为它是一种保证。攻击者,或者单纯的坏运气,会选中你的最坏情况。通俗地说:追踪(trace)是对代码运行过程的逐步记录;比较(comparison)是检查两个值是否相等或哪个更大;return 会立即结束函数。最好情况是最走运的输入,最坏情况是最倒霉的输入。</aside>
+</section>
+
+<section>
+  <h2>嵌套循环:统计比较次数</h2>
+  <div id="trace-dup"></div>
+  <aside class="notes">嵌套循环指一个循环套在另一个循环里,所以内层循环体运行(外层次数)×(内层次数)次。range(n) 从 0 数到 n-1。</aside>
+</section>
+
+<section>
+  <h2>为什么是 n(n−1)/2</h2>
+  <div class="cols">
+    <div id="cells-pairs"></div>
+    <div class="smaller">
+      <p>每个满足 i &lt; j 的数对 (i, j) 恰好比较一次:即对角线上方的单元格。</p>
+      <p>$$\underbrace{(n-1) + (n-2) + \dots + 1}_{\text{内层循环运行次数}} = \frac{n(n-1)}{2}$$</p>
+      <table class="tiny">
+        <tr><th>n</th><th>比较次数</th></tr>
+        <tr><td>6</td><td>15</td></tr>
+        <tr><td>1,000</td><td>499,500 <span class="muted">(实际运行计数得到)</span></td></tr>
+        <tr><td>10⁶</td><td>≈ 5 × 10¹¹:数分钟到数小时</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 2 BIG-O -->
+<section class="section-slide">
+  <h2>2 · 大 O</h2>
+  <p>增长的形状,忽略常数</p>
+</section>
+
+<section>
+  <h2>定义,用图来看</h2>
+  <p class="smaller">如果存在某个常数 $c$,对所有足够大的 $n$ 都有 $f(n) \le c \cdot g(n)$,则 $f(n) = O(g(n))$。</p>
+  <div id="plot-def"></div>
+  <aside class="notes">这里 f(n) = n² + 40n + 400,c·g(n) = 2n²。它们大约在 n = 48 处相交。此后 f 永远低于 2n²,所以 f 是 O(n²)。40n 和 400 在 n 较小时有影响,在 n 很大时无关紧要。可以这样理解:“过了某一点之后,f 永远不会超过 g 的某个常数倍”。常数是不依赖于 n 的固定数值。</aside>
+</section>
+
+<section>
+  <h2>为什么舍去常数</h2>
+  <p class="smaller">常数很大的线性算法(100n)对比常数很小的平方算法(n²)。</p>
+  <div id="plot-const"></div>
+  <aside class="notes">常数因子是固定的乘数(比如 100n 中的 100)。交叉点出现在某个 n;此后增长更快的曲线永远处于劣势。</aside>
+</section>
+
+<section>
+  <h2>O, Ω, Θ</h2>
+  <table class="smaller">
+    <tr><th>记号</th><th>含义</th><th>通俗说法</th><th>示例</th></tr>
+    <tr><td><b>O(g)</b></td><td>上界</td><td>“增长至多这么快”</td><td>½n² − ½n 是 O(n²),也是 O(n³)</td></tr>
+    <tr><td><b>Ω(g)</b></td><td>下界</td><td>“增长至少这么快”</td><td>任何基于比较的排序都是 Ω(n log n)</td></tr>
+    <tr><td><b>Θ(g)</b></td><td>紧确界</td><td>“恰好是这种形状”</td><td>½n² − ½n 是 Θ(n²),而不是 Θ(n³)</td></tr>
+  </table>
+  <ul class="smaller">
+    <li>3n + 100 是 O(n)。5 是 O(1)。½n² − ½n 是 O(n²)。</li>
+    <li>工程师说“O(n)”时,指的其实是 Θ(n)。日常交流中没问题;有人讲究精确时,要知道其中的区别。</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 3 LADDER -->
+<section class="section-slide">
+  <h2>3 · 复杂度阶梯</h2>
+  <p>六种形状涵盖了你要评审的几乎所有情形</p>
+</section>
+
+<section>
+  <h2>增长曲线,小 n</h2>
+  <div id="plot-ladder"></div>
+  <aside class="notes">慢慢扫过。在 n = 5 时它们都挨得很近;这就是小规模测试永远无法暴露复杂度问题的原因。到 n = 20 时,2ⁿ 已经冲出图外(超过一百万)。</aside>
+</section>
+
+<section>
+  <h2>增长曲线,对数刻度</h2>
+  <p class="smaller">对数坐标轴能让极大的范围变得可见。在对数-对数坐标轴上,幂律 $n^k$ 是斜率为 $k$ 的直线。</p>
+  <div id="plot-ladder-log"></div>
+  <aside class="notes">通俗地说:对数回答的是“n 能被减半多少次?”;在对数刻度上,每条网格线是前一条的 10 倍,所以巨大的范围可以放进一张图;对数-对数指两个坐标轴都是对数刻度。</aside>
+</section>
+
+<section>
+  <h2>1 秒 ≈ 10⁸ 次简单操作</h2>
+  <div id="cells-ladder"></div>
+  <aside class="notes">对 Python 而言 10⁸ 偏宽松,对编译型语言(10⁹ 以上)则偏保守。要记住这张表的形状,而不是具体数字。通俗地说:简单操作指一次加法、比较或元素读取。二分查找(binary search)反复把有序列表对半分;字典(dict)把键映射到值,查找很快;数组(array)是编号排列的一行元素;矩阵(matrix)是数字组成的网格;编译型语言(compiled language)会提前被翻译成机器指令,因此比 Python 更快。</aside>
+</section>
+
+<section>
+  <h2>检验经验法则</h2>
+  <div class="cols">
+    <div id="term-ops"></div>
+    <div class="smaller">
+      <p>实测:在这台笔记本上,纯 Python 每秒约能完成 <b>6 × 10⁷</b> 次简单加法。“10⁸”的数量级是对的,只是略微宽松。</p>
+      <p>同一台机器,n = 10⁶,假设每一类的操作数恰好等于其公式:</p>
+      <div id="cells-hours"></div>
+    </div>
+  </div>
+  <aside class="notes">数量级(order of magnitude)指“在十倍以内是准确的”。终端窗口(term)显示真实的命令和输出。</aside>
+</section>
+
+<section>
+  <h2>对数:减半多少次?</h2>
+  <div class="cols">
+    <div id="cells-halve"></div>
+    <div class="smaller">
+      <p>$\log_2 n$ = 把 n 对半分,几次能降到 1。</p>
+      <ul>
+        <li>log₂ 1,024 = 10 · log₂ 10⁶ ≈ 20 · log₂ 10⁹ ≈ 30</li>
+        <li>凡是每一步把问题减半的,都是 O(log n):二分查找、平衡树</li>
+        <li>底数无关紧要:$\log_2 n = \log_{10} n / \log_{10} 2$,只相差一个常数因子</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 4 READING -->
+<section class="section-slide">
+  <h2>4 · 从代码中读出复杂度</h2>
+  <p>函数调用的成本就是该函数的成本。错误就藏在这里。</p>
+</section>
+
+<section>
+  <h2>经验法则</h2>
+  <div id="cells-rules"></div>
+  <aside class="notes">通俗地说:顺序块一个接一个运行,所以成本相加;嵌套的成本相乘;减半循环(while n > 1: n //= 2,其中 //= 表示做除法并舍去余数)需要 log n 步;递归(recursion)指调用自身的函数。</aside>
+</section>
+
+<section>
+  <h2>只有一个循环,仍是平方级</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim data-line-numbers="4|5|1-8">
+def unique_in_order(items):
+    seen = []
+    result = []
+    for x in items:          # n iterations
+        if x not in seen:    # scans seen: O(n)
+            seen.append(x)
+            result.append(x)
+    return result
+    </code></pre>
+    <div id="cells-scan"></div>
+  </div>
+  <aside class="notes">这是 AI 生成的 Python 中最常见的性能缺陷。修复只需改一个词:seen = set()。顺序由 result 保持,而不是由 seen 保持。</aside>
+</section>
+
+<section>
+  <h2>递归:调用次数 × 每次调用的工作量</h2>
+  <div class="cols">
+    <div id="graph-fib"></div>
+    <div>
+      <pre><code class="language-python" data-trim>
+def fib(n):
+    return n if n &lt; 2 else fib(n-1) + fib(n-2)
+      </code></pre>
+      <div id="term-fib"></div>
+    </div>
+  </div>
+  <aside class="notes">n 每增加 1,调用次数约增长 1.6 倍(黄金分割比 φ)。记忆化可使其变为 O(n):见模块 08。通俗地说:fib 是斐波那契函数(每个数是前两个数之和);记忆化(memoization)指第一次算出每个答案时就保存下来,以后不再重复计算(模块 08);黄金分割比约为 1.618。</aside>
+</section>
+
+<section>
+  <h2>练习:先预测,再看答案</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+# (b)
+i = 1
+while i &lt; n:
+    i *= 2
+
+# (c)
+for i in range(n):
+    j = i
+    while j &gt; 0:
+        j //= 2
+
+# (e)  b is a list of length m
+for x in a:          # len(a) = n
+    if x in b:
+        print(x)
+    </code></pre>
+    <div class="smaller">
+      <p class="fragment"><b>(b)</b> O(log n):i 每一步翻倍</p>
+      <p class="fragment"><b>(c)</b> O(n log n):外层 n 次迭代,内层把 j 减半(≤ log n 步)</p>
+      <p class="fragment"><b>(e)</b> O(n · m):对列表使用 <code>in</code> 会扫描它。如果 <code>b</code> 是集合:O(n + m)(构建集合花费 m)。</p>
+      <div class="callout ai fragment">把这些问一个小模型。它常说“(c) 是 O(n²):嵌套循环。”嵌套循环相乘的是<b>迭代次数</b>,而不是循环关键字。</div>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:while 在条件成立期间不断重复;*= 2 把变量翻倍;print 显示一个值;len(a) 是元素个数;# 之后的注释会被 Python 忽略。</aside>
+</section>
+
+<!-- ============================================================ 5 HIDDEN COSTS -->
+<section class="section-slide">
+  <h2>5 · 隐藏成本</h2>
+  <p>看似无害、实则暗藏 O(n) 的调用</p>
+</section>
+
+<section>
+  <h2>Python 操作的成本</h2>
+  <table class="tiny">
+    <tr><th>操作</th><th>成本</th><th>说明</th></tr>
+    <tr><td><code>lst[i]</code>, <code>lst.append(x)</code>, <code>lst.pop()</code>, <code>len(lst)</code></td><td>O(1)</td><td>append 是<i>摊还</i> O(1)</td></tr>
+    <tr><td><code>lst.pop(0)</code>, <code>lst.insert(0, x)</code></td><td class="bad"><b>O(n)</b></td><td>移动每个元素;改用 <code>collections.deque</code></td></tr>
+    <tr><td><code>x in lst</code>, <code>lst.index(x)</code></td><td class="bad"><b>O(n)</b></td><td>线性扫描</td></tr>
+    <tr><td><code>x in s</code> (set), <code>d[k]</code> (dict)</td><td>平均 O(1)</td><td>最坏情况 O(n):见模块 07</td></tr>
+    <tr><td><code>lst.sort()</code>, <code>sorted(lst)</code></td><td>O(n log n)</td><td>在循环内:O(n² log n)</td></tr>
+    <tr><td><code>lst[a:b]</code></td><td>O(b − a)</td><td>切片会<b>复制</b></td></tr>
+    <tr><td><code>s1 + s2</code> (str, bytes)</td><td>O(len s1 + len s2)</td><td>不可变:每次都生成新对象;改用 <code>"".join(parts)</code></td></tr>
+    <tr><td><code>min</code>, <code>max</code>, <code>sum</code></td><td>O(n)</td><td>在循环内:O(n²)</td></tr>
+  </table>
+  <p class="tiny muted">各处道理相同:JavaScript 的 <code>includes</code>、<code>indexOf</code>、<code>shift()</code> 是线性的;没有索引的 SQL 会扫描整张表(模块 15)。</p>
+  <aside class="notes">通俗地说:lst 是一个 Python 列表;append 在末尾添加;pop 负责移除(pop() 移除最后一个,pop(0) 移除第一个);切片 lst[a:b] 取一个子区间;不可变(immutable)指不能原地修改,所以每次都要构建一个新字符串;双端队列(deque)类似列表,但两端都很快;(SQL 中的)索引(index)是加速查询的查找结构,就像书的索引;SQL 是查询数据库的语言(模块 15);JavaScript 是另一种编程语言。</aside>
+</section>
+
+<section>
+  <h2>对列表与集合使用 <code>in</code>(实测)</h2>
+  <p class="smaller">在大小为 n 的容器中做 n 次查找。真实计时。</p>
+  <div id="plot-member"></div>
+</section>
+
+<section>
+  <h2>为什么 <code>list.pop(0)</code> 是 O(n)</h2>
+  <div id="cells-shift"></div>
+  <div class="cols smaller" style="margin-top:16px">
+    <div class="card"><h4>list</h4>连续的槽位。在末尾是 O(1),在头部是 O(n):改动位置之后的所有元素都必须移动。</div>
+    <div class="card"><h4>collections.deque</h4>带有头指针和尾指针的块结构。两端都是 O(1)。权衡:按下标访问中间元素是 O(n)。</div>
+  </div>
+  <aside class="notes">连续(contiguous)指在内存中挨在一起存放;指针(pointer)是指向某个东西在内存中位置的引用;队列(queue)是先进先出的队伍(模块 07)。</aside>
+</section>
+
+<section>
+  <h2>作业队列:list 与 deque(实测)</h2>
+  <div class="cols">
+    <div id="term-queue"></div>
+    <div class="smaller">
+      <p>n 翻倍,<code>pop(0)</code> 的用时约变为 4 倍:平方级。<code>deque.popleft()</code> 则翻倍:线性。</p>
+      <p>外推到 100 万个作业:<code>pop(0)</code> ≈ 60 秒;deque ≈ 0.02 秒。</p>
+      <pre><code class="language-python" data-trim>
+from collections import deque
+queue = deque()
+queue.append(job)
+job = queue.popleft()   # O(1)
+      </code></pre>
+    </div>
+  </div>
+  <aside class="notes">这里的作业(job)只是等待处理的一个工作单元;外推(extrapolate)指把实测的趋势延伸到更大的 n。</aside>
+</section>
+
+<section>
+  <h2>构建字符串:一个意外(实测)</h2>
+  <div id="plot-strings"></div>
+  <aside class="notes">CPython 有一项特殊优化:当一个 str 只有一个引用时,+= 可以原地调整其大小。这使得常见的循环在 CPython 中是线性的,但这只是实现细节:如果存在另一个引用、在 PyPy 上,以及对 bytes 而言,这项优化都会失效。实测:bytes 的 += 明显是平方级。join 是线性的,而且最快。讲授规则,同时提及这个例外。</aside>
+</section>
+
+<section>
+  <h2>在循环内重复计算</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">O(n²)</h4>
+      <pre><code class="language-python" data-trim>
+# “对每个分数,它比最高分低多少?”
+gaps = [max(scores) - s for s in scores]
+      </code></pre>
+    </div>
+    <div>
+      <h4 class="good">O(n)</h4>
+      <pre><code class="language-python" data-trim>
+top = max(scores)            # 已提到循环外
+gaps = [top - s for s in scores]
+      </code></pre>
+    </div>
+  </div>
+  <ul class="smaller">
+    <li>AI 会把英文规格说明逐字翻译:“对每个元素,与最大值比较”就变成对每个元素调用一次 <code>max</code></li>
+    <li>留意循环内的 <code>max</code>、<code>min</code>、<code>sum</code>、<code>sorted</code>、对重复计算出的东西调用 <code>len</code>、<code>re.compile</code> 以及文件读取</li>
+  </ul>
+  <aside class="notes">通俗地说:提到循环外(hoisting)指把不变的计算移出循环;像 [top - s for s in scores] 这样的列表推导式会构建一个新列表;re.compile 准备一个文本搜索(正则表达式)模式;循环内的文件读取每次都会访问磁盘。</aside>
+</section>
+
+<!-- ============================================================ 6 AMORTIZED -->
+<section class="section-slide">
+  <h2>6 · 最坏、平均、摊还</h2>
+  <p>三种不同的承诺</p>
+</section>
+
+<section>
+  <h2>三种成本</h2>
+  <div class="cols c3">
+    <div class="card"><h4>最坏情况</h4>在所有规模为 n 的输入上取最大值。用于保证和对抗性输入。<br><br><i>线性搜索:n 次比较。</i></div>
+    <div class="card"><h4>平均情况</h4>在输入分布上的期望成本。其可靠程度取决于对输入的假设。<br><br><i>哈希查找:平均 O(1),最坏 O(n)。</i></div>
+    <div class="card"><h4>摊还</h4>在一个<b>序列</b>上每次操作的平均成本,且有保证。不涉及概率。<br><br><i><code>list.append</code>:偶尔 O(n),摊还 O(1)。</i></div>
+  </div>
+  <aside class="notes">通俗地说:哈希查找(hash lookup)是 dict/set 的查找(模块 07);对抗性输入(adversarial input)是故意挑选来触发最坏情况的输入;容量(capacity)是列表已预留的内存。</aside>
+</section>
+
+<section>
+  <h2>会翻倍的动态数组</h2>
+  <div id="cells-grow"></div>
+  <div class="callout smaller" style="margin-top:16px">复制代价高昂但很少发生,而且每次复制之间的间隔是上一次的两倍。大多数 append 只是往空闲容量里写一次。</div>
+  <aside class="notes">灰色虚线单元格是已分配但尚未使用的容量。没有空间时,分配双倍容量并复制所有元素。数一数复制了多少次。分配(allocate)指预留一块新的内存;“复制所有元素”指把每个已有元素搬进那块新内存。</aside>
+</section>
+
+<section>
+  <h2>每次 append 的成本</h2>
+  <div class="cols">
+    <div class="w60"><div id="plot-amort"></div></div>
+    <div class="w40 smaller">
+      <p>在规模为 1、2、4、8、……、n/2 时发生复制,总计</p>
+      <p>$$1 + 2 + 4 + \dots + \tfrac{n}{2} < n$$</p>
+      <p>等比数列的和小于其最后一项的两倍。所以 n 次 append 的总成本 &lt; n 次写入 + n 次复制 = O(n):<b>摊还 O(1)</b>。</p>
+      <p class="muted">如果按<i>常数</i>增长(每次 +10),则得到 10 + 20 + 30 + … = O(n²)。正是几何级数式增长使它行得通。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>CPython 实际是怎么做的(实测)</h2>
+  <div class="cols">
+    <div id="term-grow"></div>
+    <div class="smaller">
+      <p>CPython 让列表增长约 <b>1.125 倍</b>,而不是 2 倍:浪费的内存更少,复制更频繁。仍然是几何级数式增长,所以仍是摊还 O(1)。</p>
+      <p>当 n 增长 1000 倍时,每次 append 的时间保持不变:这正是摊还 O(1) 的标志。</p>
+    </div>
+  </div>
+  <aside class="notes">CPython 是 Python 的标准实现(即真正运行你的 Python 代码的那个程序)。</aside>
+</section>
+
+<!-- ============================================================ 7 SPACE -->
+<section class="section-slide">
+  <h2>7 · 空间复杂度</h2>
+  <p>内存也是一种成本</p>
+</section>
+
+<section>
+  <h2>全部读入,还是流式处理?(实测)</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def read_all(p):                     # 内存 O(文件大小)
+    with open(p) as f:
+        return sum(1 for line in f.read().splitlines()
+                   if 'status=500' in line)
+
+def stream(p):                       # 内存 O(一行)
+    with open(p) as f:
+        return sum(1 for line in f if 'status=500' in line)
+      </code></pre>
+    </div>
+    <div>
+    <div id="term-mem"></div>
+    <ul class="smaller">
+      <li>它是否把全部输入同时放在内存里?<code>f.read()</code>、<code>fetchall()</code>、<code>list(…)</code></li>
+      <li>它是否复制?切片、<code>sorted()</code> 与 <code>.sort()</code> 的区别、中间列表</li>
+      <li>递归有多深?每一层是一个栈帧。</li>
+    </ul>
+    </div>
+  </div>
+  <aside class="notes">通俗地说:RAM 是计算机的工作内存;f.read() 一次性加载整个文件,而对 f 做循环则一次只读一行;with open(...) 打开文件并在结束后关闭它;栈帧(stack frame)是一次活动函数调用所占的内存记录。</aside>
+</section>
+
+<section>
+  <h2>递归深度就是空间</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def total(items):
+    if not items:
+        return 0
+    return items[0] + total(items[1:])
+
+print(total(list(range(500))))
+print(total(list(range(5000))))
+      </code></pre>
+      <div id="term-deep"></div>
+    </div>
+    <div id="cells-stack"></div>
+  </div>
+  <aside class="notes">一个函数里有两处隐藏成本:深度 n(Python 的默认上限是 1,000 帧)以及 items[1:] 的复制,所以时间和内存都是 O(n²)。用循环或 sum(items) 可同时解决这两个问题。通俗地说:调用栈(call stack)是跟踪当前有哪些函数正在运行的内存(模块 09);Python 拒绝深入超过约 1,000 层调用,并会抛出 RecursionError。</aside>
+</section>
+
+<!-- ============================================================ 8 REALITY -->
+<section class="section-slide">
+  <h2>8 · 常数与现实何时占上风</h2>
+  <p>大 O 告诉你的是增长,而不是一切</p>
+</section>
+
+<section>
+  <h2>I/O 让计算相形见绌</h2>
+  <div id="cells-latency"></div>
+  <aside class="notes">I/O 指输入/输出:读磁盘、通过网络调用,或查询数据库。这些操作比内存中的操作慢数百万倍。</aside>
+</section>
+
+<section>
+  <h2>N+1 查询问题</h2>
+  <div id="graph-n1"></div>
+  <aside class="notes">即 README 中的练习 7。就 CPU 而言这个循环是 O(n);在复杂度评审中没人会把它标出来。但它仍然让每个请求花 10 秒。通俗地说:查询(query)是对数据库的请求;N+1 指一次查询取列表,再对其 N 个元素各发一次查询,而不是一次查询取回全部;延迟(latency)是等待响应的时间。</aside>
+</section>
+
+<section>
+  <h2>小 n、常数因子、内存</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>常数因子:</b>在实际规模下,一个调优良好的 C 语言 O(n log n) 排序,胜过朴素的 O(n) Python 循环</li>
+      <li><b>内存层次结构:</b>扫描数组胜过跟随散落在内存各处的指针(模块 09)</li>
+      <li><b>小 n:</b>少于约 50 个元素时,几乎什么都行。别让 AI 过度设计。</li>
+    </ul>
+    <div class="callout ok smaller"><b>工作流程</b><br>1. 分析,找出嫌疑<br>2. 测量,加以确认<br>3. 只优化真正要紧的部分<br><br>并且在提示词中写明预期的 n:“n 最多 200 万行”。</div>
+  </div>
+  <aside class="notes">内存层次结构:计算机把最近用过的数据放在靠近处理器的、小而极快的存储中,所以顺序访问比跳来跳去更快。过度设计(over-engineer)指把事情弄得比需要的更复杂。</aside>
+</section>
+
+<!-- ============================================================ 9 MEASURING -->
+<section class="section-slide">
+  <h2>9 · 正确地测量</h2>
+  <p>让 n 按几何级数变化。重复测量。画在对数-对数坐标轴上。</p>
+</section>
+
+<section>
+  <h2>实验的测试脚手架</h2>
+  <div class="cols">
+    <pre class="w60" style="font-size:0.62em"><code class="language-python" data-trim data-line-numbers="1|3-6|8-9|11-12">
+SIZES = [1_000 * 2**k for k in range(7)]  # 1k .. 64k
+
+def make_input(n, seed=0):
+    rng = random.Random(seed)
+    # 取值范围为 n/2:会有很多重复
+    return [rng.randrange(max(1, n // 2)) for _ in range(n)]
+
+def measure(fn, data, repeat=3):
+    return min(timeit.repeat(lambda: fn(data), number=1, repeat=repeat))
+
+# 由对数-对数坐标轴上最后两点求斜率
+k = (log(t2) - log(t1)) / (log(n2) - log(n1))
+    </code></pre>
+    <ul class="smaller">
+      <li><b>几何级数式的规模</b>,使两次运行之间的比值有意义</li>
+      <li><b>带种子的输入</b>:可复现</li>
+      <li><b>多次运行取最小值</b>,滤除其他进程带来的噪声</li>
+      <li><b>准备工作放在计时区域之外</b>:<code>make_input</code> 不计入测量</li>
+    </ul>
+  </div>
+  <aside class="notes">通俗地说:timeit 是 Python 的计时模块;lambda: fn(data) 是 timeit 调用的一个很小的匿名函数;带种子(seeded)指每次运行的随机数都相同;ln 或 log 是自然对数。</aside>
+</section>
+
+<section>
+  <h2>实验 6.1:三种实现(真实运行)</h2>
+  <div id="term-bench"></div>
+  <aside class="notes">count_repeated 的三种实现:用字典、嵌套循环,以及先排序再扫描。三者都通过了模块 05 的五个测试用例(空列表、无重复、全部相同、负数、出现三次)。这是加入另外两种实现后 lab/bench.py 的真实输出。通俗地说:bench.py 是实验的基准测试程序(基准测试在规模递增的输入上给代码计时);嵌套循环版本比较每一个数对;排序版本先排序,使相等的值挨在一起。</aside>
+</section>
+
+<section>
+  <h2>实测与预测对比</h2>
+  <div id="plot-bench"></div>
+  <aside class="notes">虚线曲线是经过最后一点的拟合:c·n、c·n log n、c·n²。在 64 倍的 n 范围内,实测点都沿着各自预测的形状分布。在对数-对数坐标轴上,斜率 1 与斜率 2 一眼就能分辨。</aside>
+</section>
+
+<section>
+  <h2>读懂翻倍比值</h2>
+  <div id="cells-ratio"></div>
+</section>
+
+<section>
+  <h2>对数-对数坐标轴上的斜率</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p>如果 $t = c \cdot n^k$,两边取对数:</p>
+      <p>$$\log t = \log c + k \log n$$</p>
+      <p>这是一条斜率为 $k$ 的直线。高中代数在做真正的事。</p>
+      <p>来自真实数据,嵌套循环,n = 32k → 64k:</p>
+      <p>$$k = \frac{\ln 17.27 - \ln 4.352}{\ln 64000 - \ln 32000} = 1.99$$</p>
+    </div>
+    <div class="callout q smaller">
+      <b>轮到你了(练习 2)</b><br>n = 10,000 时 2 秒;n = 20,000 时 8 秒。复杂度是多少?n = 10⁶ 时用时多少?
+      <p class="fragment">n 翻倍 → 时间变为 4 倍:平方级。10⁶ 是 10,000 的 100 倍,所以 100² × 2 秒 = 20,000 秒 ≈ <b>5.6 小时</b>。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>先剖析再优化(真实的 <code>cProfile</code>)</h2>
+  <div id="term-prof"></div>
+  <aside class="notes">两个函数都对列表使用 "in"。events_by_user 检查的是每个用户最多 40 个事件的列表:无害。first_seen 检查的是增长到 4,000 个用户的列表:2 秒,占运行时间的 85%。光靠阅读无法告诉你哪个要紧,剖析器可以。剖析器(profiler)测量程序把时间花在哪些函数上。cProfile 是 Python 内置的剖析器;cumtime 是包含该函数所调用的函数在内的总时间。</aside>
+</section>
+
+<section>
+  <h2>说谎的基准测试</h2>
+  <div class="cols">
+    <div id="term-lies"></div>
+    <ul class="smaller">
+      <li>给从未真正运行的<b>惰性生成器</b>计时</li>
+      <li>用 <code>time.time()</code> 只测<b>一次</b>:全是噪声</li>
+      <li><b>极小的输入</b>:n = 100 对 n = 10⁷ 说明不了任何问题</li>
+      <li>把<b>准备工作</b>(生成输入、导入)和实际工作一起测量</li>
+      <li><b>不真实的形状</b>:生产数据是已排序或充满重复值,却用随机输入</li>
+    </ul>
+  </div>
+  <div class="callout review smaller">评审基准测试代码要像评审产品代码一样仔细。AI 写的基准测试会犯以上所有错误。</div>
+  <aside class="notes">生成器只在被请求时才产生值,所以给它的创建计时什么也测不出来。time.time() 读取时钟;导入(import)会加载代码库,这需要时间。</aside>
+</section>
+
+<section>
+  <h2>何时该在意</h2>
+  <table class="smaller">
+    <tr><th>情形</th><th>要关心复杂度吗?</th></tr>
+    <tr><td>针对 100 行数据的一次性脚本</td><td>不用。可读性优先。</td></tr>
+    <tr><td>请求处理函数内的代码</td><td class="bad"><b>要。</b>它会运行数百万次。</td></tr>
+    <tr><td>任何针对用户上传或不断增长的数据的代码</td><td class="bad"><b>要。</b>n 会增长。</td></tr>
+    <tr><td>对来自数据库的两个集合做嵌套循环</td><td class="bad"><b>要。</b>N+1 或 n × m 爆炸。</td></tr>
+    <tr><td>只运行一次的启动代码</td><td>很少需要。</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何在这里出错</h2>
+  <table class="tiny">
+    <tr><th>失误</th><th>表现</th><th>检测 / 预防</th></tr>
+    <tr><td>意外地平方级</td><td>循环内对列表使用 <code>in</code>;<code>pop(0)</code>;对 bytes 使用 <code>+=</code></td><td>为每个循环体中的每次调用估算成本;在预期 n 的 10 倍和 100 倍上做基准测试</td></tr>
+    <tr><td>错误的复杂度声明</td><td>注释写“O(n)”,代码却是 O(n²)</td><td>永远不要相信复杂度注释;自己推导</td></tr>
+    <tr><td>在循环内重复计算</td><td>每次迭代都调用 <code>max(lst)</code> 或 <code>sorted(lst)</code></td><td>把不变量提到循环外;留意循环内的库调用</td></tr>
+    <tr><td>一切都放进内存</td><td>对无界数据使用 <code>f.read()</code>、<code>fetchall()</code></td><td>问“最大的输入是多大?”;用大文件测试</td></tr>
+    <tr><td>过早优化</td><td>为 n = 30 做缓存和位运算技巧</td><td>指明 n;除非测量表明需要,否则优先清晰</td></tr>
+    <tr><td>说谎的基准测试</td><td>只跑一次、极小的输入、惰性生成器</td><td>像评审产品代码一样评审基准测试代码</td></tr>
+    <tr><td>指数级递归</td><td>针对计数/路径的朴素递归</td><td>对小 n 统计调用次数;记忆化(模块 08)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>练习:检查 AI 的复杂度声明</h2>
+  <div id="cells-ai"></div>
+</section>
+
+<section>
+  <h2>我们略过什么(以及原因)</h2>
+  <ul class="smaller">
+    <li><b>带显式 c 和 n₀ 的形式化证明:</b>工程师需要的是直觉和规则</li>
+    <li><b>主定理以及手工求解递推式:</b>递归树在模块 08 中凭直觉讲解;实践中你要么认出模式,要么去测量</li>
+    <li><b>小 o 和小 ω:</b>在理论之外很少用到</li>
+    <li><b>详细的机器模型(RAM、字 RAM):</b>“一次基本操作”加上对内存效应的了解就足够了</li>
+  </ul>
+</section>
+
+<section>
+  <h2>评审清单</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>生产环境中的 n 是多少,今天是多少,两年后又是多少?</li>
+      <li>对每个循环:循环体的成本是多少,包括每一次调用?</li>
+      <li>循环内是否有对列表做的成员测试?</li>
+      <li>循环内是否有 <code>pop(0)</code>、<code>insert(0, …)</code>、切片、字符串/bytes 的 <code>+=</code>?</li>
+      <li>循环内是否重复了不变的计算?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>无界的输入是否被整个读入内存?</li>
+      <li>循环内是否有 I/O(数据库、网络、磁盘)?</li>
+      <li>递归深度是否有界?它会不会是指数级的?</li>
+      <li>复杂度注释是否与实际相符?</li>
+      <li>如果代码声称已优化,是否有测量表明确实需要?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本周实验</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>6.1 三种实现,一个问题</b><br>列表、排序、Counter。预测、测试、对 1k → 64k 做基准测试、画对数-对数图、估计斜率。</div>
+    <div class="callout lab smaller"><b>6.2 找出隐藏的平方级</b><br>AI 写的、处理 500,000 行的 CSV 分组代码。标注成本、做剖析、用<i>你自己的</i>诊断来修复,并与“让它更快”对比。</div>
+    <div class="callout lab smaller"><b>6.3 质询复杂度声明</b><br>八段代码。把一个小模型和一个大模型的回答与你自己的答案对照评分。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>对数-对数图上的一条直线经过 (log₁₀ n, log₁₀ t) = (3, −2) 和 (5, 2)。k 是多少?n = 10⁴ 时 t 是多少?</li>
+      <li class="fragment" data-fragment-index="1">100 毫秒预算,每秒 10⁷ 次操作。O(n)、O(n log n)、O(n²) 各自能支持的最大 n 是多少?</li>
+      <li class="fragment" data-fragment-index="2">5,000 个用户,每人一次 2 毫秒的 SQL 查询。要花多久?如何修复?</li>
+      <li class="fragment" data-fragment-index="3"><code>f(n) = f(n-1) + f(n-1)</code> 的复杂度是多少?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) k = (2 − (−2)) / (5 − 3) = 2;在 log n = 4 时,log t = 0,所以 t = 1 秒。(2) 10⁶ 次操作:n ≈ 10⁶;n log n ≈ 6 × 10⁴;n ≈ 1,000。(3) 10 秒;用 <code>WHERE id IN (…)</code> 或连接(join)做一次查询。(4) 每层两次调用,共 n 层:O(2ⁿ)。</p>
+  </div>
+</section>
+
+<section>
+  <h2>要点回顾</h2>
+  <ul class="checks">
+    <li>复杂度描述成本如何<b>增长</b>。在大规模下,增长类别胜过常数。</li>
+    <li>掌握阶梯(1、log n、n、n log n、n²、2ⁿ)以及每一级能支持的最大 n</li>
+    <li>大多数真实的性能缺陷是<b>看似无害的调用中的隐藏成本</b></li>
+    <li>摊还 O(1) 来自<b>几何级数式</b>增长</li>
+    <li>先分析找出嫌疑,再<b>测量</b>加以确认;对数-对数图的斜率就是指数</li>
+    <li>循环内的 I/O 通常远超 CPU 成本</li>
+    <li>只优化真正要紧的部分,并在提示词中写明预期的 n</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const L2 = Math.log2;
+
+  // ---------------------------------------------------------------- contains trace
+  (() => {
+    const code = `
+def contains(items, target):
+    for x in items:
+        if x == target:
+            return True
+    return False`;
+    const items = [7, 3, 9, 4, 1];
+    const frames = [];
+    frames.push({ line: 1, vars: { items: '[7, 3, 9, 4, 1]', target: 7, comparisons: 0 }, caption: '<b>最好情况</b>:target = 7,即第一个元素' });
+    frames.push({ line: 2, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 0 } });
+    frames.push({ line: 3, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 1 } });
+    frames.push({ line: 4, vars: { items: '[7, 3, 9, 4, 1]', target: 7, x: 7, comparisons: 1 }, out: 'True', caption: '最好情况:1 次比较,不论 n 是多少' });
+    let c = 0;
+    frames.push({ line: 1, vars: { items: '[7, 3, 9, 4, 1]', target: 8, comparisons: 0 }, caption: '<b>最坏情况</b>:target = 8,不存在' });
+    items.forEach((x) => {
+      frames.push({ line: 2, vars: { items: '[7, 3, 9, 4, 1]', target: 8, x, comparisons: c } });
+      c++;
+      frames.push({ line: 3, vars: { items: '[7, 3, 9, 4, 1]', target: 8, x, comparisons: c } });
+    });
+    frames.push({ line: 5, vars: { items: '[7, 3, 9, 4, 1]', target: 8, comparisons: c }, out: 'False', caption: `最坏情况:${c} 次比较 = n。我们通常引用最坏情况:它是一种保证。` });
+    Viz.trace('#trace-contains', { code, frames, interval: 700, outputLabel: '返回' });
+  })();
+
+  // ---------------------------------------------------------------- has_duplicate trace
+  (() => {
+    const code = `
+def has_duplicate(items):
+    n = len(items)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if items[i] == items[j]:
+                return True
+    return False`;
+    const items = [3, 1, 4, 2];
+    const frames = [{ line: 2, vars: { items: '[3, 1, 4, 2]', n: 4, comparisons: 0 }, caption: '没有重复:最坏情况。数一数比较次数。' }];
+    let c = 0;
+    for (let i = 0; i < 4; i++) {
+      frames.push({ line: 3, vars: { n: 4, i, comparisons: c }, caption: i === 3 ? 'i = 3:内层的 range(4, 4) 为空' : '' });
+      for (let j = i + 1; j < 4; j++) {
+        c++;
+        frames.push({ line: 5, vars: { n: 4, i, j, [`items[${i}] == items[${j}]`]: `${items[i]} == ${items[j]}`, comparisons: c }, caption: `i = ${i} 时内层循环运行 ${3 - i} 次` });
+      }
+    }
+    frames.push({ line: 7, vars: { n: 4, comparisons: c }, out: 'False', caption: '3 + 2 + 1 + 0 = 6 = 4·3/2 次比较' });
+    Viz.trace('#trace-dup', { code, frames, interval: 800, outputLabel: '返回' });
+  })();
+
+  // ---------------------------------------------------------------- pair grid
+  (() => {
+    const n = 6, frames = [];
+    const grid = (k, cap) => ({
+      rows: Array.from({ length: n }, (_, i) => ({ label: `i=${i}`, cells: Array.from({ length: n }, (_, j) => {
+        const idx = j > i ? (i * (2 * n - i - 1)) / 2 + (j - i - 1) : -1;
+        if (i === j) return { v: '', cls: 'ghost' };
+        if (j < i) return { v: '', cls: 'empty' };
+        return idx < k ? { v: '✓', cls: idx === k - 1 ? 'cur' : 'blue' } : { v: '' };
+      }) })),
+      caption: cap,
+    });
+    frames.push(grid(0, 'n = 6:行是 i,列是 j'));
+    let k = 0;
+    for (let i = 0; i < n - 1; i++) { k += n - i - 1; frames.push(grid(k, `i = ${i} 之后:${k} 次比较`)); }
+    frames.push(grid(15, '上三角:15 = 6 × 5 / 2。约占 n² 网格的一半:O(n²)。'));
+    Viz.cells('#cells-pairs', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- definition plot
+  Viz.plot('#plot-def', {
+    x: [0, 100], y: [0, 20000], mode: 'sweep', sweepSteps: 50, interval: 220, height: 360,
+    xlabel: 'n', ylabel: '操作数',
+    series: [
+      { label: 'f(n) = n² + 40n + 400', f: (n) => n * n + 40 * n + 400, color: 3 },
+      { label: 'c · g(n) = 2n²', f: (n) => 2 * n * n, color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() overwrites sweepCaption with an empty frame caption, so use opts.caption
+
+    caption: (f, _i, n = f.sweep) => (n < 48.3 ? `n = ${n.toFixed(0)}:f(n) 仍然高于 2n²,因为 40n + 400 这些项占主导` : `n = ${n.toFixed(0)}:从 n₀ ≈ 48 起,f(n) ≤ 2n² 永远成立。所以 f(n) 是 O(n²)。`),
+  });
+
+  Viz.plot('#plot-const', {
+    x: [0, 200], y: [0, 40000], interval: 1600, height: 360, xlabel: 'n', ylabel: '操作数',
+    frames: [{ show: 0, caption: '' }, { show: 1, caption: '100n:起点陡峭,线性增长' }, { show: 2, caption: 'n²:当 n &lt; 100 时更便宜,之后就永远反超。交叉点随常数而移动;反超这件事则不会改变。' }],
+    series: [
+      { label: '100n', f: (n) => 100 * n, color: 0 },
+      { label: 'n²', f: (n) => n * n, color: 3 },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ladder
+  const ladder = [
+    { label: 'O(1)', f: () => 1, color: 2 },
+    { label: 'O(log n)', f: (n) => L2(n), color: 6 },
+    { label: 'O(n)', f: (n) => n, color: 0 },
+    { label: 'O(n log n)', f: (n) => n * L2(n), color: 5 },
+    { label: 'O(n²)', f: (n) => n * n, color: 1 },
+    { label: 'O(2ⁿ)', f: (n) => Math.pow(2, n), color: 3 },
+  ];
+  Viz.plot('#plot-ladder', {
+    x: [1, 20], y: [0, 120], mode: 'sweep', sweepSteps: 38, interval: 260, xlabel: 'n', ylabel: '操作数',
+    series: ladder,
+    caption: (f, _i, n = f.sweep) => (n < 6 ? `n = ${n.toFixed(1)}:全都挨在一起。小规模测试永远无法暴露复杂度。` : n < 12 ? `n = ${n.toFixed(1)}:2ⁿ 和 n² 开始脱离大部队` : `n = ${n.toFixed(1)}:2ⁿ 已冲出图外(2²⁰ ≈ 一百万);n² 也在往外冲`),
+  });
+  Viz.plot('#plot-ladder-log', {
+    x: [1, 1e6], y: [1, 1e12], logX: true, logY: true, interval: 1200, xlabel: 'n(对数刻度)', ylabel: '操作数(对数刻度)', samples: 400,
+    series: ladder.map((s, k) => Object.assign({}, s, { caption: ['常数:平坦', 'log n:几乎不上升。log₂ 10⁶ ≈ 20。', 'n:斜率 1', 'n log n:略高于斜率 1', 'n²:斜率 2。n = 10⁶ 时:10¹²', '2ⁿ:在 n ≈ 40 处形成一堵垂直的墙'][k] })),
+  });
+
+  (() => {
+    const rows = [
+      ['O(1)', '常数', '字典查找、数组按下标访问', '任意'],
+      ['O(log n)', '对数', '二分查找', '任意'],
+      ['O(n)', '线性', '扫描列表', '~10⁸'],
+      ['O(n log n)', '线性对数', '好的排序', '~5 × 10⁶'],
+      ['O(n²)', '平方', '所有数对', '~10⁴'],
+      ['O(n³)', '立方', '朴素的矩阵乘法', '~500'],
+      ['O(2ⁿ)', '指数', '所有子集', '~27'],
+      ['O(n!)', '阶乘', '所有排列', '~11'],
+    ];
+    const cls = ['ok', 'ok', 'ok', 'blue', 'hl', 'hl', 'bad', 'bad'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({
+      rows: [{ label: '', cells: [{ v: '类别', w: 2, cls: 'ghost' }, { v: '示例', w: 4, cls: 'ghost' }, { v: '1 秒内的最大 n', w: 3, cls: 'ghost' }] }].concat(rows.map((r, j) => ({ label: '', cells: [{ v: r[0], w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: r[2], w: 4 }, { v: j < k ? r[3] : '?', w: 3, cls: j < k ? cls[j] : 'empty' }] }))),
+      caption: k === 0 ? '在揭晓每一行之前先预测' : k === 8 ? '看到一个设计时,问“生产环境中的 n 是多少?”然后在表里查对应的行。' : '',
+    });
+    Viz.cells('#cells-ladder', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-ops', {
+    title: 'ops.py', interval: 1500,
+    steps: [{ cmd: 'python3 ops.py', out: 'python loop of 1e7 additions: 0.172s -> 5.80e+07 ops/s\nhas_duplicate comparisons n=1000: 499500', cls: 'ok' }],
+  });
+  (() => {
+    const rows = [['1', '10 ns'], ['log n', '0.2 µs'], ['n', '10 ms'], ['n log n', '0.2 s'], ['n²', '2.8 小时'], ['2ⁿ', '比宇宙的年龄还长']];
+    const cl = ['ok', 'ok', 'ok', 'blue', 'hl', 'bad'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({ rows: rows.map((r, j) => ({ label: r[0], cells: [{ v: j < k ? r[1] : '', w: 5, cls: j < k ? cl[j] : 'empty' }] })), caption: k === rows.length ? 'n = 10⁶,每秒 10⁸ 次操作' : '' });
+    Viz.cells('#cells-hours', { frames, interval: 900 });
+  })();
+
+  // ---------------------------------------------------------------- halving
+  (() => {
+    const frames = [];
+    let v = 1024, steps = 0;
+    const hist = [];
+    while (true) {
+      hist.push(v);
+      frames.push({ rows: [{ label: 'n', cells: hist.map((x, k) => ({ v: x, cls: k === hist.length - 1 ? 'cur' : 'dim' })) }], caption: v === 1 ? `经过 <b>${steps}</b> 次减半到达 1:log₂ 1024 = 10` : `减半 ${steps} 次后` });
+      if (v === 1) break;
+      v /= 2; steps++;
+    }
+    Viz.cells('#cells-halve', { frames, interval: 700 });
+  })();
+
+  // ---------------------------------------------------------------- rules
+  (() => {
+    const rules = [
+      ['顺序块相加', 'O(n) 接着 O(n²) → O(n + n²) = O(n²)'],
+      ['嵌套循环相乘', '遍历 n 的循环里包含遍历 m 的循环 → O(n·m)'],
+      ['减半循环是对数的', 'while n > 1: n //= 2 → O(log n)'],
+      ['调用的成本就是被调用者的成本', '循环内的 x in lst → 每次迭代 O(n)'],
+      ['递归:调用次数 × 每次调用的工作量', '朴素 fib:约 1.6ⁿ 次调用 → O(1.6ⁿ)'],
+    ];
+    const frames = [];
+    for (let k = 1; k <= rules.length; k++) frames.push({ rows: rules.map((r, j) => ({ label: '', cells: [{ v: `${j + 1}`, cls: 'ghost' }, { v: j < k ? r[0] : '', w: 4, cls: j === k - 1 ? 'cur' : j < k ? 'blue' : 'empty' }, { v: j < k ? r[1] : '', w: 6, cls: j < k ? '' : 'empty' }] })), caption: k === 4 ? '第 4 条规则是大多数错误藏身之处,人和 AI 都一样' : '' });
+    Viz.cells('#cells-rules', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- scan inside loop
+  (() => {
+    const items = ['a', 'b', 'a', 'c', 'b', 'd'];
+    const frames = [];
+    const seen = [];
+    let total = 0;
+    const row = (lab, arr, hi, cls) => ({ label: lab, cells: arr.length ? arr.map((x, k) => ({ v: x, cls: k < hi ? cls : '' })) : [{ v: '', cls: 'empty' }] });
+    frames.push({ rows: [row('items', items, 0), row('seen', seen, 0)], caption: '每次 <code>x not in seen</code> 都从头遍历 seen' });
+    items.forEach((x, i) => {
+      const idx = seen.indexOf(x);
+      const scanned = idx === -1 ? seen.length : idx + 1;
+      total += scanned;
+      frames.push({
+        rows: [{ label: 'items', cells: items.map((y, k) => ({ v: y, cls: k === i ? 'cur' : k < i ? 'dim' : '' })) }, row('seen', seen, scanned, idx === -1 ? 'hl' : 'ok')],
+        caption: `x = '${x}':${scanned} 次比较${idx === -1 ? ',未找到 → append' : ',已找到'} · 累计 ${total}`,
+      });
+      if (idx === -1) seen.push(x);
+    });
+    frames.push({ rows: [row('items', items, 0), row('seen', seen, 0)], caption: `共 ${total} 次比较。对 n 个互不相同的元素,是 0 + 1 + … + (n−1) = n(n−1)/2:O(n²)。用集合则每次检查是 O(1)。` });
+    Viz.cells('#cells-scan', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- fib tree
+  (() => {
+    const nodes = [], edges = [], order = [];
+    let leaf = 0, id = 0;
+    function build(n, depth, parent) {
+      const me = { id: 'f' + id++, n, depth };
+      order.push(me);
+      if (parent) edges.push({ from: parent.id, to: me.id });
+      if (n >= 2) { const a = build(n - 1, depth + 1, me); const b = build(n - 2, depth + 1, me); me.x = (a.x + b.x) / 2; }
+      else { me.x = 40 + leaf++ * 62; }
+      nodes.push(me);
+      return me;
+    }
+    build(5, 0, null);
+    const memo = {};
+    const vnodes = nodes.map((m) => ({ id: m.id, x: m.x, y: 36 + m.depth * 70, r: 22, label: `${m.n}`, hidden: true }));
+    const frames = [{ caption: 'fib(5):每次调用会再发起两次调用' }];
+    order.forEach((m, k) => {
+      const repeat = memo[m.n]; memo[m.n] = true;
+      frames.push({ nodes: { [m.id]: { hidden: false, cls: repeat && m.n >= 2 ? 'amber' : m.n < 2 ? 'dim' : 'blue' } }, caption: `第 ${k + 1} 次调用:fib(${m.n})${repeat && m.n >= 2 ? '(之前已经算过了!)' : ''}` });
+    });
+    frames.push({ caption: 'fib(5) 共 15 次调用。琥珀色:重复的工作。仅 fib(2) 就被计算了 3 次。' });
+    Viz.graph('#graph-fib', { width: 600, height: 380, directed: true, nodes: vnodes, edges, frames, interval: 600 });
+  })();
+  Viz.terminal('#term-fib', {
+    title: '统计调用次数', interval: 1500,
+    steps: [{ cmd: 'python3 fib.py', out: 'fib(10) calls=177\nfib(20) calls=21,891\nfib(25) calls=242,785\nfib(30) calls=2,692,537', caption: 'n 增加 5 → 调用次数 ×11:指数级' }],
+  });
+
+  // ---------------------------------------------------------------- membership plot (real data)
+  Viz.plot('#plot-member', {
+    x: [500, 32000], y: [0.001, 10000], logX: true, logY: true, interval: 1600, height: 380, xlabel: 'n', ylabel: 'n 次查找的毫秒数',
+    series: [
+      { label: 'x in list(实测)', points: [[1000, 4.76], [2000, 17.14], [4000, 69.16], [8000, 277.67], [16000, 1130.34]], color: 3, caption: 'list:斜率 2(n 次查找 × 每次扫描 n)。n 翻倍 → 时间变为 4 倍。n = 16,000 时为 1.13 秒。' },
+      { label: 'x in set(实测)', points: [[1000, 0.009], [2000, 0.016], [4000, 0.031], [8000, 0.06], [16000, 0.121]], color: 2, caption: 'set:斜率 1(n 次查找 × O(1))。n = 16,000 时<b>快 9,329 倍</b>,而且差距还在继续拉大。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pop(0) shift
+  (() => {
+    const base = ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'];
+    const frames = [{ rows: [{ label: 'list', cells: base.map((v) => ({ v, sub: '' })) }], caption: '列表是一块连续的内存:第 k 个元素位于第 k 个槽位' }];
+    frames.push({ rows: [{ label: 'list', cells: [{ v: 'j1', cls: 'bad' }].concat(base.slice(1).map((v) => ({ v }))) }], caption: '<code>pop(0)</code> 移除第 0 个槽位……' });
+    let moves = 0;
+    for (let k = 1; k < base.length; k++) {
+      moves++;
+      const cells = [];
+      for (let s = 0; s < base.length; s++) {
+        if (s < k - 1) cells.push({ v: base[s + 1], cls: 'ok' });
+        else if (s === k - 1) cells.push({ v: base[k], cls: 'cur' });
+        else if (s === k) cells.push({ v: '', cls: 'empty' });
+        else cells.push({ v: base[s] });
+      }
+      frames.push({ rows: [{ label: 'list', cells }], caption: `……然后把其余每个元素都左移一位 · 移动次数:${moves}` });
+    }
+    frames.push({ rows: [{ label: 'list', cells: base.slice(1).map((v) => ({ v, cls: 'ok' })).concat([{ v: '', cls: 'empty' }]) }], caption: `一次 pop 要移动 ${moves} 次:O(n)。用这种方式取完 n 个作业:O(n²)。` });
+    frames.push({ rows: [{ label: 'deque', cells: base.map((v, k) => ({ v: k === 0 ? '' : v, cls: k === 0 ? 'empty' : '' })) }], pointers: [{ row: 0, col: 1, label: 'head', cls: 'amber' }], caption: '<code>deque.popleft()</code>:没有任何东西移动;头指针前进一位。O(1)。' });
+    Viz.cells('#cells-shift', { frames, interval: 1100 });
+  })();
+
+  Viz.terminal('#term-queue', {
+    title: 'hidden.py', interval: 1500,
+    steps: [{ cmd: 'python3 hidden.py   # 队列部分', out: 'n=  25000  list.pop(0)=0.0322s  deque.popleft=0.0004s\nn=  50000  list.pop(0)=0.1485s  deque.popleft=0.0008s\nn= 100000  list.pop(0)=0.6118s  deque.popleft=0.0016s\nn= 200000  list.pop(0)=2.4417s  deque.popleft=0.0035s\nn= 400000  list.pop(0)=9.7758s  deque.popleft=0.0071s' }],
+  });
+
+  Viz.plot('#plot-strings', {
+    x: [10000, 300000], y: [0.01, 10000], logX: true, logY: true, interval: 1700, height: 380, xlabel: '追加的单词数', ylabel: '毫秒',
+    series: [
+      { label: 'bytes +=', points: [[25000, 22.8], [50000, 91.9], [100000, 305.2], [200000, 1107.2]], color: 3, caption: '<code>bytes +=</code>:斜率 2。每次 += 都复制到目前为止的全部内容:平方级,正如规则所预测。' },
+      { label: 'str += (CPython)', points: [[25000, 0.7], [50000, 1.4], [100000, 2.6], [200000, 5.3]], color: 1, caption: '<code>str +=</code>:斜率 1!当没有其他东西引用该字符串时,CPython 会原地调整其大小。这是实现细节:在 PyPy 上或存在另一个引用时就不成立了。' },
+      { label: '"".join(words)', points: [[25000, 0.07], [50000, 0.15], [100000, 0.3], [200000, 0.58]], color: 2, caption: '<code>join</code>:线性,比经过优化的 += 快 10 倍。可移植的选择。要测量,并且知其所以然。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dynamic array growth
+  (() => {
+    const frames = [];
+    let cap = 1, arr = [], copies = 0;
+    const show = (cap, arr, cls, cap2) => ({ label: `容量 ${cap}`, cells: Array.from({ length: cap }, (_, k) => (k < arr.length ? { v: arr[k], cls: cls ? cls(k) : '' } : { v: '', cls: 'empty' })) });
+    frames.push({ rows: [show(1, [])], caption: '起点:容量 1,大小 0' });
+    for (let i = 1; i <= 9; i++) {
+      if (arr.length === cap) {
+        const old = arr.slice();
+        cap *= 2; copies += old.length;
+        frames.push({ rows: [show(cap / 2, old, () => 'dim'), show(cap, old, () => 'hl')], caption: `满了!分配容量 ${cap},复制 ${old.length} 个元素 · 到目前为止的复制数:${copies}` });
+      }
+      arr.push(i);
+      frames.push({ rows: [show(cap, arr, (k) => (k === arr.length - 1 ? 'cur' : ''))], caption: `append(${i}):1 次写入 · ${i} 次 append 共复制 ${copies} 次` });
+    }
+    frames.push({ rows: [show(cap, arr)], caption: `9 次 append,${copies} 次复制(1 + 2 + 4 + 8)。复制总数保持在 2n 以下:平均每次 append 为 O(1)。` });
+    Viz.cells('#cells-grow', { frames, interval: 900 });
+  })();
+
+  (() => {
+    const cost = [], avg = [];
+    let cap = 1, size = 0, total = 0;
+    for (let i = 1; i <= 64; i++) {
+      let c = 1;
+      if (size === cap) { c += size; cap *= 2; }
+      size++; total += c;
+      cost.push([i, c]); avg.push([i, total / i]);
+    }
+    const spiky = [];
+    cost.forEach(([i, c]) => { spiky.push([i - 0.5, 1]); spiky.push([i, c]); spiky.push([i + 0.5, 1]); });
+    Viz.plot('#plot-amort', {
+      x: [0, 64], y: [0, 34], interval: 1600, height: 380, width: 640, xlabel: '第 i 次 append', ylabel: '第 i 次 append 的成本',
+      series: [
+        { label: '每次 append 的成本', points: spiky, color: 0, caption: '大多数 append 的成本为 1。在 2、3、5、9、17、33 处出现尖峰:复制了整个数组。' },
+        { label: '到目前为止的平均值', points: avg, color: 3, caption: '滚动平均值从不超过 3。摊还 O(1),有保证,不涉及概率。' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-grow', {
+    title: 'grow.py', interval: 1500,
+    steps: [{ cmd: 'python3 grow.py', out: 'resize at len -> new capacity: [(1, 4), (5, 8), (9, 16),\n  (17, 24), (25, 32), (33, 40), (41, 52), (53, 64), (65, 76),\n  (77, 92), (93, 108), (109, 128), (129, 148), (149, 172), (173, 200)]\nn=    10000  total=0.0001s  per append=13.7 ns\nn=   100000  total=0.0016s  per append=16.3 ns\nn=  1000000  total=0.0144s  per append=14.4 ns\nn= 10000000  total=0.1408s  per append=14.1 ns' }],
+  });
+
+  // ---------------------------------------------------------------- memory
+  Viz.terminal('#term-mem', {
+    title: 'tracemalloc,109 MB 日志文件', interval: 1500,
+    steps: [{ cmd: 'python3 mem.py', out: ' read_all: peak 314,911 KB\n   stream: peak 22 KB' }],
+  });
+  Viz.terminal('#term-deep', {
+    title: 'deep.py', interval: 1500,
+    steps: [{ cmd: 'python3 deep.py', outHtml: '124750\nTraceback (most recent call last):\n  ...\n  [Previous line repeated 996 more times]\n<span class="r">RecursionError: maximum recursion depth exceeded</span>' }],
+  });
+  (() => {
+    const frames = [];
+    const depth = [1, 2, 3, 4, 5];
+    for (let k = 1; k <= 5; k++) {
+      frames.push({ rows: depth.slice(0, k).reverse().map((d) => ({ label: d === k ? 'top' : '', cells: [{ v: `total(items[${d - 1}:])`, w: 5, cls: d === k ? 'cur' : '' }, { v: `复制 ${5000 - d + 1} 个`, w: 3, cls: 'dim' }] })), caption: `深度 ${k}:每个元素一个栈帧,外加每次一份切片副本` });
+    }
+    frames.push({ rows: [{ label: 'top', cells: [{ v: '…… 第 1000 帧', w: 5, cls: 'bad' }, { v: '上限', w: 3, cls: 'bad' }] }].concat(depth.slice(0, 4).reverse().map((d) => ({ label: '', cells: [{ v: `total(items[${d - 1}:])`, w: 5 }, { v: `复制 ${5000 - d + 1} 个`, w: 3, cls: 'dim' }] }))), caption: 'Python 在约 1,000 帧处停止。栈的空间是 O(n),所有切片的空间是 O(n²)。改用循环。' });
+    Viz.cells('#cells-stack', { frames, interval: 1000 });
+  })();
+
+  // ---------------------------------------------------------------- latency
+  (() => {
+    const rows = [
+      ['Python 简单操作', '~15 ns', '实测:1 次 append ≈ 14 ns'],
+      ['字典查找', '~50 ns', ''],
+      ['从内存读取 1 MB', '~50 µs', ''],
+      ['SSD 随机读取', '~100 µs', ''],
+      ['同一网络内的数据库查询', '1–5 ms', ''],
+      ['跨区域的 HTTP 调用', '50–150 ms', ''],
+    ];
+    const ops = ['1', '3', '3,000', '7,000', '70,000–300,000', '300–1000 万'];
+    const frames = [];
+    for (let k = 0; k <= rows.length; k++) frames.push({
+      rows: [{ label: '', cells: [{ v: '操作', w: 5, cls: 'ghost' }, { v: '时间', w: 2, cls: 'ghost' }, { v: '≈ Python 操作数', w: 3, cls: 'ghost' }] }].concat(rows.map((r, j) => ({ label: '', cells: [{ v: r[0], w: 5, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? r[1] : '', w: 2, cls: j < k ? (j >= 4 ? 'bad' : j >= 2 ? 'hl' : 'ok') : 'empty' }, { v: j < k ? ops[j] : '', w: 3, cls: j < k ? '' : 'empty' }] }))),
+      caption: k === rows.length ? '近似的数量级(第一行是在这里测得的;其余为公开发表的典型数值)。一次网络调用的成本相当于数百万次内存中的步骤。' : '',
+    });
+    Viz.cells('#cells-latency', { frames, interval: 1200 });
+  })();
+
+  Viz.graph('#graph-n1', {
+    width: 960, height: 340, directed: true, side: true, interval: 1700,
+    nodes: [
+      { id: 'app', x: 130, y: 170, shape: 'rect', w: 180, h: 70, label: '请求处理函数', sub: '遍历 5,000 个用户' },
+      { id: 'db', x: 560, y: 170, shape: 'db', w: 160, h: 90, label: '数据库' },
+    ],
+    edges: [{ from: 'app', to: 'db', id: 'q' }],
+    frames: [
+      { side: '<code>for u in users:<br>&nbsp;&nbsp;orders = db.query(<br>&nbsp;&nbsp;&nbsp;&nbsp;"… WHERE user_id = ?", u.id)</code>', caption: '看起来是 O(n)。在复杂度评审中没人会把它标出来。' },
+      { packets: [{ from: 'app', to: 'db', label: 'q1' }, { from: 'app', to: 'db', label: 'q2', delay: 0.3 }, { from: 'app', to: 'db', label: 'q3', delay: 0.6 }], side: '每个用户一次往返:每个请求 <b>5,000 × 2 毫秒 = 10 秒</b>', caption: 'N+1:一次查询取列表,然后每个元素再查一次' },
+      { nodes: { app: 'bad' }, packets: [{ from: 'app', to: 'db', label: 'q4999', cls: 'bad' }, { from: 'app', to: 'db', label: 'q5000', cls: 'bad', delay: 0.4 }], side: '等待 10 秒。CPU 的工作量可以忽略不计;成本在于<b>往返次数</b>。', caption: '这里真正重要的成本模型是“往返次数”' },
+      { nodes: { app: 'ok', db: 'ok' }, packets: [{ from: 'app', to: 'db', label: 'WHERE user_id IN (…)', cls: 'ok' }, { from: 'db', to: 'app', label: '所有行', cls: 'ok', delay: 0.5 }], side: '一次查询(或一次 JOIN):总共 <b>≈ 2–20 毫秒</b>。往返次数是固定的,不论 n 是多少。', caption: '修复:批量查询(模块 15)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bench
+  const BENCH = {
+    dict: [[1000, 5e-5], [2000, 1e-4], [4000, 1.9e-4], [8000, 3.7e-4], [16000, 7.2e-4], [32000, 1.39e-3], [64000, 2.92e-3]],
+    nested: [[1000, 0.00588], [2000, 0.02098], [4000, 0.0761], [8000, 0.29218], [16000, 1.13248], [32000, 4.35206], [64000, 17.27488]],
+    sorted: [[1000, 9e-5], [2000, 1.9e-4], [4000, 4e-4], [8000, 8.8e-4], [16000, 1.98e-3], [32000, 4.3e-3], [64000, 9.09e-3]],
+  };
+  const MS = (pts) => pts.map(([n, t]) => [n, t * 1000]);
+  const fmt = (name, pts) => pts.map(([n, t]) => `${name.padStart(14)}  n=${String(n).padStart(7)}  t=${t.toFixed(5)}s`).join('\n');
+  Viz.terminal('#term-bench', {
+    title: 'python3 bench.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 bench.py', out: fmt('dict', BENCH.dict) + '\n' + fmt('nested_loops', BENCH.nested) + '\n  nested_loops  stopping: exceeded 10.0s' },
+      { comment: '同一次运行的最后几行', out: fmt('sorted', BENCH.sorted.slice(4)) + '\n          dict  estimated exponent k ~= 1.07\n  nested_loops  estimated exponent k ~= 1.99\n        sorted  estimated exponent k ~= 1.08', cls: 'ok' },
+    ],
+  });
+  Viz.plot('#plot-bench', {
+    x: [700, 100000], y: [0.01, 100000], logX: true, logY: true, interval: 1500, height: 400, xlabel: 'n(对数刻度)', ylabel: '毫秒(对数刻度)',
+    frames: [
+      { show: 0, caption: 'bench.py 的真实计时,对数-对数坐标轴' },
+      { show: 1, caption: '嵌套循环(实测)' },
+      { show: 2, caption: '预测 c·n²,经过最后一点拟合:实测点正好落在曲线上。斜率 2。' },
+      { show: 3, caption: '排序(实测)' },
+      { show: 4, caption: '预测 c·n log n。斜率略大于 1。' },
+      { show: 5, caption: '字典(实测)' },
+      { show: 6, caption: '预测 c·n。字典版本在这里比排序快 3 倍,在 64k 时比嵌套循环快约 6,000 倍。' },
+    ],
+    series: [
+      { label: '嵌套(实测)', points: MS(BENCH.nested), color: 3 },
+      { label: 'c·n²', f: (n) => 17274.88 * (n / 64000) ** 2, color: 3, dashed: true },
+      { label: '排序(实测)', points: MS(BENCH.sorted), color: 5 },
+      { label: 'c·n log n', f: (n) => 9.09 * (n * L2(n)) / (64000 * L2(64000)), color: 5, dashed: true },
+      { label: '字典(实测)', points: MS(BENCH.dict), color: 0 },
+      { label: 'c·n', f: (n) => 2.92 * (n / 64000), color: 0, dashed: true },
+    ],
+  });
+  (() => {
+    const names = ['dict', 'sorted', 'nested'];
+    const ratios = names.map((k) => BENCH[k].slice(1).map(([, t], i) => t / BENCH[k][i][1]));
+    const frames = [{ rows: [{ label: 'n 翻倍到', cells: BENCH.dict.slice(1).map(([n]) => ({ v: n / 1000 + 'k', cls: 'ghost' })) }].concat(names.map((nm) => ({ label: nm, cells: ratios[0].map(() => ({ v: '' })) }))), caption: '每个单元格:time(n) ÷ time(n/2),来自真实运行' }];
+    names.forEach((_, upto) => frames.push({
+      rows: [{ label: 'n 翻倍到', cells: BENCH.dict.slice(1).map(([n]) => ({ v: n / 1000 + 'k', cls: 'ghost' })) }].concat(names.map((nm, j) => ({ label: nm, cells: ratios[j].map((r) => (j <= upto ? { v: '×' + r.toFixed(2), cls: r > 3 ? 'bad' : r > 2.05 ? 'hl' : 'ok' } : { v: '' })) }))),
+      caption: ['每次约 ×2:线性(1.90 和 2.10 是测量噪声)', '×2.1–2.25:略多于翻倍,n log n', '×3.6–4.0:平方级。小 n 噪声更大;比值趋近于 4。'][upto],
+    }));
+    Viz.cells('#cells-ratio', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#term-prof', {
+    title: 'python3 -m cProfile -s cumtime dedupe.py', interval: 1800,
+    steps: [
+      { cmd: 'python3 -m cProfile -s cumtime dedupe.py | head', outHtml: '         2448152 function calls (2448120 primitive calls) in 2.357 seconds\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n        1    0.000    0.000    2.349    2.349 dedupe.py:24(main)\n<span class="r">        1    2.005    2.005    2.006    2.006 dedupe.py:15(first_seen)</span>\n        1    0.054    0.054    0.265    0.265 dedupe.py:3(load_rows)\n   400000    0.071    0.000    0.210    0.000 random.py:291(randrange)\n<span class="g">        1    0.057    0.057    0.079    0.079 dedupe.py:7(events_by_user)</span>', caption: '两个函数都对列表使用 <code>in</code>。只有一个要紧:它的列表会增长到 4,000 项。' },
+      { cmd: 'python3 dedupe_fix.py   # seen = set()', out: 'first_seen (list):  2.070s\nfirst_seen (set):   0.004s', cls: 'ok', caption: '修复剖析器找到的那一行。输出相同(已断言),快 500 倍。' },
+    ],
+  });
+  Viz.terminal('#term-lies', {
+    title: 'lies.py', interval: 1500,
+    steps: [{ cmd: 'python3 lies.py', out: "generator 'computed' in 0.000002s   (nothing ran yet)\nactually consumed:     0.023494s\nsorted() on n=100:     0.0000003s   (tells you nothing about n=10^7)" }],
+  });
+
+  // ---------------------------------------------------------------- AI claims practice
+  (() => {
+    const cases = [
+      ['# O(n)\nfor u in users: if u.email in banned_list: ...', '错:O(n·m)', 'bad', '<code>banned_list</code> 是列表:每次 <code>in</code> 都扫描 m 个元素。把它改成集合。'],
+      ['# O(n log n)\nfor q in queries: results.append(sorted(data)[q])', '错:O(q · n log n)', 'bad', '每次查询都会排序一次。把 <code>sorted(data)</code> 提到循环外。'],
+      ['# O(log n)\ni = bisect.bisect_left(sorted_items, x)', '对', 'ok', '对已排序的列表做二分查找:O(log n)。(如果先排序,则是 O(n log n)。)'],
+      ['# O(1) amortized\nwhile q: job = q.pop(0)', '错:每次 O(n)', 'bad', '<code>pop(0)</code> 会移动所有元素。改用 <code>deque.popleft()</code>。'],
+      ['# O(n)\nreturn "".join(parts)', '对', 'ok', 'join 只计算一次总长度,每一部分只复制一次。'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) frames.push({
+      rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: Viz.util.esc(c).replace('\n', '<br>'), w: 8, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 3, cls: j < k ? cls : 'empty' }] })),
+      caption: k === 0 ? '每条注释都是 AI 写的。对还是错?' : cases[k - 1][3],
+    });
+    Viz.cells('#cells-ai', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

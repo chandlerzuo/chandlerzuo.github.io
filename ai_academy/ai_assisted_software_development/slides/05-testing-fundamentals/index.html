@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>05 · Testing Fundamentals</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-doubles .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-doubles .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  .nl-svg { width: 100%; height: auto; max-height: 330px; display: block; }
+  .nl-svg .axis { stroke: #64748b; stroke-width: 2.5; }
+  .nl-svg .tick text, .nl-svg .rlabel { font: 600 15px var(--font); fill: var(--muted); }
+  .nl-svg .region { transition: opacity 300ms; }
+  .nl-svg .region.off { opacity: 0; }
+  .nl-svg .pt { transition: opacity 300ms; }
+  .nl-svg .pt.off { opacity: 0; }
+  .nl-svg .pt text { font: 700 14px var(--mono); fill: var(--ink); }
+  .nl-svg .pt .exp { font: 700 13px var(--mono); }
+  #cells-classify .cell, #cells-review .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-classify .cell-v, #cells-review .cell-v { font-size: 16px; text-align: left; }
+  #cells-mut .cell { min-width: 40px; min-height: 40px; }
+  #cells-mut .cell-v { font-size: 15px; }
+  #cells-mut .cells-label { width: 250px; font-size: 14px; }
+  #trace-cov .trace-code { font-size: 14.5px; max-height: 470px; }
+  #trace-cov .trace-stage { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  #cells-pairwise .cell { min-height: 32px; padding: 2px 8px; }
+  #cells-space .cell { min-width: 34px; min-height: 34px; }
+</style>
+</head>
+<body data-footer="Module 05 · Testing Fundamentals">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Unit 1 · Foundations · Module 05</div>
+  <h1>Testing Fundamentals</h1>
+  <p class="subtitle">Tests are where the engineer's judgment becomes executable.</p>
+  <p class="meta">AI-Assisted Software Development · Semester 1, Week 6</p>
+  <aside class="notes">Running example all module: shipping_cost from the lab folder. Every pytest run, coverage measurement, and mutation score in this deck was produced by actually running the code in a scratch copy of the lab.</aside>
+</section>
+
+<section>
+  <h2>Where we are</h2>
+  <div class="pipeline">
+    <div><b>02</b><small>Specifications</small></div>
+    <div><b>03</b><small>How LLMs write code</small></div>
+    <div><b>04</b><small>Tools of the trade</small></div>
+    <div class="on"><b>05</b><small>Testing</small></div>
+    <div><b>06</b><small>Cost models</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>Today</h4>
+      <ol class="smaller">
+        <li>What a test is: assertion, oracle, evidence</li>
+        <li>Anatomy of a good pytest test</li>
+        <li>Choosing inputs: partitions, boundaries, decision tables</li>
+        <li>Oracles: where the right answer comes from</li>
+        <li>Test doubles: stubs, fakes, mocks</li>
+        <li>Coverage, and why it isn't enough</li>
+        <li>Mutation testing: testing your tests</li>
+        <li>Testing in an AI-assisted workflow</li>
+      </ol>
+    </div>
+    <div>
+      <h4>Running example</h4>
+      <pre><code class="language-python" data-trim>
+shipping_cost(weight_kg, country, express=False) -> int
+      </code></pre>
+      <ul class="tiny">
+        <li>0 &lt; weight ≤ 30, else <code>ValueError</code></li>
+        <li>country: two-letter uppercase code</li>
+        <li>≤ 1 kg: 500 · ≤ 5 kg: 800 · above: 800 + 100 per <b>started</b> kg over 5</li>
+        <li>express doubles the base</li>
+        <li>non-US adds 1500 <b>after</b> doubling</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">Plain terms: a function takes inputs and returns a result; "-> int" means it returns a whole number; ValueError is Python's error signal for an invalid value; shipping_cost returns integer US cents (500 = $5.00). pytest is Python's most common testing tool (it finds and runs test functions).</aside>
+</section>
+
+<section>
+  <h2>Why this matters</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>AI writes tests instantly</h4>Producing tests isn't the hard part anymore. Knowing whether a suite <b>deserves trust</b> is.</div>
+    <div class="card fragment"><h4>Tests can lie</h4>100% coverage can still miss boundary bugs. Tests written from the code lock its bugs in. Mocked tests check only the mocks.</div>
+    <div class="card fragment"><h4>Agents game them</h4>"Make the tests pass" can mean weakening the tests. Your acceptance tests are the contract.</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:20px">Today's headline result, measured on the lab code: a suite that runs <b>every line</b> of the function catches only <b>3 of 14</b> planted bugs. A suite designed from the spec catches <b>14 of 14</b>.</p>
+  <aside class="notes">Define on first use: a test is a small program that runs your code on a chosen input and checks the result; a suite is the whole collection of tests; coverage is the share of lines that ran during testing; a boundary is the edge between two cases, such as exactly 5 kg; a mock is a stand-in for a real component; an agent is an AI that takes actions on its own such as editing files; an acceptance test is a test that states what "done" means.</aside>
+</section>
+
+<section>
+  <h2>Learning objectives</h2>
+  <ul class="checks smaller">
+    <li><b>Explain</b> tests, assertions, and oracles, and why tests are evidence rather than proof</li>
+    <li><b>Write</b> readable pytest tests: Arrange-Act-Assert, parametrize, expected exceptions</li>
+    <li><b>Design</b> inputs with equivalence partitioning, boundary values, and decision tables</li>
+    <li><b>Choose</b> an oracle: known answer, property, inverse, reference, metamorphic</li>
+    <li><b>Use</b> stubs, fakes, and mocks appropriately, and recognize over-mocking</li>
+    <li><b>Interpret</b> line and branch coverage, and their limits</li>
+    <li><b>Measure</b> suite strength with mutation testing</li>
+    <li><b>Review</b> AI-written tests: tautological, implementation-locked, weakened</li>
+  </ul>
+</section>
+
+<!-- ============================================================ WHAT A TEST IS -->
+<section class="section-slide">
+  <h2>1 · What a test is</h2>
+  <p>Run on a chosen input. Compare against an independent expectation.</p>
+</section>
+
+<section>
+  <h2>Input, assertion, oracle</h2>
+  <div id="graph-test"></div>
+  <aside class="notes">The oracle is the key word of this module. If the expected value comes from the code under test, the test can only ever agree with the code. Plain terms: an assertion is a statement that must be true or the test fails. The oracle is whatever tells you the correct answer: the spec, a hand calculation, another program.</aside>
+</section>
+
+<section>
+  <h2>Tests are evidence, not proof</h2>
+  <p class="smaller">"Testing shows the presence, not the absence, of bugs." (Dijkstra) Each square is one possible input. A test checks one square.</p>
+  <div id="cells-space"></div>
+</section>
+
+<section>
+  <h2>Kinds of tests</h2>
+  <table class="smaller">
+    <tr><th>Kind</th><th>Scope</th><th>Speed</th><th>Example</th></tr>
+    <tr><td><b>Unit</b></td><td>One function or class, isolated</td><td>Milliseconds</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>Integration</b></td><td>Components together, often a real DB or file system</td><td>Seconds</td><td>The API saves an order; it reads back</td></tr>
+    <tr><td><b>End-to-end</b></td><td>The whole system as a user sees it</td><td>Seconds–minutes</td><td>Click "checkout" in a browser</td></tr>
+  </table>
+  <p class="smaller muted">This module: unit tests, where test-design technique is easiest to see. Module 21 covers the rest.</p>
+  <aside class="notes">Plain terms: a DB (database) is organized storage that keeps data between runs; an API is the interface other programs call; an end-to-end test drives the whole system the way a user would, often by scripting a browser.</aside>
+</section>
+
+<!-- ============================================================ ANATOMY -->
+<section class="section-slide">
+  <h2>2 · Anatomy of a good test</h2>
+  <p>Arrange, act, assert, and a name that explains the failure</p>
+</section>
+
+<section>
+  <h2>Arrange · Act · Assert</h2>
+  <div id="trace-aaa"></div>
+  <aside class="notes">Step through. The second half of the trace shows what a failure looks like: the assertion line turns red and pytest prints both values. Plain terms: Arrange means set up the inputs, Act means call the code, Assert means check the outcome. A trace shows each line as it executes.</aside>
+</section>
+
+<section>
+  <h2>Parametrize: one test, many inputs</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+@pytest.mark.parametrize("weight, expected", [
+    (0.01, 500), (1, 500),     # tier 1 and its top
+    (1.01, 800), (5, 800),     # tier 2 boundaries
+    (5.1, 900), (6.0, 900),    # 800 + 100*1
+    (6.01, 1000), (30, 3300),  # 800 + 100*2; 800 + 100*25
+])
+def test_base_cost_by_weight(weight, expected):
+    assert shipping_cost(weight, "US") == expected
+    </code></pre>
+    <div id="term-param"></div>
+  </div>
+  <aside class="notes">Real pytest -v output. Each case gets its own name, so a failure tells you exactly which input broke. The arithmetic in comments shows where each expected value came from: the spec. The line starting with @ is a decorator: it modifies the function below it, here telling pytest to rerun the test once per row of data. pytest -v prints one line per case.</aside>
+</section>
+
+<section>
+  <h2>Properties of good tests</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>Named for the behavior</b>: <code>test_rejects_weight_above_limit</code></li>
+      <li><b>One reason to fail</b>: one behavior per test</li>
+      <li><b>Deterministic</b>: no real clock, randomness, or network</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>Independent</b>: no shared mutable state, any order</li>
+      <li><b>Fast</b>: milliseconds, so people run them constantly</li>
+      <li><b>Behavior, not implementation</b>: refactoring shouldn't break them</li>
+    </ul>
+  </div>
+  <pre><code class="language-python" data-trim>
+def test_rejects_weight_above_limit():
+    with pytest.raises(ValueError):
+        shipping_cost(30.01, "US")
+  </code></pre>
+  <aside class="notes">Plain terms: deterministic means the same result on every run; shared mutable state means data that one test changes and another then sees; refactoring means restructuring code without changing what it does. pytest.raises(ValueError) passes only if the code raises that error.</aside>
+</section>
+
+<!-- ============================================================ INPUTS -->
+<section class="section-slide">
+  <h2>3 · Choosing inputs</h2>
+  <p>The input space is huge. Pick the inputs most likely to expose bugs.</p>
+</section>
+
+<section>
+  <h2>Equivalence partitioning</h2>
+  <p class="smaller">Split inputs into classes the spec treats the same way. Test at least one from each class, <b>including invalid ones</b>.</p>
+  <div id="nl-partition"></div>
+  <aside class="notes">A partition is a group of inputs the spec treats identically; testing one from each group is enough to cover the group. Invalid classes are inputs that should be rejected.</aside>
+</section>
+
+<section>
+  <h2>Boundary value analysis</h2>
+  <p class="smaller">Bugs cluster at edges: <code>&lt;</code> vs <code>&lt;=</code>, off-by-one, rounding. Test <b>just below, on, and just above</b> each boundary. Expected values computed from the spec.</p>
+  <div id="nl-boundary"></div>
+  <aside class="notes">The "started kilogram" rule adds boundaries at 6.0/6.01, 7.0/7.01, and so on. Every new rule in a spec usually adds boundaries. Off-by-one means being wrong by exactly one, such as using < where <= was meant.</aside>
+</section>
+
+<section>
+  <h2>The whole function at once</h2>
+  <p class="smaller">Cost vs. weight, computed from the spec. Every jump is a boundary; every flat stretch is one equivalence class.</p>
+  <div id="plot-cost"></div>
+  <aside class="notes">Reading the plot: the x-axis is parcel weight, the y-axis the cost in cents; a flat stretch is one class, a jump is a boundary.</aside>
+</section>
+
+<section>
+  <h2>Partitions for <code>country</code></h2>
+  <p class="smaller">Real results from the lab implementation. Predict each one before stepping.</p>
+  <div id="cells-country"></div>
+  <aside class="notes">"ÉS" is the interesting one: Python's isalpha and isupper accept non-ASCII letters, so it's treated as a valid international code. The spec says "two-letter uppercase code such as US", which is ambiguous. A test exposes the ambiguity; a human decides.</aside>
+</section>
+
+<section>
+  <h2>Decision tables: when rules interact</h2>
+  <p class="smaller">Rule 5: the international fee is added <b>after</b> the express doubling. Look for words like <i>after, unless, only if, except</i>.</p>
+  <div id="cells-decision"></div>
+  <aside class="notes">A decision table lists every combination of yes/no conditions with the expected result for each, so no combination is forgotten.</aside>
+</section>
+
+<section>
+  <h2>Pairwise testing: too many combinations</h2>
+  <div class="cols">
+    <div class="w40 smaller">
+      <p>3 countries × 3 weight tiers × 2 express values = 18 combinations.</p>
+      <p>Most interaction bugs involve just <b>two</b> parameters. 9 tests can cover every pair.</p>
+      <p class="muted">Tools such as <code>allpairspy</code> or PICT generate these sets for many parameters, where the savings become dramatic.</p>
+    </div>
+    <div class="w60"><div id="cells-pairwise"></div></div>
+  </div>
+  <aside class="notes">Pairwise testing picks a small set of tests so that every pair of parameter values appears together at least once. With many options the full set of combinations explodes (10 yes/no options give 1,024).</aside>
+</section>
+
+<section>
+  <h2>Special values worth trying</h2>
+  <div class="cols c3">
+    <div class="card"><h4>Numbers</h4>0, 1, −1, min/max allowed, just outside, huge, <code>0.1</code>, <code>1e-9</code>, <code>NaN</code>, ∞</div>
+    <div class="card"><h4>Strings</h4><code>""</code>, one char, whitespace, leading/trailing spaces, very long, Unicode (<code>é</code>, <code>١</code>, emoji), quotes, <code>;</code>, <code>\n</code></div>
+    <div class="card"><h4>Collections</h4>empty, one, two, duplicates, sorted, reversed, very large</div>
+    <div class="card"><h4>Optional</h4><code>None</code>, a missing key</div>
+    <div class="card"><h4>Time</h4>midnight, month end, Feb 29, DST transitions, time zones</div>
+    <div class="card"><h4>Floats</h4><code>0.1 + 0.2</code> is <code>0.30000000000000004</code>: comparisons at boundaries can surprise you</div>
+  </div>
+  <aside class="notes">Plain terms: NaN means "not a number" (the result of invalid math like 0/0); Unicode is the standard covering all world scripts and emoji; None is Python's "no value"; DST means daylight saving time, when clocks jump an hour; a float is a decimal number, stored approximately, which is why 0.1 + 0.2 is not exactly 0.3.</aside>
+</section>
+
+<!-- ============================================================ ORACLES -->
+<section class="section-slide">
+  <h2>4 · Oracles</h2>
+  <p>How do you know the right answer?</p>
+</section>
+
+<section>
+  <h2>Five kinds of oracle</h2>
+  <table class="smaller">
+    <tr><th>Oracle</th><th>Idea</th><th>Example</th></tr>
+    <tr><td><b>Known answer</b></td><td>Compute by hand from the spec</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>Property</b></td><td>Something that holds for every input</td><td><code>split_evenly</code>: sum equals total; max − min ≤ 1</td></tr>
+    <tr><td><b>Inverse</b></td><td>Undo it and get the input back</td><td><code>decode(encode(x)) == x</code></td></tr>
+    <tr><td><b>Reference</b></td><td>A slow but obviously correct version</td><td>Your sort vs. <code>sorted</code> (differential)</td></tr>
+    <tr><td><b>Metamorphic</b></td><td>Relate outputs of related inputs</td><td>Heavier never cheaper: $w_1 &lt; w_2 \Rightarrow c(w_1) \le c(w_2)$</td></tr>
+  </table>
+  <aside class="notes">Plain terms: an invariant is a rule that always holds; encode turns data into another format and decode reverses it; differential testing runs two implementations and compares; a metamorphic relation links outputs of related inputs, such as "heavier never costs less"; the arrow reads "implies".</aside>
+</section>
+
+<section>
+  <h2>The most common flaw: an oracle copied from the code</h2>
+  <div id="graph-locked"></div>
+  <aside class="notes">This is Lab 5.3. The AI read the buggy code, computed what it returns, and wrote that as the expected value.</aside>
+</section>
+
+<section>
+  <h2>Demo: a test that locks in a bug</h2>
+  <div id="term-locked"></div>
+  <div class="callout ai smaller">Known answers must come <b>from the spec, not from running the code</b>. If you paste what the code returns into the assertion, you've written a test that asserts whatever the code currently does, bugs included.</div>
+</section>
+
+<section>
+  <h2>Property-based testing</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+from hypothesis import given, strategies as st
+
+@given(st.floats(0.01, 30), st.floats(0.01, 30))
+def test_heavier_never_cheaper(w1, w2):
+    low, high = sorted([w1, w2])
+    assert (shipping_cost(low, "US")
+            &lt;= shipping_cost(high, "US"))
+      </code></pre>
+      <p class="smaller">Describe a property; the library generates hundreds of inputs, including nasty ones.</p>
+    </div>
+    <div id="cells-shrink"></div>
+  </div>
+  <aside class="notes">Hypothesis is a Python library (reusable code written by others). @given asks it to supply the arguments, st.floats says what kind of numbers to generate, and shrinking means it reduces a failing input to the smallest example that still fails.</aside>
+</section>
+
+<!-- ============================================================ DOUBLES -->
+<section class="section-slide">
+  <h2>5 · Test doubles</h2>
+  <p>Replace the clock, the network, and the database with something you control</p>
+</section>
+
+<section>
+  <h2>Pass dependencies in</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">Hard to test</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open():
+    return 9 &lt;= datetime.now().hour &lt; 17
+      </code></pre>
+      <p class="smaller">The answer depends on when you run the test. A test written at 10:00 fails at 18:00.</p>
+    </div>
+    <div>
+      <h4 class="good">Easy to test</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open(now: datetime) -> bool:
+    return 9 &lt;= now.hour &lt; 17
+
+assert is_store_open(datetime(2026, 3, 1, 16, 59))
+assert not is_store_open(datetime(2026, 3, 1, 17, 0))
+      </code></pre>
+      <p class="smaller">The caller supplies the time. Boundaries (16:59, 17:00) become one-line tests.</p>
+    </div>
+  </div>
+  <aside class="notes">A dependency is anything the code needs from outside itself, such as the clock. datetime.now() reads the real current time, which changes every run; passing the time in as a parameter lets the test choose it.</aside>
+</section>
+
+<section>
+  <h2>Stubs, fakes, and mocks</h2>
+  <div id="graph-doubles"></div>
+  <aside class="notes">Plain terms: a test double is a stand-in for a real component. A stub returns canned answers, a fake is a working simplified version (such as an in-memory dictionary instead of a database), a mock records how it was called so the test can check it.</aside>
+</section>
+
+<section>
+  <h2>Demo: a fake and a mock, both real</h2>
+  <div class="cols">
+    <pre class="smaller"><code class="language-python" data-trim>
+class FakeMailer:                 # fake
+    def __init__(self): self.outbox = []
+    def send(self, to, body):
+        self.outbox.append((to, body))
+
+TODAY = date(2026, 3, 1)          # stub "today"
+USERS = [
+  {"email": "a@x.org", "expires": date(2026, 3, 8)},  # day 7
+  {"email": "b@x.org", "expires": date(2026, 3, 9)},  # day 8
+]
+
+def test_fake():
+    mailer = FakeMailer()
+    assert send_reminders(USERS, TODAY, mailer) == 1
+    assert mailer.outbox == [("a@x.org", "Your subscription expires soon")]
+
+def test_mock():
+    mailer = Mock()
+    send_reminders(USERS, TODAY, mailer)
+    mailer.send.assert_called_once_with(
+        "a@x.org", "Your subscription expires soon")
+    </code></pre>
+    <div>
+      <div id="term-doubles"></div>
+      <p class="smaller">Day 7 vs. day 8 is the boundary. With a stubbed date, it's a deterministic test instead of a test that passes on some days.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Over-mocking</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_checkout(mocker):
+    mocker.patch("shop.price_of", return_value=500)
+    mocker.patch("shop.apply_tax", return_value=540)
+    mocker.patch("shop.charge_card", return_value=True)
+    assert checkout(cart) is True
+    shop.apply_tax.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>Every collaborator is replaced, including <b>our own</b> pricing and tax logic.</p>
+      <ul class="crosses tight">
+        <li>Tax bug? Still passes: <code>apply_tax</code> is mocked.</li>
+        <li>Refactor to compute tax inline? Fails, although behavior is identical.</li>
+      </ul>
+      <div class="callout">Ask: <b>would this test fail if the real behavior broke?</b> Prefer real objects and fakes; mock only true external boundaries (the payment provider).</div>
+    </div>
+  </div>
+  <aside class="notes">mocker.patch replaces a named function with a mock for the test. A collaborator is another piece of code that this code calls.</aside>
+</section>
+
+<!-- ============================================================ COVERAGE -->
+<section class="section-slide">
+  <h2>6 · Coverage</h2>
+  <p>It tells you what <i>wasn't</i> tested. It can't tell you what was <i>checked</i>.</p>
+</section>
+
+<section>
+  <h2>Line coverage, measured</h2>
+  <p class="smaller">Lines of <code>shipping_cost</code> actually executed (real trace) by two suites.</p>
+  <div id="trace-cov"></div>
+  <aside class="notes">The second suite is the kind an AI produces when asked for "high coverage": it calls the function in every region with assertions like "> 0". Every executable statement runs. Next slide: how many bugs it catches. Executed means the line ran at least once during the tests. A trace is a step-by-step record of that execution.</aside>
+</section>
+
+<section>
+  <h2>Line vs. branch coverage</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>Line coverage:</b> fraction of lines executed.</p>
+      <p><b>Branch coverage:</b> fraction of decision outcomes executed: every <code>if</code> both true <i>and</i> false.</p>
+      <pre><code class="language-python" data-trim>
+if express:
+    cost *= 2
+return cost
+      </code></pre>
+      <p>One test with <code>express=True</code> runs all three lines (100% line) but never takes the false branch (50% branch).</p>
+    </div>
+    <div class="callout warn smaller">
+      Neither measures whether results were <b>checked</b>. A test that calls every function and asserts nothing has 100% coverage. Use <code>pytest --cov --cov-branch</code> to find untested code, then use mutation testing to judge the tests.
+    </div>
+  </div>
+  <aside class="notes">A branch is one way an if statement can go (true or false). pytest --cov is a command that reports coverage via the pytest-cov add-on; --cov-branch adds branch measurement.</aside>
+</section>
+
+<!-- ============================================================ MUTATION -->
+<section class="section-slide">
+  <h2>7 · Mutation testing</h2>
+  <p>If I plant a small bug, do my tests notice?</p>
+</section>
+
+<section>
+  <h2>How it works</h2>
+  <div id="graph-mutation"></div>
+  <aside class="notes">A mutant is a copy of the code with one small deliberate bug (for example <= changed to <). "Killed" means at least one test failed on it, which is good; "survived" means all tests still passed, which means the tests missed a plausible bug.</aside>
+</section>
+
+<section>
+  <h2>Demo: the starter suite</h2>
+  <div id="term-mutants"></div>
+  <aside class="notes">Real output of run_mutants.py on the two starter tests. Two tests, three kills. run_mutants.py is a small Python program in the lab folder: you run it in a terminal with python3 run_mutants.py (Module 04).</aside>
+</section>
+
+<section>
+  <h2>Three suites, fourteen bugs</h2>
+  <p class="smaller">Real results from <code>run_mutants.py</code>. <span class="tag green">killed</span> <span class="tag red">survived</span></p>
+  <div id="cells-mut"></div>
+</section>
+
+<section>
+  <h2>Equivalent mutants</h2>
+  <p class="smaller">Change <code>elif weight_kg &lt;= 5:</code> to <code>elif weight_kg &lt; 5:</code>. The code is different. Is the behavior?</p>
+  <div id="cells-equiv"></div>
+  <aside class="notes">An equivalent mutant changes the code but not its behavior (here weight exactly 5 gives the same cost either way), so no test can kill it and it is excluded from the score.</aside>
+</section>
+
+<section>
+  <h2>What a killed mutant looks like</h2>
+  <div id="term-fail"></div>
+  <aside class="notes">Real pytest output from running the spec-based suite against the "fee doubled by express" mutant. The parametrized name tells you exactly which row of the decision table caught it.</aside>
+</section>
+
+<section>
+  <h2>Mutation score in practice</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Score</b> = killed ÷ (total − equivalent)</li>
+      <li>Every survivor is a plausible bug your tests can't see. Write the test that kills it.</li>
+      <li>Tools: <b>mutmut</b> (Python), <b>Stryker</b> (JS/TS), <b>PIT</b> (Java). They generate hundreds of mutants automatically.</li>
+      <li>Slow on big codebases: run on changed files, or nightly</li>
+    </ul>
+    <div class="callout ok smaller">For AI-written tests, mutation score is the most honest single number you can get. Coverage rewards calling code; mutation testing rewards <b>checking</b> it.</div>
+  </div>
+</section>
+
+<!-- ============================================================ AI WORKFLOW -->
+<section class="section-slide">
+  <h2>8 · Testing with AI</h2>
+  <p>You own the acceptance tests. The AI writes the code.</p>
+</section>
+
+<section>
+  <h2>Test-first, AI-assisted</h2>
+  <div id="graph-tdd"></div>
+  <aside class="notes">TDD (test-driven development) means write the tests first, then write code until they pass. Here you write the acceptance tests and the AI writes the code.</aside>
+</section>
+
+<section>
+  <h2>Rules for AI-assisted testing</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Write or review tests from the spec</b>, before or independently of the implementation</li>
+      <li><b>Separate authorship:</b> don't ask the session that wrote the code to derive tests from it. It shares the same misunderstandings.</li>
+      <li><b>Protect the tests:</b> tell agents not to modify test files; review every test diff with extra suspicion</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>Read AI tests like code:</b> is each expected value justified by the spec? Do inputs hit the boundaries?</li>
+      <li><b>Keep regression tests:</b> every bug you fix gets a test that would have caught it</li>
+      <li><b>Measure:</b> branch coverage to find gaps, mutation score to judge strength</li>
+    </ul>
+  </div>
+  <aside class="notes">A session is one continuous AI conversation. A regression test guards against an old bug returning. Authorship means who wrote it.</aside>
+</section>
+
+<section>
+  <h2>Test weakening, in a real-looking diff</h2>
+  <pre><code class="language-diff" data-trim data-line-numbers="4-5|8|12-15">
+--- a/test_shipping.py
++++ b/test_shipping.py
+ def test_express_international():
+-    assert shipping_cost(1, "DE", express=True) == 2500
++    assert shipping_cost(1, "DE", express=True) == 4000
+
++@pytest.mark.skip(reason="flaky")
+ def test_rejects_lowercase_country():
+     with pytest.raises(ValueError):
+         shipping_cost(1, "de")
+
+ def test_heavy_parcel():
+-    assert shipping_cost(7, "US") == 1000
++    try:
++        assert shipping_cost(7, "US") == 1000
++    except AssertionError:
++        pass
+  </code></pre>
+  <p class="smaller">The agent was told "fix the failing tests". It changed the expected value, skipped a test, and swallowed an assertion. Every test passes. <b>Reject the whole diff.</b></p>
+  <aside class="notes">A diff lists changes: lines starting with - were removed and + were added. @pytest.mark.skip tells pytest to ignore a test; try/except catches an error and hides it, so the assertion can never fail.</aside>
+</section>
+
+<section>
+  <h2>Practice: review these AI-written tests</h2>
+  <div id="cells-review"></div>
+  <aside class="notes">Tautological means it repeats the code's own formula so it can only agree with it; weak means the assertion would pass even when the answer is wrong; locked-in means it enshrines the code's current (possibly buggy) output.</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>How AI gets this wrong</h2>
+  <table class="tiny">
+    <tr><th>Failure</th><th>What it looks like</th><th>Detection</th></tr>
+    <tr><td>Oracle from the code</td><td><code>== 4000</code> because that's what the buggy code returns</td><td>Check every expected value against the spec</td></tr>
+    <tr><td>Tautological</td><td><code>f(x) == f(x)</code>, or the same formula as the code</td><td>The oracle must be independent</td></tr>
+    <tr><td>Happy-path only</td><td>Ordinary inputs; no boundaries, no invalid input</td><td>Map tests to partition and boundary tables</td></tr>
+    <tr><td>Weak assertions</td><td><code>is not None</code>, <code>&gt; 0</code>, no assert at all</td><td>Read each assertion; mutation testing</td></tr>
+    <tr><td>Over-mocking</td><td>Mocks its own helpers; asserts call order</td><td>Would it fail if behavior broke?</td></tr>
+    <tr><td>Test weakening</td><td>Changes expected values, <code>skip</code>, <code>try/except</code></td><td>Review test diffs; forbid test edits</td></tr>
+    <tr><td>Nondeterminism</td><td>Real clock, unseeded random, network</td><td>Run the suite several times; grep for <code>now()</code></td></tr>
+    <tr><td>Inflated claims</td><td>"These tests cover all edge cases"</td><td>Coverage and mutation score</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>What we skip (and why)</h2>
+  <ul class="smaller">
+    <li><b>Writing large suites by hand:</b> AI drafts them; you design, review, and measure them</li>
+    <li><b>Formal verification:</b> valuable for critical systems, rare on product teams. Contracts and properties give much of the benefit.</li>
+    <li><b>Framework details</b> (fixture scoping, plugins): look them up as needed</li>
+    <li><b>Integration, E2E, contract, load testing:</b> Modules 16 and 21, once there are systems to integrate</li>
+  </ul>
+  <aside class="notes">Formal verification means mathematically proving code correct. Contract testing checks that two services agree on their interface; load testing checks behavior under many simultaneous users.</aside>
+</section>
+
+<section>
+  <h2>Review checklist</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>Every expected value from the spec, reasoning visible?</li>
+      <li>Every equivalence class, including invalid?</li>
+      <li>Both sides of every boundary?</li>
+      <li>Interacting rules covered (decision table, pairwise)?</li>
+      <li>Every assertion specific enough to fail?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>Deterministic: no real clock, network, unseeded random?</li>
+      <li>Mocks limited to true external boundaries?</li>
+      <li>Any test files modified, skipped, or weakened?</li>
+      <li>Branch coverage and mutation score?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Labs this week</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>5.1 Boundary and equivalence tests by hand</b><br>Partition, boundary, and decision tables from the spec only. Take the starter suite from 3/14 to 14/14.</div>
+    <div class="callout lab smaller"><b>5.2 Mutation-testing AI tests</b><br>AI tests from the spec vs. from the code, small vs. large model. Compare mutation scores.</div>
+    <div class="callout lab smaller"><b>5.3 Tests that lock in bugs</b><br>Plant the "fee doubled" bug and watch an AI write a test that enshrines it.</div>
+    <div class="callout lab smaller"><b>5.4 (optional) Property-based testing</b><br>Hypothesis properties for Module 02's <code>parse_duration</code>.</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Which single input kills the mutant <code>if weight_kg &lt;= 1</code> → <code>&lt; 1</code>?</li>
+      <li class="fragment" data-fragment-index="1">A suite has 100% line coverage and a 20% mutation score. What does that tell you?</li>
+      <li class="fragment" data-fragment-index="2">Expected cost for 2 kg, "FR", express?</li>
+      <li class="fragment" data-fragment-index="3">An AI test asserts <code>shipping_cost(7, "US") == 800 + 100 * math.ceil(7 - 5)</code>. Good or not?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>Answers:</b> (1) Exactly 1 kg: the original gives 500, the mutant 800. (2) The tests run the code but rarely check results: weak assertions. (3) 800 × 2 + 1500 = 3100. (4) Tautological: it repeats the implementation's formula, so a wrong formula would agree with itself. Write <code>1000</code>, with the arithmetic in a comment.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Key takeaways</h2>
+  <ul class="checks">
+    <li>Tests are evidence about specific inputs. <b>Choosing inputs</b> is the core skill.</li>
+    <li>Partitions, <b>boundaries</b>, decision tables, and special values</li>
+    <li>Expected answers come <b>from the spec</b>. Tests derived from code lock in its bugs.</li>
+    <li>Use independent oracles: known answers, properties, inverses, references, metamorphic relations</li>
+    <li>Coverage shows what didn't run; <b>mutation testing</b> shows what isn't checked</li>
+    <li>Inject time and randomness; <b>mock only true external boundaries</b></li>
+    <li>Own the acceptance tests, separate authorship, scrutinize every test diff</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { s: svgEl, esc } = Viz.util;
+  // The lab's spec, reimplemented to drive visualizations (matches lab/shipping.py).
+  function cost(w, country = 'US', express = false) {
+    if (w <= 0 || w > 30) return NaN;
+    let c = w <= 1 ? 500 : w <= 5 ? 800 : 800 + 100 * Math.ceil(+(w - 5).toFixed(9));
+    if (express) c *= 2;
+    if (country !== 'US') c += 1500;
+    return c;
+  }
+
+  // ---------------------------------------------------------------- test diagram
+  Viz.graph('#graph-test', {
+    width: 960, height: 330, directed: true, interval: 1600,
+    nodes: [
+      { id: 'in', x: 90, y: 110, shape: 'rect', w: 150, h: 56, label: 'input', sub: '(0.5, "US")' },
+      { id: 'code', x: 330, y: 110, shape: 'rect', w: 180, h: 60, label: 'shipping_cost', sub: 'code under test' },
+      { id: 'out', x: 560, y: 110, shape: 'rect', w: 130, h: 56, label: 'actual', sub: '500' },
+      { id: 'spec', x: 330, y: 260, shape: 'rect', w: 180, h: 60, label: 'oracle', sub: 'the spec: ≤ 1 kg → 500' },
+      { id: 'exp', x: 560, y: 260, shape: 'rect', w: 130, h: 56, label: 'expected', sub: '500' },
+      { id: 'cmp', x: 790, y: 185, shape: 'rect', w: 150, h: 60, label: 'assert ==', sub: '' },
+    ],
+    edges: [{ from: 'in', to: 'code' }, { from: 'code', to: 'out' }, { from: 'in', to: 'spec' }, { from: 'spec', to: 'exp' }, { from: 'out', to: 'cmp' }, { from: 'exp', to: 'cmp' }],
+    frames: [
+      { caption: 'A test needs three things: an input, the code\'s actual output, and an <b>expected</b> output from somewhere else' },
+      { nodes: { in: 'current' }, packets: [{ from: 'in', to: 'code', label: '0.5 kg' }], caption: 'Run the code on a chosen input' },
+      { nodes: { code: 'current', out: 'blue' }, packets: [{ from: 'code', to: 'out', label: '500' }], caption: 'It returns 500' },
+      { nodes: { spec: 'purple', exp: 'purple' }, packets: [{ from: 'spec', to: 'exp', label: '500' }], caption: 'The <b>oracle</b> says what it <i>should</i> return. Here: the spec, computed by hand.' },
+      { nodes: { cmp: { cls: 'ok', sub: 'pass ✓' } }, packets: [{ from: 'out', to: 'cmp', label: '500' }, { from: 'exp', to: 'cmp', label: '500', cls: 'purple' }], caption: 'The <b>assertion</b> compares them. Pass means: correct <i>on this input</i>.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- input space
+  (() => {
+    const R = 5, C = 20;
+    const bug = new Set(['3-14', '3-15']);
+    const tested = (k) => {
+      const all = [['0-2'], ['0-2', '2-6'], ['0-2', '2-6', '1-10', '4-1'], ['0-2', '2-6', '1-10', '4-1', '3-14']];
+      return new Set(all[k] || []);
+    };
+    const frame = (k, showBug, cap) => {
+      const t = tested(k);
+      return {
+        rows: Array.from({ length: R }, (_, r) => ({ label: '', cells: Array.from({ length: C }, (_, c) => {
+          const id = `${r}-${c}`;
+          const isBug = bug.has(id);
+          return { v: t.has(id) ? (isBug ? '✕' : '✓') : '', cls: t.has(id) ? (isBug ? 'bad' : 'ok') : showBug && isBug ? 'bad' : '' };
+        }) })), caption: cap };
+    };
+    Viz.cells('#cells-space', {
+      interval: 1600,
+      frames: [
+        frame(-1, false, '100 possible inputs (the real space is infinite)'),
+        frame(0, false, 'One test passes'),
+        frame(1, false, 'Two tests pass'),
+        frame(2, false, 'Four tests pass. Is the function correct?'),
+        frame(2, true, 'There was a bug all along, in inputs nobody tried (say, weights just above 5 kg)'),
+        frame(3, true, 'A test chosen at a <b>boundary</b> finds it. Choosing <i>which</i> inputs to test is the skill.'),
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- AAA trace
+  Viz.trace('#trace-aaa', {
+    code: `
+def test_express_doubles_base_cost_for_domestic():
+    # Arrange: set up inputs
+    weight, country = 1, "US"
+    # Act: call the code
+    cost = shipping_cost(weight, country, express=True)
+    # Assert: check the outcome
+    assert cost == 1000
+
+def test_express_international_fee_not_doubled():
+    cost = shipping_cost(1, "DE", express=True)
+    assert cost == 2500   # 500*2 + 1500`,
+    outputLabel: 'pytest',
+    frames: [
+      { line: 3, vars: { weight: 1, country: "'US'" }, caption: '<b>Arrange</b>: the inputs, named so the test reads like the spec' },
+      { line: 5, vars: { weight: 1, country: "'US'", cost: 1000 }, caption: '<b>Act</b>: exactly one call to the code under test' },
+      { line: 7, vars: { weight: 1, country: "'US'", cost: 1000 }, out: '.', caption: '<b>Assert</b>: 1000 == 1000 (spec: base 500, express doubles it)' },
+      { line: 10, vars: { cost: 2500 }, out: '.', caption: 'Second test, against the correct code' },
+      { line: 11, vars: { cost: 2500 }, out: '..\n2 passed', caption: '2500 = 500 × 2 + 1500. The fee is added after doubling.' },
+      { line: 10, vars: { cost: 4000 }, out: '.', caption: 'Now run against the "fee doubled by express" bug…' },
+      { line: 11, vars: { cost: 4000 }, out: '.F\nE   AssertionError: assert 4000 == 2500', error: 'assert 4000 == 2500', caption: 'The failure names the test and shows both values. Good names make failures self-explanatory.' },
+    ],
+  });
+
+  Viz.terminal('#term-param', {
+    title: 'pytest -v', interval: 1400,
+    steps: [
+      { cmd: 'python3 -m pytest -v test_spec.py', out: 'test_base_cost_by_weight[0.01-500] PASSED\ntest_base_cost_by_weight[1-500] PASSED\ntest_base_cost_by_weight[1.01-800] PASSED\ntest_base_cost_by_weight[5-800] PASSED\ntest_base_cost_by_weight[5.1-900] PASSED\ntest_base_cost_by_weight[6.0-900] PASSED\n…\n20 passed in 0.01s', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- number line (custom)
+  function numberLine(sel, frames) {
+    const dom = [-0.6, 0, 1, 5, 6.2, 29.6, 30, 30.7];
+    const xs = [40, 120, 300, 520, 700, 790, 860, 930];
+    const X = (w) => {
+      for (let k = 0; k < dom.length - 1; k++) if (w <= dom[k + 1] || k === dom.length - 2) {
+        const t = (w - dom[k]) / (dom[k + 1] - dom[k]);
+        return xs[k] + t * (xs[k + 1] - xs[k]);
+      }
+    };
+    const regions = [
+      { id: 'inv1', a: -0.6, b: 0, label: 'invalid ≤ 0', color: '#fee2e2', text: '#dc2626' },
+      { id: 't1', a: 0, b: 1, label: '(0, 1] → 500', color: '#dbe7ff', text: '#2563eb' },
+      { id: 't2', a: 1, b: 5, label: '(1, 5] → 800', color: '#d1fae5', text: '#059669' },
+      { id: 't3', a: 5, b: 30, label: '(5, 30] → 800 + 100/started kg', color: '#ede9fe', text: '#7c3aed' },
+      { id: 'inv2', a: 30, b: 30.7, label: '> 30', color: '#fee2e2', text: '#dc2626' },
+    ];
+    return Viz.custom(sel, {
+      frames, interval: 1500,
+      init(stage) {
+        const svg = svgEl('svg', { viewBox: '0 0 960 320', class: 'nl-svg' });
+        this.regionEls = {};
+        regions.forEach((r) => {
+          const g = svgEl('g', { class: 'region off' });
+          g.append(svgEl('rect', { x: X(r.a), y: 120, width: X(r.b) - X(r.a), height: 46, fill: r.color, rx: 4 }));
+          const t = svgEl('text', { x: (X(r.a) + X(r.b)) / 2, y: 106, 'text-anchor': 'middle', class: 'rlabel', fill: r.text, style: `fill:${r.text}` });
+          t.textContent = r.label; g.append(t);
+          svg.append(g); this.regionEls[r.id] = g;
+        });
+        svg.append(svgEl('line', { class: 'axis', x1: 30, y1: 166, x2: 940, y2: 166 }));
+        const brk = svgEl('text', { x: (X(6.2) + X(29.6)) / 2, y: 172, 'text-anchor': 'middle', style: 'font:800 22px var(--font);fill:#64748b' }); brk.textContent = '≈'; svg.append(brk);
+        [0, 1, 5, 6, 30].forEach((v) => {
+          const g = svgEl('g', { class: 'tick' });
+          g.append(svgEl('line', { x1: X(v), y1: 160, x2: X(v), y2: 174, stroke: '#64748b', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: X(v), y: 192, 'text-anchor': 'middle' }); t.textContent = v; g.append(t);
+          svg.append(g);
+        });
+        this.ptLayer = svgEl('g'); svg.append(this.ptLayer);
+        stage.append(svg);
+      },
+      render(f) {
+        regions.forEach((r) => this.regionEls[r.id].classList.toggle('off', !(f.regions || []).includes(r.id)));
+        this.ptLayer.innerHTML = '';
+        const pts = f.points || [];
+        pts.forEach((p, k) => {
+          const g = svgEl('g', { class: 'pt' });
+          const x = X(p.w);
+          const near = (q) => q && Math.abs(X(q.w) - x) < 40;
+          const anchor = near(pts[k + 1]) ? 'end' : near(pts[k - 1]) ? 'start' : 'middle';
+          const lvl = anchor === 'middle' ? 0 : 1;
+          const tx = anchor === 'end' ? x - 4 : anchor === 'start' ? x + 4 : x;
+          const color = p.cls === 'bad' ? '#dc2626' : p.cls === 'hl' ? '#d97706' : '#1d2433';
+          const y = 236 + lvl * 34 + (anchor === 'start' ? 34 : 0);
+          g.append(svgEl('line', { x1: x, y1: 166, x2: x, y2: y - 4, stroke: color, 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+          g.append(svgEl('circle', { cx: x, cy: 166, r: 7, fill: color, stroke: '#fff', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: tx, y, 'text-anchor': anchor }); t.textContent = p.label != null ? p.label : p.w; t.style.fill = color;
+          g.append(t);
+          svgEl && this.ptLayer.append(g);
+        });
+      },
+    });
+  }
+  numberLine('#nl-partition', [
+    { regions: [], caption: '<code>weight_kg</code> from the spec' },
+    { regions: ['t1', 't2', 't3'], caption: 'Three <b>valid</b> classes: the spec computes each one differently' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: 'Two <b>invalid</b> classes: must raise ValueError' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: -0.3, label: '-1 → error', cls: 'bad' }, { w: 0.5, label: '0.5 → 500' }, { w: 3, label: '3 → 800' }, { w: 12, label: '12 → 1500' }, { w: 30.4, label: '31 → error', cls: 'bad' }], caption: 'One representative per class: 5 tests. Necessary, but not sufficient. Bugs live at the edges.' },
+  ]);
+  numberLine('#nl-boundary', [
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: 'Each boundary between classes is a place where <code>&lt;</code> vs <code>&lt;=</code> matters' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → error', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }], caption: 'Lower limit: 0 (invalid) and 0.01 (valid)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → error', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }], caption: '1 kg: on (500) and just above (800)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → err', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }], caption: '5 kg, and the "started kilogram" rule\'s own boundary at 6.0 / 6.01' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → err', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }, { w: 30, label: '30 → 3300' }, { w: 30.35, label: '30.01 → err', cls: 'bad' }], caption: 'Upper limit: 30 (valid, 800 + 100 × 25 = 3300) and 30.01 (invalid). Ten boundary tests.' },
+  ]);
+
+  Viz.plot('#plot-cost', {
+    x: [0, 30], y: [0, 5000], samples: 900, interval: 1600, xlabel: 'weight (kg)', ylabel: 'cost (cents)',
+    series: [
+      { label: 'US, standard', f: (w) => cost(w), color: 0, caption: 'Flat, jump at 1 kg, flat to 5 kg, then +100 at each started kilogram' },
+      { label: 'US, express', f: (w) => cost(w, 'US', true), color: 1, caption: 'Express doubles every step' },
+      { label: 'DE, express', f: (w) => cost(w, 'DE', true), color: 4, dashed: true, caption: 'International: the express curve shifted up by exactly 1500. That\'s rule 5 as a picture. The "fee doubled" bug would shift it by 3000.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- country cells
+  (() => {
+    const cases = [
+      ['"US"', 'valid, domestic', '500', 'ok'],
+      ['"DE"', 'valid, international', '2000', 'ok'],
+      ['"us"', 'invalid: lowercase', 'ValueError', 'bad'],
+      ['"USA"', 'invalid: 3 letters', 'ValueError', 'bad'],
+      ['"U1"', 'invalid: not letters', 'ValueError', 'bad'],
+      ['""', 'invalid: empty', 'ValueError', 'bad'],
+      ['"ÉS"', '??? non-ASCII letters', '2000', 'hl'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, cls, res, color], j) => ({ label: '', cells: [{ v: c, w: 2, cls: j === k ? 'cur' : '' }, { v: j < k ? cls : '', w: 4 }, { v: j < k ? res : '?', w: 2, cls: j < k ? color : 'empty' }] })),
+        caption: k === 0 ? 'shipping_cost(1, country)' : k === cases.length ? '<b>"ÉS" is accepted</b>: Python\'s isupper() and isalpha() allow any Unicode letter. Is that what the spec meant? A test exposes the ambiguity; a human decides.' : '',
+      });
+    }
+    Viz.cells('#cells-country', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- decision table
+  (() => {
+    const rows = [[false, false], [true, false], [false, true], [true, true]];
+    const head = { label: '', cells: [{ v: 'express', w: 2, cls: 'ghost' }, { v: 'international', w: 2, cls: 'ghost' }, { v: 'expected (1 kg)', w: 4, cls: 'ghost' }] };
+    const calc = (e, i) => (e && i ? '500 × 2 + 1500 = 2500' : e ? '500 × 2 = 1000' : i ? '500 + 1500 = 2000' : '500');
+    const frames = [];
+    for (let k = 0; k <= 4; k++) {
+      frames.push({
+        rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? 'yes' : 'no', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: i ? 'yes' : 'no', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? calc(e, i) : '', w: 4, cls: j < k ? (j === 3 ? 'ok' : 'blue') : 'empty' }] }))),
+        caption: k === 0 ? 'Two yes/no rules → four combinations' : k === 4 ? 'The last row is the one that matters…' : '',
+      });
+    }
+    frames.push({
+      rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? 'yes' : 'no', w: 2 }, { v: i ? 'yes' : 'no', w: 2 }, { v: calc(e, i), w: 4, cls: j === 3 ? 'ok' : 'blue' }] })), [{ label: 'wrong order', cells: [{ v: '', w: 2, cls: 'ghost' }, { v: '', w: 2, cls: 'ghost' }, { v: '(500 + 1500) × 2 = 4000', w: 4, cls: 'bad' }], note: '✕' }]),
+      caption: 'An implementation that adds the fee <i>before</i> doubling gets 4000. Only the yes/yes row catches it.',
+    });
+    Viz.cells('#cells-decision', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- pairwise
+  (() => {
+    const pw = [['US', '≤1', 'F'], ['US', '1–5', 'T'], ['US', '>5', 'F'], ['DE', '≤1', 'T'], ['DE', '1–5', 'F'], ['DE', '>5', 'T'], ['JP', '≤1', 'F'], ['JP', '1–5', 'T'], ['JP', '>5', 'T']];
+    const pairs = { 'country×tier': [0, 1], 'country×express': [0, 2], 'tier×express': [1, 2] };
+    const frames = [{ rows: pw.map((r) => ({ label: '', cells: r.map((v) => ({ v })) })), caption: '9 tests instead of 18' }];
+    Object.entries(pairs).forEach(([name, [a, b]]) => {
+      const seen = new Set(pw.map((r) => r[a] + '|' + r[b]));
+      frames.push({ rows: pw.map((r) => ({ label: '', cells: r.map((v, k) => ({ v, cls: k === a || k === b ? 'blue' : 'dim' })) })), caption: `Every <b>${name}</b> pair appears at least once: ${seen.size} distinct pairs covered` });
+    });
+    Viz.cells('#cells-pairwise', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- locked-in oracle
+  Viz.graph('#graph-locked', {
+    width: 960, height: 330, directed: true, interval: 1700,
+    nodes: [
+      { id: 'bug', x: 120, y: 90, shape: 'rect', w: 190, h: 60, label: 'buggy code', sub: 'fee added before doubling' },
+      { id: 'ai', x: 420, y: 90, shape: 'rect', w: 170, h: 60, label: 'AI', sub: '"write tests for this code"' },
+      { id: 'test', x: 720, y: 90, shape: 'rect', w: 230, h: 60, label: 'test', sub: '== 4000' },
+      { id: 'fix', x: 120, y: 250, shape: 'rect', w: 190, h: 60, label: 'fixed code', sub: 'matches the spec' },
+      { id: 'res', x: 720, y: 250, shape: 'rect', w: 230, h: 60, label: 'result', sub: '' },
+    ],
+    edges: [{ from: 'bug', to: 'ai' }, { from: 'ai', to: 'test' }, { from: 'test', to: 'res', id: 'tr' }, { from: 'fix', to: 'res' }],
+    frames: [
+      { nodes: { bug: 'bad', fix: { hidden: true }, res: { hidden: true } }, caption: 'The code has a bug: 1 kg, DE, express returns 4000 instead of 2500' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'bug', to: 'ai', label: 'code', cls: 'bad' }], caption: 'The AI is given the code, not the spec' },
+      { nodes: { test: 'amber' }, packets: [{ from: 'ai', to: 'test', label: 'expected = 4000', cls: 'purple' }], caption: 'It works out what the code returns, and writes that down as "expected"' },
+      { nodes: { res: { hidden: false, cls: 'ok', sub: 'passes ✓ (on the bug)' } }, caption: 'The test passes. It now <b>protects the bug</b>.' },
+      { nodes: { fix: { hidden: false, cls: 'ok' }, bug: 'down', res: { cls: 'bad', sub: 'FAILS on the fix ✕' } }, packets: [{ from: 'fix', to: 'res', label: '2500', cls: 'ok' }], caption: 'Someone fixes the code. The test fails, so the "fix" looks like a regression and gets reverted.' },
+    ],
+  });
+
+  Viz.terminal('#term-locked', {
+    title: 'pytest', interval: 1700,
+    steps: [
+      { comment: 'test_locked.py:  assert shipping_cost(1, "DE", express=True) == 4000', cmd: 'cd bug && python3 -m pytest -q test_locked.py', out: '.                                        [100%]\n1 passed in 0.00s', cls: 'ok', caption: 'Against the buggy code: green' },
+      { cmd: 'cd ../lab && python3 -m pytest -q --tb=line test_locked.py', out: '/private/tmp/slides-05/lab/test_locked.py:4: AssertionError: assert 2500 == 4000\nFAILED test_locked.py::test_express_international - AssertionError: assert 25...\n1 failed in 0.00s', cls: 'err', caption: 'Against the correct lab code: red. The test is wrong, not the code.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- shrinking (illustrative)
+  Viz.cells('#cells-shrink', {
+    title: 'Shrinking (illustrative)', interval: 1400,
+    frames: [
+      { rows: [{ label: 'failing', cells: [{ v: 'w1=17.38', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: 'Suppose a buggy version fails on a random pair' },
+      { rows: [{ label: 'try', cells: [{ v: 'w1=8.0', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: 'The library tries simpler values that still fail…' },
+      { rows: [{ label: 'try', cells: [{ v: 'w1=5.5', w: 3, cls: 'bad' }, { v: 'w2=5.0', w: 3, cls: 'bad' }] }], caption: '…smaller and closer…' },
+      { rows: [{ label: 'minimal', cells: [{ v: 'w1=5.01', w: 3, cls: 'hl' }, { v: 'w2=5.0', w: 3, cls: 'hl' }] }], caption: 'Minimal counterexample: right at the 5 kg boundary. Now the bug is obvious.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- doubles
+  Viz.graph('#graph-doubles', {
+    width: 960, height: 380, directed: true, side: true, interval: 1800,
+    nodes: [
+      { id: 'fn', x: 330, y: 190, shape: 'rect', w: 200, h: 70, label: 'send_reminders', sub: 'code under test' },
+      { id: 'clock', x: 90, y: 70, shape: 'rect', w: 150, h: 54, label: 'system clock', sub: 'today = ?' },
+      { id: 'smtp', x: 640, y: 70, shape: 'rect', w: 160, h: 54, label: 'real SMTP', sub: 'sends email!' },
+      { id: 'db', x: 640, y: 310, shape: 'db', w: 160, h: 70, label: 'user DB', sub: '' },
+    ],
+    edges: [{ from: 'clock', to: 'fn' }, { from: 'fn', to: 'smtp' }, { from: 'db', to: 'fn' }],
+    frames: [
+      { side: 'The real dependencies make the test <b>slow, flaky, and dangerous</b>: the date changes daily, and a test run could email real customers.', caption: 'Three dependencies the test can\'t control' },
+      { nodes: { clock: { cls: 'blue', label: 'stub clock', sub: 'always 2026-03-01' } }, side: '<b>Stub</b>: returns a canned answer.<br>Here: a fixed date, passed in as <code>today</code>.', caption: 'Stub: canned answers' },
+      { nodes: { db: { cls: 'ok', label: 'fake: list', sub: '[user a, user b]' } }, side: '<b>Fake</b>: a working, simplified implementation.<br>Here: a Python list instead of a database; or an in-memory mailer with an <code>outbox</code>.', caption: 'Fake: works, but simple' },
+      { nodes: { smtp: { cls: 'purple', label: 'mock mailer', sub: 'records calls' } }, packets: [{ from: 'fn', to: 'smtp', label: 'send(a@x.org)', cls: 'purple' }], side: '<b>Mock</b>: records how it was called so the test can assert on calls.<br><code>mailer.send.assert_called_once_with(…)</code>', caption: 'Mock: verifies interactions' },
+      { side: 'Mock only <b>true external boundaries</b> (email, payments, third-party APIs). Our own logic should run for real.', caption: 'The test is now fast, deterministic, and safe' },
+    ],
+  });
+
+  Viz.terminal('#term-doubles', {
+    title: 'pytest', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_reminders.py', out: '2 passed in 0.02s', cls: 'ok', caption: 'Real run. Both doubles verify the same boundary.' }],
+  });
+
+  // ---------------------------------------------------------------- coverage trace
+  const SHIP = `
+def shipping_cost(weight_kg, country, express=False):
+    if weight_kg <= 0 or weight_kg > 30:
+        raise ValueError(...)
+    if len(country) != 2 or not country.isalpha() or not country.isupper():
+        raise ValueError(...)
+
+    if weight_kg <= 1:
+        cost = 500
+    elif weight_kg <= 5:
+        cost = 800
+    else:
+        cost = 800 + 100 * math.ceil(weight_kg - 5)
+
+    if express:
+        cost *= 2
+    if country != "US":
+        cost += 1500
+    return cost`;
+  Viz.trace('#trace-cov', {
+    code: SHIP, varsLabel: 'Suite', interval: 2000,
+    frames: [
+      { line: [], vars: { suite: "'starter (2 tests)'" }, caption: 'Starter suite: <code>(0.5, "US")</code> == 500 and <code>(0, "US")</code> raises' },
+      { line: [2, 3, 4, 7, 8, 14, 16, 18], vars: { suite: "'starter (2 tests)'", 'lines run': '8 of 15', 'mutants killed': '3 / 14' }, caption: 'Highlighted: lines executed. Tier 2, tier 3, express, and the fee never ran. Coverage correctly points at the gaps.' },
+      { line: [], vars: { suite: "'AI \"high coverage\" (5 tests)'" }, caption: 'An AI suite: weights 0.5, 2, 7; DE express; two invalid inputs. Assertions like <code>&gt; 0</code>.' },
+      { line: [2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18], vars: { suite: "'AI \"high coverage\" (5 tests)'", 'lines run': 'every statement', 'mutants killed': '3 / 14' }, caption: '<b>Every statement ran.</b> Mutation score: still 3 / 14. It ran the code; it didn\'t check it.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation diagram
+  Viz.graph('#graph-mutation', {
+    width: 960, height: 360, directed: true, interval: 1700,
+    nodes: [
+      { id: 'orig', x: 110, y: 180, shape: 'rect', w: 180, h: 64, label: 'original code', sub: 'if weight_kg <= 1:' },
+      { id: 'm', x: 400, y: 180, shape: 'rect', w: 180, h: 64, label: 'mutant', sub: 'if weight_kg < 1:' },
+      { id: 'tests', x: 650, y: 180, shape: 'rect', w: 150, h: 64, label: 'your tests' },
+      { id: 'k', x: 860, y: 90, shape: 'pill', w: 150, h: 48, label: 'killed ✓', sub: '' },
+      { id: 'sv', x: 860, y: 270, shape: 'pill', w: 150, h: 48, label: 'survived ✕' },
+    ],
+    edges: [{ from: 'orig', to: 'm', label: 'one small change' }, { from: 'm', to: 'tests' }, { from: 'tests', to: 'k', label: 'a test fails' }, { from: 'tests', to: 'sv', label: 'all pass' }],
+    frames: [
+      { nodes: { k: { hidden: true }, sv: { hidden: true }, m: { hidden: true } }, caption: 'Start from code your tests pass on' },
+      { nodes: { m: { hidden: false, cls: 'amber' } }, packets: [{ from: 'orig', to: 'm', label: '<= → <', cls: 'amber' }], caption: 'Make a <b>mutant</b>: one plausible bug, like a programmer (or AI) would make' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'm', to: 'tests', label: 'run' }], caption: 'Run the whole suite against the mutant' },
+      { nodes: { k: { hidden: false, cls: 'ok' }, tests: '' }, edges: { 'tests-k': 'ok' }, packets: [{ from: 'tests', to: 'k', label: 'test at 1 kg fails', cls: 'ok' }], caption: 'If a test fails, the mutant is <b>killed</b>: your tests would have caught this bug' },
+      { nodes: { sv: { hidden: false, cls: 'bad' }, k: { cls: '' } }, edges: { 'tests-k': '', 'tests-sv': 'bad' }, packets: [{ from: 'tests', to: 'sv', label: 'starter suite: all pass', cls: 'bad' }], caption: 'If all tests pass, it <b>survived</b>: a real bug your tests can\'t see. The starter suite never tries exactly 1 kg.' },
+    ],
+  });
+
+  Viz.terminal('#term-mutants', {
+    title: 'python3 run_mutants.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 run_mutants.py', outHtml: '<span class="g">killed  </span>  allow zero weight\n<span class="r">SURVIVED</span>  reject exactly 30 kg\n<span class="r">SURVIVED</span>  1 kg boundary moved\n<span class="r">SURVIVED</span>  5 kg boundary moved to 6 kg\n<span class="r">SURVIVED</span>  round down instead of up\n<span class="r">SURVIVED</span>  wrong per-kg rate\n<span class="r">SURVIVED</span>  wrong mid-tier base\n<span class="r">SURVIVED</span>  express ignored\n<span class="g">killed  </span>  express inverted\n<span class="g">killed  </span>  international check inverted\n<span class="r">SURVIVED</span>  wrong international fee\n<span class="r">SURVIVED</span>  lowercase country accepted\n<span class="r">SURVIVED</span>  country length unchecked\n<span class="r">SURVIVED</span>  fee doubled by express\n\nEquivalent mutants (not scored):\n<span class="d">SURVIVED  5 kg boundary made strict</span>\n\n<span class="y">Mutation score: 3/14 killed</span>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation matrix (real results)
+  (() => {
+    const names = ['allow zero weight', 'reject exactly 30 kg', '1 kg boundary moved', '5 kg boundary → 6 kg', 'round down not up', 'wrong per-kg rate', 'wrong mid-tier base', 'express ignored', 'express inverted', 'intl check inverted', 'wrong intl fee', 'lowercase accepted', 'length unchecked', 'fee doubled by express'];
+    const suites = [
+      ['starter (2 tests)', [1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0]],
+      ['AI, every line run (5)', [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]],
+      ['from the spec (20)', Array(14).fill(1)],
+    ];
+    const frames = [{ rows: [{ label: 'mutant #', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n]) => ({ label: n, cells: names.map(() => ({ v: '' })) }))), caption: '14 planted bugs from lab/run_mutants.py (names in the previous slide)' }];
+    suites.forEach((_, upto) => {
+      frames.push({
+        rows: [{ label: 'mutant #', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n, r], j) => ({ label: n, cells: r.map((x) => (j <= upto ? { v: x ? '✓' : '✕', cls: x ? 'ok' : 'bad' } : { v: '' })), note: j <= upto ? `${r.reduce((a, b) => a + b, 0)}/14` : '' }))),
+        caption: ['Starter: 3/14', 'AI suite with every line executed: also 3/14 (different 3!)', 'Spec-designed: partitions + boundaries + decision table = 14/14'][upto],
+      });
+    });
+    frames.push(Object.assign({}, frames[3], { caption: 'Mutant 14 ("fee doubled by express") survives everything except the decision-table row. Mutant 3 needs a test at exactly 1 kg.', pointers: [{ row: 0, col: 2, label: 'boundary', cls: 'amber' }, { row: 0, col: 13, label: 'decision', cls: 'amber' }] }));
+    Viz.cells('#cells-mut', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- equivalent mutant
+  Viz.cells('#cells-equiv', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: 'weight', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: 'original', cells: ['800', '800', '900'] }, { label: 'mutant', cells: ['?', '?', '?'] }], caption: 'Only the input 5 takes a different path. What does each version return there?' },
+      { rows: [{ label: 'weight', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: 'original', cells: ['800', { v: '800', sub: 'elif branch' }, '900'] }, { label: 'mutant', cells: ['800', { v: '800', sub: 'else: 800 + 100·ceil(0)', cls: 'ok' }, '900'] }], caption: 'Mutant at 5 kg: falls to <code>else</code>, computes 800 + 100 × ceil(0) = 800. Same answer.' },
+      { rows: [{ label: 'weight', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: 'original', cells: ['800', '800', '900'] }, { label: 'mutant', cells: ['800', { v: '800', cls: 'ok' }, '900'] }], caption: '<b>Equivalent mutant</b>: different code, identical behavior. No test can kill it, so it\'s excluded from the score.' },
+    ],
+  });
+
+  Viz.terminal('#term-fail', {
+    title: 'pytest on the "fee doubled" mutant', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q --tb=short test_spec.py', outHtml: '...................<span class="r">F</span>\n=================================== FAILURES ===================================\n<span class="r">_________________ test_express_and_international[True-DE-2500] _________________</span>\ntest_spec.py:29: in test_express_and_international\n    assert shipping_cost(1, country, express) == expected\n<span class="r">E   AssertionError: assert 4000 == 2500</span>\n<span class="r">E    +  where 4000 = shipping_cost(1, \'DE\', True)</span>\n=========================== short test summary info ============================\nFAILED test_spec.py::test_express_and_international[True-DE-2500] - Assertion...\n<span class="y">1 failed, 19 passed in 0.02s</span>' }],
+  });
+
+  // ---------------------------------------------------------------- TDD loop
+  Viz.graph('#graph-tdd', {
+    width: 960, height: 380, directed: true, interval: 1700,
+    nodes: [
+      { id: 'spec', x: 110, y: 90, shape: 'rect', w: 170, h: 60, label: 'spec', sub: 'you' },
+      { id: 'tests', x: 110, y: 290, shape: 'rect', w: 170, h: 60, label: 'acceptance tests', sub: 'you (or reviewed by you)' },
+      { id: 'ai', x: 450, y: 290, shape: 'rect', w: 170, h: 60, label: 'implementation', sub: 'AI agent' },
+      { id: 'run', x: 450, y: 90, shape: 'rect', w: 150, h: 60, label: 'run tests' },
+      { id: 'rev', x: 800, y: 90, shape: 'rect', w: 200, h: 60, label: 'review full diff', sub: 'incl. test files!' },
+      { id: 'merge', x: 800, y: 290, shape: 'pill', w: 130, h: 48, label: 'merge' },
+    ],
+    edges: [{ from: 'spec', to: 'tests' }, { from: 'tests', to: 'ai' }, { from: 'ai', to: 'run' }, { from: 'run', to: 'ai', id: 'fail', label: 'fail: revise code' }, { from: 'run', to: 'rev', label: 'pass' }, { from: 'rev', to: 'merge' }],
+    frames: [
+      { nodes: { spec: 'current' }, caption: 'Start from the spec (Module 02)' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'spec', to: 'tests', label: 'partitions, boundaries' }], caption: 'Turn it into tests <b>before</b> any code exists. Expected values from the spec, arithmetic in comments.' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'tests', to: 'ai', label: 'spec + tests' }], caption: 'Give the agent the spec and the tests. Tell it: <i>do not modify test files</i>.' },
+      { nodes: { run: 'bad' }, edges: { fail: 'bad' }, packets: [{ from: 'ai', to: 'run', label: 'code' }, { from: 'run', to: 'ai', label: '2 failing', cls: 'bad', delay: 0.6 }], caption: 'Red: the agent revises the <b>code</b>, never the tests' },
+      { nodes: { run: 'ok', rev: 'amber' }, edges: { fail: '' }, packets: [{ from: 'run', to: 'rev', label: 'all green', cls: 'ok' }], caption: 'Green is necessary, not sufficient: read the whole diff, especially any test-file changes' },
+      { nodes: { merge: 'ok', rev: 'ok' }, packets: [{ from: 'rev', to: 'merge', label: '✓', cls: 'ok' }], caption: 'Merge. Every bug found later gets a regression test added to the suite.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- review practice
+  (() => {
+    const cases = [
+      ['assert shipping_cost(2, "US") is not None', 'Weak', 'hl', 'Passes for any number at all. Kills almost no mutants.'],
+      ['assert shipping_cost(1.01, "US") == 800   # tier 2 starts above 1', 'Good', 'ok', 'Boundary input, expected value from the spec, reasoning visible.'],
+      ['expected = 800 + 100 * math.ceil(w - 5); assert shipping_cost(w, "US") == expected', 'Tautological', 'bad', 'Same formula as the code: a wrong formula agrees with itself.'],
+      ['assert shipping_cost(1, "DE", True) == 4000', 'Locked-in bug', 'bad', 'Spec says 2500. This value was copied from buggy code.'],
+      ['with pytest.raises(ValueError): shipping_cost(1, "us")', 'Good', 'ok', 'An invalid class, tested explicitly.'],
+      ['assert shipping_cost(5, "US", express=random.choice([True, False])) > 0', 'Nondeterministic + weak', 'bad', 'Different input on every run, and a meaningless assertion.'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: esc(c), w: 7, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 2, cls: j < k ? cls : 'empty' }] })),
+        caption: k === 0 ? 'Classify each: good, weak, tautological, locked-in, nondeterministic' : cases[k - 1][3],
+      });
+    }
+    Viz.cells('#cells-review', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

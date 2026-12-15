@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>T5 · Utilidades avanzadas de la línea de comandos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* pipeline component (deck-local) */
+  .pl-row { display: flex; gap: 0; align-items: stretch; flex-wrap: nowrap; margin-bottom: 10px; }
+  .pl-stage { font-family: var(--mono); font-size: 14px; background: var(--surface); border: 2px solid var(--line); border-radius: 8px; padding: 6px 8px; white-space: nowrap; transition: background 200ms, border-color 200ms, opacity 200ms; opacity: .45; }
+  .pl-stage.done { opacity: .8; }
+  .pl-stage.on { opacity: 1; border-color: var(--accent); background: var(--accent-soft); }
+  .pl-pipe { width: 34px; position: relative; flex: none; }
+  .pl-pipe::before { content: "|"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 800 22px var(--mono); color: var(--faint); }
+  .pl-pipe.flow::after { content: ""; position: absolute; top: 50%; left: 0; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--accent); animation: pl-flow 600ms linear infinite; }
+  @keyframes pl-flow { from { left: 0; } to { left: 26px; } }
+  .pl-out { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 14px; font: 15px/1.45 var(--mono); min-height: 190px; animation: viz-fade 250ms ease-out; }
+  .pl-out .ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pl-out .more { color: #64748b; font-style: italic; }
+  .pl-meta { font: 700 13px var(--font); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; display: flex; justify-content: space-between; }
+  .pl-meta b { color: var(--accent); }
+  /* jq stepper */
+  .jq-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 16px; align-items: start; }
+  .jq-filter { font: 700 20px var(--mono); background: var(--purple-soft); color: var(--purple); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+  .jq-why { font-size: 17px; color: var(--ink); line-height: 1.4; }
+  .jq-out { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 14px; font: 15px/1.45 var(--mono); white-space: pre; overflow: hidden; min-height: 220px; max-height: 330px; animation: viz-fade 250ms ease-out; }
+  /* dangerous command dissection */
+  .dz-cmd { font: 700 26px var(--mono); padding: 14px 18px; background: #0f172a; color: #f8fafc; border-radius: 10px; margin-bottom: 14px; }
+  .dz-cmd .bad { color: #fca5a5; text-decoration: underline wavy #ef4444; text-underline-offset: 6px; }
+  .dz-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; font-size: 18px; }
+  .dz-box { border-radius: 10px; padding: 10px 14px; }
+  .dz-box.r { background: var(--bad-soft); } .dz-box.g { background: var(--ok-soft); }
+  .dz-box h4 { margin: 0 0 4px; font-size: 14px; }
+  .dz-box code { font-size: 16px; }
+  #cells-ignore .cell-v { font-size: 17px; }
+  #frames-danger .viz-frame { animation-duration: 250ms; }
+  .reveal .cardhead { font-weight: 700; margin: 0 0 4px; }
+  .keys-table td:first-child { font-family: var(--mono); white-space: nowrap; }
+</style>
+</head>
+<body data-footer="Herramientas T5 · Utilidades avanzadas de la línea de comandos">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">Ruta de herramientas · T5 · Semestre 1, semana 8</div>
+  <h1>Utilidades avanzadas de la línea de comandos</h1>
+  <p class="subtitle">Responde preguntas reales en segundos y lee cada pipeline que te entregue una IA.</p>
+  <p class="meta">Desarrollo de software asistido por IA · Taller de 90 minutos</p>
+  <aside class="notes">Cada salida de esta presentación se capturó ejecutando el comando sobre un registro sintético de 12,000 líneas generado por el script del laboratorio (semilla 2026), o sobre un servidor local asociado a 127.0.0.1. Los diagramas de secuencia de SSH y de red son ilustrativos.</aside>
+</section>
+
+<section>
+  <h2>2 de la madrugada, algo se rompió</h2>
+  <div class="cols w60 middle">
+    <div>
+      <p>La persona de guardia no abre una hoja de cálculo. Escribe:</p>
+      <pre><code class="language-bash" data-trim>
+rg '"status":503' app.log.jsonl | jq -r .service | sort | uniq -c
+      </code></pre>
+      <pre><code class="language-text" data-trim>
+ 247 api-2
+      </code></pre>
+      <p class="fragment">Dos segundos después sabe <b>qué servidor</b> está fallando.</p>
+    </div>
+    <div class="callout ai">Los agentes proponen comandos de shell todo el día, y tú los apruebas. <b>Un pipeline que no sabes leer es uno que no puedes verificar.</b> Este taller trata de leerlos y escribirlos tú mismo.</div>
+  </div>
+  <aside class="notes">Definiciones para quienes empiezan: la <b>terminal</b> es una ventana de texto y el <b>shell</b> (bash/zsh) es el programa que hay dentro y ejecuta lo que escribes. Un <b>pipeline</b> encadena comandos con <code>|</code>, y pasa la salida de cada comando (stdout) como entrada del siguiente (stdin). Aquí: buscar los 503 en el registro (rg), extraer el nombre del servicio de cada línea JSON (jq), ordenar y contar las repeticiones (uniq -c). Un <b>proceso</b> es un programa en ejecución; informa un <b>código de salida</b> (0 = éxito). <b>JSON</b> es un formato de texto con campos con nombre; <b>JSON Lines</b> tiene un objeto por línea.</aside>
+</section>
+
+<section>
+  <h2>Hoy</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>Obtener ayuda rápidamente</li>
+      <li>Búsqueda: <code>rg</code> y <code>find</code></li>
+      <li>Pipelines de texto: <code>sort</code>, <code>uniq</code>, <code>awk</code>, <code>sed</code>, <code>xargs</code></li>
+      <li>JSON con <code>jq</code></li>
+      <li>HTTP con <code>curl</code></li>
+      <li>Máquinas remotas: <code>ssh</code>, <code>rsync</code>, <code>tmux</code></li>
+      <li>Ejecutores de tareas: <code>make</code></li>
+      <li>Scripts de shell seguros y comandos peligrosos al descubierto</li>
+    </ol>
+    <div>
+      <h4>Objetivos de aprendizaje</h4>
+      <ul class="checks smaller">
+        <li><b>Predecir</b> cada etapa de un pipeline</li>
+        <li><b>Buscar</b> en código y registros con precisión</li>
+        <li><b>Consultar</b> JSON y llamar a APIs desde la terminal</li>
+        <li><b>Trabajar</b> con seguridad en máquinas remotas</li>
+        <li><b>Escribir</b> scripts que fallan con ruido, no en silencio</li>
+        <li><b>Revisar</b> los comandos generados por la IA antes de ejecutarlos</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Los datos que usaremos</h2>
+  <p class="smaller">Un registro de aplicación sintético del laboratorio: 12,000 líneas de JSON, una solicitud por línea.</p>
+  <pre><code class="language-json" data-trim>
+{"ts":"2026-03-14T09:00:00.543Z","level":"INFO","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":200,"latency_ms":40,"user":"u0663","request_id":"req-6b8e7aa6e9","msg":"ok"}
+  </code></pre>
+  <div class="cols c3 smaller">
+    <div class="card"><h4>3 servicios</h4><code>api-1</code>, <code>api-2</code>, <code>api-3</code> detrás de un balanceador de carga</div>
+    <div class="card"><h4>7 rutas</h4>La API de venta de entradas de P2: eventos, asientos, reservas, confirmación, inicio de sesión</div>
+    <div class="card"><h4>Algo pasó</h4>En algún punto de estas tres horas hay un incidente. Lo encontraremos.</div>
+  </div>
+  <aside class="notes">python3 make_logs.py genera esto. Misma semilla, mismo archivo, de modo que todas las personas obtienen las mismas respuestas.</aside>
+</section>
+
+<!-- ============================================================ HELP -->
+<section class="section-slide">
+  <h2>1 · Obtener ayuda rápidamente</h2>
+  <p>La documentación ya está en tu máquina</p>
+</section>
+
+<section>
+  <h2>Cuatro formas de preguntar «¿qué hace esto?»</h2>
+  <div class="cols w40">
+    <table class="smaller">
+      <tr><th>Comando</th><th>Ideal para</th></tr>
+      <tr><td><code>cmd --help</code></td><td>Lista rápida de opciones</td></tr>
+      <tr><td><code>man cmd</code></td><td>Manual completo; <code>/palabra</code> busca, <code>q</code> sale</td></tr>
+      <tr><td><code>tldr cmd</code></td><td>Cinco ejemplos comunes</td></tr>
+      <tr><td><code>type cmd</code></td><td>¿Comando interno, alias o programa?</td></tr>
+    </table>
+    <div id="term-help"></div>
+  </div>
+  <aside class="notes">Salida real de la ayuda de jq y rg. Lo importante: cuando la IA te explique una opción, compruébala aquí. Los modelos inventan opciones y confunden las variantes GNU y BSD.</aside>
+</section>
+
+<!-- ============================================================ SEARCH -->
+<section class="section-slide">
+  <h2>2 · Búsqueda</h2>
+  <p><code>rg</code> para contenidos, <code>find</code> para archivos</p>
+</section>
+
+<section>
+  <h2>ripgrep: buscar en el contenido de los archivos</h2>
+  <div class="cols w40">
+    <table class="smaller">
+      <tr><th>Opción</th><th>Significa</th></tr>
+      <tr><td><code>-n</code></td><td>números de línea</td></tr>
+      <tr><td><code>-C2</code></td><td>2 líneas de contexto</td></tr>
+      <tr><td><code>-t py</code></td><td>solo archivos Python</td></tr>
+      <tr><td><code>-l</code></td><td>solo nombres de archivo</td></tr>
+      <tr><td><code>-g '!tests/*'</code></td><td>filtro por glob</td></tr>
+      <tr><td><code>-F</code></td><td>cadena fija, no regex</td></tr>
+      <tr><td><code>-c</code></td><td>conteo por archivo</td></tr>
+      <tr><td><code>-uu</code></td><td>incluye ignorados y ocultos</td></tr>
+    </table>
+    <div id="term-rg"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Los archivos de exclusión cambian tu respuesta</h2>
+  <p class="smaller">Por defecto <code>rg</code> omite lo que enumera <code>.gitignore</code>, los directorios ocultos y los archivos binarios. Normalmente es lo que quieres. A veces oculta lo que estás buscando.</p>
+  <div id="cells-ignore"></div>
+  <div class="callout warn smaller"><b>Trampa con agentes:</b> sin ruta y con un stdin que no es una terminal (CI, shells de agentes), <code>rg pattern</code> puede esperar entrada para siempre. Pasa siempre una ruta: <code>rg pattern .</code></div>
+</section>
+
+<section>
+  <h2><code>find</code>: buscar por nombre, tipo, tamaño y antigüedad</h2>
+  <div class="cols">
+    <pre><code class="language-bash" data-trim>
+find . -name '*.py' -not -path './node_modules/*'
+find . -type f -size +10M           # archivos grandes
+find logs -name '*.log' -mtime +7   # de más de 7 días
+find . -name '*.pyc'                # primero previsualiza…
+find . -name '*.pyc' -delete        # …y luego borra
+    </code></pre>
+    <div>
+      <div class="callout smaller"><code>rg</code> responde «¿qué archivos <b>contienen</b> X?». <code>find</code> responde «¿qué archivos <b>son</b> X?» (por nombre, tamaño, antigüedad, tipo).</div>
+      <div class="callout warn smaller"><code>-delete</code> no se puede deshacer y actúa en relación con el lugar donde estés. Ejecuta primero el comando <b>sin</b> él, comprueba <code>pwd</code>, lee la lista y solo entonces añade <code>-delete</code>.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ PIPELINES -->
+<section class="section-slide">
+  <h2>3 · Pipelines de texto</h2>
+  <p>Herramientas pequeñas, conectadas por <code>|</code></p>
+  <aside class="notes">Definir: <b>stdout</b> es donde un comando escribe sus resultados, <b>stdin</b> donde lee su entrada; el pipe conecta la stdout de uno con la stdin del siguiente. Una <b>regex</b> (expresión regular) es un lenguaje de patrones para texto, p. ej. <code>5\d\d</code> = un 5 y luego dos dígitos. Las <b>opciones</b> (flags) como <code>-n</code> cambian el comportamiento de un comando.</aside>
+</section>
+
+<section>
+  <h2>Mira cómo fluyen los datos por un pipeline</h2>
+  <p class="smaller">Pregunta: <b>¿qué rutas produjeron más errores del servidor?</b> Todas las salidas siguientes son reales.</p>
+  <div id="pipe-5xx"></div>
+  <aside class="notes">Avanza etapa por etapa. En cada etapa pregunta al grupo: ¿qué producirá la siguiente etapa? La idea clave está en el paso de la etapa 3 a la 4: uniq solo cuenta líneas adyacentes, así que sort debe ir primero.</aside>
+</section>
+
+<section>
+  <h2>¿Por qué <code>sort</code> antes de <code>uniq -c</code>?</h2>
+  <p class="smaller"><code>uniq</code> solo colapsa duplicados <b>adyacentes</b>. Las mismas tres líneas, con y sin ordenar antes:</p>
+  <div id="cells-uniq"></div>
+  <div class="callout ai smaller">En el registro real, <code>uniq -c</code> sin <code>sort</code> imprime <b>244 líneas</b>, casi todas «1 …», en lugar de 7 totales. No da error, así que parece una respuesta.</div>
+</section>
+
+<section>
+  <h2>Trampa: coincidencias de subcadenas</h2>
+  <div id="term-503"></div>
+  <aside class="notes">Salida real. 295 frente a 247. Las 48 líneas de más incluyen al usuario u0503 y latencias como 1503 y 2503. Haz coincidir el campo, no el número.</aside>
+</section>
+
+<section>
+  <h2>Trampa: orden de texto frente a orden numérico</h2>
+  <div class="cols w60 middle">
+    <div id="term-sortn"></div>
+    <div class="smaller">
+      <p>El <code>sort</code> simple compara <b>caracteres</b>: <code>"992"</code> &gt; <code>"7231"</code> porque <code>9</code> &gt; <code>7</code>.</p>
+      <p><code>sort -n</code> compara <b>números</b>.</p>
+      <p class="muted">También: <code>-k2,2</code> ordena por el segundo campo, <code>-t,</code> fija el delimitador, <code>-u</code> elimina duplicados.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Las herramientas básicas de texto</h2>
+  <table class="smaller">
+    <tr><th>Herramienta</th><th>Qué hace</th><th>Error clásico</th></tr>
+    <tr><td><code>sort</code></td><td>Ordena líneas (<code>-n</code>, <code>-r</code>, <code>-k</code>, <code>-u</code>)</td><td>Olvidar <code>-n</code> con números</td></tr>
+    <tr><td><code>uniq -c</code></td><td>Cuenta duplicados adyacentes</td><td>Sin <code>sort</code> antes</td></tr>
+    <tr><td><code>cut -d, -f2</code></td><td>Extrae un campo</td><td>CSV entrecomillado con comas dentro</td></tr>
+    <tr><td><code>wc -l</code></td><td>Cuenta líneas</td><td>Última línea sin salto de línea</td></tr>
+    <tr><td><code>head</code>, <code>tail</code>, <code>tail -f</code></td><td>Principio, final, seguimiento</td><td><code>tail -f</code> en un script nunca termina</td></tr>
+    <tr><td><code>awk</code></td><td>Programa por línea sobre campos</td><td>Separador de campos incorrecto (<code>-F</code>)</td></tr>
+    <tr><td><code>sed 's/a/b/g'</code></td><td>Sustituye texto</td><td><code>-i</code> edita en el sitio; la sintaxis difiere en macOS</td></tr>
+    <tr><td><code>xargs</code></td><td>Líneas → argumentos</td><td>Nombres de archivo con espacios (usa <code>-0</code>)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>awk: un programita para cada línea</h2>
+  <p class="smaller"><code>awk '{s[$1]+=$2; n[$1]++} END {…}'</code>: suma el campo 2 en un total por servicio, cuenta las líneas e imprime los promedios al final.</p>
+  <div id="cells-awk"></div>
+</section>
+
+<section>
+  <h2>awk sobre las 12,000 líneas</h2>
+  <pre><code class="language-bash" data-trim>
+jq -r '"\(.service) \(.latency_ms)"' app.log.jsonl \
+  | awk '{s[$1]+=$2; n[$1]++} END {for (k in s) printf "%s avg=%.0fms n=%d\n", k, s[k]/n[k], n[k]}' | sort
+  </code></pre>
+  <pre><code class="language-text" data-trim data-line-numbers="2">
+api-1 avg=75ms n=3986
+api-2 avg=348ms n=4081
+api-3 avg=76ms n=3933
+  </code></pre>
+  <p class="smaller">El mismo tráfico y el mismo código, pero <code>api-2</code> es en promedio <b>4.6 veces más lento</b>. Los percentiles muestran más:</p>
+  <pre><code class="language-text" data-trim>
+$ jq -r 'select(.path=="/v1/holds/{id}/confirm") | .latency_ms' app.log.jsonl | sort -n \
+    | awk '{a[NR]=$1} END {print "n="NR, "p50="a[int(NR*0.5)], "p95="a[int(NR*0.95)], "p99="a[int(NR*0.99)]}'
+n=1162 p50=144 p95=864 p99=3348
+  </code></pre>
+</section>
+
+<section>
+  <h2>¿Cuándo empezó? Agrupa por tiempo</h2>
+  <p class="smaller"><code>jq -r 'select(.status>=500) | .ts[11:15]' app.log.jsonl | uniq -c</code>: respuestas 5xx por cada 10 minutos, del registro real.</p>
+  <div id="plot-5xx"></div>
+  <aside class="notes">ts[11:15] toma HH:M, el primer dígito de los minutos, de modo que agrupa por intervalos de 10 minutos. Aquí uniq -c funciona sin sort porque el registro ya está en orden cronológico. Los errores saltan de unos 4 por intervalo a 117 a las 11:20, y se recuperan hacia las 11:50.</aside>
+</section>
+
+<section>
+  <h2><code>sed</code> and <code>xargs</code></h2>
+  <div class="cols">
+    <div>
+      <h4>sed: previsualiza y luego edita</h4>
+      <pre><code class="language-text" data-trim>
+$ sed -n 's/hold_seats/place_hold/gp' src/tix/holds.py tests/test_holds.py
+def place_hold(event_id, seats):
+from tix.holds import place_hold
+    assert place_hold(1, ["A1"])
+      </code></pre>
+      <p class="smaller"><code>-n …p</code> imprime solo las líneas cambiadas. Solo cuando se vean bien, usa <code>sed -i</code> (Linux) o <code>sed -i ''</code> (macOS). Para renombrar en código, prefiere la refactorización de renombrado de tu editor (T4).</p>
+    </div>
+    <div>
+      <h4>xargs: las líneas se convierten en argumentos</h4>
+      <pre><code class="language-text" data-trim>
+$ rg -l TODO -t py | xargs wc -l
+       2 src/tix/confirm.py
+       3 src/tix/holds.py
+       5 tests/test_holds.py
+      10 total
+      </code></pre>
+      <p class="smaller">Los nombres de archivo con espacios rompen un <code>xargs</code> simple. Usa <code>rg -0 … | xargs -0</code> o <code>find -print0 | xargs -0</code>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ JQ -->
+<section class="section-slide">
+  <h2>4 · JSON con <code>jq</code></h2>
+  <p>Un lenguaje de consulta para el formato que habla todo el mundo</p>
+</section>
+
+<section>
+  <h2>jq, un filtro a la vez</h2>
+  <p class="smaller">Entrada: las cuatro primeras líneas del registro. La salida de cada paso es real.</p>
+  <div id="jq-steps"></div>
+</section>
+
+<section>
+  <h2>jq sobre archivos completos y sobre APIs</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-text" data-trim>
+$ jq -s -c 'group_by(.service)
+    | map({service: .[0].service, n: length}) | .[]' app.log.jsonl
+{"service":"api-1","n":3986}
+{"service":"api-2","n":4081}
+{"service":"api-3","n":3933}
+      </code></pre>
+      <pre><code class="language-text" data-trim>
+$ curl -s http://127.0.0.1:8055/v1/events \
+    | jq -r '.[] | select(.seats_left > 0) | .name'
+Spring Concert
+      </code></pre>
+    </div>
+    <div>
+      <div class="callout warn smaller"><b>Los campos ausentes son <code>null</code>, no errores.</b>
+        <pre><code class="language-text" data-trim>
+$ printf '{"a":1}\n{"b":2}\n' | jq '.a'
+1
+null
+$ printf '{"a":1}\n{"b":2}\n' | jq 'select(.a > 0)'
+{ "a": 1 }
+        </code></pre>
+        El segundo registro desapareció en silencio. El filtro de una IA puede parecer correcto en una muestra y contar de menos con datos reales.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ CURL -->
+<section class="section-slide">
+  <h2>5 · HTTP con <code>curl</code></h2>
+  <p>Mira exactamente lo que viaja por la red</p>
+</section>
+
+<section>
+  <h2>Anatomía de <code>curl -v</code></h2>
+  <p class="smaller">Salida real contra una pequeña API local en <code>127.0.0.1:8055</code>. Las líneas que empiezan por <code>&gt;</code> se <b>enviaron</b>; las de <code>&lt;</code> se <b>recibieron</b>; <code>*</code> es curl hablándote a ti.</p>
+  <aside class="notes">Definir: <b>HTTP</b> es el formato de texto estándar de solicitudes y respuestas entre un programa y un <b>servidor</b> (un programa que espera solicitudes). Una <b>API</b> es la lista de solicitudes que acepta un servidor. <b>127.0.0.1</b> significa esta misma computadora; <b>8055</b> es el puerto, es decir, qué programa de ella. Los <b>encabezados</b> son líneas de metadatos (p. ej. el tipo de contenido). Códigos de estado: 200 OK, 404 no encontrado, 429 demasiadas solicitudes, 503 servicio no disponible. GET lee; POST envía datos.</aside>
+  <div id="seq-curl"></div>
+</section>
+
+<section>
+  <h2>curl en la práctica</h2>
+  <div id="term-curl"></div>
+  <aside class="notes">Todo es real. El código de salida 28 es el «operation timed out» (tiempo agotado) de curl; 22 es «HTTP error returned with -f» (error HTTP con -f). Sin -f, un 404 termina con 0, así que el script cree que tuvo éxito.</aside>
+</section>
+
+<section>
+  <h2>Dos opciones que todo script necesita</h2>
+  <div class="cols">
+    <div class="card"><p class="cardhead"><code>-f</code> (fallar ante errores HTTP)</p>Sin ella, curl termina con <b>0</b> ante un 404 o un 500 y escribe la página de error en tu archivo. Entonces <code>curl -s URL &gt; data.json &amp;&amp; process data.json</code> falla más tarde, lejos de la causa.</div>
+    <div class="card"><p class="cardhead"><code>--max-time N</code></p>Sin ella, curl puede esperar minutos a un servidor colgado. Toda llamada de red necesita un tiempo límite, en scripts y en código (Módulo 19).</div>
+  </div>
+  <div class="callout warn smaller">Nunca escribas tokens reales en la línea de comandos ni los pegues en chats con IA: acaban en el historial del shell y en los registros. Usa <code>-H "Authorization: Bearer $TOKEN"</code> con <code>TOKEN</code> cargado desde un archivo que no esté en el repositorio.</div>
+</section>
+
+<!-- ============================================================ REMOTE -->
+<section class="section-slide">
+  <h2>6 · Máquinas remotas</h2>
+  <p><code>ssh</code>, claves, <code>rsync</code>, <code>tmux</code></p>
+  <aside class="notes">Definir: una <b>máquina remota</b> es otra computadora a la que se llega por la red; <b>SSH</b> es la forma cifrada de obtener un shell en ella. Un <b>par de claves</b> es un archivo privado que conservas y un archivo público que entregas al servidor, y se usa en lugar de una contraseña. <b>rsync/scp</b> copian archivos por SSH; <b>tmux</b> mantiene una sesión en ejecución si se corta tu conexión.</aside>
+</section>
+
+<section>
+  <h2>Inicio de sesión con claves: la clave privada nunca viaja</h2>
+  <div id="seq-ssh"></div>
+  <aside class="notes">Ilustrativo y simplificado. El protocolo real negocia primero una clave de sesión y luego autentica con una firma sobre los datos de la sesión. Lo que el estudiantado debe retener: la clave privada nunca sale de la laptop.</aside>
+</section>
+
+<section>
+  <h2>Claves y configuración</h2>
+  <div class="cols">
+    <div id="term-keys"></div>
+    <div>
+      <pre><code class="language-text" data-trim>
+# ~/.ssh/config
+Host lab
+    HostName 10.0.0.12
+    User student
+    IdentityFile ~/.ssh/id_ed25519
+      </code></pre>
+      <p class="smaller">Después: <code>ssh lab</code>, <code>scp report.txt lab:~/</code>, <code>rsync -avn src/ lab:app/src/</code>.</p>
+      <div class="callout warn smaller">El archivo de la clave privada (<code>-rw-------</code>) nunca va a un chat, una herramienta de IA, un ticket ni un repositorio. Si se filtra, genera una clave nueva y quita la clave pública antigua en todas partes.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><code>rsync</code>: previsualiza y luego copia</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>Comando</th><th>Resultado en el servidor</th></tr>
+      <tr><td><code>rsync -av src lab:app/</code></td><td><code>app/src/…</code> (copia la carpeta)</td></tr>
+      <tr><td><code>rsync -av src/ lab:app/</code></td><td><code>app/…</code> (copia el <b>contenido</b>)</td></tr>
+      <tr><td><code>rsync -avn …</code></td><td>Simulacro: lista lo que cambiaría</td></tr>
+      <tr><td><code>rsync -av --delete …</code></td><td>También borra los archivos del servidor que no están en el origen</td></tr>
+    </table>
+    <div class="callout warn smaller">Una barra final en el <b>origen</b> cambia lo que se copia. <code>--delete</code> con la barra equivocada, o en el directorio equivocado, borra datos reales. Ejecuta siempre antes con <code>-n</code>.</div>
+  </div>
+</section>
+
+<section>
+  <h2>tmux: sesiones que sobreviven a las desconexiones</h2>
+  <div id="graph-tmux"></div>
+</section>
+
+<section>
+  <h2>Las teclas de tmux que de verdad usarás</h2>
+  <div class="cols">
+    <table class="smaller keys-table">
+      <tr><th>Teclas / comando</th><th>Qué hace</th></tr>
+      <tr><td>tmux new -s work</td><td>Inicia una sesión con nombre</td></tr>
+      <tr><td>Ctrl-b d</td><td>Desconecta (detach); la sesión sigue en ejecución</td></tr>
+      <tr><td>tmux ls</td><td>Enumera las sesiones</td></tr>
+      <tr><td>tmux attach -t work</td><td>Vuelve a conectarse</td></tr>
+      <tr><td>Ctrl-b c / n / p</td><td>Ventana nueva / siguiente / anterior</td></tr>
+      <tr><td>Ctrl-b % / "</td><td>Divide el panel en vertical / en horizontal</td></tr>
+    </table>
+    <div>
+      <pre><code class="language-text" data-trim>
+$ tmux new-session -d -s work -n editor
+$ tmux new-window -t work -n server
+$ tmux new-session -d -s logs
+$ tmux ls
+logs: 1 windows (created …)
+work: 2 windows (created …)
+      </code></pre>
+      <p class="smaller muted">Salida real (marcas de tiempo recortadas). Regla: inicia las migraciones largas, las pruebas de carga y las compilaciones en máquinas remotas <b>dentro de tmux</b>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ MAKE -->
+<section class="section-slide">
+  <h2>7 · Ejecutores de tareas</h2>
+  <p>Escribe los comandos una sola vez</p>
+</section>
+
+<section>
+  <h2><code>make</code>: el menú de comandos de tu proyecto</h2>
+  <div class="cols">
+    <pre><code class="language-makefile" data-trim>
+test:
+	python3 -c "print(\"3 passed\")"
+
+lint:
+	@echo "ruff check src/"
+
+check: lint test
+
+.PHONY: test lint check
+    </code></pre>
+    <div id="term-make"></div>
+  </div>
+  <div class="callout smaller">Un <code>Makefile</code> documenta cómo construir, probar y ejecutar el proyecto para tus compañeros, para la CI y para los agentes de IA («ejecuta <code>make check</code> antes de hacer commit»). Las líneas de receta empiezan con un <b>tabulador</b>. <code>just</code> es una alternativa más amigable.</div>
+</section>
+
+<!-- ============================================================ SCRIPTS -->
+<section class="section-slide">
+  <h2>8 · Scripts de shell seguros</h2>
+  <p>Los valores predeterminados de Bash fallan en silencio</p>
+  <aside class="notes">Definir: un <b>script de shell</b> es un archivo de comandos que se ejecuta de arriba abajo; <b>bash</b> es el shell. Una <b>variable de entorno</b> (como <code>$PATH</code>, las carpetas donde se buscan los comandos) es un ajuste con nombre que heredan los programas. <b>Entrecomillar</b> (&quot;...&quot;) mantiene como una sola pieza un valor que contiene espacios. La <b>raíz</b> del sistema de archivos es <code>/</code>, la carpeta superior que lo contiene todo.</aside>
+</section>
+
+<section>
+  <h2>Modo estricto: el mismo script, de dos maneras</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-bash" data-trim>
+#!/bin/bash
+BUILD_DIR=$1
+echo "removing: $BUILD_DIR/out"
+ls -d $BUILD_DIR/out      # imagine rm -rf
+      </code></pre>
+      <pre><code class="language-bash" data-trim>
+#!/bin/bash
+set -euo pipefail
+BUILD_DIR="${1:?usage: clean.sh BUILD_DIR}"
+echo "removing: $BUILD_DIR/out"
+ls -d "$BUILD_DIR/out"
+      </code></pre>
+    </div>
+    <div id="term-strict"></div>
+  </div>
+  <aside class="notes">Usamos ls en lugar de rm para poder ejecutarlo con seguridad. Ejecútalo sin argumento: la versión mala apunta a /out, en la raíz del sistema de archivos. La buena se niega con un mensaje de uso.</aside>
+</section>
+
+<section>
+  <h2>Qué hace cada protección</h2>
+  <div id="term-protect"></div>
+  <div class="cols smaller">
+    <div class="card"><p class="cardhead"><code>set -e</code> · <code>-u</code> · <code>-o pipefail</code></p>Terminar en el primer error · las variables sin definir son errores · un fallo en cualquier punto de un pipeline hace fallar todo el pipeline</div>
+    <div class="card"><h4>Entrecomilla cada variable y ejecuta ShellCheck</h4><code>"$f"</code>, no <code>$f</code>. ShellCheck señala todo esto automáticamente. Pasadas unas 50 líneas, cambia a Python.</div>
+  </div>
+</section>
+
+<section>
+  <h2>Comandos peligrosos al descubierto</h2>
+  <div id="frames-danger"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Cómo se equivoca la IA con la línea de comandos</h2>
+  <table class="tiny">
+    <tr><th>Fallo</th><th>Ejemplo</th><th>Cómo detectarlo / prevenirlo</th></tr>
+    <tr><td>Coincidencias de subcadenas</td><td><code>grep 503</code> coincide con el usuario <code>u0503</code> (295 frente a 247)</td><td>Haz coincidir el campo o usa <code>jq</code></td></tr>
+    <tr><td><code>uniq</code> sin <code>sort</code></td><td>244 líneas de rachas en lugar de 7 totales</td><td>Siempre <code>sort | uniq -c</code></td></tr>
+    <tr><td>Orden léxico de números</td><td><code>992</code> después de <code>7231</code></td><td><code>sort -n</code></td></tr>
+    <tr><td>Variables sin comillas / sin definir</td><td><code>rm -rf $DIR/</code> con <code>DIR</code> vacía</td><td>Comillas, <code>set -u</code>, ShellCheck</td></tr>
+    <tr><td>Fallo HTTP silencioso</td><td><code>curl URL &gt; out.json</code> ante un 500</td><td><code>-f</code>, <code>--max-time</code>, <code>pipefail</code></td></tr>
+    <tr><td>Opciones GNU frente a BSD</td><td><code>sed -i</code>, <code>date -d</code> en macOS</td><td>Consulta <code>--help</code> en la máquina de destino</td></tr>
+    <tr><td>Opciones inventadas</td><td>Opciones verosímiles que no existen</td><td>No confíes nunca en una opción sin documentar</td></tr>
+    <tr><td><code>curl | sh</code></td><td>«Solo ejecuta este instalador»</td><td>Descarga, lee y luego ejecuta</td></tr>
+    <tr><td>Comandos que se cuelgan</td><td><code>rg pattern</code> esperando stdin; <code>tail -f</code></td><td>Rutas explícitas; sin modos de seguimiento en la automatización</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Lista de comprobación de revisión</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="tight smaller">
+        <li>¿Los patrones coinciden con el <b>campo</b>, no con una subcadena?</li>
+        <li>¿<code>sort</code> antes de cada <code>uniq</code>? ¿<code>-n</code> con números?</li>
+        <li>¿Variables entre comillas? ¿<code>set -euo pipefail</code>?</li>
+        <li>¿<code>curl</code> lleva <code>-f</code> y <code>--max-time</code>?</li>
+        <li>¿Ruta explícita en cada búsqueda?</li>
+      </ul>
+      <ul class="tight smaller">
+        <li>¿Comandos destructivos previsualizados (<code>-n</code>, aún sin <code>-delete</code>)?</li>
+        <li>¿Opciones válidas en <b>este</b> sistema operativo / imagen de CI?</li>
+        <li>¿Sin secretos en la línea de comandos?</li>
+        <li>¿Sin <code>sudo</code>, <code>curl | sh</code> ni instalaciones globales sin leer?</li>
+        <li>¿Sabes decir qué produce cada etapa?</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Laboratorios</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T5.1 Detective de registros</b><br>12 preguntas sobre el registro sintético, respondidas solo con pipelines. Luego audita los comandos de una línea de una IA y pruébalos con un registro de otra semilla. Termina con un resumen del incidente de 5 oraciones.</div>
+    <div class="callout lab smaller"><b>T5.2 Hablar con una API</b><br>Usa <code>curl -v</code> con tu servicio de P2, anota una solicitud/respuesta, mide el tiempo de cada endpoint y luego corrige un script de comprobación de salud escrito por una IA (<code>-f</code>, <code>--max-time</code>, modo estricto).</div>
+    <div class="callout lab smaller"><b>T5.3 Hazlo repetible</b><br>Añade <code>make test / lint / run / check</code> a P1 y escribe un <code>reset_index.sh</code> seguro con una opción de simulacro. Compáralo con diff contra la versión de la IA.</div>
+  </div>
+  <p class="smaller muted">Archivos: <code>toolkit/T5-command-line-power-tools/lab/</code> (<code>make_logs.py</code>, <code>questions.md</code>, <code>check_answers.py</code>).</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>Predice: <code>printf 'b\na\nb\n' | uniq -c</code></li>
+      <li class="fragment" data-fragment-index="1">Un script hace <code>curl -s "$URL" &gt; data.json &amp;&amp; python3 process.py data.json</code>. El servidor devuelve 500. ¿Qué ocurre y qué única opción lo corrige?</li>
+      <li class="fragment" data-fragment-index="2">Un agente propone <code>find / -name '*.tmp' -mtime +1 -exec rm {} \;</code>. Nombra tres riesgos.</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>Respuestas:</b> (1) Tres líneas: <code>1 b</code>, <code>1 a</code>, <code>1 b</code>. Nada es adyacente, así que nada se colapsa. (2) curl termina con 0, la página de error se guarda como <code>data.json</code> y <code>process.py</code> falla al recibir algo que no es JSON. <code>-f</code> hace que curl termine con 22, de modo que el <code>&amp;&amp;</code> detiene la ejecución. (3) Busca en todo el sistema de archivos (<code>/</code>), borra sin previsualizar, puede necesitar o tentar a usar <code>sudo</code>, puede borrar archivos temporales en uso de otros programas, y «*.tmp» podría coincidir con archivos que te importan. Limítalo al proyecto, previsualiza primero y borra después.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Ideas clave</h2>
+  <ul class="checks">
+    <li>Unas pocas herramientas aprendidas a fondo (<code>rg</code>, <code>jq</code>, <code>sort | uniq -c</code>, <code>awk</code>, <code>curl</code>, <code>ssh</code>, <code>tmux</code>, <code>make</code>) responden la mayoría de las preguntas diarias en segundos</li>
+    <li><b>Lee los pipelines etapa por etapa</b> y predice cada salida. Así detectas los errores de la IA.</li>
+    <li>Haz coincidir campos, no subcadenas; ordena antes de <code>uniq</code>; <code>sort -n</code> para números</li>
+    <li>Scripts: <code>set -euo pipefail</code>, variables entre comillas, <code>curl -f --max-time</code></li>
+    <li>Las claves privadas y los tokens nunca salen de tu máquina, y nunca van a un chat con IA</li>
+    <li>Previsualiza todo comando destructivo. Si no puedes explicarlo, no lo ejecutes.</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- help
+  Viz.terminal('#term-help', {
+    title: 'zsh', interval: 1600,
+    steps: [
+      { cmd: 'jq --help | head -4', out: 'jq - commandline JSON processor [version 1.7.1-apple]\n\nUsage:\tjq [options] <jq filter> [file...]\n\tjq [options] --args <jq filter> [strings...]' },
+      { cmd: 'rg -h | head -3', out: 'ripgrep 14.1.1 (rev 61d7353012)\nAndrew Gallant <jamslam@gmail.com>\n\nripgrep (rg) recursively searches the current directory for lines matching' },
+      { cmd: 'type cd ls', out: 'cd is a shell builtin\nls is /bin/ls', caption: '«Builtin» (interno) significa que lo hace el propio shell; no hay un programa aparte que encontrar.' },
+      { comment: 'macOS frente a Linux: el mismo comando, opciones distintas', cmd: "sed -i 's/a/b/' notes.txt", out: 'sed: 1: "notes.txt\n": extra characters at the end of n command', cls: 'err', caption: 'Sintaxis de Linux en el sed BSD de macOS. Los modelos de IA las confunden constantemente; consulta --help en la máquina que lo ejecutará.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rg
+  Viz.terminal('#term-rg', {
+    title: 'zsh · ~/proj', interval: 1500,
+    steps: [
+      { cmd: 'rg TODO', out: 'src/tix/confirm.py:    return db.confirm(hold_id)  # TODO idempotency\nsrc/tix/holds.py:    # TODO: validate seat ids\ntests/test_holds.py:    # TODO: concurrency test' },
+      { cmd: 'rg -t py -l TODO', out: 'src/tix/confirm.py\nsrc/tix/holds.py\ntests/test_holds.py' },
+      { cmd: "rg -n -C1 'TODO: concurrency'", out: 'tests/test_holds.py-3-def test_hold():\ntests/test_holds.py:4:    # TODO: concurrency test\ntests/test_holds.py-5-    assert hold_seats(1, ["A1"])', caption: ':4: es la coincidencia; -3- y -5- son líneas de contexto.' },
+      { cmd: 'rg -uu -l TODO .', out: './src/tix/confirm.py\n./src/tix/holds.py\n./tests/test_holds.py\n./.git/hooks/sendemail-validate.sample\n./node_modules/lib/index.js', caption: '-uu también busca en archivos ignorados y ocultos: 5 archivos en lugar de 3.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ignore cells
+  (() => {
+    const files = [
+      { f: 'confirm.py', why: 'src/tix/' }, { f: 'holds.py', why: 'src/tix/' }, { f: 'test_holds.py', why: 'tests/' },
+      { f: 'index.js', why: 'node_modules/ · ignorado', ign: true }, { f: 'hook.sample', why: '.git/ · oculto', ign: true },
+    ];
+    const row = (mode) => files.map((x) => ({ v: x.f, w: 1, sub: x.why || ' ', cls: mode === 0 ? '' : mode === 1 ? (x.ign ? 'dim' : 'ok') : 'ok' }));
+    Viz.cells('#cells-ignore', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: 'archivos', cells: row(0) }], caption: 'Cinco archivos del proyecto contienen «TODO».' },
+        { rows: [{ label: 'rg TODO', cells: row(1) }], caption: '<code>rg TODO</code> encuentra 3: omite <code>node_modules/</code> (enumerado en .gitignore) y el directorio oculto <code>.git/</code>.' },
+        { rows: [{ label: 'rg -uu', cells: row(2) }], caption: '<code>rg -uu TODO .</code> encuentra los 5. Úsalo cuando lo que necesitas pueda estar en un lugar ignorado u oculto.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- pipeline component
+  function pipeline(sel, stages, opts = {}) {
+    let rowEl, outEl;
+    const frames = [{ caption: opts.intro || 'Pulsa ▶| para ejecutar el pipeline etapa por etapa.' }].concat(stages.map((s) => ({ caption: s.caption })));
+    return Viz.custom(sel, Object.assign({ interval: 2200 }, opts, {
+      frames,
+      init(stage) {
+        rowEl = Viz.util.h('div', { class: 'pl-row' });
+        stages.forEach((s, k) => {
+          if (k) rowEl.append(Viz.util.h('div', { class: 'pl-pipe' }));
+          rowEl.append(Viz.util.h('div', { class: 'pl-stage', html: esc(s.cmd) }));
+        });
+        outEl = Viz.util.h('div');
+        stage.append(rowEl, outEl);
+      },
+      render(f, i) {
+        const kids = [...rowEl.children];
+        let k = 0;
+        kids.forEach((el) => {
+          if (el.classList.contains('pl-stage')) {
+            k++;
+            el.classList.toggle('on', k === i);
+            el.classList.toggle('done', k < i);
+          } else el.classList.toggle('flow', k === i - 1 && i > 1);
+        });
+        outEl.innerHTML = '';
+        if (i === 0) {
+          outEl.append(Viz.util.h('div', { class: 'pl-meta', html: '<span>entrada</span><span><b>12,000</b> líneas</span>' }),
+            Viz.util.h('div', { class: 'pl-out', html: (opts.input || []).map((l) => `<div class="ln">${esc(l)}</div>`).join('') + '<div class="more">… 11,998 líneas más</div>' }));
+          return;
+        }
+        const s = stages[i - 1];
+        const shown = s.out.slice(0, s.show || 7);
+        const more = s.lines - shown.length;
+        outEl.append(Viz.util.h('div', { class: 'pl-meta', html: `<span>salida de la etapa ${i}: <b>${esc(s.cmd)}</b></span><span><b>${s.lines.toLocaleString()}</b> línea${s.lines === 1 ? '' : 's'}</span>` }),
+          Viz.util.h('div', { class: 'pl-out', html: shown.map((l) => `<div class="ln">${esc(l)}</div>`).join('') + (more > 0 ? `<div class="more">… ${more.toLocaleString()} líneas más</div>` : '') }));
+      },
+    }));
+  }
+  pipeline('#pipe-5xx', [
+    { cmd: "rg '\"status\":5\\d\\d' app.log.jsonl", lines: 294, show: 2, out: [
+      '{"ts":"2026-03-14T09:03:35.148Z","level":"ERROR","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":500,"latency_ms":60,…}',
+      '{"ts":"2026-03-14T09:05:36.257Z","level":"ERROR","service":"api-2","method":"POST","path":"/v1/holds","status":500,"latency_ms":104,…}'],
+      caption: 'La etapa 1 conserva solo las líneas cuyo estado es 5xx: 294 de 12,000.' },
+    { cmd: "rg -o '\"path\":\"[^\"]*\"'", lines: 294, show: 4, out: ['"path":"/v1/events/{id}/seats"', '"path":"/v1/holds"', '"path":"/v1/events/{id}/seats"', '"path":"/v1/holds/{id}"'],
+      caption: '<code>-o</code> imprime solo la parte que coincide. Siguen siendo 294 líneas, ahora una ruta por línea, en orden cronológico.' },
+    { cmd: 'sort', lines: 294, show: 4, out: ['"path":"/healthz"', '"path":"/v1/events"', '"path":"/v1/events"', '"path":"/v1/events"'],
+      caption: 'Ordenar pone juntas las rutas idénticas. Las mismas 294 líneas, en otro orden.' },
+    { cmd: 'uniq -c', lines: 7, out: ['   1 "path":"/healthz"', '  83 "path":"/v1/events"', '  90 "path":"/v1/events/{id}/seats"', '  52 "path":"/v1/holds"', '  19 "path":"/v1/holds/{id}"', '  26 "path":"/v1/holds/{id}/confirm"', '  23 "path":"/v1/login"'],
+      caption: '<code>uniq -c</code> colapsa cada racha de líneas idénticas en una sola, con un contador. 294 líneas pasan a ser 7.' },
+    { cmd: 'sort -rn', lines: 7, out: ['  90 "path":"/v1/events/{id}/seats"', '  83 "path":"/v1/events"', '  52 "path":"/v1/holds"', '  26 "path":"/v1/holds/{id}/confirm"', '  23 "path":"/v1/login"', '  19 "path":"/v1/holds/{id}"', '   1 "path":"/healthz"'],
+      caption: '<code>-n</code> numérico, <code>-r</code> inverso: primero el conteo mayor.' },
+    { cmd: 'head -3', lines: 3, out: ['  90 "path":"/v1/events/{id}/seats"', '  83 "path":"/v1/events"', '  52 "path":"/v1/holds"'],
+      caption: 'La respuesta. Seis herramientas pequeñas, cada una haciendo una sola cosa, cada salida predecible.' },
+  ], { input: [
+    '{"ts":"2026-03-14T09:00:00.543Z","level":"INFO","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":200,…}',
+    '{"ts":"2026-03-14T09:00:02.015Z","level":"INFO","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":200,…}'] });
+
+  // ---------------------------------------------------------------- uniq vs sort|uniq
+  Viz.cells('#cells-uniq', {
+    interval: 1600,
+    frames: [
+      { rows: [{ label: 'entrada', cells: ['b', 'a', 'b'] }], caption: "Entrada: <code>printf 'b\\na\\nb\\n'</code>" },
+      { rows: [{ label: 'entrada', cells: ['b', 'a', 'b'] }, { label: 'uniq -c', cells: [{ v: '1 b', w: 1, cls: 'bad' }, { v: '1 a', w: 1, cls: 'bad' }, { v: '1 b', w: 1, cls: 'bad' }] }], caption: 'Ninguna pareja de líneas iguales es adyacente, así que nada se colapsa: «b» se informa dos veces.' },
+      { rows: [{ label: 'entrada', cells: ['b', 'a', 'b'] }, { label: 'uniq -c', cells: [{ v: '1 b', w: 1, cls: 'bad' }, { v: '1 a', w: 1, cls: 'bad' }, { v: '1 b', w: 1, cls: 'bad' }] }, { label: 'sort', cells: [{ v: 'a', cls: 'blue' }, { v: 'b', cls: 'blue' }, { v: 'b', cls: 'blue' }] }], caption: 'Ordena primero: las líneas iguales quedan contiguas.' },
+      { rows: [{ label: 'entrada', cells: ['b', 'a', 'b'] }, { label: 'uniq -c', cells: [{ v: '1 b', w: 1, cls: 'bad' }, { v: '1 a', w: 1, cls: 'bad' }, { v: '1 b', w: 1, cls: 'bad' }] }, { label: 'sort', cells: [{ v: 'a', cls: 'blue' }, { v: 'b', cls: 'blue' }, { v: 'b', cls: 'blue' }] }, { label: 'sort|uniq -c', cells: [{ v: '1 a', w: 1, cls: 'ok' }, { v: '2 b', w: 1, cls: 'ok' }, { v: '', cls: 'ghost', w: 1 }] }], caption: 'Ahora los conteos son totales.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- 503 pitfall
+  Viz.terminal('#term-503', {
+    title: 'zsh · lab', interval: 1700,
+    steps: [
+      { comment: '¿Cuántos 503 hay? El comando obvio:', cmd: 'rg -c 503 app.log.jsonl', out: '295' },
+      { comment: 'Haz coincidir el campo en su lugar:', cmd: "rg -c '\"status\":503' app.log.jsonl", out: '247', cls: 'ok' },
+      { comment: '¿Cuáles son las otras 48 líneas?', cmd: "rg 503 app.log.jsonl | rg -v '\"status\":503' | head -1", outHtml: '{"ts":"2026-03-14T09:04:07.677Z",…,"status":200,"latency_ms":58,"user":"<span class="r">u0503</span>",…}', caption: 'El usuario u0503, latencias como 1503, ids de solicitud que contienen «503»: todo falsas coincidencias. Ningún error, solo un número equivocado.' },
+      { comment: 'O deja que lo haga una herramienta que entiende JSON:', cmd: "jq 'select(.status==503)' app.log.jsonl | jq -s length", out: '247', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- sort -n
+  Viz.terminal('#term-sortn', {
+    title: 'zsh · lab', interval: 1600,
+    steps: [
+      { comment: '¿Las tres solicitudes más lentas?', cmd: 'jq -r .latency_ms app.log.jsonl | sort | tail -3', out: '99\n99\n992', cls: 'err', caption: 'Orden de texto: estos no son los valores más grandes.' },
+      { cmd: 'jq -r .latency_ms app.log.jsonl | sort -n | tail -3', out: '6221\n6607\n7231', cls: 'ok', caption: 'Orden numérico. La solicitud más lenta tardó 7.2 segundos.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- awk accumulation
+  (() => {
+    const rows = [['api-3', 40], ['api-3', 95], ['api-1', 162], ['api-2', 2], ['api-1', 42], ['api-3', 21]];
+    const s = {}, n = {};
+    const frames = [];
+    const svcs = ['api-1', 'api-2', 'api-3'];
+    const state = (k) => [
+      { label: 'entrada', cells: rows.map(([a, b], j) => ({ v: `${a} ${b}`, w: 1, cls: j === k ? 'hl' : j < k ? 'dim' : '' })) },
+      { label: 's[$1]', cells: svcs.map((x) => ({ v: s[x] != null ? s[x] : '', top: x, w: 1 })) },
+      { label: 'n[$1]', cells: svcs.map((x) => ({ v: n[x] != null ? n[x] : '', top: x, w: 1 })) },
+    ];
+    frames.push({ rows: state(-1), caption: 'Dos arreglos asociativos empiezan vacíos. <code>$1</code> es el servicio, <code>$2</code> la latencia.' });
+    rows.forEach(([a, b], k) => {
+      s[a] = (s[a] || 0) + b; n[a] = (n[a] || 0) + 1;
+      frames.push({ rows: state(k), caption: `Línea ${k + 1}: <code>$1</code>="${a}", <code>$2</code>=${b}. s["${a}"] += ${b} → ${s[a]}; n["${a}"]++ → ${n[a]}` });
+    });
+    frames.push({ rows: [state(rows.length)[0], { label: 'END', cells: svcs.map((x) => ({ v: `${Math.round(s[x] / n[x])}ms`, top: x, sub: `n=${n[x]}`, cls: 'ok', w: 1 })) }], caption: 'El bloque END se ejecuta una vez, después de la última línea, e imprime s[k]/n[k] de cada servicio.' });
+    Viz.cells('#cells-awk', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- 5xx plot (real buckets)
+  (() => {
+    const buckets = { '09:00': 3, '09:10': 5, '09:20': 1, '09:30': 0, '09:40': 4, '09:50': 2, '10:00': 3, '10:10': 1, '10:20': 4, '10:30': 2, '10:40': 8, '10:50': 5, '11:00': 4, '11:10': 2, '11:20': 117, '11:30': 82, '11:40': 51, '11:50': 0 };
+    const pts = Object.entries(buckets).map(([t, v]) => { const [h, m] = t.split(':').map(Number); return [(h - 9) * 60 + m, v]; });
+    const p95 = [[0, 178], [10, 185], [20, 185], [30, 184], [40, 183], [50, 184], [60, 175], [70, 190], [80, 187], [90, 176], [100, 188], [110, 199], [120, 174], [130, 170], [140, 3000], [150, 3000], [160, 3000], [170, 169]];
+    Viz.plot('#plot-5xx', {
+      x: [0, 170], y: [0, 130], xlabel: 'minutos después de las 09:00', ylabel: '5xx por cada 10 min', height: 330, interval: 1500,
+      series: [
+        { label: 'respuestas 5xx por intervalo de 10 minutos', points: pts, color: 3, caption: 'Ruido de fondo de 0–8 errores por intervalo… y luego 117 a las 11:20. El incidente empieza en el intervalo de las 11:20 y se desvanece hacia las 11:50.' },
+        { label: 'latencia p95 ÷ 25 (ms)', points: p95.map(([x, y]) => [x, y / 25]), color: 4, dashed: true, caption: 'La latencia p95 (escalada) salta al mismo tiempo: de unos 180 ms a 3000 ms, el tiempo límite de la base de datos. Errores y latencia coinciden.' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- jq steps
+  (() => {
+    const steps = [
+      { f: "jq . four.jsonl", why: '<code>.</code> es el filtro identidad: el valor completo, con formato legible. Bueno para <b>leer</b> un registro.', out: '{\n  "ts": "2026-03-14T09:00:00.543Z",\n  "level": "INFO",\n  "service": "api-3",\n  "method": "GET",\n  "path": "/v1/events/{id}/seats",\n  "status": 200,\n  "latency_ms": 40,\n  "user": "u0663",\n  "request_id": "req-6b8e7aa6e9",\n  "msg": "ok"\n}' },
+      { f: "jq .status four.jsonl", why: 'Una ruta de campo. jq aplica el filtro a <b>cada</b> línea por separado: cuatro entradas, cuatro salidas.', out: '200\n200\n429\n200' },
+      { f: "jq .path four.jsonl", why: 'Las cadenas salen <b>con comillas</b>, porque la salida sigue siendo JSON.', out: '"/v1/events/{id}/seats"\n"/v1/events/{id}/seats"\n"/v1/holds"\n"/healthz"' },
+      { f: "jq -r .path four.jsonl", why: '<code>-r</code> (raw) quita las comillas, de modo que otras herramientas (<code>sort</code>, <code>uniq</code>) ven texto plano.', out: '/v1/events/{id}/seats\n/v1/events/{id}/seats\n/v1/holds\n/healthz' },
+      { f: "jq -c 'select(.status >= 400)'", why: '<code>select(cond)</code> conserva la entrada solo si la condición es verdadera. <code>-c</code> imprime una línea compacta.', out: '{"ts":"2026-03-14T09:00:02.541Z","level":"WARN",\n "service":"api-1","method":"POST","path":"/v1/holds",\n "status":429,"latency_ms":162,"user":"u0666",\n "request_id":"req-4065b00a2d","msg":"rate limited"}' },
+      { f: "jq -c '{path, status, ms: .latency_ms}'", why: 'Construye un objeto nuevo. <code>{path}</code> es una abreviatura de <code>{path: .path}</code>; también puedes renombrar campos.', out: '{"path":"/v1/events/{id}/seats","status":200,"ms":40}\n{"path":"/v1/events/{id}/seats","status":200,"ms":95}\n{"path":"/v1/holds","status":429,"ms":162}\n{"path":"/healthz","status":200,"ms":2}' },
+      { f: "jq -s -c 'map(.latency_ms)'", why: '<code>-s</code> (slurp) lee <b>todas</b> las líneas en un solo arreglo primero. <code>map(f)</code> aplica f a cada elemento.', out: '[40,95,162,2]' },
+      { f: "jq -s 'map(.latency_ms) | add / length'", why: 'Los pipes también funcionan dentro de jq: suma el arreglo y divide entre su longitud. La latencia media de estas cuatro solicitudes.', out: '74.75' },
+    ];
+    let left, right;
+    Viz.custom('#jq-steps', {
+      interval: 2400,
+      frames: steps.map((s) => ({})),
+      init(stage) {
+        const g = Viz.util.h('div', { class: 'jq-grid' });
+        left = Viz.util.h('div'); right = Viz.util.h('div');
+        g.append(left, right); stage.append(g);
+      },
+      render(f, i) {
+        const s = steps[i];
+        left.innerHTML = `<div class="jq-filter">${esc(s.f)}</div><div class="jq-why">${s.why}</div>`;
+        right.innerHTML = '';
+        right.append(Viz.util.h('div', { class: 'jq-out', text: s.out }));
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- curl -v sequence
+  Viz.sequence('#seq-curl', {
+    actors: [{ id: 'c', label: 'curl', cls: 'blue' }, { id: 's', label: '127.0.0.1:8055' }],
+    rowHeight: 38,
+    intro: '$ curl -v http://127.0.0.1:8055/v1/events -o /dev/null',
+    steps: [
+      { from: 'c', to: 's', label: 'conexión TCP', caption: '<code>*   Trying 127.0.0.1:8055...</code> / <code>* Connected to 127.0.0.1 port 8055</code>' },
+      { from: 'c', to: 's', label: '> GET /v1/events HTTP/1.1', cls: 'blue', caption: 'La línea de solicitud: método, ruta, versión del protocolo.' },
+      { from: 'c', to: 's', label: '> Host / User-Agent / Accept', cls: 'blue', caption: '<code>&gt; Host: 127.0.0.1:8055</code>, <code>&gt; User-Agent: curl/8.7.1</code>, <code>&gt; Accept: */*</code>, y luego una línea en blanco termina los encabezados.' },
+      { from: 's', to: 'c', label: '< HTTP/1.0 200 OK', dashed: true, cls: 'green', caption: 'La línea de estado. Este pequeño servidor Python habla HTTP/1.0, así que curl anota «assume close after body».' },
+      { from: 's', to: 'c', label: '< Content-Type: application/json', dashed: true, cls: 'green', caption: 'Encabezados de la respuesta: <code>Server</code>, <code>Date</code>, <code>Content-Type</code>, <code>Content-Length: 106</code>.' },
+      { from: 's', to: 'c', label: '{ [106 bytes data]', dashed: true, cls: 'green', caption: 'El cuerpo: exactamente Content-Length bytes. Lo enviamos a /dev/null con -o.' },
+      { from: 'c', to: 'c', label: '* Closing connection', caption: 'Cuando una API se comporta mal, -v te muestra exactamente lo que se envió y se recibió, no lo que el código dice haber enviado.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- curl terminal
+  Viz.terminal('#term-curl', {
+    title: 'zsh · 127.0.0.1:8055 (servidor de prueba local)', interval: 1700,
+    steps: [
+      { cmd: 'curl -s -i http://127.0.0.1:8055/v1/events', out: 'HTTP/1.0 200 OK\nServer: BaseHTTP/0.6 Python/3.12.13\nContent-Type: application/json\nContent-Length: 106\n\n[{"id": 1, "name": "Spring Concert", "seats_left": 42}, {"id": 2, "name": "Chess Final", "seats_left": 0}]' },
+      { cmd: "curl -s -X POST http://127.0.0.1:8055/v1/holds -H 'Content-Type: application/json' -d '{\"event_id\":1,\"seats\":[\"A1\",\"A2\"]}' -w ' status=%{http_code}\\n'", out: '{"error": "missing or bad token"} status=401', cls: 'err' },
+      { cmd: "curl -s -X POST … -H \"Authorization: Bearer $TOKEN\" -d '…' -w ' status=%{http_code}\\n'", out: '{"hold_id": "h_123", "event_id": 1, "seats": ["A1", "A2"], "expires_in": 300} status=201', cls: 'ok' },
+      { cmd: "curl -s -o /dev/null -w 'connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s\\n' http://127.0.0.1:8055/v1/events", out: 'connect=0.000360s ttfb=0.000684s total=0.000759s', caption: 'ttfb = tiempo hasta el primer byte. En una red real dominan la conexión y TLS; en localhost todo tarda menos de un milisegundo.' },
+      { cmd: 'curl -s --max-time 2 http://127.0.0.1:8055/slow; echo "exit=$?"', out: 'exit=28', cls: 'err', caption: '/slow tarda 5 s. --max-time se rinde a los 2 s con el código de salida 28 (tiempo agotado).' },
+      { cmd: 'curl -s http://127.0.0.1:8055/nope; echo " exit=$?"', out: '{"error": "not found"} exit=0', cls: 'err', caption: 'Un 404, y curl sigue terminando con 0. Un script creería que esto funcionó.' },
+      { cmd: 'curl -sf http://127.0.0.1:8055/nope; echo "exit=$?"', out: 'exit=22', cls: 'ok', caption: 'Con -f: código de salida 22 ante cualquier error HTTP. Ahora && y set -e se comportan como deben.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ssh sequence (illustrative)
+  Viz.sequence('#seq-ssh', {
+    actors: [{ id: 'l', label: 'Tu laptop', cls: 'blue' }, { id: 's', label: 'Servidor (lab)' }],
+    rowHeight: 38,
+    intro: 'Ilustrativo y simplificado. De antemano, tu clave pública (id_ed25519.pub) se añadió al archivo ~/.ssh/authorized_keys del servidor.',
+    steps: [
+      { from: 'l', to: 's', label: 'conectar, acordar el cifrado', caption: 'Primero, ambas partes establecen un canal cifrado. Tu laptop comprueba la clave de host del servidor contra ~/.ssh/known_hosts (es el aviso «authenticity can\'t be established» de la primera conexión).' },
+      { from: 'l', to: 's', label: 'Soy «student», con esta clave pública', cls: 'blue' },
+      { from: 's', to: 's', label: '¿está en authorized_keys?', caption: 'El servidor solo necesita tu clave pública, que se puede compartir sin riesgo.' },
+      { note: 'reto: firma estos datos de la sesión', over: ['l', 's'] },
+      { from: 'l', to: 'l', label: 'firmar con la clave PRIVADA (se queda aquí)', cls: 'purple', caption: 'La clave privada se usa localmente para generar una firma. Nunca cruza la red.' },
+      { from: 'l', to: 's', label: 'firma', cls: 'blue' },
+      { from: 's', to: 's', label: 'verificar con la clave pública ✓' },
+      { from: 's', to: 'l', label: 'bienvenida: sesión de shell', dashed: true, cls: 'green', caption: 'Cualquiera que copie tu clave privada puede hacer esto también. Por eso nunca va a un chat, un ticket ni un repositorio.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ssh-keygen terminal (real)
+  Viz.terminal('#term-keys', {
+    title: 'zsh · directorio temporal', interval: 1800,
+    steps: [
+      { cmd: "ssh-keygen -q -t ed25519 -N '' -C 'student@laptop' -f keys/id_ed25519", out: '' },
+      { cmd: 'ls -l keys', out: '-rw-------  id_ed25519\n-rw-r--r--  id_ed25519.pub', caption: 'Clave privada: solo legible por ti. Clave pública: legible por cualquiera, lo cual está bien.' },
+      { cmd: 'cut -c1-60 keys/id_ed25519.pub', out: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHN515SqKS47Uog7n41laprM', caption: 'Esto es lo que pegas en un servidor o en un host de Git. Se puede compartir sin riesgo.' },
+      { cmd: 'ssh-keygen -lf keys/id_ed25519.pub', out: '256 SHA256:(fingerprint) student@laptop (ED25519)', caption: 'La huella (fingerprint) identifica una clave sin revelarla. (Salida real; huella omitida, y esta clave desechable se eliminó.)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- tmux graph
+  Viz.graph('#graph-tmux', {
+    width: 960, height: 380, directed: true, interval: 1600,
+    groups: [{ x: 360, y: 30, w: 580, h: 320, label: 'Servidor', cls: 'blue' }],
+    nodes: [
+      { id: 'laptop', x: 130, y: 190, shape: 'rect', w: 170, h: 64, label: 'Laptop', sub: 'ventana de terminal' },
+      { id: 'sshd', x: 470, y: 190, shape: 'rect', w: 130, h: 56, label: 'sesión ssh' },
+      { id: 'tmux', x: 680, y: 190, shape: 'rect', w: 150, h: 64, label: 'servidor tmux', sub: 'es dueño de las sesiones' },
+      { id: 'work', x: 850, y: 100, shape: 'rect', w: 140, h: 52, label: 'sesión: work', sub: 'migración 37%' },
+      { id: 'logs', x: 850, y: 280, shape: 'rect', w: 140, h: 52, label: 'sesión: logs', sub: 'tail -f' },
+    ],
+    edges: [{ from: 'laptop', to: 'sshd', id: 'conn' }, { from: 'sshd', to: 'tmux', id: 'att' }, { from: 'tmux', to: 'work' }, { from: 'tmux', to: 'logs' }],
+    frames: [
+      { nodes: { tmux: { hidden: true }, work: { hidden: true }, logs: { hidden: true } }, caption: 'Sin tmux, el programa que inicias pertenece a la sesión ssh.' },
+      { nodes: { tmux: { hidden: false }, work: { hidden: false, cls: 'current' }, logs: { hidden: false } }, caption: '<code>tmux new -s work</code>: los programas ahora pertenecen al servidor tmux, que es independiente de tu conexión. Inicia aquí la migración de 40 minutos.', packets: [{ from: 'laptop', to: 'tmux', via: ['sshd'], label: 'teclas' }] },
+      { edges: { conn: 'bad', att: 'faint' }, nodes: { laptop: 'down', sshd: 'down' }, caption: 'Se cae el Wi-Fi (o pulsas <code>Ctrl-b d</code> para desconectarte). La sesión ssh muere…', packets: [{ from: 'laptop', to: 'sshd', lost: true, label: 'perdido' }] },
+      { nodes: { work: { cls: 'ok', sub: 'migración 81%' } }, caption: '…pero el servidor tmux sigue funcionando, y tu migración también.' },
+      { edges: { conn: '', att: 'ok' }, nodes: { laptop: '', sshd: '', work: { cls: 'ok', sub: 'migración 100% ✓' } }, packets: [{ from: 'laptop', to: 'tmux', via: ['sshd'], label: 'tmux attach -t work', cls: 'ok' }], caption: 'Vuelve a conectarte, ejecuta <code>tmux attach -t work</code> y regresas exactamente adonde estabas.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- make terminal
+  Viz.terminal('#term-make', {
+    title: 'zsh · proj', interval: 1600,
+    steps: [
+      { cmd: 'make check', out: 'ruff check src/\npython3 -c "print(\\"3 passed\\")"\n3 passed', caption: 'check ejecuta lint y luego test. make muestra cada comando salvo que la línea empiece por @.' },
+      { cmd: 'make -n check', out: 'echo "ruff check src/"\npython3 -c "print(\\"3 passed\\")"', caption: '-n: muestra lo que se ejecutaría, sin ejecutarlo. Úsalo antes de confiar en un Makefile escrito por una IA.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- strict mode terminal
+  Viz.terminal('#term-strict', {
+    title: 'zsh · temporal', interval: 1800,
+    steps: [
+      { comment: 'se olvidó el argumento', cmd: 'bash clean_bad.sh', out: 'removing: /out\nls: /out: No such file or directory', cls: 'err', caption: 'Un $1 vacío hace que la ruta sea /out, en la raíz del sistema de archivos. Con rm -rf en lugar de ls, sería un desastre.' },
+      { cmd: 'bash clean_good.sh', out: 'clean_good.sh: line 3: 1: usage: clean.sh BUILD_DIR', cls: 'ok', caption: '${1:?msg} detiene el script con un mensaje cuando falta el argumento.' },
+      { cmd: 'bash clean_good.sh build', out: 'removing: build/out\nbuild/out' },
+    ],
+  });
+
+  Viz.terminal('#term-protect', {
+    title: 'zsh · temporal', interval: 1700,
+    steps: [
+      { cmd: "bash -c 'false | true; echo \"without pipefail: $?\"'", out: 'without pipefail: 0', cls: 'err', caption: 'Un pipeline informa solo el estado del último comando. El fallo de false es invisible.' },
+      { cmd: "bash -c 'set -o pipefail; false | true; echo \"with pipefail: $?\"'", out: 'with pipefail: 1', cls: 'ok' },
+      { cmd: 'f="my notes.txt"; ls $f', out: 'ls: my: No such file or directory\nls: notes.txt: No such file or directory', cls: 'err', caption: 'Las variables sin comillas se dividen por los espacios: un nombre de archivo se convirtió en dos argumentos.' },
+      { cmd: 'ls "$f"', out: 'my notes.txt', cls: 'ok' },
+      { cmd: 'echo rm *.sh; echo rm "*.sh"', out: 'rm clean_bad.sh clean_good.sh\nrm *.sh', caption: 'El shell expande los globs antes de ejecutar el comando. Usa echo para ver lo que un comando recibirá realmente.' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dangerous commands
+  const danger = [
+    { cmd: 'rm -rf <span class="bad">$DIR/</span>', bad: 'Si <code>DIR</code> no está definida o está vacía, esto es <code>rm -rf /</code>. Sin comillas, un espacio en la ruta borra dos cosas distintas.', good: '<code>set -u</code>; <code>rm -rf -- "${DIR:?}/build"</code>. Borra el subdirectorio concreto, nunca una variable sola.' },
+    { cmd: 'curl -fsSL https://get.example.dev <span class="bad">| sudo bash</span>', bad: 'Ejecuta código que no has leído, como root. Si la descarga se corta a la mitad, se ejecuta un script incompleto.', good: 'Descárgalo a un archivo, léelo, comprueba su suma de verificación y luego ejecútalo. O usa un gestor de paquetes.' },
+    { cmd: 'find <span class="bad">/</span> -name "*.log" <span class="bad">-delete</span>', bad: 'Busca en todo el disco, borra sin previsualizar y alcanza archivos en uso de otros programas.', good: 'Acótalo: <code>find ./logs -name "*.log" -mtime +7</code>, lee la lista y solo entonces añade <code>-delete</code>.' },
+    { cmd: 'sed <span class="bad">-i</span> "s/user/account/g" <span class="bad">**/*.py</span>', bad: 'Reescribe cada archivo en el sitio sin posibilidad de deshacer, y cambia también <code>username</code>, <code>user_id</code> y los comentarios.', good: 'Previsualiza con <code>rg -w user</code>, usa la refactorización de renombrado del editor y haz commit antes de cualquier edición masiva.' },
+    { cmd: 'chmod <span class="bad">-R 777</span> .', bad: '«Arregla» un error de permisos haciendo que todos los archivos sean escribibles y ejecutables por cualquiera en la máquina.', good: 'Averigua qué archivo y qué usuario necesitan realmente el acceso. Cambia solo eso.' },
+    { cmd: 'git push <span class="bad">--force</span>', bad: 'Sobrescribe el historial de la rama compartida y borra del remoto los commits de tus compañeros.', good: '<code>git push --force-with-lease</code> solo en tu propia rama; nunca en main (véase T2/T3).' },
+  ];
+  Viz.frames('#frames-danger', {
+    interval: 2600,
+    frames: danger.map((d) => ({ html: `<div class="dz-cmd">$ ${d.cmd}</div><div class="dz-row"><div class="dz-box r"><h4>QUÉ PUEDE SALIR MAL</h4>${d.bad}</div><div class="dz-box g"><h4>MÁS SEGURO</h4>${d.good}</div></div>` })),
+  });
+});
+</script>
+</body>
+</html>

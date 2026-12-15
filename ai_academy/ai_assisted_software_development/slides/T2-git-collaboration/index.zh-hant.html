@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>T2 · Git 協作</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+
+  /* GitGraph (deck-local component) */
+  .gg { width: 100%; height: auto; max-height: 400px; display: block; overflow: visible; }
+  .gg-edge { stroke: #94a3b8; stroke-width: 4; transition: opacity 250ms; }
+  .gg-edge.ghost { stroke-dasharray: 6 6; opacity: 0.45; }
+  .gg-edge.gone { opacity: 0; }
+  .gg-c { transition: opacity 300ms; }
+  .gg-c circle { fill: #fff; stroke: #475569; stroke-width: 3.5; transition: fill 200ms, stroke 200ms; }
+  .gg-c.hl circle { fill: #fde68a; stroke: var(--amber); stroke-width: 4.5; }
+  .gg-c.merge circle { fill: var(--purple-soft); stroke: var(--purple); }
+  .gg-c.bad circle { fill: var(--bad-soft); stroke: var(--bad); }
+  .gg-c.ok circle { fill: var(--ok-soft); stroke: var(--ok); }
+  .gg-c.ghost { opacity: 0.4; } .gg-c.ghost circle { stroke-dasharray: 5 4; }
+  .gg-c.gone { opacity: 0; }
+  .gg-hash { font: 700 15px var(--mono); fill: var(--ink); }
+  .gg-msg { font: 600 13px var(--font); fill: var(--muted); }
+  .gg-ref { transition: transform var(--viz-dur) ease-in-out, opacity 250ms; }
+  .gg-ref rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  .gg-ref text { font: 700 15px var(--mono); fill: var(--accent); }
+  .gg-ref.cur rect { fill: var(--accent); } .gg-ref.cur text { fill: #fff; }
+  .gg-ref.tag rect { fill: var(--amber-soft); stroke: var(--amber); } .gg-ref.tag text { fill: #92400e; }
+  .gg-ref.remote rect { fill: #f1f5f9; stroke: #64748b; stroke-dasharray: 4 3; } .gg-ref.remote text { fill: #475569; }
+  .gg-ref.detached rect { fill: var(--bad); stroke: var(--bad); } .gg-ref.detached text { fill: #fff; }
+  .gg-ref.gone { opacity: 0; }
+
+  /* todo-list editor (interactive rebase) */
+  .todo { font: 19px/1.6 var(--mono); background: #272822; color: #f8f8f2; border-radius: 10px; padding: 12px 18px; white-space: pre; }
+  .todo .kw { color: #66d9ef; font-weight: 700; } .todo .kw.fix { color: #fd971f; } .todo .kw.rw { color: #a6e22e; } .todo .kw.drop { color: #f92672; }
+  .todo .cm { color: #75715e; } .todo .chg { background: rgba(253, 151, 31, .22); display: inline-block; width: 100%; }
+  .todo .title { color: #75715e; font-size: 15px; }
+  .cfile { font: 18px/1.5 var(--mono); background: #272822; color: #f8f8f2; border-radius: 10px; padding: 10px 16px; white-space: pre; }
+  .cfile .mk { color: #f87171; font-weight: 800; }
+  .cfile .ours { background: rgba(37, 99, 235, .35); display: inline-block; width: 100%; }
+  .cfile .theirs { background: rgba(5, 150, 105, .35); display: inline-block; width: 100%; }
+  .cfile .dim { color: #75715e; }
+  .whois { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; font-size: 18px; }
+  .whois div { border-radius: 10px; padding: 8px 12px; border: 2px solid var(--line); }
+  .whois .o { border-color: var(--accent); background: var(--accent-soft); }
+  .whois .t { border-color: var(--ok); background: var(--ok-soft); }
+  .illus { font-size: 13px; font-weight: 700; color: var(--amber); text-transform: uppercase; letter-spacing: .06em; }
+</style>
+</head>
+<body data-footer="工具箱 T2 · Git 協作">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">工具箱專題 · T2 · 第 1 學期第 6 周</div>
+  <h1>Git 協作</h1>
+  <p class="subtitle">遠端倉庫、拉取請求、變基,以及在不毀掉任何人工作的前提下推送</p>
+  <p class="meta">AI 輔助軟體開發 · 90 分鐘工作坊</p>
+  <aside class="notes">T1 是一個人、一個倉庫。今天有多個人、多個智慧體和一個共享的遠端倉庫。每個練習都離線執行,針對一個代替 GitHub 的本地裸倉庫。用通俗的話複習:倉庫是專案加上它的歷史;提交是帶有唯一 ID(雜湊)的一份已儲存快照;分支是提交上一個可移動的標籤;HEAD 標記你現在所在的位置;diff 是兩個版本之間逐行的差別;GitHub 是託管倉庫共享副本的網站。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>T1</b><small>提交、分支、合併</small></div>
+    <div class="on"><b>T2</b><small>遠端倉庫、PR、變基</small></div>
+    <div><b>P1</b><small>每次改動都通過 PR</small></div>
+    <div><b>T3</b><small>恢復:reflog、bisect</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>遠端倉庫與遠端跟蹤分支</li>
+        <li>被拒絕的 push:先 fetch,然後合併或變基</li>
+        <li>深入變基,包括互動式變基</li>
+        <li>用 <code>--force-with-lease</code> 安全地強制推送</li>
+        <li>拉取請求、合併策略、受保護分支</li>
+        <li>每個 AI 智慧體一個分支(和一個 worktree)</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">終端輸出是<b>真實的</b>,來自同一個裸倉庫的兩個本地克隆(<i>Alice</i> 和 <i>Bob</i>)。任何顯示 GitHub 網頁介面或 <code>gh</code> 的內容都標註為<b>示意</b>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>為什麼這很重要</h2>
+  <div class="cols c3">
+    <div class="card fragment"><h4>👥 團隊</h4>每個專業的程式碼庫都有許多人在寫。你的改動總是落在別人的改動之上。</div>
+    <div class="card fragment"><h4>🤖 智慧體</h4>你可能在一個倉庫上並行執行三個智慧體。這就是三個彼此從不交流的“隊友”。</div>
+    <div class="card fragment"><h4>🔍 評審</h4>拉取請求是人對 AI 所寫程式碼簽字確認的地方。它是本課程主要的質量關口。</div>
+  </div>
+  <div class="callout warn smaller fragment" style="margin-top:20px">團隊中代價最高的兩個 git 錯誤是<b>強制推送覆蓋別人的工作</b>和<b>合併未經評審的改動</b>。兩者都只差一條命令,而智慧體會提議這兩種做法。</div>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>解釋</b> 遠端倉庫、<code>origin/main</code> 和上游跟蹤</li>
+    <li><b>預測</b> <code>fetch</code>、<code>pull</code> 和 <code>push</code> 在本地和遠端改變什麼</li>
+    <li><b>恢復</b> 被拒絕的 push:用合併或變基來整合</li>
+    <li><b>選擇</b> 變基還是合併,並說出變基的黃金法則</li>
+    <li><b>整理</b> 分支:用互動式變基(squash、reword、調整順序)</li>
+    <li><b>使用</b> <code>--force-with-lease</code>,並解釋為什麼單純的 <code>--force</code> 很危險</li>
+    <li><b>執行</b> 一個從分支到合併的拉取請求,並評審一個</li>
+    <li><b>隔離</b> AI 智慧體的工作:每個任務一個分支和一個 worktree</li>
+  </ul>
+</section>
+
+<!-- ============================================================ REMOTES -->
+<section class="section-slide">
+  <h2>1 · 遠端倉庫</h2>
+  <p>同一個圖的其他副本</p>
+</section>
+
+<section>
+  <h2>一個遠端倉庫,多個克隆</h2>
+  <div id="g-remotes"></div>
+  <aside class="notes">遠端倉庫就是另一個倉庫;這裡它是目錄中的一個裸倉庫。GitHub 是同樣的想法,只是在別人的伺服器上。克隆是帶有完整歷史的完整副本。沒有任何東西自動同步。每次傳輸都是明確的 fetch 或 push。Fetch = 下載新提交而不改變你的檔案;push = 上傳你的提交。URL 只是一個地址,這裡是一個資料夾路徑。</aside>
+</section>
+
+<section>
+  <h2>詞彙</h2>
+  <table class="smaller">
+    <tr><th>術語</th><th>含義</th><th>示例</th></tr>
+    <tr><td><b>遠端倉庫(remote)</b></td><td>倉庫另一份副本(例如在伺服器上)的一個有名字的地址(URL 或資料夾路徑)</td><td><code>origin</code> → <code>/tmp/slides-T2/origin.git</code></td></tr>
+    <tr><td><b>裸倉庫(bare repository)</b></td><td>沒有工作區(沒有可編輯的檔案)的倉庫,只有 <code>.git</code> 中的歷史。伺服器使用這種倉庫。</td><td><code>git init --bare</code></td></tr>
+    <tr><td><b>遠端跟蹤分支</b></td><td>你對某個遠端分支<i>最後所知</i>的副本。只讀,僅由 <code>fetch</code>/<code>pull</code>/<code>push</code> 更新。</td><td><code>origin/main</code></td></tr>
+    <tr><td><b>上游(upstream)</b></td><td>你的本地分支所跟蹤的遠端分支,供單獨的 <code>pull</code>/<code>push</code> 使用</td><td><code>main</code> ↔ <code>origin/main</code></td></tr>
+    <tr><td><b>領先 / 落後</b></td><td>領先:你有而上游沒有的提交。落後:反之。</td><td><code>[ahead 1, behind 1]</code></td></tr>
+  </table>
+  <div class="callout smaller"><code>origin/main</code> 是<b>你上次所見的快照</b>,不是即時檢視。它可能已經落後幾分鐘或幾個月。</div>
+</section>
+
+<section>
+  <h2>演示:你筆記本上的遠端倉庫</h2>
+  <div id="t-setup"></div>
+</section>
+
+<section>
+  <h2>fetch、pull、push</h2>
+  <div class="cols w40">
+    <table class="smaller">
+      <tr><th>命令</th><th>改變</th></tr>
+      <tr><td><code>fetch</code></td><td>下載提交;移動 <code>origin/*</code>。<b>絕不</b>觸碰你的分支或檔案。</td></tr>
+      <tr><td><code>pull</code></td><td><code>fetch</code> + 整合到當前分支(合併,或用 <code>--rebase</code> 變基)</td></tr>
+      <tr><td><code>push</code></td><td>上傳提交;移動遠端的分支,但<b>僅當它是快進時</b></td></tr>
+    </table>
+    <div id="g-fetch"></div>
+  </div>
+  <aside class="notes">習慣:fetch 始終安全。優先 fetch,然後檢視(log、diff),再整合,而不是盲目 pull,尤其是當執行命令的是智慧體時。快進指遠端分支的標籤沿著你的歷史向前滑動,因為它當前的提交是你的提交的祖先(通過向後走可以到達),所以什麼都不會丟失。整合指把他們的提交與你的結合起來。</aside>
+</section>
+
+<!-- ============================================================ REJECTED PUSH -->
+<section class="section-slide">
+  <h2>2 · 被拒絕的 push</h2>
+  <p>別人先到了一步</p>
+</section>
+
+<section>
+  <h2>Alice、Bob 和 origin</h2>
+  <div id="s-reject"></div>
+</section>
+
+<section>
+  <h2>演示:被拒絕,然後 fetch</h2>
+  <div id="t-reject"></div>
+  <aside class="notes">把提示文字大聲讀出來:git 在準確地告訴你發生了什麼。“fetch first”表示遠端有你沒有的提交。推送會抹掉它們,所以 git 拒絕。</aside>
+</section>
+
+<section>
+  <h2>整合方式 1:變基(把我的提交重放到上面)</h2>
+  <div id="g-pullrebase"></div>
+  <aside class="notes">變基(把你的提交重放到新的起點之上)並不移動提交。它建立帶有相同改動、新父提交的新提交。新提交有新的雜湊,因為它的父提交變了(T1 中的雜湊級聯)。舊提交被拋棄。</aside>
+</section>
+
+<section>
+  <h2>整合方式 2:合併</h2>
+  <div id="g-pullmerge"></div>
+</section>
+
+<section>
+  <h2>演示:兩種方式,真實輸出</h2>
+  <div id="t-integrate"></div>
+</section>
+
+<section>
+  <h2>變基還是合併?</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>變基</h4>
+      <ul class="tight">
+        <li class="good">歷史線性,易於閱讀和 bisect</li>
+        <li class="good">沒有“Merge branch 'main' of …”的噪音</li>
+        <li class="bad">改寫提交:新雜湊</li>
+        <li class="bad">衝突要逐個提交地解決</li>
+      </ul>
+      <p><b>適用於:</b>更新<i>你自己</i>未共享的或功能分支</p>
+    </div>
+    <div class="card smaller">
+      <h4>合併</h4>
+      <ul class="tight">
+        <li class="good">從不改寫任何東西。始終安全。</li>
+        <li class="good">記錄整合發生的時間</li>
+        <li class="bad">圖很繁雜,有許多合併提交</li>
+        <li class="bad">一次大型的衝突解決</li>
+      </ul>
+      <p><b>適用於:</b>共享分支,以及拿不準的時候</p>
+    </div>
+  </div>
+  <div class="callout bad smaller fragment"><b>黃金法則:</b>絕不要對別人已經擁有的提交做變基。變基用新提交替換了它們,所有在舊提交基礎上工作的人,歷史裡就都有了一個分叉。</div>
+</section>
+
+<!-- ============================================================ REBASE IN DEPTH -->
+<section class="section-slide">
+  <h2>3 · 深入變基</h2>
+  <p>重放、解決、改寫</p>
+</section>
+
+<section>
+  <h2>變基一個功能分支:一次一個提交</h2>
+  <div id="g-replay"></div>
+</section>
+
+<section>
+  <h2>變基衝突</h2>
+  <div id="t-rconflict"></div>
+  <aside class="notes">與合併衝突是同樣的思路,但它發生在重放某一個特定提交時。解決(把檔案編輯成你想要的版本,去掉衝突標記),git add,git rebase --continue。或者 --abort 回到變基之前。</aside>
+</section>
+
+<section>
+  <h2>小心:變基期間“ours”和“theirs”會互換</h2>
+  <div id="f-swap"></div>
+  <aside class="notes">這會絆倒人類和智慧體。在變基中,git 先檢出上游,然後把你的提交重放到它上面。所以 HEAD,即“ours”,是上游,而“theirs”是被重放的你自己的提交。在變基期間被告知“保留 ours”的智慧體會把你的工作丟掉。</aside>
+</section>
+
+<section>
+  <h2>互動式變基:編輯計劃</h2>
+  <div id="f-todo"></div>
+</section>
+
+<section>
+  <h2>演示:把“wip”和“fix typo”壓掉</h2>
+  <div class="cols">
+    <div id="t-rebasei"></div>
+    <div id="g-squash"></div>
+  </div>
+</section>
+
+<section>
+  <h2>互動式變基命令</h2>
+  <table class="smaller">
+    <tr><th>詞</th><th>效果</th><th>典型用途</th></tr>
+    <tr><td><code>pick</code></td><td>原樣保留提交</td><td>預設</td></tr>
+    <tr><td><code>reword</code></td><td>保留改動,編輯資訊</td><td>修正“Update files”</td></tr>
+    <tr><td><code>squash</code></td><td>併入前一個提交;合併資訊</td><td>合併相關的步驟</td></tr>
+    <tr><td><code>fixup</code></td><td>併入前一個提交;丟棄這條資訊</td><td>“wip”、“fix typo”</td></tr>
+    <tr><td><code>edit</code></td><td>在這個提交之後停下,讓你修訂或拆分它</td><td>拆分巨大的提交</td></tr>
+    <tr><td><code>drop</code></td><td>刪除該提交</td><td>移除除錯提交</td></tr>
+    <tr><td><i>調整行的順序</i></td><td>以不同的順序重放</td><td>把相關的改動放在一起</td></tr>
+  </table>
+  <div class="callout ai smaller">互動式變基需要編輯器,所以智慧體通常無法驅動它。它們會改為提議 <code>reset --soft</code> 加一個新提交。這樣可行,但之後要檢查 <code>git diff ORIG_HEAD</code> 為空。</div>
+</section>
+
+<!-- ============================================================ FORCE PUSH -->
+<section class="section-slide">
+  <h2>4 · 強制推送</h2>
+  <p>有時必要,但絕不隨意</p>
+</section>
+
+<section>
+  <h2>為什麼存在強制推送</h2>
+  <div class="cols w60 middle">
+    <div id="g-whyforce"></div>
+    <div class="smaller">
+      <p>在你對一個<b>已經推送</b>的分支做變基或 amend 之後,你本地的末端不再是遠端末端的後代。</p>
+      <p>普通的 push 會被拒絕(不是快進)。要釋出這次改寫,你必須<b>替換</b>遠端的分支。</p>
+      <p class="muted">這在<b>你自己的</b>功能分支上是可以接受的。在 <code>main</code> 上絕不可以。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><code>--force</code> 與 <code>--force-with-lease</code></h2>
+  <div id="s-lease"></div>
+  <aside class="notes">Force 意味著用我的覆蓋遠端分支,即使這會丟棄它擁有的提交。lease 是一種安全檢查:只有當遠端仍恰好在我上次看到的位置(我的遠端跟蹤分支)時才覆蓋。</aside>
+</section>
+
+<section>
+  <h2>演示:lease 保住了 Bob 的提交(直到你繞過它)</h2>
+  <div id="t-force"></div>
+</section>
+
+<section>
+  <h2><code>--force</code> 對 Bob 做了什麼</h2>
+  <div id="g-lost"></div>
+</section>
+
+<section>
+  <h2>當 lease 提示“stale info”</h2>
+  <ol class="smaller">
+    <li><b>停下。</b>自你上次 fetch 以來,有人向該分支推送了。</li>
+    <li><code>git fetch</code> 更新 <code>origin/feature/…</code></li>
+    <li><code>git log HEAD..origin/feature/… </code> 精確顯示你本會毀掉的提交</li>
+    <li>把它們帶進來:<code>git cherry-pick &lt;hash&gt;</code>,或 <code>git rebase origin/feature/…</code></li>
+    <li>執行測試,然後 <code>git push --force-with-lease</code>。現在它成功了,因為你已經看到了最新的末端。</li>
+  </ol>
+  <div class="cols">
+    <div class="callout warn smaller">執行 <code>fetch</code> 之後你就“見過”新的末端,所以 lease 會通過,<b>即使你沒有整合它</b>。務必做第 3 步。</div>
+    <div class="callout lab smaller">實驗 T2.3 正是演練這個,由 <code>teammate.sh</code> 扮演 Bob。</div>
+  </div>
+</section>
+
+<!-- ============================================================ PULL REQUESTS -->
+<section class="section-slide">
+  <h2>5 · 拉取請求</h2>
+  <p>程式碼在共享之前被評審的地方</p>
+</section>
+
+<section>
+  <h2>PR 的生命週期</h2>
+  <div id="g-pr"></div>
+  <aside class="notes">拉取請求是託管平臺上的一個頁面,顯示兩個分支之間的 diff,收集評審意見,並在改動被合併之前執行自動檢查(CI,持續整合:對每次 push 執行測試的伺服器)。評審者是閱讀它的隊友。這裡沒有任何東西是 git 本身。PR 是託管平臺(GitHub、GitLab、Gitea、Bitbucket)的功能。Git 只提供分支。離線實驗用分支、評審清單和合並來模擬 PR。</aside>
+</section>
+
+<section>
+  <h2>合入 PR 的三種方式</h2>
+  <div id="g-strategies"></div>
+</section>
+
+<section>
+  <h2>讓評審者感謝你的 PR</h2>
+  <div class="cols w60">
+    <div>
+      <div class="illus">示意的 PR 描述</div>
+      <pre class="small"><code class="language-markdown" data-trim>
+## Accept minutes-only durations ("45m")
+
+**Why:** users enter "45m" and get a ValueError (#17).
+
+**What changed**
+- `parse_duration` treats a missing "h" as 0 hours
+- New tests: "45m", "0m", bare "45" (rejected)
+
+**How to verify**
+`python3 -m pytest -q`: 7 passed
+
+**AI use:** first draft by a local model via Aider;
+I rewrote the "45" case and wrote all tests.
+      </code></pre>
+    </div>
+    <ul class="smaller">
+      <li><b>小:</b>改動不超過約 400 行。超過這個量,評審質量就會崩潰。</li>
+      <li><b>單一目的</b>,重構放在單獨的 PR 裡</li>
+      <li>先說<b>為什麼</b>,再說做了什麼,再說如何驗證</li>
+      <li><b>披露 AI 的使用</b>:課程政策,也越來越是團隊政策</li>
+      <li>在請別人看之<b>前</b>,先自己評審自己的 diff</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>從命令列評審 PR</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller"><b>純 git</b>(可離線工作,用於實驗):</p>
+      <pre class="small"><code class="language-bash" data-trim>
+git fetch
+git log --oneline main..origin/feature/minutes-only
+git diff main...origin/feature/minutes-only
+git switch --detach origin/feature/minutes-only
+python3 -m pytest -q
+git switch main
+      </code></pre>
+    </div>
+    <div>
+      <p class="smaller"><b>GitHub CLI</b> <span class="illus">(示意,需要賬號)</span>:</p>
+      <pre class="small"><code class="language-bash" data-trim>
+gh pr create --fill --draft
+gh pr list
+gh pr checkout 12
+gh pr diff 12
+gh pr review 12 --request-changes -b "…"
+gh pr merge 12 --squash --delete-branch
+      </code></pre>
+    </div>
+  </div>
+  <div class="callout smaller">三個點:<code>main...branch</code> 只顯示<b>分支</b>自分叉以來改了什麼。兩個點還會以相反方向顯示 main 的較新提交。</div>
+</section>
+
+<section>
+  <h2>護欄:受保護分支與 CI</h2>
+  <table class="smaller">
+    <tr><th><code>main</code> 上的規則</th><th>防止</th></tr>
+    <tr><td>要求拉取請求</td><td>直接推送,無論是人還是持有憑據的智慧體</td></tr>
+    <tr><td>要求 ≥1 個批准的評審</td><td>自己合併的、未經評審的程式碼</td></tr>
+    <tr><td>要求狀態檢查(CI)通過</td><td>合併紅色的構建</td></tr>
+    <tr><td>要求分支是最新的</td><td>與 main 合併後就壞掉的“綠色”PR</td></tr>
+    <tr><td>禁止強制推送和刪除</td><td>共享分支上的歷史丟失</td></tr>
+    <tr><td>要求籤名提交(可選)</td><td>冒充其他作者的提交</td></tr>
+  </table>
+  <aside class="notes">受保護分支是託管平臺用規則鎖定的分支。狀態檢查是 PR 上顯示的自動 CI 測試結果。令牌是程式用來代表你行事的、類似密碼的秘密字串;給提交簽名會附上誰做了該提交的密碼學證明。強制推送指即使不是快進也覆蓋遠端的分支。</aside>
+  <div class="callout ai smaller">給智慧體一個<b>無法</b>繞過這些規則的令牌。分支保護把“請不要推送到 main”變成了“無法推送到 main”。</div>
+</section>
+
+<section>
+  <h2>團隊工作流</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>主幹開發(推薦)</h4>
+      <ul class="tight">
+        <li>短命分支:數小時到一兩天</li>
+        <li>向 <code>main</code> 提交小型 PR,<code>main</code> 始終可釋出</li>
+        <li>未完成的功能藏在開關之後</li>
+        <li>衝突很小,因為分支很年輕</li>
+      </ul>
+    </div>
+    <div class="card smaller">
+      <h4>長期分支</h4>
+      <ul class="tight">
+        <li>存活數週的功能分支</li>
+        <li>最後是大而痛苦的合併</li>
+        <li>評審 3,000 行的 PR 很膚淺</li>
+        <li class="bad">在智慧體快速生成程式碼時尤其有風險</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ AI AGENTS -->
+<section class="section-slide">
+  <h2>6 · 每個智慧體一個分支</h2>
+  <p>並行的智慧體,互不干擾</p>
+</section>
+
+<section>
+  <h2>每個智慧體任務一個分支</h2>
+  <div id="g-agents"></div>
+</section>
+
+<section>
+  <h2>Worktree:一個倉庫,多個工作目錄</h2>
+  <div class="cols w60">
+    <div id="t-worktree"></div>
+    <div id="g-worktree"></div>
+  </div>
+  <aside class="notes">同一個目錄裡的兩個智慧體會互相覆蓋對方的檔案,並在對方腳下切換分支。worktree(連結到同一個倉庫的額外工作資料夾)讓每個智慧體有自己的目錄和自己檢出的分支,同時共享一個物件資料庫。T3 會更深入。</aside>
+</section>
+
+<section>
+  <h2>AI 如何把協作搞錯</h2>
+  <table class="tiny">
+    <tr><th>失誤</th><th>表現</th><th>檢測 / 預防</th></tr>
+    <tr><td>用 <code>--force</code> “修復”被拒絕的 push</td><td>隊友的提交從遠端消失</td><td>只用 <code>--force-with-lease</code>;保護 <code>main</code>;閱讀拒絕資訊</td></tr>
+    <tr><td>對共享分支變基</td><td>重複的提交,每個人都遇到奇怪的衝突</td><td>黃金法則;共享分支上用合併</td></tr>
+    <tr><td>在變基期間保留“ours”</td><td>你自己的改動消失</td><td>記住這個互換;檢查結果</td></tr>
+    <tr><td>盲目的 <code>git pull</code></td><td>任務中途出現意外的合併提交或衝突</td><td><code>fetch</code>、檢視,然後整合</td></tr>
+    <tr><td>直接提交到 <code>main</code></td><td>共享分支上有未經評審的程式碼</td><td>每個任務一個分支;受保護分支</td></tr>
+    <tr><td>巨大的“什麼都做”的 PR</td><td>評審膚淺,隱藏的迴歸</td><td>每個 PR 一個目的;讓智慧體拆分</td></tr>
+    <tr><td>PR 描述 ≠ diff</td><td>總結聲稱有它從未新增的測試</td><td>評審 diff,而不是總結</td></tr>
+    <tr><td>智慧體共享一個目錄</td><td>執行中途檔案在分支之間翻轉</td><td>每個智慧體一個 worktree</td></tr>
+  </table>
+</section>
+
+<section>
+  <div class="callout review">
+    <ul class="smaller">
+      <li>在整合或推送之前,我 <code>fetch</code> 並閱讀了 <code>origin/…</code> 嗎?</li>
+      <li>這個分支是共享的嗎?如果是:合併,不要變基,也絕不強制推送它</li>
+      <li>任何強制推送都用 <code>--force-with-lease</code>,並且在閱讀了 <code>git log HEAD..origin/branch</code> 之後</li>
+      <li>PR 只有一個目的、很小、解釋了<i>為什麼</i>,並披露了 AI 的使用</li>
+      <li>我評審了 <code>git diff main...branch</code>,而不是描述</li>
+      <li>測試在<b>併入最新 main 之後的</b>分支上通過</li>
+      <li>每個智慧體都在自己的分支、自己的 worktree 中執行</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T2.1 兩位開發者,一個遠端倉庫(30 分鐘)</b><br><code>make_two_devs_scenario.sh</code>:被拒絕、fetch、變基、push。然後在有衝突的情況下再來一遍(<code>teammate.sh conflict</code>)。</div>
+    <div class="callout lab smaller"><b>T2.2 一個 PR,離線(25 分鐘)</b><br>用 <code>rebase -i</code> 整理 <code>feature/minutes-only</code>,寫出 PR 描述,並用三點 diff 評審搭檔的分支。</div>
+    <div class="callout lab smaller"><b>T2.3 強制推送演練(25 分鐘)</b><br>在 <code>teammate.sh branch</code> 向它推送的同時,amend 一個已推送的提交。看著 lease 拒絕你,找回 Bob 的提交,安全地推送。</div>
+  </div>
+  <p class="smaller muted">指令碼位於 <code>toolkit/T2-git-collaboration/lab/</code>。一切都在本地:遠端倉庫是你臨時資料夾中的一個裸倉庫。<code>gh</code>/GitHub 步驟是可選的。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>你運行了 <code>git fetch</code>。下面哪些移動了:<code>main</code>、<code>origin/main</code>、你的工作檔案?</li>
+      <li class="fragment" data-fragment-index="1">在 <code>git pull --rebase</code> 期間你遇到了衝突。<code>HEAD</code> 是哪一邊?</li>
+      <li class="fragment" data-fragment-index="2">為什麼一個被變基的提交即使 diff 完全相同也會得到新的雜湊?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1)只有 <code>origin/main</code>。Fetch 從不觸碰你的分支或檔案。(2)<b>上游</b>(遠端的提交)。被重放的你的提交是“theirs”。(3)提交的雜湊涵蓋其父提交的雜湊。新的父提交意味著新的內容,所以是新的雜湊。</p>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <p class="smaller">一個智慧體報告:<i>“push 被拒絕了,所以我運行了 <code>git push --force</code>,成功了。”</i>發生了什麼,你檢查什麼,它本該怎麼做?</p>
+  </div>
+  <div class="fragment smaller">
+    <ul>
+      <li><b>發生了:</b>遠端有智慧體沒有的提交,而 <code>--force</code> 把它們從遠端分支上刪除了</li>
+      <li><b>檢查:</b>找到舊的末端(push 輸出中的 <code>+ old...new</code>,或隊友的 <code>origin/…</code>),並用 <code>git log new..old</code> 檢視丟了什麼。用分支或 cherry-pick 恢復它。</li>
+      <li><b>本該:</b><code>fetch</code>,然後變基或合併,再做一次普通的 push。在 <code>main</code> 上,絕不強制推送。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li><code>origin/main</code> 是你對遠端<b>最後所知</b>的副本。<code>fetch</code> 更新它,不觸碰其他任何東西。</li>
+    <li>被拒絕的 push 意味著<b>先整合</b>:自己的工作變基,共享的工作合併</li>
+    <li>變基會產生<b>新提交</b>。絕不要對別人已有的提交做變基。</li>
+    <li>只用 <code>--force-with-lease</code>,而且只用在你自己的分支上</li>
+    <li>PR 是質量關口:小、單一目的、<b>評審 diff</b></li>
+    <li>每個智慧體一個<b>分支和 worktree</b>。保護 <code>main</code>。</li>
+  </ul>
+  <p class="smaller muted">下一講:T3 Git 恢復(reflog、reset 與 revert、bisect、blame、歷史中的金鑰)</p>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+/* GitGraph: deck-local commit-graph animation (same component as the T1 deck). */
+function GitGraph(el, o) {
+  const { s } = Viz.util;
+  const opts = Object.assign({ width: 960, height: 300, x0: 70, dx: 125, y0: 190, dy: 100, interval: 1400 }, o);
+  const px = (c) => opts.x0 + c.x * opts.dx;
+  const py = (c) => opts.y0 - (c.y || 0) * opts.dy;
+  const els = { c: {}, e: {}, r: {} };
+  let L = {};
+  return Viz.custom(el, {
+    frames: opts.frames, interval: opts.interval, title: opts.title,
+    init(stage) {
+      const svg = s('svg', { viewBox: `0 0 ${opts.width} ${opts.height}`, class: 'gg' });
+      ['e', 'c', 'r'].forEach((k) => { L[k] = s('g'); svg.append(L[k]); });
+      stage.append(svg);
+    },
+    render(f) {
+      const byId = {};
+      f.commits.forEach((c) => { byId[c.id] = c; });
+      const hl = new Set(f.hl || []);
+      // edges
+      const liveE = new Set();
+      f.commits.forEach((c) => (c.parents || []).forEach((p) => {
+        const b = byId[p]; if (!b) return;
+        const key = c.id + '>' + p; liveE.add(key);
+        let e = els.e[key];
+        if (!e) { e = s('line'); L.e.append(e); els.e[key] = e; }
+        e.setAttribute('x1', px(b)); e.setAttribute('y1', py(b)); e.setAttribute('x2', px(c)); e.setAttribute('y2', py(c));
+        e.setAttribute('class', 'gg-edge ' + (c.cls === 'ghost' || b.cls === 'ghost' ? 'ghost' : ''));
+      }));
+      Object.entries(els.e).forEach(([k, e]) => { if (!liveE.has(k)) e.setAttribute('class', 'gg-edge gone'); });
+      // commits
+      const liveC = new Set();
+      f.commits.forEach((c) => {
+        liveC.add(c.id);
+        let g = els.c[c.id];
+        if (!g) {
+          g = s('g'); g.append(s('circle', { r: 22 }));
+          const t1 = s('text', { class: 'gg-hash', 'text-anchor': 'middle', y: 46 }); const t2 = s('text', { class: 'gg-msg', 'text-anchor': 'middle', y: 64 });
+          g.append(t1, t2); L.c.append(g); els.c[c.id] = g;
+        }
+        g.setAttribute('transform', `translate(${px(c)},${py(c)})`);
+        g.setAttribute('class', `gg-c ${c.cls || ''} ${hl.has(c.id) ? 'hl' : ''} ${(c.parents || []).length > 1 ? 'merge' : ''}`);
+        g.children[1].textContent = c.label || c.id;
+        g.children[2].textContent = c.msg || '';
+      });
+      Object.entries(els.c).forEach(([k, g]) => { if (!liveC.has(k)) g.setAttribute('class', 'gg-c gone'); });
+      // refs, stacked above their commit
+      const stacks = {};
+      const refs = Object.entries(f.refs || {});
+      if (f.head && !f.refs[f.head]) refs.push(['HEAD', f.head]); // detached: head is a commit id
+      const liveR = new Set();
+      refs.forEach(([name, cid]) => {
+        const c = byId[cid]; if (!c) return;
+        const k = (stacks[cid] = (stacks[cid] || 0) + 1) - 1;
+        liveR.add(name);
+        let g = els.r[name];
+        const cur = f.head === name;
+        const label = cur ? 'HEAD → ' + name : name;
+        if (!g) { g = s('g'); g.append(s('rect', { rx: 7, height: 28, y: -14 }), s('text', { 'text-anchor': 'middle', y: 6 })); L.r.append(g); els.r[name] = g; }
+        const w = label.length * 9.2 + 18;
+        g.children[0].setAttribute('width', w); g.children[0].setAttribute('x', -w / 2);
+        g.children[1].textContent = label;
+        const kind = name === 'HEAD' ? 'detached' : name.startsWith('tag:') ? 'tag' : name.includes('/') && !name.startsWith('ai/') && !name.startsWith('feat') ? 'remote' : '';
+        g.setAttribute('class', `gg-ref ${kind} ${cur ? 'cur' : ''}`);
+        g.style.transform = `translate(${px(c)}px, ${py(c) - 44 - k * 34}px)`;
+      });
+      Object.entries(els.r).forEach(([k, g]) => { if (!liveR.has(k)) g.setAttribute('class', 'gg-ref gone'); });
+    },
+  });
+}
+class GB {
+  constructor() { this.commits = []; this.refs = {}; this.head = 'main'; this.frames = []; }
+  c(id, x, y, msg, parents = [], cls = '') { this.commits.push({ id, x, y, msg, parents, cls }); return this; }
+  set(id, props) { Object.assign(this.commits.find((c) => c.id === id), props); return this; }
+  ref(name, id) { if (id == null) delete this.refs[name]; else this.refs[name] = id; return this; }
+  snap(caption, extra = {}) { this.frames.push(JSON.parse(JSON.stringify(Object.assign({ commits: this.commits, refs: this.refs, head: this.head, caption }, extra)))); return this; }
+}
+
+
+Deck.ready(() => {
+  const { esc } = Viz.util;
+
+  // ---------------------------------------------------------------- remotes graph
+  Viz.graph('#g-remotes', {
+    width: 960, height: 400, directed: true, interval: 1500,
+    nodes: [
+      { id: 'origin', x: 480, y: 80, shape: 'rect', w: 230, h: 64, label: 'origin.git', sub: '裸倉庫(代替 GitHub)', cls: 'amber' },
+      { id: 'alice', x: 170, y: 300, shape: 'rect', w: 210, h: 64, label: 'alice/', sub: '克隆 + 工作區', cls: 'blue' },
+      { id: 'bob', x: 790, y: 300, shape: 'rect', w: 210, h: 64, label: 'bob/', sub: '克隆 + 工作區', cls: 'green' },
+      { id: 'agent', x: 480, y: 330, shape: 'rect', w: 180, h: 56, label: '智慧體 worktree', sub: '今天稍後', cls: 'purple' },
+    ],
+    edges: [
+      { from: 'alice', to: 'origin', id: 'ao', label: 'push / fetch' },
+      { from: 'bob', to: 'origin', id: 'bo', label: 'push / fetch' },
+      { from: 'agent', to: 'alice', id: 'ga', cls: 'dashed', label: '共享 .git' },
+    ],
+    frames: [
+      { nodes: { alice: { hidden: true }, bob: { hidden: true }, agent: { hidden: true } }, caption: '<code>git init --bare -b main origin.git</code>:一個沒有工作區的倉庫。沒人在這裡編輯檔案。' },
+      { nodes: { alice: { hidden: false } }, packets: [{ from: 'origin', to: 'alice', label: 'clone' }], caption: 'Alice 克隆它,得到完整的歷史副本加上一個工作區。她的倉庫記錄 <code>origin</code> = 那個 URL。' },
+      { packets: [{ from: 'alice', to: 'origin', label: 'eedf9a0', cls: 'ok' }], caption: 'Alice 提交併執行 <code>git push -u origin main</code>。現在 origin 有了 main 分支。' },
+      { nodes: { bob: { hidden: false } }, packets: [{ from: 'origin', to: 'bob', label: 'clone' }], caption: 'Bob 克隆。三份完整的副本,而且<b>沒有任何東西自動同步</b>。' },
+      { packets: [{ from: 'bob', to: 'origin', label: 'd57b7f4', cls: 'ok' }], caption: 'Bob 推送了“Add README”。在<b>她</b> fetch 之前,Alice 看不到它。' },
+      { nodes: { agent: { hidden: false } }, caption: '稍後:一個智慧體在 Alice 倉庫的一個獨立 worktree 中工作,有自己的目錄和分支,但共用同一個物件資料庫' },
+    ],
+  });
+
+  Viz.terminal('#t-setup', {
+    title: 'zsh: /tmp/slides-T2', interval: 1500,
+    steps: [
+      { cmd: 'git init --bare -b main origin.git', out: 'Initialized empty Git repository in /private/tmp/slides-T2/origin.git/' },
+      { cmd: 'git clone origin.git alice', out: "Cloning into 'alice'...\nwarning: You appear to have cloned an empty repository.\ndone." },
+      { comment: '在 alice/ 中:編寫 duration.py,然後', cmd: 'git commit -qm "Initial stub"', out: '' },
+      { cmd: 'git push -u origin main', out: "To /tmp/slides-T2/origin.git\n * [new branch]      main -> main\nbranch 'main' set up to track 'origin/main'.", cls: 'ok', caption: '<code>-u</code> 設定上游,這樣之後單獨的 <code>git push</code> / <code>git pull</code> 就知道該去哪裡' },
+      { cmd: 'git remote -v', out: 'origin\t/tmp/slides-T2/origin.git (fetch)\norigin\t/tmp/slides-T2/origin.git (push)' },
+      { cmd: 'git branch -vv', outHtml: '* main eedf9a0 [<span class="b">origin/main</span>] Initial stub', caption: '本地 main 跟蹤 origin/main,兩者都在 eedf9a0' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- fetch graph
+  (() => {
+    const g = new GB();
+    g.c('eedf9a0', 0, 0, 'Initial stub').ref('main', 'eedf9a0').ref('origin/main', 'eedf9a0');
+    g.snap('Alice 的倉庫:<code>main</code> 和 <code>origin/main</code> 一致');
+    g.snap('與此同時 Bob 向遠端推送了 d57b7f4。Alice 的倉庫<b>還不知道</b>:origin/main 是一個過時的快照。');
+    g.c('d57b7f4', 1, -1, 'Add README', ['eedf9a0']).ref('origin/main', 'd57b7f4').snap('<code>git fetch</code>:下載 d57b7f4,並且<b>只</b>移動 origin/main。Alice 的 main 和檔案都沒有被觸碰。', { hl: ['d57b7f4'] });
+    g.ref('main', 'd57b7f4').snap('<code>git merge</code>(這裡是快進)移動 main。<code>pull</code> = fetch + 這一步。');
+    GitGraph('#g-fetch', { frames: g.frames, width: 480, height: 330, y0: 130, x0: 90, dx: 260, dy: 120 });
+  })();
+
+  // ---------------------------------------------------------------- rejected push sequence
+  Viz.sequence('#s-reject', {
+    actors: [{ id: 'a', label: 'Alice', cls: 'blue' }, { id: 'o', label: 'origin (main)', cls: 'amber' }, { id: 'b', label: 'Bob', cls: 'green' }],
+    rowHeight: 36,
+    steps: [
+      { note: '三者都在 eedf9a0', over: ['a', 'b'] },
+      { from: 'b', to: 'o', label: 'push d57b7f4 "Add README"', cls: 'green', caption: 'Bob 先推送:是快進,所以被接受' },
+      { from: 'o', to: 'b', label: 'ok: eedf9a0..d57b7f4', dashed: true },
+      { from: 'a', to: 'o', label: 'push 6edeeeb "Document parse_duration"', cls: 'blue' },
+      { from: 'o', to: 'a', label: '! [rejected] (fetch first)', dashed: true, cls: 'red', caption: 'Alice 的提交不包含 d57b7f4。接受它會抹掉 Bob 的工作,所以 origin 拒絕。' },
+      { from: 'a', to: 'o', label: 'fetch' },
+      { from: 'o', to: 'a', label: 'd57b7f4 → origin/main', dashed: true, caption: '現在 Alice 能看到了:領先 1,落後 1' },
+      { note: 'Alice 在本地整合:pull --rebase → ab922bb', over: ['a', 'o'] },
+      { from: 'a', to: 'o', label: 'push ab922bb', cls: 'blue' },
+      { from: 'o', to: 'a', label: 'ok: d57b7f4..ab922bb', dashed: true, cls: 'green', caption: '現在對 origin 來說是快進:被接受。沒有人的工作丟失。' },
+    ],
+  });
+
+  Viz.terminal('#t-reject', {
+    title: 'zsh: alice', interval: 1600,
+    steps: [
+      { cmd: 'git status -sb', out: '## main...origin/main [ahead 1]', caption: 'Alice 以為自己只是領先,但這是基於一個過時的 origin/main' },
+      { cmd: 'git push', out: "To /tmp/slides-T2/origin.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to '/tmp/slides-T2/origin.git'\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.", cls: 'err' },
+      { cmd: 'git fetch', out: 'From /tmp/slides-T2/origin\n   eedf9a0..d57b7f4  main       -> origin/main' },
+      { cmd: 'git status -sb', out: '## main...origin/main [ahead 1, behind 1]', caption: '真相:兩段歷史已經分叉' },
+      { cmd: 'git log --oneline --graph --all', out: '* 6edeeeb Document parse_duration\n| * d57b7f4 Add README\n|/  \n* eedf9a0 Initial stub' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pull --rebase replay
+  (() => {
+    const g = new GB();
+    g.c('eedf9a0', 0, 0, 'Initial stub').c('d57b7f4', 1, -1, 'Add README (Bob)', ['eedf9a0']).c('6edeeeb', 1, 1, 'Document… (Alice)', ['eedf9a0']);
+    g.ref('main', '6edeeeb').ref('origin/main', 'd57b7f4').snap('fetch 之後:Alice 的 6edeeeb 和 Bob 的 d57b7f4 共享父提交 eedf9a0');
+    g.snap('<code>git pull --rebase</code>:把 Alice 那些 origin/main 沒有的提交放到一邊……', { hl: ['6edeeeb'] });
+    g.c('ab922bb', 2, -1, 'Document… (重放)', ['d57b7f4'], 'ok').snap('……然後把每一個重放到 origin/main 之上。同樣的改動,<b>新的父提交,所以新的雜湊</b>:ab922bb。', { hl: ['ab922bb'] });
+    g.set('6edeeeb', { cls: 'ghost' }).ref('main', 'ab922bb').snap('main 移動到 ab922bb。舊的 6edeeeb 被拋棄(reflog 仍然記得它,T3)。歷史是一條直線。');
+    g.ref('origin/main', 'ab922bb').snap('<code>git push</code> 現在對 origin 來說是快進:被接受');
+    GitGraph('#g-pullrebase', { frames: g.frames, height: 360, y0: 180, x0: 140, dx: 300, dy: 110 });
+  })();
+
+  (() => {
+    const g = new GB();
+    g.c('d57b7f4', 0, 0, 'Add README').c('ab922bb', 1, 1, 'Document… (Alice)', ['d57b7f4']).c('cd492f8', 1, -1, 'Add test stub (Bob)', ['d57b7f4']);
+    g.ref('main', 'cd492f8').ref('origin/main', 'ab922bb').snap('Bob fetch 之後的視角:他的 cd492f8 與 origin/main 上 Alice 的 ab922bb');
+    g.c('cb339bd', 2.2, 0, "Merge branch 'main' of …", ['cd492f8', 'ab922bb']).ref('main', 'cb339bd').snap('<code>git pull --no-rebase</code>:一個有兩個父提交的<b>合併提交</b>。沒有任何東西被改寫,cd492f8 保留它的雜湊。', { hl: ['cb339bd'] });
+    g.ref('origin/main', 'cb339bd').snap('Push:對 origin 來說是快進,因為 cb339bd 包含 ab922bb。安全,但圖每次都會多一個合併提交。');
+    GitGraph('#g-pullmerge', { frames: g.frames, height: 360, y0: 180, x0: 160, dx: 300, dy: 110 });
+  })();
+
+  Viz.terminal('#t-integrate', {
+    title: 'zsh: alice,然後 bob', interval: 1700,
+    steps: [
+      { comment: 'alice:變基', cmd: 'git pull --rebase', out: 'Rebasing (1/1)Successfully rebased and updated refs/heads/main.', cls: 'ok' },
+      { cmd: 'git log --oneline --graph --all', out: '* ab922bb Document parse_duration\n* d57b7f4 Add README\n* eedf9a0 Initial stub', caption: '6edeeeb 變成了 ab922bb:線性歷史' },
+      { cmd: 'git push', out: 'To /tmp/slides-T2/origin.git\n   d57b7f4..ab922bb  main -> main', cls: 'ok' },
+      { comment: 'bob,有他自己的新提交:合併', cmd: 'git pull --no-rebase --no-edit', out: "From /tmp/slides-T2/origin\n   d57b7f4..ab922bb  main       -> origin/main\nMerge made by the 'ort' strategy.\n duration.py | 1 +\n 1 file changed, 1 insertion(+)" },
+      { cmd: 'git log --oneline --graph -5', out: "*   cb339bd Merge branch 'main' of /tmp/slides-T2/origin\n|\\  \n| * ab922bb Document parse_duration\n* | cd492f8 Add test stub\n|/  \n* d57b7f4 Add README\n* eedf9a0 Initial stub", caption: '一個合併提交:沒有任何東西被改寫' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- feature rebase replay
+  (() => {
+    const g = new GB();
+    g.c('M1', 0, 0, '').c('M2', 1, 0, '', ['M1']).c('M3', 2, 0, '', ['M2'])
+      .c('A', 1, 1, 'Parse hours', ['M1']).c('B', 2, 1, 'wip', ['A']).c('C', 3, 1, 'fix typo', ['B']);
+    g.ref('main', 'M3').ref('feature', 'C'); g.head = 'feature';
+    g.snap('feature 在 M1 處從 main 分出。從那以後 main 增加了 M2 和 M3。');
+    g.snap('<code>git rebase main</code>:找到在 feature 上而不在 main 上的提交(A、B、C)……', { hl: ['A', 'B', 'C'] });
+    g.c("A'", 3, -1, "Parse hours", ['M3'], 'ok').snap("把 A 重放到 M3 之上 → <b>A'</b>,一個帶有新雜湊的新提交", { hl: ["A'"] });
+    g.c("B'", 4, -1, 'wip', ["A'"], 'ok').snap("把 B 重放到 A' 之上 → B'", { hl: ["B'"] });
+    g.c("C'", 5, -1, 'fix typo', ["B'"], 'ok').snap("把 C 重放到 B' 之上 → C'", { hl: ["C'"] });
+    g.set('A', { cls: 'ghost' }).set('B', { cls: 'ghost' }).set('C', { cls: 'ghost' }).ref('feature', "C'").snap("把 feature 標籤移到 C'。A、B、C 被拋棄。已經拉取過它們的人仍然擁有它們:這就是黃金法則所針對的問題。");
+    GitGraph('#g-replay', { frames: g.frames, height: 410, y0: 200, x0: 80, dx: 160, dy: 140 });
+  })();
+
+  Viz.terminal('#t-rconflict', {
+    title: 'zsh: alice', interval: 1700,
+    steps: [
+      { cmd: 'git pull --rebase', out: "From /tmp/slides-T2/origin\n   cb339bd..c9f47e8  main       -> origin/main\nRebasing (1/1)Auto-merging duration.py\nCONFLICT (content): Merge conflict in duration.py\nerror: could not apply 5bbfeab... Mention days in docstring\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".", cls: 'err', caption: 'Bob 修改了文件字串(c9f47e8),Alice 也改了(5bbfeab)' },
+      { cmd: 'git status --short', out: 'UU duration.py' },
+      { comment: '編輯 duration.py,保留兩者中最好的措辭', cmd: 'git add duration.py', out: '' },
+      { cmd: 'git rebase --continue', out: '[detached HEAD c0477f9] Mention days in docstring\n 1 file changed, 1 insertion(+), 1 deletion(-)\nSuccessfully rebased and updated refs/heads/main.', cls: 'ok', caption: '變基執行期間,HEAD 是分離的:git 正在構建新的鏈' },
+      { cmd: 'git log --oneline -3', out: "c0477f9 Mention days in docstring\nc9f47e8 Clarify return value\ncb339bd Merge branch 'main' of /tmp/slides-T2/origin" },
+    ],
+  });
+
+  Viz.frames('#f-swap', {
+    interval: 2400,
+    frames: [
+      { html: `<div class="cfile"><span class="dim">def parse_duration(text):</span>\n<span class="mk">&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</span>\n    """Return the number of minutes in text such as 1h30m."""\n<span class="mk">=======</span>\n    """Minutes in text like 1h30m or 2d."""\n<span class="mk">&gt;&gt;&gt;&gt;&gt;&gt;&gt; 5bbfeab (Mention days in docstring)</span>\n<span class="dim">    return 0</span></div>`, caption: '來自上面變基的真實衝突。哪一邊是你的?' },
+      { html: `<div class="cfile"><span class="dim">def parse_duration(text):</span>\n<span class="mk">&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</span>\n<span class="ours">    """Return the number of minutes in text such as 1h30m."""</span>\n<span class="mk">=======</span>\n<span class="theirs">    """Minutes in text like 1h30m or 2d."""</span>\n<span class="mk">&gt;&gt;&gt;&gt;&gt;&gt;&gt; 5bbfeab (Mention days in docstring)</span>\n<span class="dim">    return 0</span></div><div class="whois"><div class="o"><b>HEAD / “ours”</b> = <b>Bob 的</b>提交 c9f47e8(你要變基到其上的上游)</div><div class="t"><b>“theirs”</b> = 正在被重放的 <b>Alice 自己的</b>提交 5bbfeab</div></div>`, caption: '變基先檢出上游,然後把你的提交重放到它上面。所以在變基中,HEAD 是<b>對方</b>,與合併正好相反。' },
+      { html: `<div class="cfile"><span class="dim">def parse_duration(text):</span>\n    """Return the number of minutes in text such as 1h30m or 2d."""\n<span class="dim">    return 0</span></div><div class="whois"><div class="o">Bob 的意圖:說明它<b>返回</b>什麼</div><div class="t">Alice 的意圖:提到<b>天</b></div></div>`, caption: '一如既往:理解兩邊的意圖並結合起來。絕不盲目“接受 ours”或“接受 theirs”。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- interactive rebase todo
+  (() => {
+    const head = '<span class="title"># git rebase -i main   (editor opens this file)</span>\n';
+    const line = (kw, cls, hash, msg, chg) => `${chg ? '<span class="chg">' : ''}<span class="kw ${cls}">${kw}</span> ${hash} <span class="cm"># ${msg}</span>${chg ? '</span>' : ''}`;
+    const help = '\n\n<span class="cm"># p, pick = use commit   r, reword = edit message\n# s, squash = meld into previous   f, fixup = meld, drop message\n# d, drop = remove commit   (lines can be reordered)</span>';
+    const todo = (lines) => `<div class="todo">${head}${lines.join('\n')}${help}</div>`;
+    Viz.frames('#f-todo', {
+      interval: 2200,
+      frames: [
+        { html: todo([line('pick', '', '3dd30fd', 'Parse hours'), line('pick', '', 'a99594d', 'wip'), line('pick', '', '7111c08', 'fix typo')]), caption: '真實的待辦列表:該分支的提交,<b>最舊的在前</b>(與 <code>git log</code> 相反)' },
+        { html: todo([line('pick', '', '3dd30fd', 'Parse hours'), line('fixup', 'fix', 'a99594d', 'wip', true), line('pick', '', '7111c08', 'fix typo')]), caption: '<b>fixup</b> “wip”:把它併入上面的提交,並丟棄它的資訊' },
+        { html: todo([line('pick', '', '3dd30fd', 'Parse hours'), line('fixup', 'fix', 'a99594d', 'wip'), line('fixup', 'fix', '7111c08', 'fix typo', true)]), caption: '“fix typo”同樣處理。儲存並關閉編輯器。' },
+        { html: todo([line('reword', 'rw', '3dd30fd', 'Parse hours', true), line('fixup', 'fix', 'a99594d', 'wip'), line('fixup', 'fix', '7111c08', 'fix typo')]), caption: '可選:用 <b>reword</b> 改進留下來的那條資訊。Git 會為它開啟編輯器。' },
+        { html: `<div class="todo"><span class="title"># result</span>\n<span class="kw rw">9774110</span> Parse hours\n\n<span class="cm"># 3 commits → 1. One reviewable, revertible unit.\n# Before sharing: fine. After sharing: force-push territory (section 4).</span></div>`, caption: '真實結果:<code>git log --oneline main..HEAD</code> 顯示一個提交,9774110' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#t-rebasei', {
+    title: 'zsh: alice', interval: 1700,
+    steps: [
+      { cmd: 'git log --oneline main..HEAD', out: '7111c08 fix typo\na99594d wip\n3dd30fd Parse hours', caption: '三個提交;其中兩個是噪音' },
+      { comment: '在編輯器中 pick / fixup / fixup', cmd: 'git rebase -i main', out: 'Rebasing (2/3)Rebasing (3/3)Successfully rebased and updated refs/heads/feature/hours.' },
+      { cmd: 'git log --oneline main..HEAD', out: '9774110 Parse hours', cls: 'ok' },
+      { cmd: 'git push -u origin feature/hours', out: "To /tmp/slides-T2/origin.git\n * [new branch]      feature/hours -> feature/hours\nbranch 'feature/hours' set up to track 'origin/feature/hours'.", caption: '在共享<b>之前</b>整理:不需要強制推送' },
+    ],
+  });
+
+  (() => {
+    const g = new GB();
+    g.c('c0477f9', 0, 0, 'main').c('3dd30fd', 1, 1, 'Parse hours', ['c0477f9']).c('a99594d', 2, 1, 'wip', ['3dd30fd']).c('7111c08', 3, 1, 'fix typo', ['a99594d']);
+    g.ref('feature/hours', '7111c08'); g.head = 'feature/hours';
+    g.snap('之前:分支上有三個提交');
+    g.c('9774110', 1, -0.6, 'Parse hours', ['c0477f9'], 'ok').snap('經過 pick + fixup + fixup 之後:一個包含全部三處改動的新提交', { hl: ['9774110'] });
+    g.set('3dd30fd', { cls: 'ghost' }).set('a99594d', { cls: 'ghost' }).set('7111c08', { cls: 'ghost' }).ref('feature/hours', '9774110').snap('標籤移動了。舊的三個被拋棄。');
+    GitGraph('#g-squash', { frames: g.frames, width: 620, height: 340, y0: 200, x0: 50, dx: 135, dy: 110 });
+  })();
+
+  // ---------------------------------------------------------------- why force
+  (() => {
+    const g = new GB();
+    g.c('c0477f9', 0, 0, '').c('9774110', 1, 0, 'Parse hours', ['c0477f9']);
+    g.ref('feature/hours', '9774110').ref('origin/feature/hours', '9774110');
+    g.snap('分支已推送:本地和遠端一致');
+    g.c('602e367', 1, -1.1, 'Parse hours (e.g. 2h)', ['c0477f9'], 'ok').ref('feature/hours', '602e367').snap('<code>git commit --amend</code> 用同一個父提交建立了一個<b>新</b>提交。它不包含 9774110。', { hl: ['602e367'] });
+    g.snap('普通的 push 會讓 origin <b>丟棄</b> 9774110,這不是快進,所以被拒絕。你需要強制推送來替換它。', { hl: ['9774110'] });
+    GitGraph('#g-whyforce', { frames: g.frames, width: 640, height: 370, y0: 160, x0: 90, dx: 260, dy: 110 });
+  })();
+
+  Viz.sequence('#s-lease', {
+    actors: [{ id: 'a', label: 'Alice', cls: 'blue' }, { id: 'o', label: 'origin', cls: 'amber' }, { id: 'b', label: 'Bob', cls: 'green' }],
+    rowHeight: 34,
+    steps: [
+      { note: 'origin 在 9774110;Alice 上次 fetch 時它就在那裡', over: ['a', 'b'] },
+      { from: 'b', to: 'o', label: 'push 522c5b9 "Bob: add edge-case test"', cls: 'green', caption: 'Bob 向 Alice 的分支添加了一個提交。Alice 不知道。' },
+      { note: 'Alice 在本地 amend → 602e367(還沒 fetch)', over: ['a', 'o'] },
+      { from: 'a', to: 'o', label: 'push --force-with-lease  (expect 9774110)', cls: 'blue', caption: 'lease 的意思是:“替換它,<b>但僅當它仍在 9774110 時</b>”,即 Alice 的 origin/feature/hours 的值' },
+      { from: 'o', to: 'a', label: '! [rejected] (stale info): tip is 522c5b9', dashed: true, cls: 'red', caption: '它不在了。被拒絕,Bob 的提交是安全的。' },
+      { from: 'a', to: 'o', label: 'push --force  (no check)', cls: 'red' },
+      { from: 'o', to: 'a', label: '+ 522c5b9...602e367 (forced update)', dashed: true, cls: 'red', caption: '單純的 --force 無條件覆蓋。<b>Bob 的提交從遠端消失了。</b>' },
+      { from: 'b', to: 'o', label: 'fetch' },
+      { from: 'o', to: 'b', label: '+ 522c5b9...602e367 (forced update)', dashed: true, caption: 'Bob 後來才發現:領先 2,落後 1' },
+    ],
+  });
+
+  Viz.terminal('#t-force', {
+    title: 'zsh: alice,然後 bob', interval: 1700,
+    steps: [
+      { comment: 'alice,amend 之後', cmd: 'git log --oneline -1', out: '602e367 Parse hours (e.g. 2h)' },
+      { cmd: 'git push --force-with-lease', out: "To /tmp/slides-T2/origin.git\n ! [rejected]        feature/hours -> feature/hours (stale info)\nerror: failed to push some refs to '/tmp/slides-T2/origin.git'", cls: 'err', caption: '“stale info”:自你上次 fetch 以來遠端變了。停下來看看。' },
+      { comment: '錯誤的做法:', cmd: 'git push --force', out: 'To /tmp/slides-T2/origin.git\n + 522c5b9...602e367 feature/hours -> feature/hours (forced update)', cls: 'err', caption: '注意舊的末端 522c5b9。你需要它來恢復。' },
+      { comment: 'bob', cmd: 'git fetch', out: 'From /tmp/slides-T2/origin\n + 522c5b9...602e367 feature/hours -> origin/feature/hours  (forced update)' },
+      { cmd: 'git status -sb', out: '## feature/hours...origin/feature/hours [ahead 2, behind 1]', caption: 'Bob 本地仍然有他的提交,所以可以恢復。如果他已經刪除了他的克隆,它就沒了。' },
+    ],
+  });
+
+  (() => {
+    const g = new GB();
+    g.c('c0477f9', 0, 0, '').c('9774110', 1, 0, 'Parse hours', ['c0477f9']).c('522c5b9', 2, 0, "Bob's test", ['9774110']).c('602e367', 1, -1.1, '已修訂', ['c0477f9']);
+    g.ref('origin/feature/hours', '522c5b9').snap('強制推送之前的遠端:Bob 的 522c5b9 在 9774110 之上');
+    g.ref('origin/feature/hours', '602e367').set('9774110', { cls: 'bad' }).set('522c5b9', { cls: 'bad' }).snap('<code>--force</code> 之後:遠端分支指向 602e367。<b>Bob 的測試在遠端上已不可達。</b>', { hl: ['602e367'] });
+    g.ref('bob/feature/hours', '522c5b9').snap('它只存活在 Bob 的克隆中(以及 reflog 中,T3)。恢復:Bob 把他的提交變基到 602e367 上,或者 Alice cherry-pick 522c5b9。');
+    GitGraph('#g-lost', { frames: g.frames, height: 370, y0: 160, x0: 150, dx: 280, dy: 110 });
+  })();
+
+  // ---------------------------------------------------------------- PR lifecycle
+  Viz.graph('#g-pr', {
+    width: 960, height: 400, directed: true, interval: 1500, side: true,
+    nodes: [
+      { id: 'br', x: 110, y: 70, shape: 'rect', w: 130, h: 52, label: '分支', sub: 'switch -c' },
+      { id: 'push', x: 380, y: 70, shape: 'rect', w: 130, h: 52, label: '推送', sub: 'push -u' },
+      { id: 'open', x: 650, y: 70, shape: 'rect', w: 140, h: 52, label: '發起 PR', sub: '草稿 → 就緒', cls: 'blue' },
+      { id: 'ci', x: 650, y: 200, shape: 'rect', w: 140, h: 52, label: 'CI 檢查', sub: '測試 · lint', cls: 'amber' },
+      { id: 'rev', x: 380, y: 200, shape: 'rect', w: 130, h: 52, label: '評審', sub: '人', cls: 'purple' },
+      { id: 'fix', x: 110, y: 200, shape: 'rect', w: 140, h: 52, label: '推送修復', sub: '要求修改' },
+      { id: 'ok', x: 380, y: 330, shape: 'rect', w: 130, h: 52, label: '已批准', cls: 'green' },
+      { id: 'merge', x: 650, y: 330, shape: 'rect', w: 140, h: 52, label: '合併', sub: '進入 main', cls: 'green' },
+    ],
+    edges: [
+      { from: 'br', to: 'push' }, { from: 'push', to: 'open' }, { from: 'open', to: 'ci' }, { from: 'ci', to: 'rev' },
+      { from: 'rev', to: 'fix' }, { from: 'fix', to: 'push', id: 'again' }, { from: 'rev', to: 'ok' }, { from: 'ok', to: 'merge' },
+    ],
+    frames: [
+      { nodes: { br: 'current' }, caption: '一個任務,一個分支,從最新的 main 分出', side: '<b>git:</b> <code>git switch -c feature/minutes-only</code>' },
+      { nodes: { push: 'current' }, packets: [{ from: 'br', to: 'push', label: '提交' }], caption: '把分支推送到遠端', side: '<b>git:</b> <code>git push -u origin feature/minutes-only</code>' },
+      { nodes: { open: 'current' }, packets: [{ from: 'push', to: 'open', label: 'PR #12' }], caption: '發起拉取請求:“請把這個分支合併進 main”。如果還沒準備好,先作為<b>草稿</b>。', side: '<span class="illus">示意</span><br><code>gh pr create --draft</code>' },
+      { nodes: { ci: 'current' }, packets: [{ from: 'open', to: 'ci', label: '執行' }], caption: 'CI 在該分支上、以及與 main 合併後的分支上執行測試', side: 'CI 紅色 = 還不能評審。先修好它。' },
+      { nodes: { rev: 'current' }, packets: [{ from: 'ci', to: 'rev', label: '綠色', cls: 'ok' }], caption: '評審者閱讀 <b>diff</b>,留下評論,並批准或要求修改', side: '評審者執行:<code>git diff main...origin/feature/minutes-only</code>' },
+      { nodes: { fix: 'current' }, packets: [{ from: 'rev', to: 'fix', label: '評論', cls: 'amber' }, { from: 'fix', to: 'push', label: '新提交', delay: 1 }], caption: '用分支上的<b>新提交</b>來處理評論,這樣評審者能看到自他們評審以來改了什麼', side: '評審期間避免強制推送:它會隱藏改動了什麼' },
+      { nodes: { ok: 'ok' }, packets: [{ from: 'rev', to: 'ok', label: '批准', cls: 'ok' }], caption: '已批准,並且最新提交上 CI 為綠色', side: '受保護分支規則強制要求這兩點' },
+      { nodes: { merge: 'ok' }, packets: [{ from: 'ok', to: 'merge', label: '合入', cls: 'ok' }], caption: '合併(策略見下一張幻燈片),然後刪除分支', side: '<span class="illus">示意</span><br><code>gh pr merge 12 --squash --delete-branch</code>' },
+    ],
+  });
+
+  (() => {
+    const g = new GB();
+    g.c('m1', 0, 0, '').c('m2', 1, 0, '', ['m1']).c('f1', 1, 1, '', ['m1']).c('f2', 2, 1, '', ['f1']);
+    g.ref('main', 'm2').ref('feature', 'f2');
+    g.snap('一個有兩個提交 f1 和 f2 的 PR 分支。main 已前進到 m2。');
+    g.c('M', 3, 0, '合併提交', ['m2', 'f2']).ref('main', 'M').snap('<b>合併提交:</b>原樣保留 f1 和 f2,外加一個合併提交。歷史完整,但圖更繁雜。', { hl: ['M'] });
+    g.ref('main', 'm2');
+    g.commits = g.commits.filter((c) => c.id !== 'M');
+    g.c('S', 3, 0, '壓縮:f1+f2', ['m2'], 'ok').ref('main', 'S').snap('<b>壓縮合並(squash merge):</b>一個包含 f1+f2 合併結果的新提交。main 乾淨,一個 PR = 一個提交。最常見的預設方式。', { hl: ['S'] });
+    g.commits = g.commits.filter((c) => c.id !== 'S');
+    g.c("f1'", 2.6, 0, "f1'", ['m2'], 'ok').c("f2'", 3.6, 0, "f2'", ["f1'"], 'ok').ref('main', "f2'").snap("<b>變基合併(rebase and merge):</b>把 f1 和 f2 作為新提交重放到 main 上。線性,並保留每個提交,所以每個提交都應當單獨成立。", { hl: ["f1'", "f2'"] });
+    GitGraph('#g-strategies', { frames: g.frames, height: 330, y0: 200, x0: 120, dx: 190, dy: 110 });
+  })();
+
+  // ---------------------------------------------------------------- agents
+  (() => {
+    const g = new GB();
+    g.c('c0477f9', 0, 0, 'main').ref('main', 'c0477f9');
+    g.snap('乾淨的、已提交的 main');
+    g.c('a1', 1, 1.5, '智慧體:days', ['c0477f9']).ref('ai/days', 'a1')
+      .c('b1', 1, 0.3, '智慧體:docs', ['c0477f9']).ref('ai/docs', 'b1')
+      .c('c1', 1, -0.8, '智慧體:perf', ['c0477f9']).ref('ai/perf', 'c1')
+      .snap('三個智慧體,三個分支(和三個 worktree)。誰也看不到或破壞其他人的工作。', { hl: ['a1', 'b1', 'c1'] });
+    g.c('a2', 2, 1.5, '測試通過', ['a1']).ref('ai/days', 'a2').c('c2', 2, -0.8, '慢了 2 倍!', ['c1'], 'bad').ref('ai/perf', 'c2')
+      .snap('分別評審每個分支。ai/perf 讓東西變慢了。', { hl: ['c2'] });
+    g.commits = g.commits.filter((c) => !['c1', 'c2'].includes(c.id)); g.ref('ai/perf', null);
+    g.snap('<code>git worktree remove</code> + <code>git branch -D ai/perf</code>:糟糕的嘗試消失了。沒有什麼需要理清。');
+    g.c('m', 3, 0, 'PR:days', ['c0477f9', 'a2'], 'ok').ref('main', 'm').snap('ai/days 通過一個正常的 PR 進入 main', { hl: ['m'] });
+    GitGraph('#g-agents', { frames: g.frames, height: 420, y0: 250, x0: 120, dx: 230, dy: 120 });
+  })();
+
+  Viz.terminal('#t-worktree', {
+    title: 'zsh: alice', interval: 1700,
+    steps: [
+      { cmd: 'git worktree add ../agent-days -b ai/days main', out: "Preparing worktree (new branch 'ai/days')\nHEAD is now at c0477f9 Mention days in docstring", cls: 'ok' },
+      { cmd: 'git worktree list', out: '/private/tmp/slides-T2/alice      602e367 [feature/hours]\n/private/tmp/slides-T2/agent-days c0477f9 [ai/days]', caption: '兩個目錄,同時檢出兩個分支' },
+      { cmd: 'git branch', out: '+ ai/days\n* feature/hours\n  main', caption: '<code>+</code> = 在另一個 worktree 中檢出' },
+    ],
+  });
+
+  Viz.graph('#g-worktree', {
+    width: 520, height: 400, directed: true, interval: 1500,
+    nodes: [
+      { id: 'git', x: 260, y: 60, shape: 'rect', w: 220, h: 56, label: 'alice/.git', sub: '一個物件儲存,所有分支', cls: 'amber' },
+      { id: 'w1', x: 110, y: 230, shape: 'rect', w: 180, h: 60, label: 'alice/', sub: 'feature/hours · 你', cls: 'blue' },
+      { id: 'w2', x: 400, y: 230, shape: 'rect', w: 180, h: 60, label: 'agent-days/', sub: 'ai/days · 智慧體', cls: 'purple' },
+      { id: 'w3', x: 400, y: 350, shape: 'rect', w: 180, h: 50, label: 'agent-docs/', sub: 'ai/docs · 智慧體 2', cls: 'purple' },
+    ],
+    edges: [{ from: 'w1', to: 'git' }, { from: 'w2', to: 'git' }, { from: 'w3', to: 'git', id: 'e3' }],
+    frames: [
+      { nodes: { w2: { hidden: true }, w3: { hidden: true } }, caption: '通常:一個倉庫,一個工作目錄' },
+      { nodes: { w2: { hidden: false } }, packets: [{ from: 'w2', to: 'git', label: '提交' }], caption: 'worktree 是帶有自己分支的第二個目錄。提交落在共享的 .git 中。' },
+      { nodes: { w3: { hidden: false } }, caption: '每個智慧體一個。Git 拒絕在兩個 worktree 中檢出同一個分支。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

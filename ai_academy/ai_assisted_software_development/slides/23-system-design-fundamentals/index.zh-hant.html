@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>23 · 系統設計基礎</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: step-highlighted code copies need a positioned <pre> (shared theme lacks it) */
+  .reveal pre { position: relative; }
+  .svgframe svg, .viz-frame svg, .ring-stage svg { width: 100%; height: auto; max-height: 420px; display: block; }
+  .shards .cell { min-width: 38px; min-height: 52px; font-size: 18px; }
+  .shards .cells-wrap { gap: 3px; }
+  .shards .cells-label { width: 120px; font-size: 15px; }
+  .ranges .cell { min-width: 64px; font-size: 14px; }
+  .ranges .cells-label { width: 210px; font-size: 15px; text-align: left; }
+  .quorum .cell { min-width: 170px; min-height: 52px; font-size: 20px; }
+  .short-term .term-body { height: 165px; }
+  .quorum .cells-label { width: 200px; font-size: 16px; }
+  .ladder .cell { font-size: 15px; }
+  .ladder .cells-label { width: 220px; font-size: 16px; text-align: left; font-family: var(--font); font-weight: 700; }
+  .reveal table.compact { font-size: 0.6em; }
+  .reveal table.compact td, .reveal table.compact th { padding: 0.28em 0.6em; }
+  .bignum { font-size: 1.6em; font-weight: 800; color: var(--accent); }
+</style>
+</head>
+<body data-footer="模組 23 · 系統設計基礎">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">單元 6 · 大規模系統 · 模組 23</div>
+  <h1>系統設計基礎</h1>
+  <p class="subtitle">負載均衡器、快取、CDN、複製、分割槽,以及你能承受的一致性。</p>
+  <p class="meta">AI 輔助軟體開發 · 第二學期,第 11 周</p>
+  <aside class="notes">這正是 AI 輔助最薄弱的地方:它能寫出一個處理函式,卻無法知道你的流量、你的故障預算,也不知道你的使用者能容忍哪種不一致。今天講的是數字和判斷。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>15</b><small>資料庫</small></div>
+    <div><b>19</b><small>可靠性</small></div>
+    <div><b>22</b><small>除錯</small></div>
+    <div class="on"><b>23</b><small>系統設計</small></div>
+    <div><b>24</b><small>分散式模式</small></div>
+    <div><b>25</b><small>設計文件</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>用數字說明什麼是“規模”</li>
+        <li>縱向與橫向擴充套件;無狀態</li>
+        <li>負載均衡與健康檢查</li>
+        <li>快取:模式、失效、故障模式</li>
+        <li>CDN</li>
+        <li>複製與延遲異常</li>
+        <li>分割槽與一致性雜湊</li>
+        <li>CAP、PACELC、一致性模型</li>
+      </ol>
+    </div>
+    <div>
+      <h4>先修</h4>
+      <ul class="smaller">
+        <li>10 作業系統、11 併發、12 網路</li>
+        <li>15 資料建模與資料庫</li>
+        <li>19 SLO 與百分位數</li>
+      </ul>
+      <div class="callout smaller">終端中展示的是為本課件編寫的、僅使用標準庫的小型 Python 模擬程式的<b>真實輸出</b>(無需 Redis 或 Docker)。檔名見演講者備註。</div>
+    </div>
+  </div>
+  <aside class="notes">實驗會在 Docker 中使用 Redis 和 nginx。這些幻燈片上的模擬只用標準庫,這樣每位學生都能重新執行。通俗解釋:伺服器是響應請求的計算機;負載均衡器把請求分散到多臺伺服器;快取保留答案的副本以便複用;CDN(內容分發網路)在全球各地靠近使用者的位置儲存副本;複製是在多臺機器上儲存資料副本;分割槽是把資料拆分到多臺機器;Redis 是常被用作快取的記憶體資料庫;nginx 是可充當負載均衡器的 Web 伺服器;Docker 在容器中執行程式;SLO 是承諾的效能目標;百分位數描述最慢的那部分請求。</aside>
+</section>
+
+<section>
+  <h2>為什麼重要:10:00:00,開售</h2>
+  <div class="pipeline">
+    <div><b>20 萬</b><small>人重新整理頁面</small></div>
+    <div><b>CPU 100%</b><small>單個程序</small></div>
+    <div><b>池耗盡</b><small>資料庫連線</small></div>
+    <div><b>50 ms → 30 s</b><small>延遲</small></div>
+    <div class="on"><b>重試 ×2</b><small>負載翻倍</small></div>
+    <div><b>宕機</b><small>全部</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">程式碼裡沒有任何“錯誤”。是<b>系統</b>沒有按它實際承受的負載來設計。</div>
+    <div class="callout ai smaller">AI 能寫出很好的請求處理函式,但它無法知道你的流量、你的故障預算,也不知道你的使用者能容忍哪種不一致。<b>這些要由你來決定。</b></div>
+  </div>
+  <p class="smaller muted" style="margin-top:12px">另外:每一輪軟體開發工程師(SDE)面試都有系統設計環節。應屆生面試期望你對一個小系統做出清晰的推理。這就是今天講到的深度。</p>
+  <aside class="notes">帶大家走一遍這個級聯過程。重試這一步是學生想不到的:超時後重試的客戶端會把一次變慢變成一次宕機。模組 24 會講退避與背壓。通俗解釋:請求是讓伺服器做某件事的訊息;延遲是一個請求花費的時間;連線池是一組數量有限、可複用的資料庫連線;超時是等待太久後放棄;SDE 面試環節是軟體開發工程師崗位的系列面試。</aside>
+</section>
+
+<!-- ============================================================ SCALE -->
+<section class="section-slide">
+  <h2>1 · “規模”意味著什麼</h2>
+  <p>沒有數字,“可擴充套件”就毫無意義。</p>
+</section>
+
+<section>
+  <h2>先確定數字</h2>
+  <table class="compact">
+    <tr><th>維度</th><th>問題</th><th>票務示例</th></tr>
+    <tr><td>負載</td><td>每秒請求數、讀寫比、峰值與平均值</td><td>平均 2,000 RPS,開售時峰值 <b>50,000 RPS</b>,95% 為讀</td></tr>
+    <tr><td>資料</td><td>總大小、增長、物件大小</td><td>1000 萬個活動 × 2 KB = 20 GB,每月增加 1 GB</td></tr>
+    <tr><td>延遲</td><td>目標<b>百分位數</b>,而不是平均值</td><td>p99 &lt; 300 ms“檢視活動”;p99 &lt; 1 s“訂座”</td></tr>
+    <tr><td>可用性</td><td>允許的停機時間</td><td>99.9% ≈ 每月 43 分鐘;99.99% ≈ 每月 4.3 分鐘</td></tr>
+    <tr><td>一致性</td><td>可接受多大程度的過時?</td><td>座點陣圖可以滯後 5 秒;一個座位<b>絕不</b>能賣兩次</td></tr>
+  </table>
+  <div class="cols c3" style="margin-top:14px">
+    <div class="card smaller"><span class="bignum">50k</span> RPS ÷ 每臺應用伺服器約 2k RPS ≈ 峰值時需要 <b>25 臺伺服器</b></div>
+    <div class="card smaller"><span class="bignum">20 GB</span> 可以放進一臺機器的記憶體。不需要為大小而分片。</div>
+    <div class="card smaller"><span class="bignum">95%</span> 為讀 → 快取和只讀副本的收益最大</div>
+  </div>
+  <aside class="notes">粗略估算是第一件設計工具。每臺伺服器 2k RPS 是一個假設,你需要去測量(模組 21 的負載測試)。注意 20 GB 很小:票務的難點是開售時的寫入熱點,而不是資料大小。通俗解釋:RPS 是每秒請求數;讀寫比是每次修改對應多少次讀取;“峰值”是最繁忙的時刻;p99 表示 99% 的請求比這個數字快;99.9% 的可用性是系統必須正常工作的時間佔比;這裡的一致性指每個人是否看到同樣的最新資料。</aside>
+</section>
+
+<section>
+  <h2>為什麼用百分位數:扇出會放大長尾</h2>
+  <div id="viz-fanout"></div>
+  <aside class="notes">1 − 0.99ⁿ。若有 10 個並行的後端呼叫,每個有 1% 的時間很慢,則約 9.6% 的頁面至少要等待一個慢呼叫。你的後端 p99 大致變成了頁面的 p90。這就是大型服務在後端追求 p99.9 的原因。</aside>
+</section>
+
+<!-- ============================================================ SCALING -->
+<section class="section-slide">
+  <h2>2 · 縱向與橫向擴充套件</h2>
+  <p>一臺更大的機器,還是更多的機器?</p>
+</section>
+
+<section>
+  <h2>向上擴充套件還是向外擴充套件</h2>
+  <div id="viz-scale"></div>
+  <aside class="notes">不要輕視縱向擴充套件。一臺擁有 64 核和 512 GB 記憶體的現代伺服器能處理驚人的流量,“直接買臺更大的資料庫”往往多年內都是正確答案。橫向擴充套件沒有硬性上限,也能在單機故障時存活,但前提是應用是無狀態的。通俗解釋:向上擴充套件是換更大的機器(縱向);向外擴充套件是增加機器數量(橫向);核是處理器中獨立的工作單元;RAM 是工作記憶體;單點故障是一旦出故障就會使全部癱瘓的某個元件;無狀態指伺服器在兩次請求之間不儲存任何東西。</aside>
+</section>
+
+<section>
+  <h2>無狀態:隱藏狀態缺陷</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="1|4-6|8-10">
+sessions = {}           # 模組級:每個程序一份
+
+@app.post("/login")
+def login(user):
+    token = new_token()
+    sessions[token] = user
+    return token
+
+@app.get("/my-tickets")
+def my_tickets(token):
+    if token not in sessions: abort(401)
+      </code></pre>
+      <p class="smaller">在一臺伺服器上執行完美。換成兩臺就悄無聲息地出錯。</p>
+    </div>
+    <div id="viz-term-stateless"></div>
+  </div>
+  <aside class="notes">來自 stateless.py 的真實輸出:三個程序內的應用物件位於輪詢之後。登入請求落在 app-1;下一個請求去了 app-2,它從沒聽說過這個 token。上傳到本地磁碟的檔案、記憶體中的限流計數器、現在會執行三次的定時任務,也會出同樣的問題。通俗解釋:會話(session)記錄誰已登入;token 是作為憑證發給使用者的一串秘密字元;模組級變數只存在於一個執行中的程序裡;401 是表示未授權的 HTTP 狀態碼;輪詢(round robin)指按順序依次取用伺服器。</aside>
+</section>
+
+<section>
+  <h2>把狀態移到共享儲存</h2>
+  <div id="viz-stateless"></div>
+  <aside class="notes">會話放到 Redis 或資料庫;檔案放到物件儲存;計數器放到 Redis;定時任務由選舉出的唯一執行者執行(模組 24)。這樣之後,任何伺服器都能處理任何請求,負載均衡器可以隨意增刪伺服器。通俗解釋:物件儲存把檔案當作有名字的資料塊儲存(如 Amazon S3);選舉出的執行者指選出恰好一個例項來執行定時任務。</aside>
+</section>
+
+<!-- ============================================================ LOAD BALANCING -->
+<section class="section-slide">
+  <h2>3 · 負載均衡</h2>
+  <p>分散請求,並且不再發給故障的伺服器。</p>
+</section>
+
+<section>
+  <h2>L4 還是 L7?</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>L4(傳輸層)</h4>
+      <ul>
+        <li>按 IP 和埠路由 TCP 連線</li>
+        <li>不讀取 HTTP;速度快,與協議無關</li>
+        <li>一個長連線 = 它整個生命週期內固定一臺伺服器</li>
+      </ul>
+    </div>
+    <div class="card smaller">
+      <h4>L7(應用層)</h4>
+      <ul>
+        <li>理解 HTTP:按路徑或請求頭路由</li>
+        <li>終結 TLS,可以重試,新增請求 ID</li>
+        <li><code>/api/*</code> → 應用伺服器,<code>/static/*</code> → 物件儲存</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:16px">負載均衡器本身不能成為單點故障。託管的雲負載均衡器已處理好這一點;自建的則以冗餘的一對方式執行。</div>
+  <aside class="notes">大多數 Web 服務使用 L7 負載均衡器。L4 適用於非 HTTP 協議和極高吞吐量。通俗解釋:L4 和 L7 是網路棧的第 4 層和第 7 層(模組 12);TCP 是 Web 底層的可靠位元組流協議;IP 地址和埠指明是哪臺機器的哪個編號端點;HTTP 是 Web 的請求協議;請求頭(header)是帶有附加資訊的一行帶標籤文本;TLS 是 HTTPS 背後的加密,終結它意味著在負載均衡器處解密;/api/* 是匹配所有以 /api/ 開頭的路徑的 URL 模式。</aside>
+</section>
+
+<section>
+  <h2>輪詢與最少連線,以及一次故障</h2>
+  <div id="viz-lb"></div>
+  <aside class="notes">輪詢假設每個請求的成本大致相同。當少數請求很慢(比如匯出報表)時,它會不斷讓快請求排在它們後面。最少連線則看每臺伺服器此刻在做什麼。然後一臺伺服器掛了:健康檢查連續失敗三次,負載均衡器就不再向它路由。通俗解釋:健康檢查是定期發出的“你還好嗎?”請求;最少連線指發給正在處理的請求最少的伺服器。</aside>
+</section>
+
+<section>
+  <h2>實測:當請求成本不一時</h2>
+  <div id="viz-term-lb"></div>
+  <aside class="notes">來自 lb_sim.py 的真實輸出,這是一個離散事件模擬:4 臺伺服器,泊松到達,利用率約 70%,5% 的請求耗時 200 ms,其餘 8 ms。最少連線把 p99 減半,把中位數從 72 ms 降到 8 ms,因為快請求不再排在慢請求後面。通俗解釋:離散事件模擬是讓程式按一份帶時間的事件列表逐步推進;泊松到達是按穩定平均速率隨機到達;利用率是已使用容量的比例;中位數即 p50,即中間的值。</aside>
+</section>
+
+<section>
+  <h2>健康檢查:存活與就緒</h2>
+  <div id="viz-health"></div>
+  <aside class="notes">經典陷阱:/health 去檢查資料庫。資料庫抖動 10 秒,所有伺服器在同一時刻都未通過檢查,負載均衡器把它們全部摘除。區域性故障變成了全面故障。存活(liveness):程序還在嗎?就緒(readiness):我現在能提供服務嗎?而且永遠不要讓某個共享依賴使每個例項的檢查都失敗。通俗解釋:存活檢查問“程序在執行嗎?”(如果不在,就重啟);就緒檢查問“它現在能處理流量嗎?”(如果不能,就別再給它發請求);依賴是你的服務所需要的東西,比如資料庫。</aside>
+</section>
+
+<!-- ============================================================ CACHING -->
+<section class="section-slide">
+  <h2>4 · 快取</h2>
+  <p>最大的效能收益,也是最多的過期資料缺陷。</p>
+</section>
+
+<section>
+  <h2>快取為什麼有效:傾斜</h2>
+  <div id="viz-zipf"></div>
+  <aside class="notes">來自 sim.py 的真實數字:10,000 個鍵,200,000 個請求取自 s = 1.1 的 Zipf 分佈。前 1% 的鍵獲得了 65% 的請求。只快取 1% 的鍵的 LRU 快取命中率為 53%。真實流量通常大致服從 Zipf 分佈:少數活動、商品或使用者是熱點。通俗解釋:傾斜指分佈不均勻;Zipf 是一種模式,第 n 熱門的專案得到的流量與 1/n^s 成正比;LRU(最近最少使用)會淘汰最久未被使用的條目;s 是控制傾斜程度的指數;命中(hit)是快取能回答的一次查詢;MD5 是一種雜湊函式。</aside>
+</section>
+
+<section>
+  <h2>旁路快取(cache-aside):命中與未命中</h2>
+  <div id="viz-cacheaside"></div>
+  <aside class="notes">預設模式。命中時,一次快速往返。未命中時,應用讀取資料庫,並帶著 TTL 填充快取。注意誰做什麼:邏輯由應用負責,快取只是“笨”儲存。通俗解釋:未命中(miss)指快取裡沒有這個條目;TTL(生存時間)是條目在過期前可以保留多久;往返是一次請求加其響應。</aside>
+</section>
+
+<section>
+  <h2>命中率能換來什麼</h2>
+  <div class="cols c3 middle">
+    <div class="smaller">命中率 \(h\),快取延遲 \(c\),後端延遲 \(b\):$$\bar{t} = h\,c + (1-h)\,b$$</div>
+    <div class="smaller">\(c = 1\) ms, \(b = 50\) ms, \(h = 0.95\):<br>\(0.95 + 2.5 = 3.45\) ms</div>
+    <div class="callout smaller">命中率 95% → 99%:資料庫接收的請求從 5% 降到 1%,“多了 4 個百分點”帶來 <b>5 倍</b>的削減。</div>
+  </div>
+  <div id="viz-hitlat"></div>
+  <aside class="notes">拖動掃描。曲線關於 h 是線性的,但後端負載 (1 − h) 在接近頂端時成倍縮小。這就是團隊為最後幾個百分點的命中率拼命的原因。通俗解釋:公式按快取時間和後端時間各自被使用的頻率求平均;ms 是毫秒;符號 t 上方的橫線表示平均延遲。</aside>
+</section>
+
+<section>
+  <h2>快取模式</h2>
+  <table class="compact">
+    <tr><th>模式</th><th>工作方式</th><th>適用場景</th><th>風險</th></tr>
+    <tr><td><b>旁路快取(cache-aside)</b></td><td>應用先查快取;未命中則讀資料庫並填充快取</td><td>大多數讀多的負載(預設)</td><td>在 TTL 到期或失效之前資料過期;首次讀取慢</td></tr>
+    <tr><td>讀穿透(read-through)</td><td>未命中時由快取庫從資料庫載入</td><td>同上,程式碼更簡潔</td><td>同上</td></tr>
+    <tr><td>寫穿透(write-through)</td><td>寫入同步地同時寫快取和資料庫</td><td>寫入後立刻被讀取的資料</td><td>寫入更慢;快取了從未被讀取的資料</td></tr>
+    <tr><td>寫回(write-behind)</td><td>寫入快取,稍後再重新整理到資料庫</td><td>極高的寫入速率(計數器)</td><td class="bad">快取先掛掉就會<b>丟資料</b></td></tr>
+  </table>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><b>淘汰:</b>預設用 LRU。LFU 適合穩定的熱點集。無論淘汰策略如何,<b>TTL</b> 都能限定過期程度。</div>
+    <div class="card smaller"><b>失效</b>,從最簡單的開始:僅用 TTL → 寫入時刪除 → 變更事件(模組 24) → 帶版本的鍵 <code>event:42:v7</code>。</div>
+  </div>
+  <aside class="notes">寫入時選擇刪除而不是更新:兩個併發更新可能以錯誤的順序把值寫入快取。刪除意味著下一個讀者會重新載入真實資料。通俗解釋:同步指呼叫方等待它完成;非同步指它稍後在後臺發生;淘汰(eviction)是在快取滿時選擇丟棄什麼;LFU 保留使用最頻繁的;失效(invalidation)指移除或更新已過期的條目。</aside>
+</section>
+
+<section>
+  <h2>過期讀競態(即使寫入時刪除)</h2>
+  <div id="viz-race"></div>
+  <aside class="notes">讀者 A 未命中,讀到舊值。寫者 B 更新資料庫並刪除該鍵。隨後 A 把它的舊值寫進快取。現在這個過期值會一直存在到 TTL 到期。這就是為什麼即使同時做了失效,也總要設定 TTL。</aside>
+</section>
+
+<section>
+  <h2>重放這個競態</h2>
+  <div id="viz-term-race"></div>
+  <aside class="notes">來自 cache_race.py 的真實輸出,它以確定性方式重放這一精確的交錯順序。實驗 23.1 第 4 步通過在讀者中加入 sleep,針對真實的 Redis 復現它。通俗解釋:確定性指每次執行結果相同;交錯(interleaving)是併發步驟發生的先後順序。</aside>
+</section>
+
+<section>
+  <h2>驚群:熱點鍵過期</h2>
+  <div id="viz-stampede"></div>
+  <aside class="notes">來自 stampede.py 的真實輸出,另有同一模型按每 10 ms 繪製的圖。每秒 2,000 個請求,資料庫載入 50 ms,TTL 1 秒。不做合併時,在 50 ms 重新載入期間到達的每個請求也都會未命中:每次過期有 100 次資料庫查詢。每個鍵只有一個載入者時,只有 1 次。通俗解釋:踩踏(驚群)指許多請求同時未命中並全部打到資料庫;合併(coalescing)指讓一個請求去做事,其他請求等待它的結果;抖動(jitter)指過期時間的隨機變化。</aside>
+</section>
+
+<section>
+  <h2>更多快取故障模式</h2>
+  <div class="cols">
+    <ul class="crosses smaller">
+      <li><b>踩踏</b>:用請求合併、帶抖動的 TTL、過期後繼續提供舊值並同時重新驗證來解決</li>
+      <li><b>冷啟動</b>:清空後命中率為 0%。資料庫能承受 100% 的流量嗎?如果不能,就預熱或逐步放量</li>
+      <li><b>隱藏依賴</b>:如果系統離開快取就無法執行,那它就是一個沒有副本的資料庫</li>
+      <li><b>共享鍵下的私有資料</b>:一個使用者的資料被提供給另一個使用者。這是真實且反覆出現的安全事故</li>
+    </ul>
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="2|7">
+def get_profile(request):
+    key = "profile"                       # ✗
+    cached = redis.get(key)
+    if cached:
+        return json.loads(cached)
+    profile = db.query(..., request.user_id)
+    redis.set(key, json.dumps(profile))   # ✗
+    return profile
+      </code></pre>
+      <p class="tiny muted">練習 3:列出所有問題。(至少三個。)</p>
+    </div>
+  </div>
+  <aside class="notes">不要透露練習 3 的答案,但可以指出高亮的兩行:鍵取決於什麼?條目何時過期?通俗解釋:冷啟動指重啟後快取為空;帶抖動的 TTL 避免同步過期;過期後繼續提供舊值並同時重新驗證,是在一個請求重新整理時仍返回舊值;鍵(key)是條目儲存時使用的名字;json.loads 把 JSON 文本轉換為資料。</aside>
+</section>
+
+<!-- ============================================================ CDN -->
+<section class="section-slide">
+  <h2>5 · CDN</h2>
+  <p>位於你的源站前面、遍佈全球的分散式快取。</p>
+</section>
+
+<section>
+  <h2>在東京為東京提供服務</h2>
+  <div id="viz-cdn"></div>
+  <aside class="notes">光在光纖中的傳播速度約為 200,000 km/s。東京到美國東部約 11,000 km,所以在任何處理之前,單程約 55 ms、往返約 110 ms,而載入一個頁面需要多次往返。邊緣節點在本地提供快取的內容,並保護源站免受流量尖峰衝擊。通俗解釋:源站(origin)是儲存原始內容的你自己的伺服器;邊緣伺服器是靠近使用者的 CDN 機器;快取清除(purge)指刪除快取的副本;往返是請求加響應。</aside>
+</section>
+
+<section>
+  <h2>用 HTTP 頭控制 CDN</h2>
+  <div class="cols">
+    <pre><code class="language-http" data-trim data-line-numbers="1-2|4-5|7-8">
+GET /assets/app.3f9a1c.js
+Cache-Control: public, max-age=31536000, immutable
+
+GET /events/42            (public event page)
+Cache-Control: public, max-age=30
+
+GET /api/me               (per-user!)
+Cache-Control: private, no-store
+    </code></pre>
+    <div>
+      <ul class="checks smaller">
+        <li><b>內容雜湊檔名</b>可以永久快取:新的構建會得到新的名字,所以從不需要清除</li>
+        <li>公開響應:較短的 <code>max-age</code> 限定過期程度</li>
+        <li>任何與使用者相關的內容:<code>private, no-store</code></li>
+      </ul>
+      <div class="callout ai smaller">AI 生成的 CDN 配置常常僅按 URL 路徑快取,包括 <code>/api/me</code>。檢查快取鍵對已認證的響應包含了什麼。</div>
+    </div>
+  </div>
+  <aside class="notes">這是共享鍵缺陷的 CDN 版本。URL /api/me 對每個使用者都相同;響應卻不相同。通俗解釋:HTTP 頭是隨響應一起傳送的帶標籤的附加資訊行;Cache-Control 告訴快取可以儲存什麼;public 表示任何快取都可以儲存;private 表示只有使用者自己的瀏覽器可以;no-store 表示完全不要儲存;max-age 是一份副本保持有效的秒數;immutable 承諾內容永不改變;內容雜湊是把檔案位元組的指紋放進檔名裡。</aside>
+</section>
+
+<!-- ============================================================ REPLICATION -->
+<section class="section-slide">
+  <h2>6 · 複製</h2>
+  <p>為可用性、讀擴充套件和延遲而保留副本,代價是滯後。</p>
+</section>
+
+<section>
+  <h2>領導者-追隨者:消失的訂單</h2>
+  <div id="viz-repl"></div>
+  <aside class="notes">非同步複製:領導者在追隨者收到寫入之前就確認了。寫入後立刻路由到滯後追隨者的讀取看不到它。使用者以為自己的訂單消失了,於是再訂一次。修復:讀自己的寫入(read-your-writes),例如使用者寫入後的幾秒內把該使用者的讀取路由到領導者。通俗解釋:領導者(主節點)接受寫入,追隨者(副本)複製寫入;複製延遲是追隨者拿到某次寫入之前的延遲;確認(acknowledge)指告訴客戶端寫入已完成。</aside>
+</section>
+
+<section>
+  <h2>單調讀:時間倒流</h2>
+  <div id="viz-monotonic"></div>
+  <aside class="notes">兩個延遲不同的副本。連續的讀取命中不同的副本,評論數先是 5,然後變成 3。修復:把每個使用者(或會話)固定到一個副本。</aside>
+</section>
+
+<section>
+  <h2>同步與非同步,以及故障切換</h2>
+  <div class="cols">
+    <div class="card smaller">
+      <h4>同步</h4>
+      <p>領導者在確認之前等待某個追隨者。</p>
+      <p class="good">✓ 已確認的寫入不會丟失</p>
+      <p class="bad">✗ 更慢;追隨者宕機時寫入會停滯</p>
+    </div>
+    <div class="card smaller">
+      <h4>非同步</h4>
+      <p>領導者立即確認。</p>
+      <p class="good">✓ 快</p>
+      <p class="bad">✗ 追隨者滯後;領導者崩潰會丟失最近的寫入</p>
+    </div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="callout warn smaller"><b>故障切換</b>:領導者掛掉時提升一個追隨者。危險 1:尚未複製的寫入會丟失。危險 2:<b>腦裂</b>,兩個節點都認為自己是領導者(模組 24:圍欄)。</div>
+    <div class="callout smaller"><b>多領導者</b>(例如每個區域一個):本地寫入快,但併發的衝突寫入必須解決,而“最後寫入者勝”會丟棄資料。只有真正需要時才使用。</div>
+  </div>
+  <aside class="notes">大多數關係型資料庫部署是帶非同步副本的領導者-追隨者結構,有時帶一個同步副本(“半同步”)。通俗解釋:節點是系統中的一臺機器;圍欄(fencing)是一種在選出新領導者後阻止舊領導者繼續行動的技術(模組 24);半同步指等待一個追隨者,而不是全部。</aside>
+</section>
+
+<section>
+  <h2>無領導者仲裁:R + W &gt; N</h2>
+  <div id="viz-quorum" class="quorum"></div>
+  <div id="viz-term-quorum" class="short-term" style="margin-top:6px"></div>
+  <aside class="notes">Dynamo 風格:向 N 個副本中的 W 個寫入,從 R 個讀取。如果 R + W > N,任何讀集合都與任何寫集合重疊,因此讀取中至少有一個副本擁有最新已確認的寫入。終端枚舉了 N = 3 時所有可能的讀寫集合。練習 6 要求給出 N = 5 的兩種設定。通俗解釋:Dynamo 是 Amazon 的無單一領導者的資料庫設計;N 是副本數,W 是必須確認寫入的數量,R 是讀取時詢問的數量;仲裁(quorum)是一個足夠大、使任意兩個組都有重疊的群體。</aside>
+</section>
+
+<!-- ============================================================ PARTITIONING -->
+<section class="section-slide">
+  <h2>7 · 分割槽(分片)</h2>
+  <p>當資料或寫入負載超出一臺機器時。</p>
+</section>
+
+<section>
+  <h2>範圍分割槽與雜湊分割槽</h2>
+  <div id="viz-partition" class="ranges"></div>
+  <aside class="notes">範圍分割槽把相鄰的鍵放在一起,所以範圍掃描開銷小,但像時間戳這樣的順序鍵會把每一次新寫入都發送到最後一個分片。雜湊分割槽把寫入均勻分散,但失去了範圍查詢,而且使用 mod N 時,N 一變化幾乎所有鍵都要移動。通俗解釋:分片(shard)是資料在一臺機器上的一個分割槽;雜湊是把鍵變成數字的函式;mod N 是除以 N(分片數)後的餘數;範圍掃描讀取兩個值之間的所有鍵。</aside>
+</section>
+
+<section>
+  <h2>一致性雜湊</h2>
+  <div id="viz-ring"></div>
+  <aside class="notes">伺服器和鍵都雜湊到同一個環上;每個鍵歸屬於順時針方向的下一臺伺服器。新增一臺伺服器只會從它順時針方向的鄰居那裡拿走鍵。側邊面板中的移動比例是在你的瀏覽器裡對 10,000 個鍵即時計算的。每臺伺服器只有一個點時負載不均勻;虛擬節點可以解決這個問題。通俗解釋:雜湊環是把雜湊值彎成一個圓;虛擬節點是一臺物理伺服器在環上擁有的眾多點之一,用來使負載均勻。</aside>
+</section>
+
+<section>
+  <h2>實測:mod N 與雜湊環</h2>
+  <div id="viz-term-ring"></div>
+  <aside class="notes">來自 sim.py 的真實輸出,使用 MD5 雜湊和 100,000 個鍵。4 → 5 的理想值是 1/5 = 20% 的鍵移動。每臺伺服器一個虛擬節點時,移動比例碰巧不錯(8%),但嚴重不均衡:一臺伺服器擁有 47% 的鍵。使用 100 個虛擬節點:移動 21%,每臺伺服器在 15.6% 到 21.7% 之間。</aside>
+</section>
+
+<section>
+  <h2>熱點鍵問題</h2>
+  <div id="viz-hotkey" class="shards"></div>
+  <aside class="notes">按 event_id 分割槽對票務是正確的:訂一個座位只涉及一個活動,所以是單分片事務。但一個巨大的開售活動無論你有多少分片都會落在同一個分片上。緩解辦法:為該活動分配專用容量,按區域拆分它,或在前面放一個佇列(模組 24)。通俗解釋:熱點鍵是接收的流量遠多於其他項的某一項;單分片事務是在一臺機器上要麼全部成功要麼全部失敗的一組資料庫修改;佇列儲存等待處理的工作。</aside>
+</section>
+
+<section>
+  <h2>選擇分割槽鍵</h2>
+  <div class="cols">
+    <div>
+      <ul class="checks smaller">
+        <li>涉及單個實體的查詢應命中<b>一個分片</b></li>
+        <li>高基數,分佈均勻</li>
+        <li>問:“<b>最熱的鍵</b>是什麼?”</li>
+        <li>問:“哪些操作會變成<b>跨分片</b>?”</li>
+      </ul>
+    </div>
+    <table class="compact">
+      <tr><th>訂單的鍵</th><th>評價</th></tr>
+      <tr><td><code>event_id</code></td><td class="good">同一活動的座位在一起;留意熱點活動</td></tr>
+      <tr><td><code>user_id</code></td><td>“我的門票”是本地的;訂座要跨分片</td></tr>
+      <tr><td><code>created_at</code> 月份</td><td class="bad">所有寫入都打到本月的分片</td></tr>
+      <tr><td><code>venue_country</code></td><td class="bad">基數低;一個國家佔主導</td></tr>
+    </table>
+  </div>
+  <div class="callout ai smaller" style="margin-top:12px">AI 會選最顯而易見的欄位,往往是時間戳或狀態列。讓它回答上面這兩個問題。</div>
+  <aside class="notes">練習 7 要求評判 created_at 月份。這裡的表格給出答案的大致形狀,但沒有給出完整的評判。通俗解釋:基數(cardinality)是一列擁有的不同取值的數量;跨分片操作會涉及多臺機器上的資料;created_at 是記錄一行建立時間的時間戳列。</aside>
+</section>
+
+<!-- ============================================================ CAP -->
+<section class="section-slide">
+  <h2>8 · CAP、PACELC、一致性</h2>
+  <p>發生分割槽時會怎樣,以及其餘時間裡一致性的代價。</p>
+</section>
+
+<section>
+  <h2>CAP:發生分割槽時,做出選擇</h2>
+  <div id="viz-cap"></div>
+  <aside class="notes">精確地說:發生網路分割槽時,一個無法聯絡其他節點的節點要麼拒絕(保持一致,即線性一致),要麼用可能過期的資料作答(保持可用)。分割槽不是可選項,所以“CA”對分散式系統來說不是真正的選擇。通俗解釋:網路分割槽是把一些機器與其他機器隔斷的故障(與資料分割槽不同);這裡的一致性指線性一致性,即每次讀取都能看到最新的寫入;可用性指發給正常節點的每個請求都得到回答。</aside>
+</section>
+
+<section>
+  <h2>要避免的 CAP 誤解</h2>
+  <div class="cols c3">
+    <div class="callout bad smaller"><b>“三選二。”</b><br>分割槽不是可選項。CAP 討論的是分割槽<em>期間</em>你怎麼做。</div>
+    <div class="callout bad smaller"><b>“NoSQL 是 AP,SQL 是 CP。”</b><br>這取決於配置和具體操作,往往是逐個請求而定。</div>
+    <div class="callout bad smaller"><b>“C”不等於 ACID 裡的 C。</b><br>CAP 的 C 是線性一致性。ACID 的 C 是“不變式成立”。</div>
+  </div>
+  <div class="callout ok smaller" style="margin-top:16px">針對每個<b>操作</b>問有用的問題:“如果這個節點聯絡不上領導者,<code>book_seat</code> 應該失敗還是繼續?”(失敗。)“<code>view_count</code> 呢?”(繼續。)</div>
+  <aside class="notes">AI 生成的設計文件裡出現“我們選擇了 CA”是個危險訊號。“MongoDB 是 AP”而不說明讀寫關注級別,也是。通俗解釋:NoSQL 指不基於表格的 SQL 的資料庫;ACID 是事務提供的一組保證(原子性、一致性、隔離性、永續性);不變式是必須始終成立的規則;領導者是接受寫入的節點。</aside>
+</section>
+
+<section>
+  <h2>PACELC:你每天都在付出的權衡</h2>
+  <div id="viz-pacelc"></div>
+  <aside class="notes">Abadi 的 PACELC:如果發生分割槽(Partition),在可用性(Availability)和一致性(Consistency)之間選擇;否則(Else),在延遲(Latency)和一致性之間選擇。分割槽很少發生;“否則”分支對應每一個請求。即使什麼都沒壞,同步協調也要付出一次往返的代價。</aside>
+</section>
+
+<section>
+  <h2>一致性階梯</h2>
+  <div id="viz-ladder" class="ladder"></div>
+  <aside class="notes">最強的在頂部。每往下一步都更便宜、可用性更高。經驗法則:把強一致性用在少數絕不能被破壞的不變式上,其他地方使用較弱的模型。通俗解釋:線性一致指表現得像只有一份副本;因果一致指有因果關係的事件對所有人以相同順序出現;讀自己的寫入指你能看到自己的修改;單調讀指時間對你來說永不倒流;最終一致指如果不再寫入,各副本會趨於一致。</aside>
+</section>
+
+<section>
+  <h2>真實的系統是混合的</h2>
+  <table class="compact">
+    <tr><th>票務功能</th><th>可接受的最弱級別</th><th>如何提供</th></tr>
+    <tr><td>分配座位 14C</td><td><b>線性一致</b></td><td>領導者資料庫、唯一約束 / 行鎖、單分片</td></tr>
+    <tr><td>座點陣圖著色</td><td>最終一致(≤ 5 秒)</td><td>5 秒 TTL 的快取、副本</td></tr>
+    <tr><td>活動描述</td><td>最終一致(數分鐘)</td><td>CDN,<code>max-age=300</code></td></tr>
+    <tr><td>“正在瀏覽的人數”</td><td>最終一致</td><td>近似計數器,任意副本</td></tr>
+  </table>
+  <p class="smaller muted">練習 5 要求你為“我的門票”、搜尋和密碼修改做同樣的分析。</p>
+  <aside class="notes">指出只有一行需要昂貴的保證。這很典型。通俗解釋:行鎖阻止其他人在你完成之前修改某一行;唯一約束是拒絕重複值的資料庫規則;近似計數器用精確度換取速度。</aside>
+</section>
+
+<!-- ============================================================ PUTTING IT TOGETHER -->
+<section>
+  <h2>整合起來:標準的 Web 架構</h2>
+  <div id="viz-arch"></div>
+  <aside class="notes">學會憑記憶畫出這張圖,並用數字證明每個方框的合理性。模組 24 講解佇列與工作程序;模組 25 把它變成書面設計文件。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何出錯(1/2)</h2>
+  <table class="compact">
+    <tr><th>失敗模式</th><th>表現</th><th>如何發現</th></tr>
+    <tr><td>堆砌流行詞的架構</td><td>100 個使用者 → Kubernetes、Kafka、微服務、三個資料庫</td><td>“什麼負載證明每個元件是必要的?”刪掉一切沒有依據的</td></tr>
+    <tr><td>隱藏狀態</td><td>記憶體中的會話、本地上傳、每程序的限流</td><td>“在負載均衡器後面放 3 個副本,什麼會壞?”</td></tr>
+    <tr><td>沒有 TTL 或失效機制的快取</td><td><code>cache.set(k, v)</code>,寫入路徑忽略快取</td><td>檢查每條寫入路徑;要求每次 set 都帶 TTL</td></tr>
+    <tr><td>共享鍵下的私有資料</td><td>按路徑快取 <code>/api/me</code></td><td>對已認證的響應,鍵包含了什麼?</td></tr>
+  </table>
+  <aside class="notes">第一行在設計評審中最常見(實驗 23.3)。要數字,然後刪方框。通俗解釋:Kubernetes 在多臺機器上執行容器;Kafka 是訊息流系統;微服務是許多小型的、獨立部署的服務。</aside>
+</section>
+
+<section>
+  <h2>AI 如何出錯(2/2)</h2>
+  <table class="compact">
+    <tr><th>失敗模式</th><th>表現</th><th>如何發現</th></tr>
+    <tr><td>對 CAP 的錯誤表述</td><td>“我們選擇了 CA”;“MongoDB 是 AP”</td><td>問在分割槽期間<em>這個</em>操作會怎樣</td></tr>
+    <tr><td>從副本讀取剛寫入的資料</td><td>“為了擴充套件”而加入副本路由</td><td>結合複製延遲,追蹤使用者的操作流程</td></tr>
+    <tr><td>糟糕的分片鍵</td><td>時間戳或低基數字段</td><td>“最熱的鍵是什麼?”“哪些查詢會跨分片?”</td></tr>
+    <tr><td>不切實際的數字</td><td>對任何負載都說“Redis 每秒能處理數百萬次操作”</td><td>讓它說明假設;對照基準測試核實</td></tr>
+    <tr><td>單程序“修復”</td><td>用 <code>threading.Lock</code> 去阻止跨 3 臺伺服器的踩踏</td><td>問:這能跨機器協調嗎?</td></tr>
+  </table>
+  <aside class="notes">最後一行出現在實驗 23.1 第 5 步:Python 的鎖只能協調同一程序內的執行緒。</aside>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>負載、資料、延遲百分位數、可用性:<b>數字</b></li>
+      <li>每個元件都有依據;更簡單的方案行不行?</li>
+      <li>應用伺服器無狀態嗎?會話、檔案、計數器放在哪裡?</li>
+      <li>存活與就緒;沒有共享依賴會讓所有檢查都失敗</li>
+      <li>每個快取條目都有 TTL;每次寫入都有失效處理</li>
+      <li>快取鍵包含使用者、區域設定、查詢引數</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>冷快取?熱點鍵過期?</li>
+      <li>共享快取或 CDN 中是否有與使用者相關的資料?</li>
+      <li>哪些讀取走副本?是否有需要讀自己寫入的流程?</li>
+      <li>分割槽鍵、最熱的鍵、跨分片操作</li>
+      <li>每個不變式的一致性需求,是否真正提供</li>
+      <li>單點故障,以及它故障時會發生什麼</li>
+    </ul>
+  </div>
+  <aside class="notes">在實驗 23.3 中用它來標註 AI 的設計。</aside>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>23.1 快取實測</b><br>在 <code>slow_service.py</code> 上施加 Zipf 負載。通過智慧體用 Redis 新增旁路快取並評審 diff。測量命中率並與 \(hc + (1-h)b\) 對比。復現過期讀和踩踏;測試 AI 的修復。</div>
+    <div class="callout lab smaller"><b>23.2 向外擴充套件</b><br>在 Docker Compose 中執行 nginx + 3 個副本(埠繫結在 127.0.0.1)。找出每一處隱藏狀態。在負載中途殺掉一個容器;新增健康檢查和重試;再次測量。</div>
+    <div class="callout lab smaller"><b>23.3 設計評判</b><br>提示本地模型給出校園票務設計。把每個方框標為有依據、無依據或缺失。帶著數字重新提示並比較。</div>
+  </div>
+  <aside class="notes">實驗 23.2 的繫結規則很重要:釋出的埠繫結到 127.0.0.1,這樣不會向網路暴露任何東西。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>一個頁面發起 5 個並行後端呼叫,每個都有 1% 的時間慢於其 p99。有多大比例的頁面載入包含慢呼叫?</li>
+      <li class="fragment" data-fragment-index="1">快取 2 ms,資料庫 40 ms。命中率達到多少才能使平均延遲低於 6 ms?從 90% → 98% 能減少多少資料庫負載?</li>
+      <li class="fragment" data-fragment-index="2">10 個分片,使用 <code>hash mod N</code>。新增第 11 個:有多大比例的鍵會移動?使用一致性雜湊呢?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) \(1 - 0.99^5 \approx 4.9\%\)。(2) \(2h + 40(1-h) < 6 \Rightarrow h > 34/38 \approx 89.5\%\)。資料庫流量從請求的 10% 降到 2%,減少為原來的 1/5。(3) 約 10/11 ≈ 91%(sim.py 測得 90.9%)。使用一致性雜湊,約 1/11 ≈ 9%。</p>
+  </div>
+  <aside class="notes">問題 2 就是練習 2。在黑板上演示代數推導。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller" start="4">
+      <li>N = 3 個副本,W = 1,R = 1。讀取會錯過最新的寫入嗎?W = 2,R = 2 呢?</li>
+      <li class="fragment" data-fragment-index="1">“我們用 Postgres 主庫加非同步副本,所以是 CP。”評價一下。</li>
+      <li class="fragment" data-fragment-index="2">一個應用跑在 3 臺伺服器上。AI 用 <code>threading.Lock()</code> 修復了快取踩踏。有效嗎?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(4) 會:R + W = 2 ≤ 3,quorum.py 發現 9 個讀寫組合中有 6 個不重疊。2 + 2 > 3 時,每個組合都重疊。(5) 不能作為籠統的說法:從非同步副本讀取可能過期(不是線性一致),故障切換可能丟失已確認的寫入。分割槽期間對主庫的寫入只有在主庫可達時才算接近 CP。要逐個操作來問。(6) 只部分有效:它只在一個程序內合併,所以每次過期最多有 3 次載入,而且如果每臺伺服器有更多程序就沒用了。使用分散式鎖或快取中的 single-flight,或在一個請求重新整理時提供舊值。</p>
+  </div>
+  <aside class="notes">問題 5 是練習 8 的簡化版;完整的練習還會問到故障切換。</aside>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>每個設計論斷都需要<b>數字</b>:“可擴充套件”意味著“在這個負載下滿足這些目標”</li>
+    <li><b>無狀態</b>的應用伺服器加上共享的有狀態儲存,是向外擴充套件的基礎</li>
+    <li>快取:收益最大,缺陷也最多。<b>始終設定 TTL</b>;通過刪除來失效</li>
+    <li>複製帶來可用性和讀擴充套件;圍繞<b>讀自己的寫入</b>來設計流程</li>
+    <li><b>分割槽鍵</b>決定你的可擴充套件性、熱點,以及什麼事情會變難</li>
+    <li>CAP 講的是分割槽;<b>PACELC</b> 提醒你一致性無時無刻不在消耗延遲</li>
+    <li>只在<b>絕不能被破壞的不變式</b>上使用強一致性</li>
+  </ul>
+  <aside class="notes">下一模組:分散式系統模式。佇列、冪等、saga、限流和領導者選舉:這些是我們留作“佇列”和“工作程序”的方框所用到的工具。</aside>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+  const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">${inner}</svg>`;
+  const text = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.size || 18}" font-weight="${o.weight || 600}" fill="${o.fill || '#1d2433'}" text-anchor="${o.anchor || 'middle'}">${esc(t)}</text>`;
+  const rect = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx == null ? 10 : o.rx}" fill="${o.fill || '#fff'}" stroke="${o.stroke || '#64748b'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+  const line = (x1, y1, x2, y2, o = {}) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${o.stroke || '#94a3b8'}" stroke-width="${o.sw || 2.5}" ${o.dash ? 'stroke-dasharray="6 4"' : ''}/>`;
+
+  // ---------------------------------------------------------------- fan-out tail
+  Viz.plot('#viz-fanout', {
+    x: [1, 100], y: [0, 100], xlabel: '每個頁面的並行後端呼叫數', ylabel: '命中慢呼叫的頁面百分比', mode: 'sweep', sweepSteps: 60, height: 360,
+    series: [
+      { label: '每個呼叫有 1% 的時間很慢 (p99)', f: (n) => 100 * (1 - Math.pow(0.99, n)), color: 3 },
+      { label: '每個呼叫有 0.1% 的時間很慢 (p99.9)', f: (n) => 100 * (1 - Math.pow(0.999, n)), color: 0, dashed: true },
+    ],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((n) => { n = Math.max(1, Math.round(n)); return `${n} 個並行呼叫:<b>${(100 * (1 - Math.pow(0.99, n))).toFixed(1)}%</b> 的頁面會等待慢呼叫(後端 1% 的時間很慢時);${(100 * (1 - Math.pow(0.999, n))).toFixed(1)}%(後端 0.1% 的時間很慢時)。`; })(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- vertical vs horizontal
+  (() => {
+    const W = 960, H = 400;
+    const meter = (x, frac, label, color) => rect(x, 60, 60, 280, { fill: '#f1f5f9', stroke: '#cbd5e1', rx: 6 }) + `<rect x="${x}" y="${60 + 280 * (1 - frac)}" width="60" height="${280 * frac}" rx="6" fill="${color}"/>` + text(x + 30, 365, label, { size: 15, fill: '#5b6475' });
+    const server = (x, y, w, h, label, sub, o = {}) => rect(x, y, w, h, { fill: o.fill || '#eef4ff', stroke: o.stroke || '#2563eb' }) + text(x + w / 2, y + h / 2 + 2, label, { size: 18, weight: 800 }) + (sub ? text(x + w / 2, y + h / 2 + 22, sub, { size: 14, fill: '#5b6475' }) : '');
+    const ceiling = line(120, 70, 560, 70, { stroke: '#dc2626', dash: true }) + text(560, 60, '你能買到的最大機器', { size: 15, anchor: 'end', fill: '#dc2626' });
+    const vert = (s, label, frac, extra = '') => svg(W, H, text(330, 30, '縱向:向上擴充套件', { size: 20, weight: 800, fill: '#2563eb' }) + server(330 - s / 2, 340 - s, s, s, label.split('|')[0], label.split('|')[1]) + meter(820, frac, '容量', '#2563eb') + extra);
+    const horiz = (n, frac, extra = '', down = -1) => {
+      let g = text(400, 30, '橫向:向外擴充套件', { size: 20, weight: 800, fill: '#059669' }) + server(40, 175, 130, 60, 'LB', '');
+      for (let k = 0; k < n; k++) {
+        const y = 60 + k * (300 / n), hh = Math.min(56, 300 / n - 10);
+        g += line(170, 205, 330, y + hh / 2, { stroke: k === down ? '#fca5a5' : '#94a3b8' }) + server(330, y, 170, hh, k === down ? '✕ 宕機' : `app-${k + 1}`, '', k === down ? { fill: '#fee2e2', stroke: '#dc2626' } : { fill: '#ecfdf5', stroke: '#059669' });
+      }
+      return svg(W, H, g + meter(820, frac, '容量', '#059669') + extra);
+    };
+    const frames = [
+      { html: vert(90, '4 cores|16 GB', 0.15), caption: '一臺伺服器。很簡單:無需改程式碼,沒有任何分散式的東西。' },
+      { html: vert(170, '16 cores|64 GB', 0.4), caption: '向上擴充套件:換一臺更大的機器。仍然無需改程式碼。' },
+      { html: vert(250, '64 cores|512 GB', 0.85, ceiling), caption: '能走得出奇地遠:一臺大機器能處理很多。但它有<b>上限</b>,而且仍然是<b>單點故障</b>。' },
+      { html: horiz(2, 0.3), caption: '向外擴充套件:負載均衡器後面有更多機器。' },
+      { html: horiz(5, 0.75), caption: '沒有硬性上限:負載增長時增加伺服器,開售結束後再移除。' },
+      { html: horiz(5, 0.6, text(600, 380, '一次故障 = 損失 1/5 的容量,而不是 100%', { size: 16, fill: '#dc2626', anchor: 'middle' }), 2), caption: '容錯:丟失一臺伺服器,只損失一部分容量。<b>要求應用伺服器是無狀態的。</b>' },
+    ];
+    Viz.frames('#viz-scale', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- stateless terminal (REAL)
+  Viz.terminal('#viz-term-stateless', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '應用的三個副本,輪詢', cmd: 'python3 stateless.py', outHtml: 'POST /login        -> app-1: <span class="g">200</span>\nGET  /my-tickets   -> app-2: <span class="r">401 未登入</span>\nGET  /my-tickets   -> app-3: <span class="r">401 未登入</span>\nGET  /my-tickets   -> app-1: <span class="g">200 ada 的門票</span>\nGET  /my-tickets   -> app-2: <span class="r">401 未登入</span>', caption: '真實輸出。在 app-1 上登入;三個請求中有兩個失敗。在只有一個程序的筆記本上你永遠看不到這個問題。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stateless graph
+  (() => {
+    const nodes = [
+      { id: 'u', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: '使用者', cls: 'blue' },
+      { id: 'lb', x: 240, y: 200, shape: 'rect', w: 120, h: 60, label: 'LB', sub: '輪詢' },
+      { id: 'a1', x: 460, y: 80, shape: 'rect', w: 170, h: 60, label: 'app-1', sub: 'sessions{ada}' },
+      { id: 'a2', x: 460, y: 200, shape: 'rect', w: 170, h: 60, label: 'app-2', sub: 'sessions{}' },
+      { id: 'a3', x: 460, y: 320, shape: 'rect', w: 170, h: 60, label: 'app-3', sub: 'sessions{}' },
+      { id: 'redis', x: 760, y: 120, shape: 'db', w: 160, h: 84, label: 'Redis', sub: '會話、計數器' },
+      { id: 'obj', x: 760, y: 300, shape: 'db', w: 160, h: 84, label: '物件儲存', sub: '上傳檔案' },
+    ];
+    const edges = [{ from: 'u', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' },
+      { from: 'a1', to: 'redis' }, { from: 'a2', to: 'redis' }, { from: 'a3', to: 'redis' }, { from: 'a1', to: 'obj' }, { from: 'a2', to: 'obj' }, { from: 'a3', to: 'obj' }];
+    const shared = Object.fromEntries(['a1-redis', 'a2-redis', 'a3-redis', 'a1-obj', 'a2-obj', 'a3-obj'].map((e) => [e, { hidden: true }]));
+    const frames = [
+      { nodes: { redis: { hidden: true }, obj: { hidden: true } }, edges: shared, packets: [{ from: 'u', to: 'a1', via: ['lb'], label: '登入' }], caption: '登入請求落在 app-1,它把會話存放在自己的記憶體裡。' },
+      { nodes: { a2: { cls: 'bad', badge: '401' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'bad' }], caption: '下一個請求去了 app-2。它從沒見過這個會話。' },
+      { reset: true, nodes: { a1: { sub: '無本地狀態' }, a2: { sub: '無本地狀態' }, a3: { sub: '無本地狀態' }, redis: { cls: 'ok' }, obj: { cls: 'ok' } }, edges: {}, packets: [{ from: 'a1', to: 'redis', label: 'SET session' }], caption: '修復:會話和計數器放進 Redis,檔案放進物件儲存。應用伺服器在兩次請求之間不儲存任何東西。' },
+      { nodes: { a2: { cls: 'ok', badge: '200' } }, packets: [{ from: 'u', to: 'a2', via: ['lb'], label: 'GET', cls: 'ok' }, { from: 'a2', to: 'redis', label: 'GET session', delay: 2 }], caption: '現在任何伺服器都能處理任何請求。負載均衡器可以隨意增加、移除或替換伺服器。' },
+    ];
+    Viz.graph('#viz-stateless', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- load balancer: RR vs LC + failure
+  (() => {
+    const S = ['s1', 's2', 's3', 's4'];
+    const nodes = [
+      { id: 'c', x: 70, y: 200, shape: 'pill', w: 110, h: 50, label: '客戶端', cls: 'blue' },
+      { id: 'lb', x: 260, y: 200, shape: 'rect', w: 130, h: 64, label: 'LB' },
+    ].concat(S.map((id, k) => ({ id, x: 560, y: 50 + k * 100, shape: 'rect', w: 150, h: 56, label: `伺服器 ${k + 1}` })));
+    const edges = [{ from: 'c', to: 'lb' }].concat(S.map((s) => ({ from: 'lb', to: s })));
+    const q = (arr) => Object.fromEntries(S.map((s, k) => [s, { sub: arr[k] ? '▮'.repeat(arr[k]) + ` ${arr[k]} 個處理中` : '空閒', cls: arr[k] >= 2 ? 'amber' : '' }]));
+    const tbl = (policy, arr, note) => Viz.util.sideTable(['伺服器', '處理中'], S.map((s, k) => [`${k + 1}`, String(arr[k])])) + `<p style="font-size:14px;margin-top:8px"><b>${policy}</b><br>${note}</p>`;
+    const pk = (to, label, cls) => ({ from: 'c', to, via: ['lb'], label, cls });
+    const frames = [
+      { nodes: { ...q([0, 0, 0, 0]), lb: { sub: '輪詢' } }, side: tbl('輪詢', [0, 0, 0, 0], '1, 2, 3, 4, 1, 2…'), caption: '<b>輪詢</b>:依次選下一臺伺服器。請求:一個慢請求(匯出報表,200 ms),然後是快請求(8 ms)。' },
+      { nodes: q([1, 0, 0, 0]), packets: [pk('s1', '慢', 'amber'), { ...pk('s2', '快'), delay: 0.5 }, { ...pk('s3', '快'), delay: 1 }, { ...pk('s4', '快'), delay: 1.5 }], side: tbl('輪詢', [1, 0, 0, 0], '快請求很快完成'), caption: '四個請求,每臺伺服器一個。慢請求讓伺服器 1 一直忙著。' },
+      { nodes: q([2, 0, 0, 0]), packets: [pk('s1', '慢', 'amber')], side: tbl('輪詢', [2, 0, 0, 0], '第 5 個 → 伺服器 1'), caption: '又來一個慢請求。輪到伺服器 1 了,所以它排在第一個後面。' },
+      { nodes: { ...q([3, 0, 0, 0]), s1: { cls: 'bad', sub: '▮▮▮ 3 個處理中', badge: '快請求要等 400 ms' } }, packets: [{ ...pk('s2', '快'), delay: 0 }, { ...pk('s3', '快'), delay: 0.4 }, { ...pk('s4', '快'), delay: 0.8 }, { ...pk('s1', '快', 'bad'), delay: 1.2 }], side: tbl('輪詢', [3, 0, 0, 0], '看不到負載'), caption: '一個快請求也被髮給伺服器 1,並排在兩個慢請求後面。三臺空閒的伺服器,一條長佇列:這就是 p99。' },
+      { reset: true, nodes: { ...q([1, 0, 0, 0]), lb: { sub: '最少連線' } }, side: tbl('最少連線', [1, 0, 0, 0], '選擇處理中請求最少的伺服器'), caption: '<b>最少連線</b>:同樣的請求,但負載均衡器選擇處理中請求最少的伺服器。' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s2', '慢', 'amber')], side: tbl('最少連線', [1, 1, 0, 0], '伺服器 1 忙 → 伺服器 2'), caption: '第二個慢請求避開了忙碌的伺服器 1。' },
+      { nodes: q([1, 1, 0, 0]), packets: [pk('s3', '快', 'ok'), { ...pk('s4', '快', 'ok'), delay: 0.5 }, { ...pk('s3', 'fast', 'ok'), delay: 1 }], side: tbl('最少連線', [1, 1, 0, 0], '快請求流向空閒的伺服器'), caption: '快請求去往空閒的伺服器 3 和 4。沒有人排在報表匯出後面等待。' },
+      { nodes: { s3: { cls: 'down', badge: '已崩潰', sub: '' } }, edges: { 'lb-s3': 'bad' }, packets: [{ ...pk('s3', '快'), lost: true }], side: tbl('最少連線', [1, 1, 0, 0], '伺服器 3 看起來空閒:所有請求都給它!'), caption: '伺服器 3 崩潰了。更糟的是:使用最少連線時,快速失敗的宕機伺服器看起來是<b>空閒</b>的,於是會吸引流量。' },
+      { nodes: { s3: { cls: 'down', badge: '健康檢查 ✕✕✕ → 已摘除' } }, edges: { 'lb-s3': { cls: 'faint', label: '已移出輪換' } }, packets: [pk('s4', '快', 'ok'), { ...pk('s4', 'fast', 'ok'), delay: 0.5 }], side: tbl('最少連線', [1, 1, '–', 1], '健康檢查摘除了伺服器 3'), caption: '負載均衡器輪詢 <code>/health</code>;連續失敗 3 次後摘除伺服器 3。流量流向其他伺服器;它再次通過檢查後重新加入。' },
+    ];
+    Viz.graph('#viz-lb', { nodes, edges, frames, width: 960, height: 400, side: true, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- lb sim terminal (REAL)
+  Viz.terminal('#viz-term-lb', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: '4 臺伺服器,利用率約 70%,5% 的請求耗時 200 ms,其餘 8 ms;40,000 個請求', cmd: 'python3 lb_sim.py', outHtml: '輪詢               mean  137.4 ms   p50  <span class="r">71.8 ms</span>   p99  <span class="r">737.8 ms</span>\n最少連線           mean   45.8 ms   p50   <span class="g">8.0 ms</span>   p99  <span class="g">360.5 ms</span>', caption: '真實輸出。同樣的伺服器,同樣的請求。只有選擇伺服器的方式變了。' },
+      { comment: '什麼情況下輪詢就夠用?', cmd: '# 每個請求成本大致相同,或者伺服器數量遠多於處理中的請求', out: '', cls: 'dim', caption: '規則:請求成本均勻且低時用輪詢;成本不一時用最少連線(或最少未完成請求)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- health checks
+  (() => {
+    const nodes = [
+      { id: 'lb', x: 120, y: 200, shape: 'rect', w: 140, h: 64, label: 'LB', sub: '輪詢 /health' },
+      { id: 'a1', x: 440, y: 80, shape: 'rect', w: 160, h: 56, label: 'app-1' },
+      { id: 'a2', x: 440, y: 200, shape: 'rect', w: 160, h: 56, label: 'app-2' },
+      { id: 'a3', x: 440, y: 320, shape: 'rect', w: 160, h: 56, label: 'app-3' },
+      { id: 'db', x: 800, y: 200, shape: 'db', w: 150, h: 84, label: '資料庫', sub: '主庫' },
+    ];
+    const edges = [{ from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' }, { from: 'a3', to: 'db' }];
+    const all = (cls, badge) => ({ a1: { cls, badge }, a2: { cls, badge }, a3: { cls, badge } });
+    const frames = [
+      { nodes: all('ok', '/health ✓'), caption: '每個應用的 <code>/health</code> 會對資料庫執行 <code>SELECT 1</code>。“很周全!”' },
+      { nodes: { db: { cls: 'down', badge: '10 秒抖動(故障切換)' } }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: '故障切換期間,資料庫抖動了 10 秒。' },
+      { nodes: all('down', '/health ✕'), edges: { 'lb-a1': 'faint', 'lb-a2': 'faint', 'lb-a3': 'faint' }, caption: '<b>每個</b>應用在同一時刻都未通過健康檢查,負載均衡器把它們<b>全部</b>摘除。' },
+      { nodes: { lb: { cls: 'bad', badge: '所有人都 503' } }, caption: '連不需要資料庫的頁面(快取的活動頁面、靜態內容)現在也失敗了。區域性故障變成了全面故障,而恢復還要等健康檢查的間隔。' },
+      { reset: true, nodes: { ...all('ok', '存活 ✓  就緒 ✓'), lb: { sub: '按就緒狀態路由' } }, caption: '修復:<b>存活</b> =“程序在執行”(否則重啟我)。<b>就緒</b> =“我現在能提供服務”(給我發流量)。' },
+      { nodes: { db: { cls: 'down', badge: '10 秒抖動' }, ...all('amber', '存活 ✓  降級') }, edges: { 'a1-db': 'bad', 'a2-db': 'bad', 'a3-db': 'bad' }, caption: '就緒檢查不會因為共享依賴而直接判定失敗。應用保持在輪換中,提供它們能提供的內容(快取的頁面),只對依賴資料庫的呼叫返回錯誤。' },
+      { nodes: { db: { cls: 'ok', badge: '' }, ...all('ok', '存活 ✓  就緒 ✓') }, edges: { 'a1-db': '', 'a2-db': '', 'a3-db': '' }, caption: '資料庫恢復了,應用早已在輪換中。不會出現一擁而上的重新加入。' },
+    ];
+    Viz.graph('#viz-health', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- Zipf + LRU (REAL measured points)
+  (() => {
+    const N = 10000, s = 1.1;
+    const cum = new Float64Array(N + 1);
+    for (let r = 1; r <= N; r++) cum[r] = cum[r - 1] + Math.pow(r, -s);
+    const H = cum[N];
+    Viz.plot('#viz-zipf', {
+      x: [1, 10000], y: [0, 100], logX: true, xlabel: 'k(鍵的數量,最熱門的在前)', ylabel: '請求百分比', mode: 'reveal', height: 360,
+      series: [
+        { label: 'Zipf s=1.1:前 k 個鍵所佔的請求份額', f: (k) => 100 * cum[Math.max(1, Math.min(N, Math.round(k)))] / H, color: 0, caption: 'Zipf:第 r 熱門的鍵獲得的流量 ∝ 1/r^1.1。理論表明很小的一部分頭部承載了大部分負載。' },
+        { label: '實測(200,000 個請求)', points: [[10, 40.8], [100, 64.8], [1000, 84.6]], color: 1, caption: '來自 sim.py 的真實輸出:前 10 個鍵(0.1%)獲得 <b>40.8%</b>,前 100 個(1%)獲得 <b>64.8%</b>,前 1,000 個獲得 84.6%。' },
+        { label: '快取 k 個條目的 LRU 命中率(實測)', points: [[10, 22.8], [100, 53.0], [1000, 77.8], [5000, 92.5]], color: 2, caption: '快取 k 個條目的 LRU,在同樣的請求上重放:快取 1% 的鍵 → <b>53%</b> 命中;10% → 77.8%。LRU 不如理想情形,因為它也會收入只訪問一次的鍵。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache-aside sequence
+  Viz.sequence('#viz-cacheaside', {
+    actors: [{ id: 'c', label: '客戶端', cls: 'blue' }, { id: 'a', label: '應用' }, { id: 'r', label: '快取(Redis)', cls: 'purple' }, { id: 'd', label: '資料庫', cls: 'amber' }],
+    intro: '兩次 GET /events/42',
+    steps: [
+      { from: 'c', to: 'a', label: 'GET /events/42' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: 'nil(未命中)', dashed: true, cls: 'red', caption: '第一次請求:未命中。' },
+      { from: 'a', to: 'd', label: 'SELECT … WHERE id=42', time: '50 ms' },
+      { from: 'd', to: 'a', label: '行', dashed: true },
+      { from: 'a', to: 'r', label: 'SET event:42 … EX 60', cls: 'purple', caption: '填充快取,<b>並帶上 TTL</b>(這裡是 60 秒)。' },
+      { from: 'a', to: 'c', label: '200 (≈ 52 ms)', dashed: true },
+      { from: 'c', to: 'a', label: 'GET /events/42', time: '稍後' },
+      { from: 'a', to: 'r', label: 'GET event:42' },
+      { from: 'r', to: 'a', label: '命中', dashed: true, cls: 'green' },
+      { from: 'a', to: 'c', label: '200 (≈ 2 ms)', dashed: true, cls: 'green', caption: '第二次請求:命中。根本不會碰資料庫。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency vs hit rate
+  Viz.plot('#viz-hitlat', {
+    x: [0, 1], y: [0, 50], xlabel: '命中率 h', ylabel: '平均延遲 (ms)', mode: 'sweep', sweepSteps: 50, height: 290,
+    series: [{ label: 'h·1 ms + (1−h)·50 ms', f: (h) => h * 1 + (1 - h) * 50, color: 0 }],
+    // workaround: Stepper.show() blanks sweepCaption, so route it through opts.caption
+    caption: (f) => (f && f.sweep != null ? ((h) => `h = ${(100 * h).toFixed(0)}%:平均 <b>${(h + (1 - h) * 50).toFixed(1)} ms</b>;資料庫接收 ${(100 * (1 - h)).toFixed(0)}% 的請求。`)(f.sweep) : ''),
+  });
+
+  // ---------------------------------------------------------------- stale-read race
+  Viz.sequence('#viz-race', {
+    actors: [{ id: 'a', label: '讀者 A', cls: 'blue' }, { id: 'r', label: '快取', cls: 'purple' }, { id: 'd', label: '資料庫', cls: 'amber' }, { id: 'b', label: '寫者 B', cls: 'green' }],
+    intro: 'seats_left:42 為 10;B 訂了一個座位',
+    steps: [
+      { from: 'a', to: 'r', label: 'GET seats_left:42' },
+      { from: 'r', to: 'a', label: '未命中', dashed: true },
+      { from: 'a', to: 'd', label: 'SELECT' },
+      { from: 'd', to: 'a', label: '10', dashed: true, caption: 'A 拿到了值 10……然後暫停了(GC、網路慢)。' },
+      { from: 'b', to: 'd', label: 'UPDATE → 9', cls: 'green' },
+      { from: 'b', to: 'r', label: 'DELETE seats_left:42', cls: 'green', caption: 'B 的每一步都做對了:更新資料庫,刪除該鍵。' },
+      { from: 'a', to: 'r', label: 'SET seats_left:42 = 10', cls: 'red', caption: 'A 恢復執行,把它的<b>舊</b>值寫進了快取。' },
+      { note: '快取裡是 10,資料庫裡是 9:在 TTL 到期前一直過期', over: ['a', 'b'], cls: 'bad' },
+      { note: '即使做了失效也要始終設定 TTL;對計數類資料,TTL 要短', over: ['a', 'b'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- race terminal (REAL)
+  Viz.terminal('#viz-term-race', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: '以確定性方式重放這一交錯順序', cmd: 'python3 cache_race.py', outHtml: 'reader A | GET cache -> None (未命中)\nreader A | SELECT from DB -> 10   ...然後暫停(GC、網路慢)\n<span class="g">writer B | UPDATE DB -> 9\nwriter B | DELETE cache key</span>\n<span class="r">reader A | SET cache = 10</span>\n<span class="y">reader C | GET cache -> 10   (資料庫裡是 9:在 TTL 前一直過期)</span>', caption: '真實輸出。每個單獨的步驟都是正確的;缺陷在於交錯順序。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stampede plot (same model as stampede.py) + real output
+  (() => {
+    const sim = (coalesce) => {
+      const rps = 2000, ttl = 1000, load = 50, T = 3000;
+      let expires = 0, loadingUntil = -1;
+      const buckets = new Array(T / 10).fill(0);
+      for (let t = 0; t < T; t++) {
+        if (t === loadingUntil) expires = t + ttl;
+        for (let r = 0; r < rps / 1000; r++) {
+          if (t < expires) continue;
+          if (coalesce && t < loadingUntil) continue;
+          buckets[Math.floor(t / 10)]++;
+          if (loadingUntil < t) loadingUntil = t + load;
+        }
+      }
+      return buckets.map((v, k) => [k * 10, v]);
+    };
+    const a = sim(false), b = sim(true);
+    const totA = a.reduce((s, p) => s + p[1], 0), totB = b.reduce((s, p) => s + p[1], 0);
+    Viz.plot('#viz-stampede', {
+      x: [0, 3000], y: [0, 24], xlabel: '時間 (ms)', ylabel: '每 10 ms 的資料庫查詢數', mode: 'reveal', height: 330,
+      series: [
+        { label: '不合並', points: a, color: 3, caption: `一個 TTL 為 1 秒的熱點鍵,2,000 請求/秒,重新載入 50 ms。每次過期:在 50 ms 重新載入視窗內的每個請求也都未命中(3 秒內共 ${totA} 次資料庫查詢)。` },
+        { label: '使用請求合併(每個鍵一個載入者)', points: b, color: 1, caption: `使用合併後,其他請求等待那一個正在進行的載入:3 秒內共 ${totB} 次資料庫查詢。真實的 stampede.py:每秒 100 次對 1 次。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- CDN
+  (() => {
+    const nodes = [
+      { id: 'ut', x: 80, y: 90, shape: 'pill', w: 130, h: 48, label: '使用者,東京', cls: 'blue' },
+      { id: 'ul', x: 80, y: 310, shape: 'pill', w: 140, h: 48, label: '使用者,倫敦', cls: 'blue' },
+      { id: 'et', x: 330, y: 90, shape: 'rect', w: 150, h: 56, label: '東京邊緣節點', sub: 'CDN PoP', cls: 'purple' },
+      { id: 'el', x: 330, y: 310, shape: 'rect', w: 150, h: 56, label: '倫敦邊緣節點', sub: 'CDN PoP', cls: 'purple' },
+      { id: 'o', x: 760, y: 200, shape: 'rect', w: 170, h: 70, label: '源站', sub: 'us-east' },
+    ];
+    const edges = [
+      { from: 'ut', to: 'o', id: 'direct', label: '往返約 110 ms', cls: 'dashed' },
+      { from: 'ut', to: 'et', label: '~5 ms' }, { from: 'ul', to: 'el', label: '~5 ms' },
+      { from: 'et', to: 'o', label: '僅未命中時' }, { from: 'el', to: 'o', label: '僅未命中時' },
+    ];
+    const frames = [
+      { nodes: { et: { hidden: true }, el: { hidden: true } }, packets: [{ from: 'ut', to: 'o', label: 'GET app.js' }], caption: '沒有 CDN 時,東京要跨越太平洋:以光纖中的光速往返約 110 ms,每個頁面要往返好幾次。' },
+      { nodes: { et: { hidden: false }, el: { hidden: false } }, edges: { direct: { hidden: true } }, packets: [{ from: 'ut', to: 'et', label: 'GET app.js' }, { from: 'et', to: 'o', label: '未命中', cls: 'amber', delay: 1 }], caption: '有了 CDN:第一次請求在東京邊緣節點未命中,它從源站獲取一次……' },
+      { nodes: { et: { badge: '已快取' } }, packets: [{ from: 'ut', to: 'et', label: '命中', cls: 'ok' }], caption: '……此後每一個東京的請求都在東京本地幾毫秒內得到響應。' },
+      { nodes: { el: { badge: '已快取' }, o: { badge: '基本空閒' } }, packets: [{ from: 'ul', to: 'el', label: '命中', cls: 'ok' }, { from: 'ut', to: 'et', label: 'hit', cls: 'ok', delay: 0.3 }], caption: '每個區域預熱自己的邊緣節點。源站只看到涓涓細流,這同時也能吸收流量尖峰和部分 DDoS。' },
+      { nodes: { et: { badge: 'BYPASS' } }, packets: [{ from: 'ut', to: 'o', via: ['et'], label: 'GET /api/me', cls: 'amber' }], caption: '與使用者相關的響應(<code>Cache-Control: private</code>)不經快取直接穿過邊緣節點。只有公開內容才屬於 CDN。' },
+    ];
+    Viz.graph('#viz-cdn', { nodes, edges, frames, width: 960, height: 390, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- replication lag (read-your-writes)
+  Viz.sequence('#viz-repl', {
+    actors: [{ id: 'u', label: '使用者', cls: 'blue' }, { id: 'a', label: '應用' }, { id: 'l', label: '領導者', cls: 'amber' }, { id: 'f', label: '追隨者', cls: 'purple' }],
+    intro: '非同步複製,讀取被路由到追隨者“以便擴充套件”',
+    steps: [
+      { from: 'u', to: 'a', label: '訂座位 14C' },
+      { from: 'a', to: 'l', label: 'INSERT booking' },
+      { from: 'l', to: 'a', label: 'OK(複製之前)', dashed: true, caption: '非同步:領導者立即確認。' },
+      { from: 'a', to: 'u', label: '訂座成功!', dashed: true, cls: 'green' },
+      { from: 'u', to: 'a', label: 'GET /my-tickets', time: '+200 ms' },
+      { from: 'a', to: 'f', label: 'SELECT bookings' },
+      { from: 'f', to: 'a', label: '[] (lagging)', dashed: true, cls: 'red', caption: '追隨者還沒有收到這次寫入。' },
+      { from: 'a', to: 'u', label: '沒有門票', dashed: true, cls: 'red', caption: '“我的訂單不見了!”使用者再訂一次,或者打電話給客服。' },
+      { from: 'l', to: 'f', label: '複製 INSERT', dashed: true, time: '+800 ms' },
+      { note: '修復:讀自己的寫入,例如使用者寫入後 5 秒內從領導者讀取', over: ['u', 'f'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- monotonic reads
+  Viz.sequence('#viz-monotonic', {
+    actors: [{ id: 'u', label: '使用者', cls: 'blue' }, { id: 'r1', label: '副本 1(延遲 0.1 秒)', cls: 'green' }, { id: 'r2', label: '副本 2(延遲 5 秒)', cls: 'purple' }],
+    intro: '每次載入頁面都隨機選擇一個副本',
+    steps: [
+      { from: 'u', to: 'r1', label: 'GET comments' },
+      { from: 'r1', to: 'u', label: '5 條評論', dashed: true, cls: 'green' },
+      { from: 'u', to: 'r2', label: '重新整理', time: '+1 s' },
+      { from: 'r2', to: 'u', label: '3 條評論', dashed: true, cls: 'red', caption: '兩條評論消失了:時間倒流了。' },
+      { from: 'u', to: 'r1', label: '重新整理', time: '+2 s' },
+      { from: 'r1', to: 'u', label: '5 條評論', dashed: true, caption: '……然後又回來了。使用者反映資料在“閃爍”。' },
+      { note: '修復:把每個使用者(會話)固定到一個副本,例如 hash(user_id) → 副本', over: ['u', 'r2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- quorum cells
+  (() => {
+    const N = ['節點 A', '節點 B', '節點 C'];
+    const W = [0, 1];
+    const mk = (label, readSet, R, caption, Wset = W) => {
+      const write = { label: `寫 W=${Wset.length}`, cells: N.map((n, k) => ({ v: Wset.includes(k) ? `${n}: v7` : `${n}: v6`, cls: Wset.includes(k) ? 'ok' : 'dim' })) };
+      const rows = [write];
+      if (readSet) {
+        const hit = readSet.some((k) => Wset.includes(k));
+        rows.push({ label: `讀 R=${R}`, cells: N.map((n, k) => ({ v: readSet.includes(k) ? (Wset.includes(k) ? 'v7 ✓' : 'v6') : '', cls: readSet.includes(k) ? (Wset.includes(k) ? 'ok' : 'bad') : 'ghost' })), note: hit ? '看到 v7' : '過期!' });
+      }
+      return { rows, caption };
+    };
+    const frames = [
+      mk(null, null, 0, 'N = 3。最新的寫入(v7)被 W = 2 個副本確認;C 仍然是 v6。'),
+      mk(null, [0, 1], 2, '從 {A, B} 讀取 R = 2:兩者都有 v7。'),
+      mk(null, [0, 2], 2, '從 {A, C} 讀取:C 是過期的,但 A 有 v7。取最新的版本。'),
+      mk(null, [1, 2], 2, '從 {B, C} 讀取:B 有 v7。每個 3 取 2 的讀集合都與每個 3 取 2 的寫集合重疊。'),
+      mk(null, [2], 1, '現在 R = 1:R + W = 3,不 &gt; 3。只讀 C 會返回<b>過期的</b> v6。'),
+      mk(null, [2], 1, 'W = 1,R = 1 最快,但大多數讀寫組合會錯過(終端中 9 個裡有 6 個)。', [0]),
+    ];
+    Viz.cells('#viz-quorum', { frames, interval: 1700 });
+  })();
+
+  Viz.terminal('#viz-term-quorum', {
+    title: 'zsh · demo', interval: 1500,
+    steps: [
+      { comment: '列舉每個讀集合 × 寫集合', cmd: 'python3 quorum.py', outHtml: 'N=3 R=1 W=1  R+W>N: <span class="r">False</span>  miss: <span class="r">6/9</span>\nN=3 R=1 W=2  R+W>N: <span class="r">False</span>  miss: <span class="r">3/9</span>\nN=3 R=2 W=2  R+W>N: <span class="g">True </span>  miss: <span class="g">0/9</span>\nN=3 R=1 W=3  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>\nN=3 R=3 W=1  R+W>N: <span class="g">True </span>  miss: <span class="g">0/3</span>', caption: '真實輸出(列標題已縮短)。W=3 使讀取開銷小,但任何節點宕機時寫入會失敗;R=3 則相反。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- range vs hash partitioning
+  (() => {
+    const keys = ['ada', 'bob', 'cy', 'dee', 'eve', 'fay', 'gus', 'hal', 'ivy', 'jo', 'kim', 'lu'];
+    const hash = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995) >>> 0; h ^= h >>> 15; return h >>> 0; };
+    const colors = ['blue', 'ok', 'purple', 'hl'];
+    const rangeOf = (k) => Math.min(3, Math.floor((k.charCodeAt(0) - 97) / 3));
+    const row = (label, list, fn, note) => ({ label, cells: list.map((k) => ({ v: k, cls: colors[fn(k)], sub: `S${fn(k) + 1}` })), note });
+    const days = ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06', '06-07', '06-08', '06-09', '06-10', '06-11', '06-12'];
+    const dayShard = (d) => Math.min(3, Math.floor((+d.slice(3) - 1) / 3));
+    const frames = [
+      { rows: [row('範圍:a–c, d–f, g–i, j–l', keys, rangeOf, '相鄰的鍵在一起')], caption: '<b>範圍分割槽</b>:每個分片負責連續的鍵範圍。“從 a 到 c 的所有使用者”在同一個分片:範圍掃描開銷小。' },
+      { rows: [row('範圍:a–c, d–f, g–i, j–l', keys, rangeOf), row('按時間戳分範圍', days, dayShard, '')], caption: '改為按時間戳分割槽:每個分片負責一個日期範圍……' },
+      { rows: [row('範圍:a–c, d–f, g–i, j–l', keys, rangeOf), { label: '按時間戳分範圍', cells: days.map((d) => ({ v: d, cls: dayShard(d) === 3 ? 'bad' : 'dim', sub: `S${dayShard(d) + 1}` })), note: '所有新寫入 → S4' }], caption: '……而<b>每一次新寫入</b>都落在最新的分片上。三個分片空閒,一個在“著火”。' },
+      { rows: [row('範圍:a–c, d–f, g–i, j–l', keys, rangeOf), row('hash(key) mod 4', keys, (k) => hash(k) % 4, '均勻分佈')], caption: '<b>雜湊分割槽</b>:hash(key) mod N 把鍵均勻分散,但現在“a 到 c”會涉及每個分片。' },
+      { rows: [row('hash(key) mod 4', keys, (k) => hash(k) % 4), { label: 'hash(key) mod 5', cells: keys.map((k) => ({ v: k, cls: hash(k) % 4 === hash(k) % 5 ? 'dim' : 'bad', sub: hash(k) % 4 === hash(k) % 5 ? '不動' : `→ S${hash(k) % 5 + 1}` })), note: `${keys.filter((k) => hash(k) % 4 !== hash(k) % 5).length}/${keys.length} 個移動` }], caption: '增加第五個分片後,<b>大多數鍵都要移動</b>(紅色),因為幾乎每個鍵的餘數都會改變。預期:80%。' },
+    ];
+    Viz.cells('#viz-partition', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistent hashing ring (custom SVG, live stats)
+  (() => {
+    const fmix = (h) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; return h >>> 0; };
+    const hash = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return fmix(h); };
+    const pos = (s) => hash(s) / 4294967296;
+    const COL = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626'];
+    const ring = (n, v) => {
+      const pts = [];
+      for (let s = 0; s < n; s++) for (let k = 0; k < v; k++) pts.push({ p: pos(`S${s}#${k}/15`), s });
+      return pts.sort((a, b) => a.p - b.p);
+    };
+    const owner = (pts, p) => { for (const x of pts) if (x.p >= p) return x.s; return pts[0].s; };
+    // live stats over 10,000 keys
+    const K = 10000;
+    const kp = Array.from({ length: K }, (_, k) => pos(`key${k}`));
+    const kh = Array.from({ length: K }, (_, k) => hash(`key${k}`));
+    const stat = (v) => {
+      const a = ring(4, v), b = ring(5, v);
+      let moved = 0; const load = [0, 0, 0, 0, 0];
+      kp.forEach((p) => { const o = owner(b, p); if (owner(a, p) !== o) moved++; load[o]++; });
+      return { moved: moved / K, min: Math.min(...load) / K, max: Math.max(...load) / K };
+    };
+    const modMoved = kh.filter((h) => h % 4 !== h % 5).length / K;
+    const s1 = stat(1), s32 = stat(32);
+    const pct = (x) => (100 * x).toFixed(1) + '%';
+    const keys = Array.from({ length: 36 }, (_, k) => ({ name: `k${k}`, p: pos(`k${k}`), h: hash(`k${k}`) }));
+    const CX = 250, CY = 205, R = 165;
+    const xy = (p, r) => [CX + r * Math.sin(2 * Math.PI * p), CY - r * Math.cos(2 * Math.PI * p)];
+    const draw = (f) => {
+      const pts = ring(f.n, f.v);
+      const before = f.compare ? ring(4, f.v) : null;
+      let g = `<circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#cbd5e1" stroke-width="6"/>`;
+      g += text(CX, CY - 6, '雜湊環', { size: 18, fill: '#5b6475' }) + text(CX, CY + 16, '0 … 2³²', { size: 14, fill: '#94a3b8', weight: 500 });
+      if (f.keys) keys.forEach((k) => {
+        let o = owner(pts, k.p), moved = false;
+        if (f.mode === 'mod') { o = k.h % 5; moved = k.h % 4 !== k.h % 5; }
+        else if (before) moved = owner(before, k.p) !== o;
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="${moved ? 8 : 6}" fill="${COL[o]}" ${moved ? 'stroke="#111827" stroke-width="3"' : 'stroke="#fff" stroke-width="1.5"'}/>`;
+      });
+      pts.forEach((x) => {
+        const [px, py] = xy(x.p, R);
+        g += `<circle cx="${px}" cy="${py}" r="${f.v > 1 ? 6 : 13}" fill="${COL[x.s]}" stroke="#fff" stroke-width="3"/>`;
+        if (f.v === 1) { const [lx, ly] = xy(x.p, R + 30); g += text(lx, ly + 6, `S${x.s + 1}`, { size: 17, weight: 800, fill: COL[x.s] }); }
+      });
+      if (f.walk) {
+        const k = keys[f.walk];
+        const [x, y] = xy(k.p, R - 26);
+        g += `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="#111827" stroke-width="3"/>`;
+        const o = pts.find((q) => q.p >= k.p) || pts[0];
+        const [ox, oy] = xy(o.p, R);
+        g += `<circle cx="${ox}" cy="${oy}" r="19" fill="none" stroke="#111827" stroke-width="3" stroke-dasharray="4 3"/>`;
+      }
+      const lines = f.side.map((t, k) => `<text x="520" y="${70 + k * 34}" font-size="${t.big ? 22 : 18}" font-weight="${t.big ? 800 : 500}" fill="${t.c || '#1d2433'}">${t.html}</text>`).join('');
+      return svg(960, 410, g + lines);
+    };
+    const frames = [
+      { n: 4, v: 1, side: [{ html: '把每臺伺服器雜湊到一個有 2³² 個位置的環上。', big: true }, { html: 'S1–S4 落在各自雜湊值所在的位置。' }], caption: '四臺伺服器,每臺一個點。' },
+      { n: 4, v: 1, keys: true, side: [{ html: '把每個鍵雜湊到同一個環上。', big: true }, { html: '每個鍵歸屬於<tspan font-weight="800">順時針</tspan>方向的下一臺伺服器。' }, { html: '點的顏色 = 所屬伺服器。' }], caption: '鍵沿順時針方向走向遇到的第一臺伺服器。' },
+      { n: 4, v: 1, keys: true, walk: 5, side: [{ html: '示例:帶圓圈的鍵', big: true }, { html: '順時針走向虛線圈出的伺服器。' }], caption: '查詢所有者:在已排序的伺服器位置上做二分查詢。' },
+      { n: 5, v: 1, keys: true, compare: true, side: [{ html: '新增 S5。', big: true }, { html: '只有 S5 與其前一個伺服器之間的鍵會移動。' }, { html: `10,000 個鍵中(現場計算):<tspan font-weight="800" fill="#059669">${pct(s1.moved)} 移動</tspan>`, c: '#1d2433' }, { html: `hash mod N,4 → 5:<tspan font-weight="800" fill="#dc2626">${pct(modMoved)} 移動</tspan>` }], caption: '黑色描邊的鍵發生了移動,全部移到 S5。其餘都不動。' },
+      { n: 5, v: 1, keys: true, mode: 'mod', side: [{ html: '對比:hash mod N', big: true }, { html: '同樣的鍵,分片 = hash mod 5,而不是 mod 4。' }, { html: `<tspan font-weight="800" fill="#dc2626">${pct(modMoved)}</tspan> 的鍵更換了分片(描邊)。` }, { html: '增加容量 = 幾乎全部重新洗牌。' }], caption: 'mod N:幾乎每個鍵都要移動。這相當於一次完整的資料遷移。' },
+      { n: 5, v: 1, keys: true, side: [{ html: '但請看這些弧段。', big: true }, { html: '每臺伺服器只有一個點時,弧段長短不均。' }, { html: `每臺伺服器的負載:<tspan font-weight="800" fill="#dc2626">${pct(s1.min)} … ${pct(s1.max)}</tspan>` }, { html: '理想情況:每臺 20.0%。' }], caption: '每臺伺服器一個點:歸屬不均勻。' },
+      { n: 5, v: 32, keys: true, side: [{ html: '虛擬節點', big: true }, { html: '每臺伺服器在環上擁有 32 個點。' }, { html: `每臺伺服器的負載:<tspan font-weight="800" fill="#059669">${pct(s32.min)} … ${pct(s32.max)}</tspan>` }, { html: `4 → 5 移動 ${pct(s32.moved)}(理想值 20%)` }, { html: '新伺服器從每個人那裡各拿一點。' }], caption: '許多小弧段會相互平均。真實系統每臺伺服器使用 100–256 個虛擬節點。' },
+    ];
+    Viz.custom('#viz-ring', {
+      frames, interval: 2200,
+      init(stage) { stage.classList.add('ring-stage'); },
+      render(f, i, stage) { stage.innerHTML = draw(f); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- ring terminal (REAL)
+  Viz.terminal('#viz-term-ring', {
+    title: 'zsh · demo', interval: 1600,
+    steps: [
+      { comment: 'Zipf 流量、LRU、mod N 和雜湊環(MD5,100,000 個鍵)', cmd: 'python3 sim.py', outHtml: `<span class="d">top 0.1% of keys (  10) receive 40.8% of requests
+top 1.0% of keys ( 100) receive 64.8% of requests
+top 10.0% of keys (1000) receive 84.6% of requests
+LRU cache of   10 entries (0.1% of keys): hit ratio 22.8%
+LRU cache of  100 entries (1.0% of keys): hit ratio 53.0%
+LRU cache of 1000 entries (10.0% of keys): hit ratio 77.8%
+LRU cache of 5000 entries (50.0% of keys): hit ratio 92.5%</span>
+hash mod N, 4 -> 5 shards: <span class="r">80.0% of keys move</span>
+hash mod N, 10 -> 11 shards: <span class="r">90.9% of keys move</span>
+consistent hashing,   1 vnode(s), 4 -> 5: 8.2% move; load min/max <span class="r">5.3%/47.2%</span>
+consistent hashing, 100 vnode(s), 4 -> 5: <span class="g">21.0% move</span>; load min/max <span class="g">15.6%/21.7%</span>`, caption: '真實輸出。4 → 5 的理想移動比例是 1/5 = 20%。mod N 的移動量是其 4 倍;帶虛擬節點的雜湊環接近理想值,且負載均勻。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hot key
+  (() => {
+    const mk = (loads, caption, hotCol) => ({
+      rows: loads.map((row, s) => ({ label: `分片 ${s + 1}`, cells: row.map((v, k) => ({ v: v === 'H' ? '🔥' : '', cls: v === 'H' ? 'bad' : v === 'x' ? 'blue' : v === 's' ? 'purple' : 'ghost' })), note: `${row.filter((v) => v !== '.').length * 5}%` })),
+      caption,
+    });
+    const pad = (arr) => arr.concat(new Array(24 - arr.length).fill('.'));
+    const r = (n, ch = 'x') => new Array(n).fill(ch);
+    const frames = [
+      mk([pad(r(7)), pad(r(6)), pad(r(7)), pad(r(6))], '訂單按 <code>event_id</code> 分割槽:數千個小活動均勻分佈。每個格子 ≈ 一個分片容量的 5%。'),
+      mk([pad(r(7)), pad(r(6)), r(6).concat(r(18, 'H')), pad(r(6))], '一個超大活動開售。它的所有訂單共用一個鍵,所以全部落在<b>分片 3</b>,遠超 100%。增加分片沒有幫助。'),
+      mk([pad(r(7).concat(r(5, 's'))), pad(r(6).concat(r(4, 's'))), pad(r(6).concat(r(5, 's'))), pad(r(6).concat(r(4, 's')))], '緩解辦法:按 <code>(event_id, section)</code> 對熱點活動分割槽,使它的各個區域(紫色)分散到所有分片。訂一個座位仍然是單分片操作。'),
+      mk([pad(r(7)), pad(r(6)), pad(r(6).concat(r(6, 'H'))), pad(r(6))], '或者在熱點活動前面放一個<b>佇列</b>,按分片能承受的速率放入買家(模組 24)。或者為它分配專用容量。'),
+    ];
+    Viz.cells('#viz-hotkey', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- CAP with a cut link
+  (() => {
+    const nodes = [
+      { id: 'ca', x: 80, y: 200, shape: 'pill', w: 120, h: 50, label: '客戶端 1', cls: 'blue' },
+      { id: 'n1', x: 330, y: 200, shape: 'rect', w: 160, h: 70, label: '節點 1', sub: '座位 14C:空閒' },
+      { id: 'n2', x: 630, y: 200, shape: 'rect', w: 160, h: 70, label: '節點 2', sub: '座位 14C:空閒' },
+      { id: 'cb', x: 880, y: 200, shape: 'pill', w: 120, h: 50, label: '客戶端 2', cls: 'blue' },
+    ];
+    const edges = [{ from: 'ca', to: 'n1' }, { from: 'n1', to: 'n2', label: '複製', directed: false, id: 'link' }, { from: 'cb', to: 'n2' }];
+    const frames = [
+      { packets: [{ from: 'n1', to: 'n2', label: '同步' }], caption: '座點陣圖的兩個副本,通常保持同步。' },
+      { edges: { link: { cls: 'bad', label: '✕ 分割槽' } }, packets: [{ from: 'n1', to: 'n2', lost: true, label: '同步' }], caption: '它們之間的鏈路故障了。兩個節點都在執行,只是無法通訊。' },
+      { nodes: { n1: { sub: '座位 14C:客戶端 1', cls: 'amber' } }, packets: [{ from: 'ca', to: 'n1', label: '訂 14C' }], caption: '客戶端 1 在節點 1 上訂了 14C。節點 1 無法告訴節點 2。' },
+      { nodes: { n2: { badge: '做選擇!' } }, packets: [{ from: 'cb', to: 'n2', label: '訂 14C?' }], caption: '客戶端 2 向節點 2 請求同一個座位。節點 2 必須做出選擇……' },
+      { nodes: { n2: { cls: 'bad', badge: 'C:拒絕(報錯)' } }, packets: [{ from: 'n2', to: 'cb', label: '503 請稍後再試', cls: 'bad' }], caption: '<b>保持一致</b>:節點 2 拒絕,因為它無法確認最新狀態。不會重複訂座,但客戶端 2 收到錯誤。' },
+      { nodes: { n2: { cls: 'amber', sub: '座位 14C:客戶端 2', badge: 'A:照樣回答' }, n1: { badge: '衝突!' } }, packets: [{ from: 'n2', to: 'cb', label: '訂座成功 ✓', cls: 'ok' }], caption: '<b>保持可用</b>:節點 2 根據它所知道的作答。客戶端 2 也“得到”了 14C。鏈路恢復後:一個座位被重複售出。' },
+      { nodes: { n2: { cls: '', sub: '瀏覽量:1,204', badge: '' }, n1: { badge: '', sub: '瀏覽量:1,198', cls: '' } }, caption: '對座位,選 C。對“正在瀏覽的人數”計數器,選 A:數字稍有偏差無妨。<b>選擇是逐個操作進行的。</b>' },
+    ];
+    Viz.graph('#viz-cap', { nodes, edges, frames, width: 960, height: 330, directed: true, interval: 1900 });
+  })();
+
+  // ---------------------------------------------------------------- PACELC tree
+  (() => {
+    const W = 960, H = 400;
+    const box = (x, y, w, h, label, o = {}) => rect(x - w / 2, y - h / 2, w, h, { fill: o.fill || '#fff', stroke: o.stroke || '#64748b' }) + text(x, y + 6, label, { size: o.size || 18, weight: 800, fill: o.color || '#1d2433' });
+    const pieces = [
+      () => box(480, 40, 280, 52, '發生網路分割槽?'),
+      () => line(400, 66, 230, 124) + text(305, 96, '是(罕見)', { size: 15, fill: '#5b6475', anchor: 'end' }) + box(230, 150, 300, 52, 'PA 或 PC', { stroke: '#dc2626', color: '#dc2626' }) + text(230, 205, '可用 vs. 一致', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => line(560, 66, 730, 124) + text(655, 96, '否則(每個請求)', { size: 15, fill: '#5b6475', anchor: 'start' }) + box(730, 150, 300, 52, 'EL 或 EC', { stroke: '#2563eb', color: '#2563eb' }) + text(730, 205, '低延遲 vs. 一致', { size: 15, fill: '#5b6475', weight: 500 }),
+      () => box(730, 260, 380, 46, 'EC:等待同步副本 / 仲裁', { size: 16 }) + text(730, 300, '每次寫入多一次往返,即使一切正常', { size: 15, fill: '#dc2626', weight: 500 }),
+      () => box(730, 345, 380, 46, 'EL:本地確認,非同步複製', { size: 16 }) + text(730, 385, '快,但副本滯後(讀到過期資料)', { size: 15, fill: '#059669', weight: 500 }),
+      () => box(230, 300, 360, 120, '', { fill: '#f8fafc', stroke: '#cbd5e1' }) + text(230, 262, '典型搭配', { size: 17, weight: 800 }) + text(230, 292, '分配座位:PC / EC', { size: 16, weight: 600, fill: '#dc2626' }) + text(230, 318, '點贊 / 瀏覽計數:PA / EL', { size: 16, weight: 600, fill: '#059669' }) + text(230, 344, 'Dynamo 風格儲存:預設 PA / EL', { size: 15, weight: 500, fill: '#5b6475' }),
+    ];
+    const caps = [
+      'PACELC(Abadi,2012)從 CAP 的問題開始……',
+      '……如果發生分割槽(Partition):選可用性(Availability)還是一致性(Consistency)。',
+      '否則(Else),在正常執行時:選延遲(Latency)還是一致性(Consistency)。這個分支適用於<b>每一個</b>請求。',
+      '即使什麼都沒壞,一致性也要消耗延遲:同步副本或仲裁會給每次寫入增加一次往返。',
+      '跳過等待就能獲得速度,代價是我們剛剛看到的滯後異常。',
+      '許多儲存允許你按請求選擇(仲裁大小、讀關注級別)。要按操作選擇,而不是按資料庫選擇。',
+    ];
+    const frames = pieces.map((_, k) => ({ html: svg(W, H, pieces.slice(0, k + 1).map((f) => f()).join('')), caption: caps[k] }));
+    Viz.frames('#viz-pacelc', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- consistency ladder
+  (() => {
+    const L = [
+      ['線性一致', '表現得像只有一份副本;讀取能看到最新已完成的寫入', '座位分配、餘額、鎖', 'bad'],
+      ['因果一致', '有因果關係的操作在所有地方都按順序出現', '回覆永遠不會出現在被回覆的評論之前', 'purple'],
+      ['讀自己的寫入', '你總能看到自己的寫入', '“我的門票”、資料修改', 'blue'],
+      ['單調讀', '你永遠不會看到時間倒流', '資訊流、儀表盤', 'blue'],
+      ['最終一致', '如果不再寫入,各副本會趨於一致', '點贊數、搜尋索引、推薦', 'ok'],
+    ];
+    const frames = [];
+    for (let k = L.length - 1; k >= -1; k--) {
+      const shown = k < 0 ? L.map((_, j) => j) : L.map((_, j) => j).filter((j) => j >= k);
+      frames.push({
+        rows: L.map(([name, g, ex, cls], j) => ({ label: name, cells: shown.includes(j) ? [{ v: g, cls, w: 3.2 }, { v: ex, cls: 'dim', w: 2.4 }] : [{ v: '', cls: 'ghost', w: 3.2 }, { v: '', cls: 'ghost', w: 2.4 }] })),
+        caption: k < 0 ? '<b>向階梯上方走:</b>更多協調、更高延遲、更低可用性。只在不變式需要的地方使用。' : (k === L.length - 1 ? '<b>最終一致</b>:最便宜。任何副本都能回答;它們最終會一致。' : `<b>${L[k][0]}</b>: ${L[k][1]}.`),
+      });
+    }
+    Viz.cells('#viz-ladder', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- standard architecture, built up
+  (() => {
+    const nodes = [
+      { id: 'u', x: 60, y: 200, shape: 'pill', w: 100, h: 48, label: '使用者', cls: 'blue' },
+      { id: 'cdn', x: 190, y: 200, shape: 'rect', w: 100, h: 56, label: 'CDN', cls: 'purple' },
+      { id: 'lb', x: 320, y: 200, shape: 'rect', w: 100, h: 56, label: 'LB' },
+      { id: 'a1', x: 470, y: 130, shape: 'rect', w: 120, h: 50, label: '應用' },
+      { id: 'a2', x: 470, y: 270, shape: 'rect', w: 120, h: 50, label: '應用' },
+      { id: 'cache', x: 650, y: 60, shape: 'db', w: 130, h: 70, label: '快取' },
+      { id: 'db', x: 650, y: 200, shape: 'db', w: 130, h: 70, label: '主資料庫' },
+      { id: 'rep', x: 850, y: 200, shape: 'db', w: 130, h: 70, label: '副本' },
+      { id: 'q', x: 650, y: 340, shape: 'rect', w: 110, h: 48, label: '佇列', cls: 'amber' },
+      { id: 'w', x: 850, y: 340, shape: 'rect', w: 120, h: 48, label: '工作程序' },
+      { id: 'obj', x: 850, y: 60, shape: 'db', w: 130, h: 70, label: '物件儲存' },
+    ];
+    const edges = [
+      { from: 'u', to: 'cdn' }, { from: 'cdn', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' },
+      { from: 'a1', to: 'cache' }, { from: 'a2', to: 'cache' }, { from: 'a1', to: 'db' }, { from: 'a2', to: 'db' },
+      { from: 'db', to: 'rep', label: '非同步' }, { from: 'a2', to: 'q' }, { from: 'q', to: 'w' }, { from: 'a1', to: 'obj' },
+    ];
+    const ids = nodes.map((n) => n.id);
+    const order = [
+      [['u', 'a1', 'db'], '起點:一臺應用伺服器和一個數據庫。能處理的比你想像的多。'],
+      [['lb', 'a2'], '<b>負載均衡器 + 第二臺應用伺服器</b>:每臺伺服器超過約 2k RPS 時需要,並且用於在一臺伺服器故障時存活。要求無狀態。'],
+      [['cache'], '<b>快取</b>:95% 為讀,且帶 Zipf 傾斜;快取幾個百分點的鍵就能吸收大部分讀取。'],
+      [['rep'], '<b>只讀副本</b>:更多讀容量和一個故障切換目標。注意讀自己的寫入。'],
+      [['cdn', 'obj'], '<b>CDN + 物件儲存</b>:靜態資源和圖片靠近使用者;上傳不再佔用應用伺服器。'],
+      [['q', 'w'], '<b>佇列 + 工作程序</b>:郵件、收據和任何慢的操作都離開請求路徑(模組 24)。'],
+    ];
+    let shown = new Set();
+    const vis = () => Object.fromEntries(ids.map((id) => [id, { hidden: !shown.has(id) }]));
+    const frames = order.map(([add, caption]) => {
+      add.forEach((x) => shown.add(x));
+      const nodesState = vis();
+      add.forEach((x) => { nodesState[x].cls = 'current'; });
+      ids.filter((x) => shown.has(x) && !add.includes(x)).forEach((x) => { nodesState[x].cls = nodes.find((n) => n.id === x).cls || ''; });
+      const f = { nodes: nodesState, caption };
+      if (add.includes('u')) f.edges = { 'u-a1': { hidden: false } };
+      return f;
+    });
+    edges.push({ from: 'u', to: 'a1', id: 'u-a1' }, { from: 'u', to: 'lb', id: 'u-lb' });
+    frames[0].edges = { 'u-a1': { hidden: false }, 'u-lb': { hidden: true } };
+    frames[1].edges = { 'u-a1': { hidden: true }, 'u-lb': { hidden: false } };
+    frames[4].edges = { 'u-lb': { hidden: true } };
+    frames.push({ nodes: Object.fromEntries(ids.map((id) => [id, { hidden: false, cls: nodes.find((n) => n.id === id).cls || '' }])), caption: '每個方框都有數字作依據。在設計評審中,沒有數字的方框會被刪掉。' });
+    Viz.graph('#viz-arch', { nodes, edges, frames, width: 960, height: 400, directed: true, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

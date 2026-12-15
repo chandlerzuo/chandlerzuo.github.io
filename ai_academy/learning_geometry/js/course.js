@@ -177,6 +177,16 @@
     definition: { name: 'Definition', nick: 'What the word means', kind: 'logic' },
   };
 
+  // Translations (js/i18n/<lang>.js, loaded before this file) replace the words, never the structure.
+  const T = window.GEO_I18N;
+  if (T) {
+    const over = (obj, tr) => { if (tr) for (const k of Object.keys(tr)) if (typeof tr[k] === 'string' && k in obj) obj[k] = tr[k]; };
+    UNITS.forEach((u) => over(u, T.units && T.units[u.id]));
+    LESSONS.forEach((l) => over(l, T.lessons && T.lessons[l.id]));
+    Object.values(RULES).forEach((r) => over(r, T.rules && T.rules[r.id]));
+    Object.keys(REASONS).forEach((k) => over(REASONS[k], T.reasons && T.reasons[k]));
+  }
+
   window.Course = { UNITS, LESSONS, RULES, REASONS,
     lesson: (id) => LESSONS.find((l) => l.id === id),
     unit: (id) => UNITS.find((u) => u.id === id),

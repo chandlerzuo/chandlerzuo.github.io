@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>05 · 測試基礎</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* workaround: shared theme.css lacks this, so code step-highlights overlay the slide */
+  #graph-doubles .graph-stage.with-side { grid-template-columns: 1fr 340px; }
+  #graph-doubles .graph-side { font-size: 18px; }
+  .reveal pre { position: relative; font-size: 0.74em; }
+  .nl-svg { width: 100%; height: auto; max-height: 330px; display: block; }
+  .nl-svg .axis { stroke: #64748b; stroke-width: 2.5; }
+  .nl-svg .tick text, .nl-svg .rlabel { font: 600 15px var(--font); fill: var(--muted); }
+  .nl-svg .region { transition: opacity 300ms; }
+  .nl-svg .region.off { opacity: 0; }
+  .nl-svg .pt { transition: opacity 300ms; }
+  .nl-svg .pt.off { opacity: 0; }
+  .nl-svg .pt text { font: 700 14px var(--mono); fill: var(--ink); }
+  .nl-svg .pt .exp { font: 700 13px var(--mono); }
+  #cells-classify .cell, #cells-review .cell { justify-content: flex-start; align-items: flex-start; padding: 6px 12px; }
+  #cells-classify .cell-v, #cells-review .cell-v { font-size: 16px; text-align: left; }
+  #cells-mut .cell { min-width: 40px; min-height: 40px; }
+  #cells-mut .cell-v { font-size: 15px; }
+  #cells-mut .cells-label { width: 250px; font-size: 14px; }
+  #trace-cov .trace-code { font-size: 14.5px; max-height: 470px; }
+  #trace-cov .trace-stage { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  #cells-pairwise .cell { min-height: 32px; padding: 2px 8px; }
+  #cells-space .cell { min-width: 34px; min-height: 34px; }
+</style>
+</head>
+<body data-footer="模組 05 · 測試基礎">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 1 單元 · 基礎 · 模組 05</div>
+  <h1>測試基礎</h1>
+  <p class="subtitle">測試是工程師的判斷力變成可執行形式的地方。</p>
+  <p class="meta">AI 輔助軟體開發 · 第 1 學期,第 6 周</p>
+  <aside class="notes">貫穿整個模組的示例:實驗資料夾中的 shipping_cost。本幻燈片中的每一次 pytest 執行、覆蓋率測量和變異得分,都是在實驗的一個臨時副本中實際執行程式碼得到的。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>02</b><small>規格說明</small></div>
+    <div><b>03</b><small>LLM 如何寫程式碼</small></div>
+    <div><b>04</b><small>工具箱</small></div>
+    <div class="on"><b>05</b><small>測試</small></div>
+    <div><b>06</b><small>成本模型</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>什麼是測試:斷言、預言、證據</li>
+        <li>好的 pytest 測試剖析</li>
+        <li>選擇輸入:劃分、邊界、決策表</li>
+        <li>預言:正確答案從哪裡來</li>
+        <li>測試替身:樁、偽實現、模擬物件</li>
+        <li>覆蓋率,以及為什麼它還不夠</li>
+        <li>變異測試:測試你的測試</li>
+        <li>AI 輔助工作流中的測試</li>
+      </ol>
+    </div>
+    <div>
+      <h4>貫穿示例</h4>
+      <pre><code class="language-python" data-trim>
+shipping_cost(weight_kg, country, express=False) -> int
+      </code></pre>
+      <ul class="tiny">
+        <li>0 &lt; weight ≤ 30,否則丟擲 <code>ValueError</code></li>
+        <li>country:兩個大寫字母的程式碼</li>
+        <li>≤ 1 公斤:500 · ≤ 5 公斤:800 · 超過:超出 5 公斤的部分每<b>不足一</b>公斤按一公斤計,每公斤 800 + 100</li>
+        <li>加急使基礎費用翻倍</li>
+        <li>非 US 在翻倍<b>之後</b>加 1500</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">通俗地說:函式接收輸入並返回結果;“-> int”表示它返回一個整數;ValueError 是 Python 針對無效值的錯誤訊號;shipping_cost 返回以美分為單位的整數(500 = $5.00)。pytest 是 Python 最常用的測試工具(它查詢並執行測試函式)。</aside>
+</section>
+
+<section>
+  <h2>為什麼這很重要</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card fragment"><h4>AI 瞬間就能寫出測試</h4>生成測試已經不再是難點。難的是知道一套測試<b>是否值得信任</b>。</div>
+    <div class="card fragment"><h4>測試也會說謊</h4>100% 的覆蓋率仍可能漏掉邊界缺陷。根據程式碼寫出的測試會把程式碼的缺陷固化下來。被模擬的測試只檢查那些模擬物件。</div>
+    <div class="card fragment"><h4>智慧體會鑽空子</h4>“讓測試通過”可能意味著削弱測試。你的驗收測試就是契約。</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:20px">今天最重要的結果,在實驗程式碼上測得:一套運行了函式<b>每一行</b>的測試套件,只能發現 14 個植入缺陷中的 <b>3 個</b>。一套根據規格設計的套件能發現全部 <b>14 個</b>。</p>
+  <aside class="notes">首次使用時給出定義:測試是用選定的輸入執行你的程式碼並檢查結果的小程式;套件(suite)是全部測試的集合;覆蓋率是測試期間執行過的行所佔的比例;邊界(boundary)是兩種情形之間的分界處,例如恰好 5 公斤;模擬物件(mock)是真實元件的替身;智慧體是會自行採取行動(如編輯檔案)的 AI;驗收測試是說明“完成”意味著什麼的測試。</aside>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>解釋</b>測試、斷言和預言,以及為什麼測試是證據而不是證明</li>
+    <li><b>編寫</b>可讀的 pytest 測試:Arrange-Act-Assert、引數化、預期異常</li>
+    <li>用等價類劃分、邊界值和決策表<b>設計</b>輸入</li>
+    <li><b>選擇</b>預言:已知答案、性質、逆運算、參考實現、蛻變關係</li>
+    <li>恰當地<b>使用</b>樁、偽實現和模擬物件,並識別過度模擬</li>
+    <li><b>解讀</b>行覆蓋率和分支覆蓋率及其侷限</li>
+    <li>用變異測試<b>衡量</b>套件的強度</li>
+    <li><b>評審</b> AI 編寫的測試:同義反復的、被實現鎖定的、被削弱的</li>
+  </ul>
+</section>
+
+<!-- ============================================================ WHAT A TEST IS -->
+<section class="section-slide">
+  <h2>1 · 什麼是測試</h2>
+  <p>用選定的輸入執行。與獨立的預期作比較。</p>
+</section>
+
+<section>
+  <h2>輸入、斷言、預言</h2>
+  <div id="graph-test"></div>
+  <aside class="notes">預言是本模組的關鍵詞。如果預期值來自被測程式碼,這個測試就只能與程式碼一致。通俗地說:斷言是一條必須為真的語句,否則測試失敗。預言是任何告訴你正確答案的東西:規格、手工計算、另一個程式。</aside>
+</section>
+
+<section>
+  <h2>測試是證據,不是證明</h2>
+  <p class="smaller">“測試只能表明缺陷的存在,而不能表明缺陷的不存在。”(Dijkstra)每個方格是一個可能的輸入。一個測試檢查一個方格。</p>
+  <div id="cells-space"></div>
+</section>
+
+<section>
+  <h2>測試的種類</h2>
+  <table class="smaller">
+    <tr><th>種類</th><th>範圍</th><th>速度</th><th>示例</th></tr>
+    <tr><td><b>單元</b></td><td>單個函式或類,相互隔離</td><td>毫秒</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>整合</b></td><td>若干元件一起,通常帶有真實的資料庫或檔案系統</td><td>秒</td><td>API 儲存了一個訂單;可以讀回來</td></tr>
+    <tr><td><b>端到端</b></td><td>使用者所見的整個系統</td><td>幾秒到幾分鐘</td><td>在瀏覽器中點選“結賬”</td></tr>
+  </table>
+  <p class="smaller muted">本模組:單元測試,在那裡測試設計技術最容易看清。其餘部分見模組 21。</p>
+  <aside class="notes">通俗地說:DB(資料庫)是在多次執行之間儲存資料的有組織的儲存;API 是其他程式呼叫的介面;端到端測試像使用者那樣驅動整個系統,通常通過指令碼控制瀏覽器。</aside>
+</section>
+
+<!-- ============================================================ ANATOMY -->
+<section class="section-slide">
+  <h2>2 · 好測試的剖析</h2>
+  <p>Arrange、Act、Assert,以及一個能說明失敗原因的名字</p>
+</section>
+
+<section>
+  <h2>Arrange · Act · Assert(準備 · 執行 · 斷言)</h2>
+  <div id="trace-aaa"></div>
+  <aside class="notes">逐步演示。跟蹤的後半部分展示失敗的樣子:斷言那一行變紅,pytest 打印出兩個值。通俗地說:Arrange 指設定輸入,Act 指呼叫程式碼,Assert 指檢查結果。跟蹤(trace)會在每一行執行時顯示它。</aside>
+</section>
+
+<section>
+  <h2>引數化:一個測試,多個輸入</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+@pytest.mark.parametrize("weight, expected", [
+    (0.01, 500), (1, 500),     # tier 1 and its top
+    (1.01, 800), (5, 800),     # tier 2 boundaries
+    (5.1, 900), (6.0, 900),    # 800 + 100*1
+    (6.01, 1000), (30, 3300),  # 800 + 100*2; 800 + 100*25
+])
+def test_base_cost_by_weight(weight, expected):
+    assert shipping_cost(weight, "US") == expected
+    </code></pre>
+    <div id="term-param"></div>
+  </div>
+  <aside class="notes">真實的 pytest -v 輸出。每個用例都有自己的名字,所以失敗時能準確告訴你是哪個輸入出了問題。註釋中的算式顯示了每個預期值的來源:規格。以 @ 開頭的那一行是裝飾器:它修改其下方的函式,這裡是告訴 pytest 針對每一行資料重新執行一次該測試。pytest -v 為每個用例列印一行。</aside>
+</section>
+
+<section>
+  <h2>好測試的特徵</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>以行為命名</b>:<code>test_rejects_weight_above_limit</code></li>
+      <li><b>只有一個失敗原因</b>:每個測試一種行為</li>
+      <li><b>確定性</b>:沒有真即時鍾、隨機性或網路</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>相互獨立</b>:沒有共享的可變狀態,可按任意順序執行</li>
+      <li><b>快</b>:毫秒級,所以人們會不停地執行它們</li>
+      <li><b>測試行為,而不是實現</b>:重構不應該破壞它們</li>
+    </ul>
+  </div>
+  <pre><code class="language-python" data-trim>
+def test_rejects_weight_above_limit():
+    with pytest.raises(ValueError):
+        shipping_cost(30.01, "US")
+  </code></pre>
+  <aside class="notes">通俗地說:確定性指每次執行結果相同;共享的可變狀態指一個測試改動、另一個測試隨後看到的資料;重構指在不改變程式碼行為的前提下重新組織程式碼。pytest.raises(ValueError) 只有在程式碼丟擲該錯誤時才會通過。</aside>
+</section>
+
+<!-- ============================================================ INPUTS -->
+<section class="section-slide">
+  <h2>3 · 選擇輸入</h2>
+  <p>輸入空間非常龐大。挑選最可能暴露缺陷的輸入。</p>
+</section>
+
+<section>
+  <h2>等價類劃分</h2>
+  <p class="smaller">把輸入劃分成規格對其一視同仁的類。從每一類中至少測試一個,<b>包括無效的類</b>。</p>
+  <div id="nl-partition"></div>
+  <aside class="notes">劃分(partition)是規格一視同仁對待的一組輸入;從每組測試一個就足以覆蓋該組。無效類是應當被拒絕的輸入。</aside>
+</section>
+
+<section>
+  <h2>邊界值分析</h2>
+  <p class="smaller">缺陷往往聚集在邊緣:<code>&lt;</code> 與 <code>&lt;=</code>、差一錯誤、舍入。對每個邊界測試<b>剛好低於、恰好在、剛好高於</b>它的值。預期值根據規格計算。</p>
+  <div id="nl-boundary"></div>
+  <aside class="notes">“不足一公斤按一公斤計”的規則在 6.0/6.01、7.0/7.01 等處增加了邊界。規格中每增加一條規則,通常就會增加邊界。差一錯誤(off-by-one)指恰好錯了一個單位,例如本該用 <= 卻用了 <。</aside>
+</section>
+
+<section>
+  <h2>一覽整個函式</h2>
+  <p class="smaller">費用與重量的關係,根據規格計算。每一次跳變都是一個邊界;每一段平坦的區間是一個等價類。</p>
+  <div id="plot-cost"></div>
+  <aside class="notes">讀圖方法:x 軸是包裹重量,y 軸是以美分計的費用;平坦的一段是一個類,一次跳變是一個邊界。</aside>
+</section>
+
+<section>
+  <h2><code>country</code> 的劃分</h2>
+  <p class="smaller">來自實驗實現的真實結果。單步之前先預測每一個。</p>
+  <div id="cells-country"></div>
+  <aside class="notes">“ÉS”是有意思的那個:Python 的 isalpha 和 isupper 接受非 ASCII 字母,所以它被當作有效的國際程式碼。規格說的是“如 US 這樣的兩個大寫字母的程式碼”,這有歧義。測試暴露了歧義;由人來決定。</aside>
+</section>
+
+<section>
+  <h2>決策表:當規則相互作用時</h2>
+  <p class="smaller">規則 5:國際費用在加急翻倍<b>之後</b>再加上。留意<i>之後、除非、僅當、除了</i>這類詞。</p>
+  <div id="cells-decision"></div>
+  <aside class="notes">決策表列出是/否條件的每一種組合及其預期結果,這樣就不會遺漏任何組合。</aside>
+</section>
+
+<section>
+  <h2>兩兩組合測試:組合太多了</h2>
+  <div class="cols">
+    <div class="w40 smaller">
+      <p>3 個國家 × 3 個重量檔 × 2 個加急取值 = 18 種組合。</p>
+      <p>大多數互動類缺陷只涉及<b>兩個</b>引數。9 個測試就能覆蓋每一對。</p>
+      <p class="muted"><code>allpairspy</code> 或 PICT 之類的工具可為許多引數生成這樣的集合,節省的數量會非常可觀。</p>
+    </div>
+    <div class="w60"><div id="cells-pairwise"></div></div>
+  </div>
+  <aside class="notes">兩兩組合測試挑選一小組測試,使每一對引數取值至少一起出現一次。選項很多時,全部組合會爆炸式增長(10 個是/否選項有 1,024 種)。</aside>
+</section>
+
+<section>
+  <h2>值得嘗試的特殊值</h2>
+  <div class="cols c3">
+    <div class="card"><h4>數字</h4>0、1、−1、允許的最小/最大值、剛好超出範圍、非常大、 <code>0.1</code>, <code>1e-9</code>, <code>NaN</code>, ∞</div>
+    <div class="card"><h4>字串</h4><code>""</code>、一個字元、空白、前導/尾隨空格、非常長、Unicode(<code>é</code>、<code>١</code>、表情符號)、引號、 <code>;</code>, <code>\n</code></div>
+    <div class="card"><h4>集合</h4>空、一個、兩個、重複、已排序、逆序、非常大</div>
+    <div class="card"><h4>可選值</h4><code>None</code>、缺失的鍵</div>
+    <div class="card"><h4>時間</h4>午夜、月末、2 月 29 日、夏令時轉換、時區</div>
+    <div class="card"><h4>浮點數</h4><code>0.1 + 0.2</code> 等於 <code>0.30000000000000004</code>:在邊界處的比較可能讓你吃驚</div>
+  </div>
+  <aside class="notes">通俗地說:NaN 表示“非數”(無效數學運算如 0/0 的結果);Unicode 是涵蓋世界上所有文字和表情符號的標準;None 是 Python 中的“無值”;DST 指夏令時,即時鐘撥快或撥慢一小時;浮點數(float)是以近似方式儲存的小數,這就是 0.1 + 0.2 不恰好等於 0.3 的原因。</aside>
+</section>
+
+<!-- ============================================================ ORACLES -->
+<section class="section-slide">
+  <h2>4 · 預言</h2>
+  <p>你怎麼知道正確答案?</p>
+</section>
+
+<section>
+  <h2>五種預言</h2>
+  <table class="smaller">
+    <tr><th>預言</th><th>思路</th><th>示例</th></tr>
+    <tr><td><b>已知答案</b></td><td>根據規格手工計算</td><td><code>shipping_cost(5.1, "US") == 900</code></td></tr>
+    <tr><td><b>性質</b></td><td>對每個輸入都成立的東西</td><td><code>split_evenly</code>:總和等於 total;max − min ≤ 1</td></tr>
+    <tr><td><b>逆運算</b></td><td>撤銷它並得回輸入</td><td><code>decode(encode(x)) == x</code></td></tr>
+    <tr><td><b>參考實現</b></td><td>一個慢但顯然正確的版本</td><td>你的排序對比 <code>sorted</code>(差分測試)</td></tr>
+    <tr><td><b>蛻變關係</b></td><td>把相關輸入的輸出聯絡起來</td><td>更重的絕不會更便宜: $w_1 &lt; w_2 \Rightarrow c(w_1) \le c(w_2)$</td></tr>
+  </table>
+  <aside class="notes">通俗地說:不變數是始終成立的規則;encode 把資料變成另一種格式,decode 則還原;差分測試執行兩個實現並比較;蛻變關係把相關輸入的輸出聯絡起來,例如“更重的不會更便宜”;箭頭讀作“蘊含”。</aside>
+</section>
+
+<section>
+  <h2>最常見的缺陷:從程式碼中複製來的預言</h2>
+  <div id="graph-locked"></div>
+  <aside class="notes">這就是實驗 5.3。AI 讀了有缺陷的程式碼,算出它返回什麼,然後把它寫成預期值。</aside>
+</section>
+
+<section>
+  <h2>演示:固化缺陷的測試</h2>
+  <div id="term-locked"></div>
+  <div class="callout ai smaller">已知答案必須<b>來自規格,而不是來自執行程式碼</b>。如果你把程式碼返回的值貼上進斷言,你寫出的測試斷言的就是程式碼當前所做的一切,缺陷也包括在內。</div>
+</section>
+
+<section>
+  <h2>基於性質的測試</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+from hypothesis import given, strategies as st
+
+@given(st.floats(0.01, 30), st.floats(0.01, 30))
+def test_heavier_never_cheaper(w1, w2):
+    low, high = sorted([w1, w2])
+    assert (shipping_cost(low, "US")
+            &lt;= shipping_cost(high, "US"))
+      </code></pre>
+      <p class="smaller">描述一條性質;庫會生成數百個輸入,包括刁鑽的輸入。</p>
+    </div>
+    <div id="cells-shrink"></div>
+  </div>
+  <aside class="notes">Hypothesis 是一個 Python 庫(別人編寫的可複用程式碼)。@given 讓它來提供引數,st.floats 說明要生成哪種數字,而收縮(shrinking)指它把失敗的輸入縮減為仍然失敗的最小示例。</aside>
+</section>
+
+<!-- ============================================================ DOUBLES -->
+<section class="section-slide">
+  <h2>5 · 測試替身</h2>
+  <p>把時鐘、網路和資料庫換成你能控制的東西</p>
+</section>
+
+<section>
+  <h2>把依賴傳進來</h2>
+  <div class="cols">
+    <div>
+      <h4 class="bad">難以測試</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open():
+    return 9 &lt;= datetime.now().hour &lt; 17
+      </code></pre>
+      <p class="smaller">答案取決於你何時執行測試。在 10:00 寫的測試到 18:00 就會失敗。</p>
+    </div>
+    <div>
+      <h4 class="good">易於測試</h4>
+      <pre><code class="language-python" data-trim>
+def is_store_open(now: datetime) -> bool:
+    return 9 &lt;= now.hour &lt; 17
+
+assert is_store_open(datetime(2026, 3, 1, 16, 59))
+assert not is_store_open(datetime(2026, 3, 1, 17, 0))
+      </code></pre>
+      <p class="smaller">由呼叫者提供時間。邊界(16:59、17:00)就變成一行的測試。</p>
+    </div>
+  </div>
+  <aside class="notes">依賴是程式碼需要從自身之外獲得的任何東西,例如時鐘。datetime.now() 讀取真實的當前時間,每次執行都不同;把時間作為引數傳入,就讓測試可以自己選擇時間。</aside>
+</section>
+
+<section>
+  <h2>樁、偽實現和模擬物件</h2>
+  <div id="graph-doubles"></div>
+  <aside class="notes">通俗地說:測試替身是真實元件的替身。樁返回預先準備好的答案,偽實現是可用的簡化版本(例如用記憶體中的字典代替資料庫),模擬物件記錄自己被如何呼叫,讓測試可以檢查。</aside>
+</section>
+
+<section>
+  <h2>演示:一個偽實現和一個模擬物件,都是真實的</h2>
+  <div class="cols">
+    <pre class="smaller"><code class="language-python" data-trim>
+class FakeMailer:                 # fake
+    def __init__(self): self.outbox = []
+    def send(self, to, body):
+        self.outbox.append((to, body))
+
+TODAY = date(2026, 3, 1)          # stub "today"
+USERS = [
+  {"email": "a@x.org", "expires": date(2026, 3, 8)},  # day 7
+  {"email": "b@x.org", "expires": date(2026, 3, 9)},  # day 8
+]
+
+def test_fake():
+    mailer = FakeMailer()
+    assert send_reminders(USERS, TODAY, mailer) == 1
+    assert mailer.outbox == [("a@x.org", "Your subscription expires soon")]
+
+def test_mock():
+    mailer = Mock()
+    send_reminders(USERS, TODAY, mailer)
+    mailer.send.assert_called_once_with(
+        "a@x.org", "Your subscription expires soon")
+    </code></pre>
+    <div>
+      <div id="term-doubles"></div>
+      <p class="smaller">第 7 天與第 8 天是邊界。有了樁化的日期,它是一個確定性的測試,而不是隻在某些天才通過的測試。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>過度模擬</h2>
+  <div class="cols">
+    <pre><code class="language-python" data-trim>
+def test_checkout(mocker):
+    mocker.patch("shop.price_of", return_value=500)
+    mocker.patch("shop.apply_tax", return_value=540)
+    mocker.patch("shop.charge_card", return_value=True)
+    assert checkout(cart) is True
+    shop.apply_tax.assert_called_once()
+    </code></pre>
+    <div class="smaller">
+      <p>每個協作者都被替換了,包括<b>我們自己的</b>定價和稅務邏輯。</p>
+      <ul class="crosses tight">
+        <li>稅務有缺陷?照樣通過:<code>apply_tax</code> 被模擬了。</li>
+        <li>重構成內聯計算稅?會失敗,儘管行為完全相同。</li>
+      </ul>
+      <div class="callout">要問:<b>如果真實行為壞了,這個測試會失敗嗎?</b>優先使用真實物件和偽實現;只對真正的外部邊界(支付服務商)使用模擬。</div>
+    </div>
+  </div>
+  <aside class="notes">mocker.patch 在測試期間用一個模擬物件替換指定名字的函式。協作者是這段程式碼所呼叫的另一段程式碼。</aside>
+</section>
+
+<!-- ============================================================ COVERAGE -->
+<section class="section-slide">
+  <h2>6 · 覆蓋率</h2>
+  <p>它告訴你什麼<i>沒有</i>被測試。它無法告訴你什麼<i>被檢查</i>過。</p>
+</section>
+
+<section>
+  <h2>實測的行覆蓋率</h2>
+  <p class="smaller">兩個套件實際執行了 <code>shipping_cost</code> 的哪些行(真實的跟蹤)。</p>
+  <div id="trace-cov"></div>
+  <aside class="notes">第二個套件是 AI 在被要求“高覆蓋率”時會產出的那種:它在每個區域都呼叫函式,斷言只是“> 0”之類。每一條可執行語句都運行了。下一張幻燈片:它能發現多少缺陷。“被執行”指該行在測試期間至少執行過一次。跟蹤(trace)是這次執行的逐步記錄。</aside>
+</section>
+
+<section>
+  <h2>行覆蓋率與分支覆蓋率</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>行覆蓋率:</b>被執行的行所佔的比例。</p>
+      <p><b>分支覆蓋率:</b>被執行的判定結果所佔的比例:每個 <code>if</code> 既要為真<i>又</i>要為假。</p>
+      <pre><code class="language-python" data-trim>
+if express:
+    cost *= 2
+return cost
+      </code></pre>
+      <p>一個帶 <code>express=True</code> 的測試會執行全部三行(行覆蓋率 100%),卻從不走假分支(分支覆蓋率 50%)。</p>
+    </div>
+    <div class="callout warn smaller">
+      兩者都不衡量結果是否<b>被檢查</b>。一個呼叫了每個函式卻不做任何斷言的測試,覆蓋率是 100%。用 <code>pytest --cov --cov-branch</code> 找出未測試的程式碼,再用變異測試來評判測試。
+    </div>
+  </div>
+  <aside class="notes">分支是 if 語句可能走向的一種方式(真或假)。pytest --cov 是通過 pytest-cov 外掛報告覆蓋率的命令;--cov-branch 增加分支測量。</aside>
+</section>
+
+<!-- ============================================================ MUTATION -->
+<section class="section-slide">
+  <h2>7 · 變異測試</h2>
+  <p>如果我植入一個小缺陷,我的測試會發現嗎?</p>
+</section>
+
+<section>
+  <h2>它如何工作</h2>
+  <div id="graph-mutation"></div>
+  <aside class="notes">變異體(mutant)是帶有一個故意植入的小缺陷(例如把 <= 改成 <)的程式碼副本。“被殺死”指至少有一個測試在它上面失敗,這是好事;“存活”指所有測試仍然通過,意味著測試漏掉了一個貌似合理的缺陷。</aside>
+</section>
+
+<section>
+  <h2>演示:起始套件</h2>
+  <div id="term-mutants"></div>
+  <aside class="notes">run_mutants.py 在兩個起始測試上的真實輸出。兩個測試,殺死三個。run_mutants.py 是實驗資料夾中的一個小型 Python 程式:你在終端中用 python3 run_mutants.py 執行它(模組 04)。</aside>
+</section>
+
+<section>
+  <h2>三個套件,十四個缺陷</h2>
+  <p class="smaller">來自 <code>run_mutants.py</code> 的真實結果。 <span class="tag green">被殺死</span> <span class="tag red">存活</span></p>
+  <div id="cells-mut"></div>
+</section>
+
+<section>
+  <h2>等價變異體</h2>
+  <p class="smaller">把 <code>elif weight_kg &lt;= 5:</code> 改成 <code>elif weight_kg &lt; 5:</code>。程式碼不同了。行為呢?</p>
+  <div id="cells-equiv"></div>
+  <aside class="notes">等價變異體改變了程式碼,但不改變其行為(這裡重量恰好為 5 時兩種寫法費用相同),所以沒有測試能殺死它,它不計入得分。</aside>
+</section>
+
+<section>
+  <h2>被殺死的變異體是什麼樣子</h2>
+  <div id="term-fail"></div>
+  <aside class="notes">針對“費用被加急翻倍”變異體執行基於規格的套件得到的真實 pytest 輸出。引數化的名字準確告訴你是決策表的哪一行發現了它。</aside>
+</section>
+
+<section>
+  <h2>變異得分的實際應用</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>得分</b> = 被殺死數 ÷(總數 − 等價數)</li>
+      <li>每個存活者都是一個你的測試看不到的、貌似合理的缺陷。寫出能殺死它的測試。</li>
+      <li>工具:<b>mutmut</b>(Python)、<b>Stryker</b>(JS/TS)、<b>PIT</b>(Java)。它們會自動生成數百個變異體。</li>
+      <li>在大型程式碼庫上很慢:只對改動的檔案執行,或在夜間執行</li>
+    </ul>
+    <div class="callout ok smaller">對於 AI 編寫的測試,變異得分是你能得到的最誠實的單一數字。覆蓋率獎勵呼叫程式碼;變異測試獎勵<b>檢查</b>程式碼。</div>
+  </div>
+</section>
+
+<!-- ============================================================ AI WORKFLOW -->
+<section class="section-slide">
+  <h2>8 · 藉助 AI 測試</h2>
+  <p>驗收測試歸你所有。AI 來寫程式碼。</p>
+</section>
+
+<section>
+  <h2>測試先行,AI 輔助</h2>
+  <div id="graph-tdd"></div>
+  <aside class="notes">TDD(測試驅動開發)指先寫測試,再寫程式碼直到測試通過。這裡是你編寫驗收測試,AI 編寫程式碼。</aside>
+</section>
+
+<section>
+  <h2>AI 輔助測試的規則</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>根據規格編寫或評審測試</b>,在實現之前或獨立於實現</li>
+      <li><b>作者分離:</b>不要讓寫了程式碼的那個會話根據程式碼推導測試。它帶著同樣的誤解。</li>
+      <li><b>保護測試:</b>告訴智慧體不要修改測試檔案;以格外懷疑的態度評審每一處測試差異</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>像讀程式碼一樣讀 AI 的測試:</b>每個預期值是否有規格依據?輸入是否觸及邊界?</li>
+      <li><b>保留迴歸測試:</b>你修復的每個缺陷,都要有一個本來能發現它的測試</li>
+      <li><b>度量:</b>用分支覆蓋率找出缺口,用變異得分評判強度</li>
+    </ul>
+  </div>
+  <aside class="notes">會話(session)是一次連續的 AI 對話。迴歸測試防止舊缺陷重新出現。作者分離指由誰來寫。</aside>
+</section>
+
+<section>
+  <h2>測試被削弱,出現在一個看起來很真實的差異中</h2>
+  <pre><code class="language-diff" data-trim data-line-numbers="4-5|8|12-15">
+--- a/test_shipping.py
++++ b/test_shipping.py
+ def test_express_international():
+-    assert shipping_cost(1, "DE", express=True) == 2500
++    assert shipping_cost(1, "DE", express=True) == 4000
+
++@pytest.mark.skip(reason="flaky")
+ def test_rejects_lowercase_country():
+     with pytest.raises(ValueError):
+         shipping_cost(1, "de")
+
+ def test_heavy_parcel():
+-    assert shipping_cost(7, "US") == 1000
++    try:
++        assert shipping_cost(7, "US") == 1000
++    except AssertionError:
++        pass
+  </code></pre>
+  <p class="smaller">智慧體被告知“修復失敗的測試”。它改了預期值、跳過了一個測試,還吞掉了一個斷言。所有測試都通過了。<b>拒絕整個差異。</b></p>
+  <aside class="notes">差異列出改動:以 - 開頭的行被刪除,以 + 開頭的行被新增。@pytest.mark.skip 告訴 pytest 忽略某個測試;try/except 捕獲錯誤並把它隱藏起來,所以這個斷言永遠不會失敗。</aside>
+</section>
+
+<section>
+  <h2>練習:評審這些 AI 編寫的測試</h2>
+  <div id="cells-review"></div>
+  <aside class="notes">同義反復指它重複程式碼自己的公式,所以只能與程式碼一致;弱指即使答案錯了斷言也會通過;被鎖定指它把程式碼當前(可能有缺陷)的輸出奉為標準。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何在這方面出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>檢測</th></tr>
+    <tr><td>預言來自程式碼</td><td><code>== 4000</code>,因為那就是有缺陷的程式碼返回的值</td><td>對照規格核對每個預期值</td></tr>
+    <tr><td>同義反復</td><td><code>f(x) == f(x)</code>,或與程式碼相同的公式</td><td>預言必須獨立</td></tr>
+    <tr><td>只走順利路徑</td><td>普通輸入;沒有邊界,沒有無效輸入</td><td>把測試對應到劃分表和邊界表上</td></tr>
+    <tr><td>弱斷言</td><td><code>is not None</code>、<code>&gt; 0</code>,或根本沒有斷言</td><td>讀每個斷言;變異測試</td></tr>
+    <tr><td>過度模擬</td><td>模擬自己的輔助函式;對呼叫順序做斷言</td><td>行為壞了它會失敗嗎?</td></tr>
+    <tr><td>削弱測試</td><td>改動預期值、<code>skip</code>、<code>try/except</code></td><td>評審測試的差異;禁止編輯測試</td></tr>
+    <tr><td>不確定性</td><td>真即時鍾、不帶種子的隨機數、網路</td><td>多次執行套件;用 grep 查詢 <code>now()</code></td></tr>
+    <tr><td>誇大的宣告</td><td>“這些測試覆蓋了所有邊界情形”</td><td>覆蓋率和變異得分</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>我們跳過什麼(以及原因)</h2>
+  <ul class="smaller">
+    <li><b>手工編寫大型套件:</b>AI 起草它們;你來設計、評審並衡量它們</li>
+    <li><b>形式化驗證:</b>對關鍵系統很有價值,在產品團隊中很少見。契約和性質能帶來其中大部分好處。</li>
+    <li><b>框架細節</b>(fixture 作用域、外掛):需要時再查</li>
+    <li><b>整合、端到端、契約、負載測試:</b>模組 16 和 21,屆時已經有可以整合的系統了</li>
+  </ul>
+  <aside class="notes">形式化驗證指用數學方法證明程式碼正確。契約測試檢查兩個服務對它們的介面是否達成一致;負載測試檢查在許多使用者同時使用時的行為。</aside>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>每個預期值都來自規格,推理過程清晰可見?</li>
+      <li>每個等價類都覆蓋,包括無效類?</li>
+      <li>每個邊界的兩側都測試了?</li>
+      <li>相互作用的規則被覆蓋(決策表、兩兩組合)?</li>
+      <li>每個斷言都足夠具體,以至於會失敗?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>確定性:沒有真即時鍾、網路、不帶種子的隨機性?</li>
+      <li>模擬僅限於真正的外部邊界?</li>
+      <li>是否有測試檔案被修改、跳過或削弱?</li>
+      <li>分支覆蓋率和變異得分如何?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>5.1 手工設計邊界與等價類測試</b><br>僅根據規格製作劃分表、邊界表和決策表。把起始套件從 3/14 提升到 14/14。</div>
+    <div class="callout lab smaller"><b>5.2 對 AI 測試做變異測試</b><br>由規格生成與由程式碼生成的 AI 測試,小模型與大模型。比較變異得分。</div>
+    <div class="callout lab smaller"><b>5.3 固化缺陷的測試</b><br>植入“費用被翻倍”的缺陷,看著 AI 寫出把它奉為標準的測試。</div>
+    <div class="callout lab smaller"><b>5.4(選做)基於性質的測試</b><br>為模組 02 的 <code>parse_duration</code> 編寫 Hypothesis 性質。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>哪一個單獨的輸入能殺死變異體 <code>if weight_kg &lt;= 1</code> → <code>&lt; 1</code>?</li>
+      <li class="fragment" data-fragment-index="1">一個套件有 100% 的行覆蓋率和 20% 的變異得分。這說明什麼?</li>
+      <li class="fragment" data-fragment-index="2">2 公斤、"FR"、加急的預期費用是多少?</li>
+      <li class="fragment" data-fragment-index="3">一個 AI 測試斷言 <code>shipping_cost(7, "US") == 800 + 100 * math.ceil(7 - 5)</code>。好還是不好?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 恰好 1 公斤:原始碼給出 500,變異體給出 800。(2) 測試運行了程式碼,卻很少檢查結果:弱斷言。(3) 800 × 2 + 1500 = 3100。(4) 同義反復:它重複了實現的公式,所以錯誤的公式會與自己一致。應該寫 <code>1000</code>,並把算式寫在註釋裡。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>測試是關於特定輸入的證據。<b>選擇輸入</b>是核心技能。</li>
+    <li>劃分、<b>邊界</b>、決策表和特殊值</li>
+    <li>預期答案<b>來自規格</b>。從程式碼派生出的測試會把它的缺陷固化下來。</li>
+    <li>使用獨立的預言:已知答案、性質、逆運算、參考實現、蛻變關係</li>
+    <li>覆蓋率顯示什麼沒有執行;<b>變異測試</b>顯示什麼沒有被檢查</li>
+    <li>注入時間和隨機性;<b>只對真正的外部邊界使用模擬</b></li>
+    <li>驗收測試歸你所有,讓測試的作者與程式碼的作者分離,仔細審視每一處測試差異</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { s: svgEl, esc } = Viz.util;
+  // The lab's spec, reimplemented to drive visualizations (matches lab/shipping.py).
+  function cost(w, country = 'US', express = false) {
+    if (w <= 0 || w > 30) return NaN;
+    let c = w <= 1 ? 500 : w <= 5 ? 800 : 800 + 100 * Math.ceil(+(w - 5).toFixed(9));
+    if (express) c *= 2;
+    if (country !== 'US') c += 1500;
+    return c;
+  }
+
+  // ---------------------------------------------------------------- test diagram
+  Viz.graph('#graph-test', {
+    width: 960, height: 330, directed: true, interval: 1600,
+    nodes: [
+      { id: 'in', x: 90, y: 110, shape: 'rect', w: 150, h: 56, label: '輸入', sub: '(0.5, "US")' },
+      { id: 'code', x: 330, y: 110, shape: 'rect', w: 180, h: 60, label: 'shipping_cost', sub: '被測程式碼' },
+      { id: 'out', x: 560, y: 110, shape: 'rect', w: 130, h: 56, label: '實際值', sub: '500' },
+      { id: 'spec', x: 330, y: 260, shape: 'rect', w: 180, h: 60, label: '預言', sub: '規格:≤ 1 公斤 → 500' },
+      { id: 'exp', x: 560, y: 260, shape: 'rect', w: 130, h: 56, label: '預期值', sub: '500' },
+      { id: 'cmp', x: 790, y: 185, shape: 'rect', w: 150, h: 60, label: 'assert ==', sub: '' },
+    ],
+    edges: [{ from: 'in', to: 'code' }, { from: 'code', to: 'out' }, { from: 'in', to: 'spec' }, { from: 'spec', to: 'exp' }, { from: 'out', to: 'cmp' }, { from: 'exp', to: 'cmp' }],
+    frames: [
+      { caption: '一個測試需要三樣東西:一個輸入、程式碼的實際輸出,以及來自別處的<b>預期</b>輸出' },
+      { nodes: { in: 'current' }, packets: [{ from: 'in', to: 'code', label: '0.5 公斤' }], caption: '用選定的輸入執行程式碼' },
+      { nodes: { code: 'current', out: 'blue' }, packets: [{ from: 'code', to: 'out', label: '500' }], caption: '它返回 500' },
+      { nodes: { spec: 'purple', exp: 'purple' }, packets: [{ from: 'spec', to: 'exp', label: '500' }], caption: '<b>預言</b>說明它<i>應該</i>返回什麼。這裡是:規格,手工計算。' },
+      { nodes: { cmp: { cls: 'ok', sub: '通過 ✓' } }, packets: [{ from: 'out', to: 'cmp', label: '500' }, { from: 'exp', to: 'cmp', label: '500', cls: 'purple' }], caption: '<b>斷言</b>比較二者。通過意味著:<i>在這個輸入上</i>是正確的。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- input space
+  (() => {
+    const R = 5, C = 20;
+    const bug = new Set(['3-14', '3-15']);
+    const tested = (k) => {
+      const all = [['0-2'], ['0-2', '2-6'], ['0-2', '2-6', '1-10', '4-1'], ['0-2', '2-6', '1-10', '4-1', '3-14']];
+      return new Set(all[k] || []);
+    };
+    const frame = (k, showBug, cap) => {
+      const t = tested(k);
+      return {
+        rows: Array.from({ length: R }, (_, r) => ({ label: '', cells: Array.from({ length: C }, (_, c) => {
+          const id = `${r}-${c}`;
+          const isBug = bug.has(id);
+          return { v: t.has(id) ? (isBug ? '✕' : '✓') : '', cls: t.has(id) ? (isBug ? 'bad' : 'ok') : showBug && isBug ? 'bad' : '' };
+        }) })), caption: cap };
+    };
+    Viz.cells('#cells-space', {
+      interval: 1600,
+      frames: [
+        frame(-1, false, '100 個可能的輸入(真實的空間是無限的)'),
+        frame(0, false, '一個測試通過'),
+        frame(1, false, '兩個測試通過'),
+        frame(2, false, '四個測試通過。這個函式正確嗎?'),
+        frame(2, true, '缺陷一直都在,藏在沒人試過的輸入裡(比如剛好高於 5 公斤的重量)'),
+        frame(3, true, '在<b>邊界</b>處選取的測試能發現它。選擇<i>測試哪些</i>輸入就是技能所在。'),
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- AAA trace
+  Viz.trace('#trace-aaa', {
+    code: `
+def test_express_doubles_base_cost_for_domestic():
+    # Arrange: set up inputs
+    weight, country = 1, "US"
+    # Act: call the code
+    cost = shipping_cost(weight, country, express=True)
+    # Assert: check the outcome
+    assert cost == 1000
+
+def test_express_international_fee_not_doubled():
+    cost = shipping_cost(1, "DE", express=True)
+    assert cost == 2500   # 500*2 + 1500`,
+    outputLabel: 'pytest',
+    frames: [
+      { line: 3, vars: { weight: 1, country: "'US'" }, caption: '<b>Arrange</b>:輸入,命名得讓測試讀起來像規格' },
+      { line: 5, vars: { weight: 1, country: "'US'", cost: 1000 }, caption: '<b>Act</b>:對被測程式碼恰好呼叫一次' },
+      { line: 7, vars: { weight: 1, country: "'US'", cost: 1000 }, out: '.', caption: '<b>Assert</b>:1000 == 1000(規格:基礎 500,加急翻倍)' },
+      { line: 10, vars: { cost: 2500 }, out: '.', caption: '第二個測試,針對正確的程式碼' },
+      { line: 11, vars: { cost: 2500 }, out: '..\n2 passed', caption: '2500 = 500 × 2 + 1500。費用在翻倍之後再加。' },
+      { line: 10, vars: { cost: 4000 }, out: '.', caption: '現在針對“費用被加急翻倍”的缺陷執行……' },
+      { line: 11, vars: { cost: 4000 }, out: '.F\nE   AssertionError: assert 4000 == 2500', error: 'assert 4000 == 2500', caption: '失敗資訊會指出測試名並顯示兩個值。好的名字讓失敗不言自明。' },
+    ],
+  });
+
+  Viz.terminal('#term-param', {
+    title: 'pytest -v', interval: 1400,
+    steps: [
+      { cmd: 'python3 -m pytest -v test_spec.py', out: 'test_base_cost_by_weight[0.01-500] PASSED\ntest_base_cost_by_weight[1-500] PASSED\ntest_base_cost_by_weight[1.01-800] PASSED\ntest_base_cost_by_weight[5-800] PASSED\ntest_base_cost_by_weight[5.1-900] PASSED\ntest_base_cost_by_weight[6.0-900] PASSED\n…\n20 passed in 0.01s', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- number line (custom)
+  function numberLine(sel, frames) {
+    const dom = [-0.6, 0, 1, 5, 6.2, 29.6, 30, 30.7];
+    const xs = [40, 120, 300, 520, 700, 790, 860, 930];
+    const X = (w) => {
+      for (let k = 0; k < dom.length - 1; k++) if (w <= dom[k + 1] || k === dom.length - 2) {
+        const t = (w - dom[k]) / (dom[k + 1] - dom[k]);
+        return xs[k] + t * (xs[k + 1] - xs[k]);
+      }
+    };
+    const regions = [
+      { id: 'inv1', a: -0.6, b: 0, label: '無效 ≤ 0', color: '#fee2e2', text: '#dc2626' },
+      { id: 't1', a: 0, b: 1, label: '(0, 1] → 500', color: '#dbe7ff', text: '#2563eb' },
+      { id: 't2', a: 1, b: 5, label: '(1, 5] → 800', color: '#d1fae5', text: '#059669' },
+      { id: 't3', a: 5, b: 30, label: '(5, 30] → 800 + 100/不足一公斤按一公斤計', color: '#ede9fe', text: '#7c3aed' },
+      { id: 'inv2', a: 30, b: 30.7, label: '> 30', color: '#fee2e2', text: '#dc2626' },
+    ];
+    return Viz.custom(sel, {
+      frames, interval: 1500,
+      init(stage) {
+        const svg = svgEl('svg', { viewBox: '0 0 960 320', class: 'nl-svg' });
+        this.regionEls = {};
+        regions.forEach((r) => {
+          const g = svgEl('g', { class: 'region off' });
+          g.append(svgEl('rect', { x: X(r.a), y: 120, width: X(r.b) - X(r.a), height: 46, fill: r.color, rx: 4 }));
+          const t = svgEl('text', { x: (X(r.a) + X(r.b)) / 2, y: 106, 'text-anchor': 'middle', class: 'rlabel', fill: r.text, style: `fill:${r.text}` });
+          t.textContent = r.label; g.append(t);
+          svg.append(g); this.regionEls[r.id] = g;
+        });
+        svg.append(svgEl('line', { class: 'axis', x1: 30, y1: 166, x2: 940, y2: 166 }));
+        const brk = svgEl('text', { x: (X(6.2) + X(29.6)) / 2, y: 172, 'text-anchor': 'middle', style: 'font:800 22px var(--font);fill:#64748b' }); brk.textContent = '≈'; svg.append(brk);
+        [0, 1, 5, 6, 30].forEach((v) => {
+          const g = svgEl('g', { class: 'tick' });
+          g.append(svgEl('line', { x1: X(v), y1: 160, x2: X(v), y2: 174, stroke: '#64748b', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: X(v), y: 192, 'text-anchor': 'middle' }); t.textContent = v; g.append(t);
+          svg.append(g);
+        });
+        this.ptLayer = svgEl('g'); svg.append(this.ptLayer);
+        stage.append(svg);
+      },
+      render(f) {
+        regions.forEach((r) => this.regionEls[r.id].classList.toggle('off', !(f.regions || []).includes(r.id)));
+        this.ptLayer.innerHTML = '';
+        const pts = f.points || [];
+        pts.forEach((p, k) => {
+          const g = svgEl('g', { class: 'pt' });
+          const x = X(p.w);
+          const near = (q) => q && Math.abs(X(q.w) - x) < 40;
+          const anchor = near(pts[k + 1]) ? 'end' : near(pts[k - 1]) ? 'start' : 'middle';
+          const lvl = anchor === 'middle' ? 0 : 1;
+          const tx = anchor === 'end' ? x - 4 : anchor === 'start' ? x + 4 : x;
+          const color = p.cls === 'bad' ? '#dc2626' : p.cls === 'hl' ? '#d97706' : '#1d2433';
+          const y = 236 + lvl * 34 + (anchor === 'start' ? 34 : 0);
+          g.append(svgEl('line', { x1: x, y1: 166, x2: x, y2: y - 4, stroke: color, 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+          g.append(svgEl('circle', { cx: x, cy: 166, r: 7, fill: color, stroke: '#fff', 'stroke-width': 2 }));
+          const t = svgEl('text', { x: tx, y, 'text-anchor': anchor }); t.textContent = p.label != null ? p.label : p.w; t.style.fill = color;
+          g.append(t);
+          svgEl && this.ptLayer.append(g);
+        });
+      },
+    });
+  }
+  numberLine('#nl-partition', [
+    { regions: [], caption: '規格中的 <code>weight_kg</code>' },
+    { regions: ['t1', 't2', 't3'], caption: '三個<b>有效</b>類:規格對每一類的計算方式不同' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: '兩個<b>無效</b>類:必須丟擲 ValueError' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: -0.3, label: '-1 → 錯誤', cls: 'bad' }, { w: 0.5, label: '0.5 → 500' }, { w: 3, label: '3 → 800' }, { w: 12, label: '12 → 1500' }, { w: 30.4, label: '31 → 錯誤', cls: 'bad' }], caption: '每類一個代表:5 個測試。必要,但不充分。缺陷藏在邊緣。' },
+  ]);
+  numberLine('#nl-boundary', [
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], caption: '類與類之間的每個邊界,都是 <code>&lt;</code> 與 <code>&lt;=</code> 有區別的地方' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 錯誤', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }], caption: '下限:0(無效)和 0.01(有效)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 錯誤', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }], caption: '1 公斤:恰好在(500)與剛好高於(800)' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 錯誤', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }], caption: '5 公斤,以及“不足一公斤按一公斤計”規則自己的邊界 6.0 / 6.01' },
+    { regions: ['inv1', 't1', 't2', 't3', 'inv2'], points: [{ w: 0, label: '0 → 錯誤', cls: 'bad' }, { w: 0.06, label: '0.01 → 500', cls: 'hl' }, { w: 1, label: '1 → 500' }, { w: 1.12, label: '1.01 → 800', cls: 'hl' }, { w: 5, label: '5 → 800' }, { w: 5.12, label: '5.01 → 900', cls: 'hl' }, { w: 6, label: '6.0 → 900' }, { w: 6.15, label: '6.01 → 1000', cls: 'hl' }, { w: 30, label: '30 → 3300' }, { w: 30.35, label: '30.01 → 錯誤', cls: 'bad' }], caption: '上限:30(有效,800 + 100 × 25 = 3300)和 30.01(無效)。十個邊界測試。' },
+  ]);
+
+  Viz.plot('#plot-cost', {
+    x: [0, 30], y: [0, 5000], samples: 900, interval: 1600, xlabel: '重量(公斤)', ylabel: '費用(美分)',
+    series: [
+      { label: 'US,標準', f: (w) => cost(w), color: 0, caption: '平坦,在 1 公斤處跳變,平坦到 5 公斤,然後每個不足一公斤按一公斤計的部分 +100' },
+      { label: 'US,加急', f: (w) => cost(w, 'US', true), color: 1, caption: '加急使每一檔都翻倍' },
+      { label: 'DE,加急', f: (w) => cost(w, 'DE', true), color: 4, dashed: true, caption: '國際件:加急曲線恰好上移 1500。這就是規則 5 的圖示。“費用被翻倍”的缺陷會使它上移 3000。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- country cells
+  (() => {
+    const cases = [
+      ['"US"', '有效,國內', '500', 'ok'],
+      ['"DE"', '有效,國際', '2000', 'ok'],
+      ['"us"', '無效:小寫', 'ValueError', 'bad'],
+      ['"USA"', '無效:3 個字母', 'ValueError', 'bad'],
+      ['"U1"', '無效:不是字母', 'ValueError', 'bad'],
+      ['""', '無效:空', 'ValueError', 'bad'],
+      ['"ÉS"', '??? 非 ASCII 字母', '2000', 'hl'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, cls, res, color], j) => ({ label: '', cells: [{ v: c, w: 2, cls: j === k ? 'cur' : '' }, { v: j < k ? cls : '', w: 4 }, { v: j < k ? res : '?', w: 2, cls: j < k ? color : 'empty' }] })),
+        caption: k === 0 ? 'shipping_cost(1, country)' : k === cases.length ? '<b>“ÉS”被接受了</b>:Python 的 isupper() 和 isalpha() 允許任何 Unicode 字母。規格是這個意思嗎?測試暴露了歧義;由人來決定。' : '',
+      });
+    }
+    Viz.cells('#cells-country', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- decision table
+  (() => {
+    const rows = [[false, false], [true, false], [false, true], [true, true]];
+    const head = { label: '', cells: [{ v: '加急', w: 2, cls: 'ghost' }, { v: '國際件', w: 2, cls: 'ghost' }, { v: '預期值(1 公斤)', w: 4, cls: 'ghost' }] };
+    const calc = (e, i) => (e && i ? '500 × 2 + 1500 = 2500' : e ? '500 × 2 = 1000' : i ? '500 + 1500 = 2000' : '500');
+    const frames = [];
+    for (let k = 0; k <= 4; k++) {
+      frames.push({
+        rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? '是' : '否', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: i ? '是' : '否', w: 2, cls: j === k - 1 ? 'cur' : '' }, { v: j < k ? calc(e, i) : '', w: 4, cls: j < k ? (j === 3 ? 'ok' : 'blue') : 'empty' }] }))),
+        caption: k === 0 ? '兩條是/否規則 → 四種組合' : k === 4 ? '最後一行才是關鍵……' : '',
+      });
+    }
+    frames.push({
+      rows: [head].concat(rows.map(([e, i], j) => ({ label: '', cells: [{ v: e ? '是' : '否', w: 2 }, { v: i ? '是' : '否', w: 2 }, { v: calc(e, i), w: 4, cls: j === 3 ? 'ok' : 'blue' }] })), [{ label: '順序錯誤', cells: [{ v: '', w: 2, cls: 'ghost' }, { v: '', w: 2, cls: 'ghost' }, { v: '(500 + 1500) × 2 = 4000', w: 4, cls: 'bad' }], note: '✕' }]),
+      caption: '在翻倍<i>之前</i>加費用的實現會得到 4000。只有“是/是”那一行能發現它。',
+    });
+    Viz.cells('#cells-decision', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- pairwise
+  (() => {
+    const pw = [['US', '≤1', 'F'], ['US', '1–5', 'T'], ['US', '>5', 'F'], ['DE', '≤1', 'T'], ['DE', '1–5', 'F'], ['DE', '>5', 'T'], ['JP', '≤1', 'F'], ['JP', '1–5', 'T'], ['JP', '>5', 'T']];
+    const pairs = { 'country×tier': [0, 1], 'country×express': [0, 2], 'tier×express': [1, 2] };
+    const frames = [{ rows: pw.map((r) => ({ label: '', cells: r.map((v) => ({ v })) })), caption: '9 個測試而不是 18 個' }];
+    Object.entries(pairs).forEach(([name, [a, b]]) => {
+      const seen = new Set(pw.map((r) => r[a] + '|' + r[b]));
+      frames.push({ rows: pw.map((r) => ({ label: '', cells: r.map((v, k) => ({ v, cls: k === a || k === b ? 'blue' : 'dim' })) })), caption: `每一對 <b>${name}</b> 至少出現一次:覆蓋了 ${seen.size} 個不同的對` });
+    });
+    Viz.cells('#cells-pairwise', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- locked-in oracle
+  Viz.graph('#graph-locked', {
+    width: 960, height: 330, directed: true, interval: 1700,
+    nodes: [
+      { id: 'bug', x: 120, y: 90, shape: 'rect', w: 190, h: 60, label: '有缺陷的程式碼', sub: '費用在翻倍之前新增' },
+      { id: 'ai', x: 420, y: 90, shape: 'rect', w: 170, h: 60, label: 'AI', sub: '“為這段程式碼寫測試”' },
+      { id: 'test', x: 720, y: 90, shape: 'rect', w: 230, h: 60, label: '測試', sub: '== 4000' },
+      { id: 'fix', x: 120, y: 250, shape: 'rect', w: 190, h: 60, label: '修復後的程式碼', sub: '符合規格' },
+      { id: 'res', x: 720, y: 250, shape: 'rect', w: 230, h: 60, label: '結果', sub: '' },
+    ],
+    edges: [{ from: 'bug', to: 'ai' }, { from: 'ai', to: 'test' }, { from: 'test', to: 'res', id: 'tr' }, { from: 'fix', to: 'res' }],
+    frames: [
+      { nodes: { bug: 'bad', fix: { hidden: true }, res: { hidden: true } }, caption: '程式碼有缺陷:1 公斤、DE、加急返回 4000,而不是 2500' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'bug', to: 'ai', label: '程式碼', cls: 'bad' }], caption: 'AI 拿到的是程式碼,而不是規格' },
+      { nodes: { test: 'amber' }, packets: [{ from: 'ai', to: 'test', label: '預期值 = 4000', cls: 'purple' }], caption: '它算出程式碼會返回什麼,並把它寫成“預期值”' },
+      { nodes: { res: { hidden: false, cls: 'ok', sub: '通過 ✓(針對有缺陷的程式碼)' } }, caption: '測試通過了。它現在在<b>保護這個缺陷</b>。' },
+      { nodes: { fix: { hidden: false, cls: 'ok' }, bug: 'down', res: { cls: 'bad', sub: '在修復後失敗 ✕' } }, packets: [{ from: 'fix', to: 'res', label: '2500', cls: 'ok' }], caption: '有人修復了程式碼。測試失敗了,於是這個“修復”看起來像是迴歸,並被回退。' },
+    ],
+  });
+
+  Viz.terminal('#term-locked', {
+    title: 'pytest', interval: 1700,
+    steps: [
+      { comment: 'test_locked.py:  assert shipping_cost(1, "DE", express=True) == 4000', cmd: 'cd bug && python3 -m pytest -q test_locked.py', out: '.                                        [100%]\n1 passed in 0.00s', cls: 'ok', caption: '針對有缺陷的程式碼:綠色(通過)' },
+      { cmd: 'cd ../lab && python3 -m pytest -q --tb=line test_locked.py', out: '/private/tmp/slides-05/lab/test_locked.py:4: AssertionError: assert 2500 == 4000\nFAILED test_locked.py::test_express_international - AssertionError: assert 25...\n1 failed in 0.00s', cls: 'err', caption: '針對正確的實驗程式碼:紅色(失敗)。錯的是測試,不是程式碼。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- shrinking (illustrative)
+  Viz.cells('#cells-shrink', {
+    title: '收縮(示意)', interval: 1400,
+    frames: [
+      { rows: [{ label: '失敗的', cells: [{ v: 'w1=17.38', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: '假設一個有缺陷的版本在一對隨機值上失敗' },
+      { rows: [{ label: '嘗試', cells: [{ v: 'w1=8.0', w: 3, cls: 'bad' }, { v: 'w2=4.91', w: 3, cls: 'bad' }] }], caption: '庫會嘗試仍然失敗的更簡單的值……' },
+      { rows: [{ label: '嘗試', cells: [{ v: 'w1=5.5', w: 3, cls: 'bad' }, { v: 'w2=5.0', w: 3, cls: 'bad' }] }], caption: '……更小、更接近……' },
+      { rows: [{ label: '最小的', cells: [{ v: 'w1=5.01', w: 3, cls: 'hl' }, { v: 'w2=5.0', w: 3, cls: 'hl' }] }], caption: '最小反例:恰好在 5 公斤邊界上。現在缺陷一目瞭然。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- doubles
+  Viz.graph('#graph-doubles', {
+    width: 960, height: 380, directed: true, side: true, interval: 1800,
+    nodes: [
+      { id: 'fn', x: 330, y: 190, shape: 'rect', w: 200, h: 70, label: 'send_reminders', sub: '被測程式碼' },
+      { id: 'clock', x: 90, y: 70, shape: 'rect', w: 150, h: 54, label: '系統時鐘', sub: 'today = ?' },
+      { id: 'smtp', x: 640, y: 70, shape: 'rect', w: 160, h: 54, label: '真實 SMTP', sub: '會發送郵件!' },
+      { id: 'db', x: 640, y: 310, shape: 'db', w: 160, h: 70, label: '使用者資料庫', sub: '' },
+    ],
+    edges: [{ from: 'clock', to: 'fn' }, { from: 'fn', to: 'smtp' }, { from: 'db', to: 'fn' }],
+    frames: [
+      { side: '真實的依賴會讓測試<b>緩慢、不穩定且危險</b>:日期每天都在變,而一次測試執行可能會給真實客戶發郵件。', caption: '測試無法控制的三個依賴' },
+      { nodes: { clock: { cls: 'blue', label: '樁時鐘', sub: '始終是 2026-03-01' } }, side: '<b>樁(stub)</b>:返回預先準備好的答案。<br>這裡:一個固定的日期,作為 <code>today</code> 傳入。', caption: '樁:預先準備好的答案' },
+      { nodes: { db: { cls: 'ok', label: '偽實現:列表', sub: '[user a, user b]' } }, side: '<b>偽實現(fake)</b>:一個可用但經過簡化的實現。<br>這裡:用 Python 列表代替資料庫;或者一個帶 <code>outbox</code> 的記憶體郵件傳送器。', caption: '偽實現:能用,但很簡單' },
+      { nodes: { smtp: { cls: 'purple', label: '模擬郵件傳送器', sub: '記錄呼叫' } }, packets: [{ from: 'fn', to: 'smtp', label: 'send(a@x.org)', cls: 'purple' }], side: '<b>模擬物件(mock)</b>:記錄自己被如何呼叫,讓測試可以對呼叫做斷言。<br><code>mailer.send.assert_called_once_with(…)</code>', caption: '模擬物件:驗證互動' },
+      { side: '只對<b>真正的外部邊界</b>(郵件、支付、第三方 API)使用模擬。我們自己的邏輯應當真實執行。', caption: '現在測試又快、又確定、又安全' },
+    ],
+  });
+
+  Viz.terminal('#term-doubles', {
+    title: 'pytest', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_reminders.py', out: '2 passed in 0.02s', cls: 'ok', caption: '真實執行。兩種替身驗證的是同一個邊界。' }],
+  });
+
+  // ---------------------------------------------------------------- coverage trace
+  const SHIP = `
+def shipping_cost(weight_kg, country, express=False):
+    if weight_kg <= 0 or weight_kg > 30:
+        raise ValueError(...)
+    if len(country) != 2 or not country.isalpha() or not country.isupper():
+        raise ValueError(...)
+
+    if weight_kg <= 1:
+        cost = 500
+    elif weight_kg <= 5:
+        cost = 800
+    else:
+        cost = 800 + 100 * math.ceil(weight_kg - 5)
+
+    if express:
+        cost *= 2
+    if country != "US":
+        cost += 1500
+    return cost`;
+  Viz.trace('#trace-cov', {
+    code: SHIP, varsLabel: '套件', interval: 2000,
+    frames: [
+      { line: [], vars: { suite: "'starter (2 tests)'" }, caption: '起始套件:<code>(0.5, "US")</code> == 500,以及 <code>(0, "US")</code> 丟擲異常' },
+      { line: [2, 3, 4, 7, 8, 14, 16, 18], vars: { suite: "'starter (2 tests)'", 'lines run': '8 of 15', 'mutants killed': '3 / 14' }, caption: '高亮的是:被執行的行。第 2 檔、第 3 檔、加急和費用都從未執行過。覆蓋率正確地指出了缺口。' },
+      { line: [], vars: { suite: "'AI \"high coverage\" (5 tests)'" }, caption: '一個 AI 套件:重量 0.5、2、7;DE 加急;兩個無效輸入。斷言類似 <code>&gt; 0</code>。' },
+      { line: [2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18], vars: { suite: "'AI \"high coverage\" (5 tests)'", 'lines run': 'every statement', 'mutants killed': '3 / 14' }, caption: '<b>每條語句都運行了。</b>變異得分:仍然是 3 / 14。它運行了程式碼,卻沒有檢查程式碼。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation diagram
+  Viz.graph('#graph-mutation', {
+    width: 960, height: 360, directed: true, interval: 1700,
+    nodes: [
+      { id: 'orig', x: 110, y: 180, shape: 'rect', w: 180, h: 64, label: '原始程式碼', sub: 'if weight_kg <= 1:' },
+      { id: 'm', x: 400, y: 180, shape: 'rect', w: 180, h: 64, label: '變異體', sub: 'if weight_kg < 1:' },
+      { id: 'tests', x: 650, y: 180, shape: 'rect', w: 150, h: 64, label: '你的測試' },
+      { id: 'k', x: 860, y: 90, shape: 'pill', w: 150, h: 48, label: '被殺死 ✓', sub: '' },
+      { id: 'sv', x: 860, y: 270, shape: 'pill', w: 150, h: 48, label: '存活 ✕' },
+    ],
+    edges: [{ from: 'orig', to: 'm', label: '一處小改動' }, { from: 'm', to: 'tests' }, { from: 'tests', to: 'k', label: '有測試失敗' }, { from: 'tests', to: 'sv', label: '全部通過' }],
+    frames: [
+      { nodes: { k: { hidden: true }, sv: { hidden: true }, m: { hidden: true } }, caption: '從你的測試能通過的程式碼開始' },
+      { nodes: { m: { hidden: false, cls: 'amber' } }, packets: [{ from: 'orig', to: 'm', label: '<= → <', cls: 'amber' }], caption: '製造一個<b>變異體</b>:一個貌似合理的缺陷,就像程式設計師(或 AI)會犯的那樣' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'm', to: 'tests', label: '執行' }], caption: '針對變異體執行整個套件' },
+      { nodes: { k: { hidden: false, cls: 'ok' }, tests: '' }, edges: { 'tests-k': 'ok' }, packets: [{ from: 'tests', to: 'k', label: '1 公斤處的測試失敗', cls: 'ok' }], caption: '如果有測試失敗,變異體就被<b>殺死</b>:你的測試本來就能發現這個缺陷' },
+      { nodes: { sv: { hidden: false, cls: 'bad' }, k: { cls: '' } }, edges: { 'tests-k': '', 'tests-sv': 'bad' }, packets: [{ from: 'tests', to: 'sv', label: '起始套件:全部通過', cls: 'bad' }], caption: '如果所有測試都通過,它就<b>存活</b>了:一個你的測試看不到的真實缺陷。起始套件從未嘗試恰好 1 公斤。' },
+    ],
+  });
+
+  Viz.terminal('#term-mutants', {
+    title: 'python3 run_mutants.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 run_mutants.py', outHtml: '<span class="g">killed  </span>  allow zero weight\n<span class="r">SURVIVED</span>  reject exactly 30 kg\n<span class="r">SURVIVED</span>  1 kg boundary moved\n<span class="r">SURVIVED</span>  5 kg boundary moved to 6 kg\n<span class="r">SURVIVED</span>  round down instead of up\n<span class="r">SURVIVED</span>  wrong per-kg rate\n<span class="r">SURVIVED</span>  wrong mid-tier base\n<span class="r">SURVIVED</span>  express ignored\n<span class="g">killed  </span>  express inverted\n<span class="g">killed  </span>  international check inverted\n<span class="r">SURVIVED</span>  wrong international fee\n<span class="r">SURVIVED</span>  lowercase country accepted\n<span class="r">SURVIVED</span>  country length unchecked\n<span class="r">SURVIVED</span>  fee doubled by express\n\nEquivalent mutants (not scored):\n<span class="d">SURVIVED  5 kg boundary made strict</span>\n\n<span class="y">Mutation score: 3/14 killed</span>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- mutation matrix (real results)
+  (() => {
+    const names = ['allow zero weight', 'reject exactly 30 kg', '1 kg boundary moved', '5 kg boundary → 6 kg', 'round down not up', 'wrong per-kg rate', 'wrong mid-tier base', 'express ignored', 'express inverted', 'intl check inverted', 'wrong intl fee', 'lowercase accepted', 'length unchecked', 'fee doubled by express'];
+    const suites = [
+      ['起始(2 個測試)', [1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0]],
+      ['AI,運行了每一行(5 個)', [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]],
+      ['根據規格(20 個)', Array(14).fill(1)],
+    ];
+    const frames = [{ rows: [{ label: '變異體編號', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n]) => ({ label: n, cells: names.map(() => ({ v: '' })) }))), caption: '來自 lab/run_mutants.py 的 14 個植入缺陷(名字見上一張幻燈片)' }];
+    suites.forEach((_, upto) => {
+      frames.push({
+        rows: [{ label: '變異體編號', cells: names.map((_, k) => ({ v: k + 1, cls: 'ghost' })) }].concat(suites.map(([n, r], j) => ({ label: n, cells: r.map((x) => (j <= upto ? { v: x ? '✓' : '✕', cls: x ? 'ok' : 'bad' } : { v: '' })), note: j <= upto ? `${r.reduce((a, b) => a + b, 0)}/14` : '' }))),
+        caption: ['起始套件:3/14', '運行了每一行的 AI 套件:同樣是 3/14(但是不同的 3 個!)', '根據規格設計:劃分 + 邊界 + 決策表 = 14/14'][upto],
+      });
+    });
+    frames.push(Object.assign({}, frames[3], { caption: '變異體 14(“費用被加急翻倍”)在除決策表那一行之外的所有測試面前都存活。變異體 3 需要一個恰好 1 公斤的測試。', pointers: [{ row: 0, col: 2, label: '邊界', cls: 'amber' }, { row: 0, col: 13, label: '決策', cls: 'amber' }] }));
+    Viz.cells('#cells-mut', { frames, interval: 2000 });
+  })();
+
+  // ---------------------------------------------------------------- equivalent mutant
+  Viz.cells('#cells-equiv', {
+    interval: 1800,
+    frames: [
+      { rows: [{ label: '重量', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: '原始', cells: ['800', '800', '900'] }, { label: '變異體', cells: ['?', '?', '?'] }], caption: '只有輸入 5 走了不同的路徑。每個版本在那裡返回什麼?' },
+      { rows: [{ label: '重量', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: '原始', cells: ['800', { v: '800', sub: 'elif 分支' }, '900'] }, { label: '變異體', cells: ['800', { v: '800', sub: 'else: 800 + 100·ceil(0)', cls: 'ok' }, '900'] }], caption: '變異體在 5 公斤時:落入 <code>else</code>,計算 800 + 100 × ceil(0) = 800。答案相同。' },
+      { rows: [{ label: '重量', cells: [{ v: '4.99' }, { v: '5', cls: 'hl' }, { v: '5.01' }] }, { label: '原始', cells: ['800', '800', '900'] }, { label: '變異體', cells: ['800', { v: '800', cls: 'ok' }, '900'] }], caption: '<b>等價變異體</b>:程式碼不同,行為完全相同。沒有測試能殺死它,所以它不計入得分。' },
+    ],
+  });
+
+  Viz.terminal('#term-fail', {
+    title: 'pytest 針對“費用被翻倍”變異體', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q --tb=short test_spec.py', outHtml: '...................<span class="r">F</span>\n=================================== FAILURES ===================================\n<span class="r">_________________ test_express_and_international[True-DE-2500] _________________</span>\ntest_spec.py:29: in test_express_and_international\n    assert shipping_cost(1, country, express) == expected\n<span class="r">E   AssertionError: assert 4000 == 2500</span>\n<span class="r">E    +  where 4000 = shipping_cost(1, \'DE\', True)</span>\n=========================== short test summary info ============================\nFAILED test_spec.py::test_express_and_international[True-DE-2500] - Assertion...\n<span class="y">1 failed, 19 passed in 0.02s</span>' }],
+  });
+
+  // ---------------------------------------------------------------- TDD loop
+  Viz.graph('#graph-tdd', {
+    width: 960, height: 380, directed: true, interval: 1700,
+    nodes: [
+      { id: 'spec', x: 110, y: 90, shape: 'rect', w: 170, h: 60, label: '規格', sub: '你' },
+      { id: 'tests', x: 110, y: 290, shape: 'rect', w: 170, h: 60, label: '驗收測試', sub: '你(或由你評審)' },
+      { id: 'ai', x: 450, y: 290, shape: 'rect', w: 170, h: 60, label: '實現', sub: 'AI 智慧體' },
+      { id: 'run', x: 450, y: 90, shape: 'rect', w: 150, h: 60, label: '執行測試' },
+      { id: 'rev', x: 800, y: 90, shape: 'rect', w: 200, h: 60, label: '評審完整差異', sub: '包括測試檔案!' },
+      { id: 'merge', x: 800, y: 290, shape: 'pill', w: 130, h: 48, label: '合併' },
+    ],
+    edges: [{ from: 'spec', to: 'tests' }, { from: 'tests', to: 'ai' }, { from: 'ai', to: 'run' }, { from: 'run', to: 'ai', id: 'fail', label: '失敗:修改程式碼' }, { from: 'run', to: 'rev', label: '通過' }, { from: 'rev', to: 'merge' }],
+    frames: [
+      { nodes: { spec: 'current' }, caption: '從規格出發(模組 02)' },
+      { nodes: { tests: 'current' }, packets: [{ from: 'spec', to: 'tests', label: '劃分、邊界' }], caption: '在任何程式碼存在<b>之前</b>就把它變成測試。預期值來自規格,算式寫在註釋裡。' },
+      { nodes: { ai: 'purple' }, packets: [{ from: 'tests', to: 'ai', label: '規格 + 測試' }], caption: '把規格和測試交給智慧體。告訴它:<i>不要修改測試檔案</i>。' },
+      { nodes: { run: 'bad' }, edges: { fail: 'bad' }, packets: [{ from: 'ai', to: 'run', label: '程式碼' }, { from: 'run', to: 'ai', label: '2 個失敗', cls: 'bad', delay: 0.6 }], caption: '紅色:智慧體修改的是<b>程式碼</b>,絕不是測試' },
+      { nodes: { run: 'ok', rev: 'amber' }, edges: { fail: '' }, packets: [{ from: 'run', to: 'rev', label: '全部通過', cls: 'ok' }], caption: '綠色是必要條件,而不是充分條件:讀完整個差異,尤其是任何測試檔案的改動' },
+      { nodes: { merge: 'ok', rev: 'ok' }, packets: [{ from: 'rev', to: 'merge', label: '✓', cls: 'ok' }], caption: '合併。之後發現的每個缺陷,都會往套件里加一個迴歸測試。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- review practice
+  (() => {
+    const cases = [
+      ['assert shipping_cost(2, "US") is not None', '弱', 'hl', '對任何數字都會通過。幾乎殺不死任何變異體。'],
+      ['assert shipping_cost(1.01, "US") == 800   # tier 2 starts above 1', '好', 'ok', '邊界輸入,預期值來自規格,推理過程清晰可見。'],
+      ['expected = 800 + 100 * math.ceil(w - 5); assert shipping_cost(w, "US") == expected', '同義反復', 'bad', '與程式碼相同的公式:錯誤的公式會與自己一致。'],
+      ['assert shipping_cost(1, "DE", True) == 4000', '固化的缺陷', 'bad', '規格說是 2500。這個值是從有缺陷的程式碼複製來的。'],
+      ['with pytest.raises(ValueError): shipping_cost(1, "us")', '好', 'ok', '一個無效類,被明確地測試。'],
+      ['assert shipping_cost(5, "US", express=random.choice([True, False])) > 0', '不確定 + 弱', 'bad', '每次執行輸入都不同,而且斷言毫無意義。'],
+    ];
+    const frames = [];
+    for (let k = 0; k <= cases.length; k++) {
+      frames.push({
+        rows: cases.map(([c, v, cls], j) => ({ label: '', cells: [{ v: esc(c), w: 7, cls: j === k ? 'cur' : '' }, { v: j < k ? v : '?', w: 2, cls: j < k ? cls : 'empty' }] })),
+        caption: k === 0 ? '給每個分類:好、弱、同義反復、固化缺陷、不確定' : cases[k - 1][3],
+      });
+    }
+    Viz.cells('#cells-review', { frames, interval: 2000 });
+  })();
+});
+</script>
+</body>
+</html>

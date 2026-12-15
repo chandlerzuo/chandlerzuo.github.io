@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>15 · 資料建模與資料庫</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  .cells-sm .cells-stage { font-size: 15px; }
+  .cells-sm .cell { min-height: 50px; }
+  #cells-iso .cells-label { width: 190px; } #cells-iso .cells-stage { font-size: 26px; } #cells-iso .cells-row:first-child .cell { font-size: 16px; } #cells-iso .cell-sub, #cells-iso .cell { font-size: inherit; }
+  .codecmp pre { font-size: 0.56em; }
+  .term-short .term-body { height: 250px; }
+  .term-tall .term-body { height: 400px; font-size: 14px !important; }
+  .reveal pre.sm { font-size: 0.5em; }
+  .cells-big .cell { min-height: 72px; }
+  #cells-dynamo .cells-stage { font-size: 17px; }
+</style>
+</head>
+<body data-footer="模組 15 · 資料建模與資料庫">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 4 單元 · 軟體設計 · 模組 15</div>
+  <h1>資料建模與資料庫</h1>
+  <p class="subtitle">程式碼容易修改。資料不容易。</p>
+  <p class="meta">AI 輔助軟體開發 · 第 2 學期,第 3 周</p>
+  <aside class="notes">本幻燈片中的每一個演示輸出,都是在臨時目錄中執行 sqlite3 3.51 或 Python 3.12 的 sqlite3 模組捕獲的。Postgres 特有的行為已標註為示意。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>程式碼質量</small></div>
+    <div><b>14</b><small>物件導向與函式式</small></div>
+    <div class="on"><b>15</b><small>資料庫</small></div>
+    <div><b>16</b><small>API 設計</small></div>
+    <div><b>P2</b><small>票務服務</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>關係模型與約束</li>
+      <li>規範化</li>
+      <li>你必須流利閱讀的 SQL</li>
+      <li>索引與查詢計劃</li>
+      <li>事務與 ACID</li>
+      <li>隔離級別與異常</li>
+      <li>重複預訂的競態,以及五種修復</li>
+      <li>遷移 · 關係型之外</li>
+    </ol>
+    <div class="callout smaller">P2 最難的需求,<b>絕不把同一個座位賣兩次</b>,是一個數據庫問題。今天結束時,你將復現這個缺陷並修復它,而且使用真實的輸出。</div>
+  </div>
+  <aside class="notes">給新手的術語表:資料庫(database)= 永久儲存資料、並讓許多程式安全地讀取和修改這些資料的程式;模式(schema)= 它由表、列和規則構成的藍圖;表(table)= 像帶有嚴格規則的電子表格;行(row)= 一條記錄;列(column)= 帶型別的、有名字的欄位;SQL = 查詢關聯式資料庫的語言;查詢(query)= 對資料的請求。</aside>
+</section>
+
+<section>
+  <h2>為什麼重要</h2>
+  <div class="cols c3">
+    <div class="card fragment"><h4>資料比程式碼活得更久</h4>一個糟糕的函式:一個下午就能重寫。一個有 1000 萬行資料的糟糕模式:要經歷持續數週的遷移,所有讀取方也都得跟著改。</div>
+    <div class="card fragment"><h4>事故就出在這裡</h4>缺失的索引在負載下拖垮網站。一個把座位賣兩次的競態。一個把表鎖住一小時的遷移。</div>
+    <div class="card fragment"><h4>AI 寫的 SQL 在筆記本上能跑</h4>50 行資料,一個使用者:一切都能通過。失敗出現在<b>大規模</b>和<b>併發</b>之下,恰恰是快速測試不會去看的地方。</div>
+  </div>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>建模:</b>把一個領域建模為帶有鍵、關係和約束的表;通過規範化避免更新異常</li>
+    <li><b>閱讀並評審</b>連線、聚合和子查詢,並預測它們的結果</li>
+    <li><b>解釋</b> B 樹索引,並針對某個負載<b>選擇</b>索引(包括複合索引)</li>
+    <li><b>閱讀</b>查詢計劃,發現全表掃描和缺失的索引</li>
+    <li><b>解釋</b> ACID 和隔離級別;<b>復現</b>丟失更新、不可重複讀、幻讀、寫偏斜</li>
+    <li><b>選擇</b>併發控制方法:原子更新、行鎖、樂觀版本號、約束、可序列化</li>
+    <li><b>規劃</b>向後相容的遷移;<b>比較</b>關係型與非關係型儲存</li>
+  </ul>
+</section>
+
+<!-- ============================================================ RELATIONAL -->
+<section class="section-slide">
+  <h2>1 · 關係模型</h2>
+  <p>表、鍵,以及承擔大部分工作的約束</p>
+</section>
+
+<section>
+  <h2>P2 的模式</h2>
+  <div id="graph-er"></div>
+  <aside class="notes">逐步演示:先是主鍵,然後是外部索引鍵(箭頭從“多”的一側指出),然後是連線表,最後是編碼業務規則的約束。</aside>
+</section>
+
+<section>
+  <h2>DDL</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-sql" data-trim>
+CREATE TABLE events (
+  id          BIGSERIAL PRIMARY KEY,
+  name        TEXT        NOT NULL,
+  starts_at   TIMESTAMPTZ NOT NULL,
+  capacity    INTEGER     NOT NULL CHECK (capacity &gt; 0),
+  seats_sold  INTEGER     NOT NULL DEFAULT 0,
+  CHECK (seats_sold &gt;= 0 AND seats_sold &lt;= capacity)
+);
+CREATE TABLE users (
+  id     BIGSERIAL PRIMARY KEY,
+  email  TEXT NOT NULL UNIQUE
+);
+CREATE TABLE bookings (
+  id          BIGSERIAL PRIMARY KEY,
+  event_id    BIGINT  NOT NULL REFERENCES events(id),
+  user_id     BIGINT  NOT NULL REFERENCES users(id),
+  qty         INTEGER NOT NULL CHECK (qty &gt; 0),
+  status      TEXT    NOT NULL
+              CHECK (status IN ('held','paid','cancelled')),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+    </code></pre>
+    <div class="smaller">
+      <p><b>約束是你的最後一道防線。</b>應用程式碼會有缺陷,多個服務可能寫同一張表,凌晨 2 點還會有人手動修復資料。</p>
+      <p><code>CHECK (seats_sold &lt;= capacity)</code> 使超賣<b>不可能發生</b>,無論程式碼做了什麼。</p>
+      <div class="callout ai">AI 生成的模式經常省略約束。要評審 DDL,而不只是 ORM 模型。</div>
+    </div>
+  </div>
+  <aside class="notes">DDL(data definition language,資料定義語言)= 定義模式的 CREATE TABLE 語句。BIGSERIAL = 由資料庫自動編號的整數 ID;TIMESTAMPTZ = 帶時區的日期和時間;NOT NULL 禁止空值;REFERENCES 宣告外部索引鍵;CHECK 是資料庫在每次寫入時強制執行的規則。</aside>
+</section>
+
+<section>
+  <h2>演示:資料庫說“不”</h2>
+  <p class="smaller">同樣的模式放進 SQLite,然後進行五種錯誤的寫入。真實輸出。</p>
+  <div id="term-constraints" class="term-tall"></div>
+  <aside class="notes">sqlite3 3.51.0。注意 PRAGMA foreign_keys = ON:SQLite 預設不強制外部索引鍵,這是與 Postgres 之間典型的“在我機器上能跑”的差異。</aside>
+</section>
+
+<section>
+  <h2>三種關係形態</h2>
+  <div class="cols c3">
+    <div class="card"><h4>一對多</h4>一個活動有許多預訂。外部索引鍵放在<b>多</b>的一側:<code>bookings.event_id</code>。</div>
+    <div class="card"><h4>多對多</h4>使用者收藏許多活動;活動有許多粉絲。使用<b>連線表</b> <code>favorites(user_id, event_id)</code>,並配以複合主鍵。</div>
+    <div class="card"><h4>一對一</h4>少見。通常只是同一張表上多出的幾列,除非某個部分很大、可選,或者需要單獨保護。</div>
+  </div>
+  <div class="callout warn smaller" style="margin-top:18px">壞味道:<code>users</code> 上有一個用逗號分隔的 <code>event_ids TEXT</code> 列。它無法被連線、被索引或被約束。應改成連線表。</div>
+  <aside class="notes">連線表(join table)的行只是把多對多關係的兩側配對。複合鍵(composite key)是由兩列共同組成的鍵。</aside>
+</section>
+
+<!-- ============================================================ NORMALIZATION -->
+<section class="section-slide">
+  <h2>2 · 規範化</h2>
+  <p>每個事實只儲存在一個地方:資料層面的 DRY</p>
+</section>
+
+<section>
+  <h2>更新異常</h2>
+  <div id="cells-anomaly" class="cells-sm"></div>
+  <aside class="notes">漏掉一行的 UPDATE 是很現實的:它的範圍被限定在“本週的預訂”,或者它分批執行而其中一批失敗了。</aside>
+</section>
+
+<section>
+  <h2>實用規則</h2>
+  <div class="callout ok">每個非鍵列都應該描述<b>鍵、完整的鍵,而且只描述鍵</b>。(大致相當於第三範式。)</div>
+  <ul class="smaller">
+    <li><code>bookings.event_name</code> 描述的是活動,而不是預訂。它屬於 <code>events</code>。</li>
+    <li><code>bookings.user_email</code>:同樣的問題。應連線到 <code>users</code>。</li>
+    <li><code>bookings.price_cents</code> 沒問題:它記錄的是<i>購買時</i>的價格,是關於這次預訂的事實。</li>
+  </ul>
+  <div class="callout warn smaller fragment"><b>反規範化</b>是一種合理的權衡,例如快取 <code>events.seats_sold</code> 而不是每次都對預訂求和。這樣你就要負責一致性:在<b>同一個事務</b>中更新兩者,並執行對賬檢查(<code>seats_sold = SUM(qty)</code>)。</div>
+  <aside class="notes">規範化(normalization)= 每個事實只儲存在一個地方。反規範化(denormalization)= 為了速度而有意複製資料,這之後就需要一個一致性方案。</aside>
+</section>
+
+<!-- ============================================================ SQL -->
+<section class="section-slide">
+  <h2>3 · 你必須流利閱讀的 SQL</h2>
+  <p>AI 來寫;你來預測它返回什麼</p>
+</section>
+
+<section>
+  <h2>逐行看 JOIN</h2>
+  <p class="smaller"><code>FROM bookings b JOIN events e ON e.id = b.event_id</code>:從概念上講,每一對都會被測試。</p>
+  <div id="cells-join"></div>
+  <aside class="notes">這是邏輯語義,即巢狀迴圈。真實的引擎會使用索引或雜湊連線來避免測試每一對,但結果是一樣的。</aside>
+</section>
+
+<section>
+  <h2>LEFT JOIN:過濾條件放在哪裡很重要</h2>
+  <div id="cells-left"></div>
+  <aside class="notes">JOIN 在條件匹配的地方組合兩張表的行;內連線(inner JOIN)會丟掉沒有匹配的行,LEFT JOIN 則保留左表的每一行,並用 NULL(表示“沒有值”)填補空缺。WHERE 在連線之後過濾;ON 在連線過程中過濾。</aside>
+</section>
+
+<section>
+  <h2>演示:先預測,再執行</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>同樣的資料:3 個活動,3 個預訂(Jazz Night 有 2 個已支付,Robotics Expo 有 1 個已保留)。</p>
+      <ol>
+        <li class="fragment">內連線:有多少行?</li>
+        <li class="fragment">LEFT JOIN,過濾條件放在 <code>ON</code>:有多少個活動?</li>
+        <li class="fragment">LEFT JOIN,過濾條件放在 <code>WHERE</code>?</li>
+        <li class="fragment"><code>NULL = NULL</code>?</li>
+      </ol>
+    </div>
+    <div id="term-sql" class="term-tall"></div>
+  </div>
+</section>
+
+<section>
+  <h2>意外的扇出</h2>
+  <div class="cols">
+    <div id="cells-fanout" class="cells-big"></div>
+    <div id="term-fanout"></div>
+  </div>
+</section>
+
+<section>
+  <h2>每個查詢都要檢查的五件事</h2>
+  <ul>
+    <li class="fragment"><b><code>JOIN</code> 與 <code>LEFT JOIN</code></b>:內連線會悄悄丟掉沒有預訂的活動。是有意的嗎?</li>
+    <li class="fragment"><b>過濾條件的位置</b>:把右表的條件放在 <code>WHERE</code> 中,會把左連線變回內連線</li>
+    <li class="fragment"><b><code>NULL</code></b>:<code>= NULL</code> 永遠不為真;<code>COUNT(col)</code> 會跳過空值,<code>COUNT(*)</code> 不會;含有 NULL 的 <code>NOT IN</code> 什麼也不返回</li>
+    <li class="fragment"><b>扇出</b>:同時做兩個一對多的連線會使行數相乘</li>
+    <li class="fragment"><b>沒有 <code>ORDER BY</code> 就沒有順序</b>,即使測試時看起來是有序的</li>
+  </ul>
+</section>
+
+<!-- ============================================================ INDEXES -->
+<section class="section-slide">
+  <h2>4 · 索引</h2>
+  <p>以寫入代價把 O(n) 的掃描變成 O(log n) 的查詢</p>
+</section>
+
+<section>
+  <h2>沒有索引:讀取每一行</h2>
+  <p class="smaller"><code>SELECT * FROM bookings WHERE user_id = 42</code>,針對一張按插入順序儲存的表</p>
+  <div id="cells-scan" class="cells-big"></div>
+  <aside class="notes">索引(index)= 一個獨立的查詢結構,就像書的索引,把值對映到行的位置。全表掃描(full table scan)= 檢查每一行。O(n) = 時間與行數成正比增長(模組 08)。</aside>
+</section>
+
+<section>
+  <h2>使用 B 樹:沿著一條路徑走</h2>
+  <div id="graph-btree"></div>
+  <aside class="notes">模組 07 的 B 樹。關鍵在於扇出:每個頁面容納數百個鍵,所以這棵樹極其扁平。</aside>
+</section>
+
+<section>
+  <h2>“扁平”到底有多扁平?</h2>
+  <div id="plot-depth"></div>
+</section>
+
+<section>
+  <h2>演示:在 1,000,000 條預訂上執行 <code>EXPLAIN QUERY PLAN</code></h2>
+  <div id="term-explain" class="term-tall"></div>
+  <aside class="notes">真實執行:M 系列筆記本上的 sqlite3 3.51.0。用遞迴 CTE 生成了 1,000,000 條合成預訂。每個查詢的耗時是 Python 迴圈的平均值(沒有索引時 50 次,有索引時 5,000 次)。Postgres 會顯示 “Seq Scan” 和 “Index Scan”;那是 README 中的 EXPLAIN ANALYZE 示例。</aside>
+</section>
+
+<section>
+  <h2>複合索引:電話簿</h2>
+  <p class="smaller">在 <code>(user_id, status)</code> 上的索引:條目先按使用者排序,再在同一使用者內按狀態排序</p>
+  <div id="cells-prefix" class="cells-big"></div>
+  <aside class="notes">複合(composite)= 建立在多個列上。最左字首規則:建立在 (event_id, status) 上的索引有助於只按 event_id、或同時按兩者查詢,但無助於只按 status 查詢,就像一本先按姓、再按名排序的電話簿,無法幫你找出所有叫 Sam 的人。</aside>
+</section>
+
+<section>
+  <h2>索引不是免費的</h2>
+  <div class="cols">
+    <div>
+      <div id="term-writes" class="term-short"></div>
+    </div>
+    <ul class="smaller">
+      <li>每次插入或更新也會更新<b>每一個索引</b>。這裡,三個索引使批次插入慢了大約 3 倍。</li>
+      <li>索引會佔用磁碟,更重要的是佔用記憶體。</li>
+      <li><b>只為你實際執行的查詢建索引。</b>冗餘的例子:<code>(event_id)</code> 與 <code>(event_id, status)</code> 並存。</li>
+      <li class="fragment"><b>Postgres 不會自動為外部索引鍵建立索引。</b><code>bookings.event_id</code> 需要自己的索引,而你一定會按活動查詢預訂。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>N+1 查詢問題</h2>
+  <div class="cols w60">
+    <div id="seq-nplus1"></div>
+    <pre class="sm"><code class="language-python" data-trim>
+# what AI-generated ORM code looks like
+events = Event.objects.all()          # 1 query
+for e in events:
+    print(e.name, e.bookings.count()) # +1 query EACH
+
+# the fix: one aggregate query
+SELECT e.id, COUNT(b.id)
+FROM events e
+LEFT JOIN bookings b ON b.event_id = e.id
+GROUP BY e.id;
+    </code></pre>
+  </div>
+  <aside class="notes">ORM = 物件關係對映器,一種讓你把資料庫的行當作物件使用、而無需編寫 SQL 的庫。N+1 = 為列表一次查詢,再為每一項各一次查詢;每次查詢都是一次到資料庫的網路往返(模組 12)。</aside>
+</section>
+
+<section>
+  <h2>N+1:實測,然後外推</h2>
+  <div class="cols">
+    <div>
+      <div id="term-nplus1" class="term-short"></div>
+      <p class="tiny muted">真實執行:程序內的 SQLite 沒有網路,所以 1,001 次查詢在這裡只花幾毫秒。</p>
+    </div>
+    <div id="plot-nplus1"></div>
+  </div>
+  <aside class="notes">終端是真實的。圖是算術:查詢次數 × 往返時間,這就是為什麼這個代價在使用 SQLite 的筆記本上看不見,而在使用聯網資料庫的生產環境中卻佔主導。已標註為示意。</aside>
+</section>
+
+<!-- ============================================================ TRANSACTIONS -->
+<section class="section-slide">
+  <h2>5 · 事務與 ACID</h2>
+  <p>要麼一起成功,要麼一起失敗的操作</p>
+</section>
+
+<section>
+  <h2>ACID</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>原子性(Atomicity)</h4>要麼全做,要麼全不做。如果預訂的插入失敗,座位數的更新會被撤銷。</div>
+    <div class="card fragment"><h4>一致性(Consistency)</h4>每個已提交的事務之後,約束都成立。</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card fragment"><h4>隔離性(Isolation)</h4>併發的事務互不干擾……<b>干擾的程度由隔離級別決定。</b>缺陷就出在這裡。</div>
+    <div class="card fragment"><h4>永續性(Durability)</h4>一旦提交,資料就能在崩潰後保留:通過用 <code>fsync</code> 重新整理的預寫日誌(模組 10)。</div>
+  </div>
+  <aside class="notes">事務(transaction)= 一組要麼一起成功、要麼一起失敗的操作。BEGIN 開始它,COMMIT 使它永久生效,ROLLBACK 取消它。預寫日誌(write-ahead log)= 一種在應用變更之前先記錄變更的檔案,使崩潰後可以恢復。</aside>
+</section>
+
+<section>
+  <h2>演示:原子性</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-python" data-trim>
+c.execute("BEGIN")                       # (only in the 2nd run)
+c.execute("UPDATE events SET seats_sold = seats_sold + 2 WHERE id = 1")
+c.execute("INSERT INTO bookings (event_id, qty) VALUES (1, 0)")  # CHECK (qty &gt; 0)
+c.execute("COMMIT")
+# on IntegrityError: ROLLBACK
+    </code></pre>
+    <div></div>
+  </div>
+  <div id="term-atom" class="term-short"></div>
+</section>
+
+<section>
+  <h2>永續性:預寫日誌</h2>
+  <div id="graph-wal"></div>
+</section>
+
+<!-- ============================================================ ISOLATION -->
+<section class="section-slide">
+  <h2>6 · 隔離級別與異常</h2>
+  <p>“它在事務裡”不是安全論據</p>
+</section>
+
+<section>
+  <h2>為什麼會存在異常</h2>
+  <ul>
+    <li>一次只執行一個事務(<b>序列</b>)會非常安全,但很慢。</li>
+    <li>所以資料庫允許事務重疊,而<b>隔離級別</b>規定了哪些交錯執行是被允許的。</li>
+    <li>每一種被允許的、卻破壞了你的邏輯的交錯執行,就是一種<b>異常</b>。</li>
+  </ul>
+  <div class="callout">對每個先檢查後寫入的地方,都要問:<b>這裡可能發生哪種異常,又是什麼在防止它?</b>接下來的四張幻燈片就是這套詞彙。</div>
+  <aside class="notes">隔離級別(isolation level)= 規定重疊的事務可以看到彼此多少內容的設定。異常(anomaly)= 由重疊造成的錯誤結果。T1 和 T2 只是同時執行的兩個事務。快照(snapshot)= 資料在事務開始時刻的凍結檢視。</aside>
+</section>
+
+<section>
+  <h2>髒讀</h2>
+  <div id="seq-dirty"></div>
+</section>
+
+<section>
+  <h2>不可重複讀</h2>
+  <div id="seq-nonrep"></div>
+</section>
+
+<section>
+  <h2>丟失更新</h2>
+  <div id="seq-lost"></div>
+  <aside class="notes">這就是 AI 為“預訂座位”寫出來的那種缺陷。幾張幻燈片之後我們會真實地復現它。</aside>
+</section>
+
+<section>
+  <h2>寫偏斜</h2>
+  <div id="seq-skew"></div>
+  <aside class="notes">最微妙的一種。兩個事務都沒有覆蓋對方的行,所以快照隔離(Postgres 的 Repeatable Read)看不到衝突。只有 Serializable 或約束才能抓住它。</aside>
+</section>
+
+<section>
+  <h2>哪個級別防止什麼(PostgreSQL)</h2>
+  <div id="cells-iso"></div>
+  <p class="tiny muted">Postgres 的語義,來自其文件。示意:此處未執行。MySQL InnoDB 預設使用 Repeatable Read,但鎖定行為不同;SQLite 同一時間只允許一個寫入者。請查閱你所用資料庫的文件。</p>
+</section>
+
+<!-- ============================================================ RACE -->
+<section class="section-slide">
+  <h2>7 · 重複預訂的競態</h2>
+  <p>AI 生成的最常見的資料庫缺陷</p>
+</section>
+
+<section>
+  <h2>AI 為“預訂座位”寫的程式碼</h2>
+  <pre><code class="language-python" data-trim data-line-numbers="1-2|3|4|1-5">
+sold, cap = db.execute("SELECT seats_sold, capacity FROM events WHERE id = ?",
+                       (event_id,)).fetchone()
+time.sleep(0.01)  # any delay: GC pause, network hop, a log line
+if sold + qty &lt;= cap:
+    db.execute("UPDATE events SET seats_sold = ? WHERE id = ?", (sold + qty, event_id))
+  </code></pre>
+  <div class="callout bad smaller">讀取,在 Python 中檢查,寫入。在讀取和寫入之間,另一個請求可以做同樣的讀取。只有一個使用者的每個測試都會通過。</div>
+</section>
+
+<section>
+  <h2>演示:50 個買家,10 個座位</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-python" data-trim>
+def book_atomic(event_id, qty):
+    db = sqlite3.connect(DB, timeout=30, isolation_level=None)
+    db.execute("BEGIN IMMEDIATE")      # SQLite: take the write lock now
+    cur = db.execute(
+        "UPDATE events SET seats_sold = seats_sold + ? "
+        "WHERE id = ? AND seats_sold + ? &lt;= capacity",
+        (qty, event_id, qty))
+    if cur.rowcount == 1:
+        db.execute("INSERT INTO bookings (event_id, qty) VALUES (?, ?)",
+                   (event_id, qty))
+    db.execute("COMMIT")
+    return cur.rowcount == 1
+
+# 50 threads, each with its own connection, each books 1 seat
+    </code></pre>
+    <div id="term-race" class="term-short"></div>
+  </div>
+  <aside class="notes">race.py 的真實執行。有缺陷的版本對全部 50 個買家都“成功”,記錄了 50 條預訂,而計數器卻顯示只賣出 1 個座位:每個執行緒都讀到 0 並寫入 1。原子版本恰好賣出 10 個。</aside>
+</section>
+
+<section>
+  <h2>修復 1:原子條件更新</h2>
+  <div id="seq-atomic"></div>
+  <aside class="notes">原子(atomic)= 不會被中途打斷:檢查和寫入作為一步完成。行鎖(row lock)= 一個讓其他寫入者排隊等待的標記。悲觀鎖先加鎖;樂觀併發則事後用版本號檢測衝突。</aside>
+</section>
+
+<section>
+  <h2>修復 2 和 3:加鎖,或者檢測衝突</h2>
+  <div class="cols codecmp">
+    <div>
+      <h4>悲觀:<code>SELECT … FOR UPDATE</code></h4>
+      <pre><code class="language-sql" data-trim>
+BEGIN;
+SELECT seats_sold, capacity
+  FROM events WHERE id = 7
+  FOR UPDATE;           -- others wait here
+-- check in app code
+UPDATE events SET seats_sold = 100
+  WHERE id = 7;
+COMMIT;                 -- lock released
+      </code></pre>
+      <p class="tiny">適用於衝突常見、且讀與寫之間的工作很短的情形。</p>
+    </div>
+    <div>
+      <h4>樂觀:一個 <code>version</code> 列</h4>
+      <pre><code class="language-sql" data-trim>
+SELECT seats_sold, version
+  FROM events WHERE id = 7;    -- 99, v=12
+UPDATE events
+   SET seats_sold = 100, version = 13
+ WHERE id = 7 AND version = 12;
+-- 0 rows updated? someone else won:
+-- re-read and retry
+      </code></pre>
+      <p class="tiny">適用於衝突很少的情形。使用者思考期間不持有任何鎖。</p>
+    </div>
+  </div>
+  <p class="tiny muted">Postgres 語法;示意(SQLite 沒有 FOR UPDATE)。</p>
+</section>
+
+<section>
+  <h2>修復 4:唯一約束終結寫偏斜</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>指定座位:兩個買家各自檢查“A12 空閒嗎?”,然後各自插入一行。</p>
+      <p>行不同,所以沒有更新衝突。加上 <code>UNIQUE (event_id, seat_label)</code>,第二次插入就是一次約束違反,你把它當作“座位已被佔用”來處理。</p>
+    </div>
+    <div id="term-skew" class="term-tall"></div>
+  </div>
+</section>
+
+<section>
+  <h2>修復 5:可序列化,加重試</h2>
+  <div class="cols w60">
+    <pre class="sm"><code class="language-python" data-trim>
+def with_retries(fn, attempts=5):
+    for k in range(attempts):
+        try:
+            with conn.transaction(isolation="serializable"):
+                return fn(conn)
+        except SerializationFailure:      # SQLSTATE 40001
+            time.sleep(random.uniform(0, 0.05 * 2**k))
+    raise TooMuchContention()
+    </code></pre>
+    <div class="smaller">
+      <p>最通用的方法:資料庫檢測危險的交錯執行,並中止其中一個事務。</p>
+      <p>應用程式<b>必須</b>從第一次讀取開始,重試<b>整個</b>事務。</p>
+      <div class="callout ai">AI 常常捕獲了錯誤卻只重試最後一條語句,或者根本不重試。</div>
+    </div>
+  </div>
+  <p class="tiny muted">類 psycopg 的虛擬碼;示意。</p>
+</section>
+
+<section>
+  <h2>選擇機制</h2>
+  <table class="smaller">
+    <tr><th>情形</th><th>使用</th></tr>
+    <tr><td>帶上限的計數器(普通入場座位)</td><td>原子條件 <code>UPDATE … WHERE seats_sold + n &lt;= capacity</code></td></tr>
+    <tr><td>某個具體的東西只能被佔用一次(座位 A12)</td><td><code>UNIQUE</code> 約束;把違反當作“已被佔用”</td></tr>
+    <tr><td>讀取、思考、寫入;衝突頻繁</td><td><code>SELECT … FOR UPDATE</code></td></tr>
+    <tr><td>讀取,使用者編輯幾分鐘,寫入;衝突很少</td><td>樂觀的 <code>version</code> 列</td></tr>
+    <tr><td>跨許多行的複雜規則</td><td>可序列化 + 重試整個事務</td></tr>
+    <tr><td><b>始終</b></td><td>用 <code>CHECK</code> 約束兜底</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>預告:SQL 注入(模組 18)</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <pre><code class="language-python" data-trim>
+email = "nobody@example.com' OR '1'='1"
+# BAD
+c.execute(f"SELECT id, email FROM users "
+          f"WHERE email = '{email}'")
+# GOOD
+c.execute("SELECT id, email FROM users "
+          "WHERE email = ?", (email,))
+      </code></pre>
+      <p>引數與 SQL 文本分開發送,所以輸入永遠不會變成語法。</p>
+    </div>
+    <div id="term-inj" class="term-short"></div>
+  </div>
+  <aside class="notes">SQL 注入(SQL injection)= 攻擊者的輸入成為你 SQL 命令的一部分。引數化查詢把值與 SQL 文本分開傳遞,所以輸入永遠不會被當作程式碼執行。</aside>
+</section>
+
+<!-- ============================================================ MIGRATIONS -->
+<section class="section-slide">
+  <h2>8 · 模式遷移</h2>
+  <p>部署期間,新舊程式碼針對同一個資料庫執行</p>
+</section>
+
+<section>
+  <h2>擴充套件/收縮:把 <code>qty</code> 重新命名為 <code>quantity</code></h2>
+  <div id="graph-migrate"></div>
+  <aside class="notes">遷移(migration)= 一個修改模式的、帶版本的指令碼。回填(backfill)= 為現有行填充新列。滾動部署(rolling deploy)= 伺服器被逐步替換,所以新舊程式碼同時針對同一個資料庫執行。零停機(zero downtime)= 服務全程持續響應。</aside>
+</section>
+
+<section>
+  <h2>遷移評審規則</h2>
+  <ul class="smaller">
+    <li><b>遷移就是程式碼:</b>有版本(Alembic、Flyway、Prisma Migrate、Django)、經過評審、在接近生產形態的資料上測試。</li>
+    <li><b>在一次部署期間保持向後相容:</b>在滾動部署期間,v1 和 v2 同時執行(模組 20)。</li>
+    <li><b>當心鎖:</b>某些型別變更會重寫整張表;在 Postgres 中不帶 <code>CONCURRENTLY</code> 的 <code>CREATE INDEX</code> 會阻塞寫入。在一張有 5000 萬行的熱點表上,這就是一次宕機。</li>
+    <li><b>分小批迴填,</b>而不是一個巨大的 <code>UPDATE</code>,那會長時間持有鎖並使日誌膨脹。</li>
+    <li><b>破壞性變更很難撤銷:</b><code>DROP COLUMN</code> 會刪除資料。要備份,並規劃回滾。</li>
+  </ul>
+  <div class="callout ai smaller">典型的 AI 遷移:在與程式碼變更相同的 PR 中寫 <code>ALTER TABLE bookings RENAME COLUMN qty TO quantity;</code>。在筆記本上是對的;在滾動部署期間就是一次宕機。</div>
+</section>
+
+<!-- ============================================================ NOSQL -->
+<section class="section-slide">
+  <h2>9 · 關係型之外</h2>
+  <p>預設使用關係型;為說得出名字的訪問模式選擇其他型別</p>
+</section>
+
+<section>
+  <h2>全景</h2>
+  <table class="tiny">
+    <tr><th>儲存型別</th><th>模型</th><th>適合</th><th>放棄了</th><th>示例</th></tr>
+    <tr><td>關係型</td><td>表、連線、事務</td><td>大多數應用資料</td><td>便捷的水平寫擴充套件</td><td>PostgreSQL, MySQL, SQLite</td></tr>
+    <tr><td>鍵值</td><td>按鍵 get/put</td><td>快取、會話、海量的簡單查詢</td><td>按鍵以外的任何查詢</td><td>Redis, DynamoDB</td></tr>
+    <tr><td>文件</td><td>JSON 文件</td><td>作為一個單元讀寫的資料</td><td>連線;往往還有多文件事務</td><td>MongoDB, DynamoDB</td></tr>
+    <tr><td>寬列</td><td>分割槽的行</td><td>海量的、寫入密集的時間序列</td><td>即席查詢、預設的強一致性</td><td>Cassandra, Bigtable</td></tr>
+    <tr><td>搜尋</td><td>倒排索引</td><td>全文搜尋、排序</td><td>充當事實來源</td><td>Elasticsearch, OpenSearch</td></tr>
+    <tr><td>列式</td><td>列儲存</td><td>對數十億行的聚合</td><td>快速的單行寫入</td><td>BigQuery, ClickHouse, DuckDB</td></tr>
+  </table>
+  <aside class="notes">NoSQL = 非關聯式資料庫。鍵值儲存按鍵查詢;文件儲存儲存巢狀的、類 JSON 的記錄;列式儲存把每一列放在一起以便快速聚合。快取(cache)= 快速的臨時副本;會話(session)= 被記住的登入狀態。</aside>
+</section>
+
+<section>
+  <h2>NoSQL 意味著要預先圍繞訪問模式進行設計</h2>
+  <div id="cells-dynamo" class="cells-big"></div>
+  <p class="tiny muted">DynamoDB 風格的單表設計;示意,未執行。</p>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我們跳過什麼(以及原因)</h2>
+  <ul class="crosses smaller">
+    <li>關係代數和關係演算的記法:實踐中你讀到的是 SQL</li>
+    <li>3NF 之外的範式(BCNF、4NF、5NF):很少成為決定因素</li>
+    <li>儲存引擎和最佳化器的內部實現:講到足以讀懂計劃,而不是去構建引擎</li>
+    <li>手寫大量 SQL 或 ORM 樣板程式碼:AI 擅長這件事;你來評審它</li>
+    <li>ER 圖記法的練習:方框、鍵和箭頭就足夠了</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 在這方面如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>檢測/預防</th></tr>
+    <tr><td>讀-改-寫競態</td><td><code>SELECT</code>,在 Python 中檢查,<code>UPDATE</code></td><td>找出每一處先檢查後寫入;併發測試</td></tr>
+    <tr><td>缺失約束</td><td>沒有 <code>NOT NULL</code>、<code>UNIQUE</code>、<code>CHECK</code>、外部索引鍵</td><td>明確評審 DDL</td></tr>
+    <tr><td>缺失索引</td><td>按外部索引鍵或郵箱查詢,沒有索引</td><td>在接近真實的規模下 <code>EXPLAIN</code></td></tr>
+    <tr><td>N+1 查詢</td><td>迴圈中訪問 ORM 屬性</td><td>在測試中統計每個請求的查詢次數</td></tr>
+    <tr><td>SQL 注入</td><td><code>f"... WHERE email = '{email}'"</code></td><td>處處使用引數化查詢</td></tr>
+    <tr><td>錯誤的隔離假設</td><td>“它在事務裡,所以是安全的”</td><td>說出異常和防止它的機制</td></tr>
+    <tr><td>用浮點數表示金額 · 不帶時區的時間</td><td><code>price FLOAT</code> · <code>TIMESTAMP</code></td><td>整數美分或 <code>NUMERIC</code> · UTC 的 <code>TIMESTAMPTZ</code></td></tr>
+    <tr><td>不安全的遷移</td><td>原地重新命名;非併發的索引建立</td><td>評審鎖、可逆性、v1/v2 相容性</td></tr>
+    <tr><td>吞掉事務錯誤</td><td>捕獲了卻不回滾;只重試一條語句</td><td>檢查每個事務周圍的所有錯誤路徑</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="checks tiny">
+        <li>每張表都有主鍵;關係用外部索引鍵表示</li>
+        <li>必須成立的規則是 <code>NOT NULL</code> / <code>UNIQUE</code> / <code>CHECK</code></li>
+        <li>每個事實只儲存一次;反規範化的副本在同一個事務中更新</li>
+        <li>金額用整數或 <code>NUMERIC</code>;時間用 UTC 的 <code>TIMESTAMPTZ</code></li>
+        <li>所有查詢都是引數化的</li>
+      </ul>
+      <ul class="checks tiny">
+        <li>頻繁的查詢有索引,並用 <code>EXPLAIN</code> 驗證過;沒有冗餘索引</li>
+        <li>沒有 N+1 模式</li>
+        <li>對每個先檢查後寫入:是哪種異常,又是什麼在防止它?</li>
+        <li>錯誤路徑會回滾;序列化失敗會被重試</li>
+        <li>遷移:向後相容、不加鎖、可逆或已備份</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>15.1 模式評審</b><br>自己設計 P2 的 DDL,與 AI 的做 diff,然後針對兩者嘗試五種無效插入。哪個拒絕得更多?</div>
+    <div class="callout lab smaller"><b>15.2 索引與計劃</b><br>用 <code>generate_series</code> 生成 200 萬條預訂。對五個查詢執行 <code>EXPLAIN ANALYZE</code>,預測哪些索引有幫助(最左字首),並衡量寫入代價。</div>
+    <div class="callout lab smaller"><b>15.3 隔離異常</b><br>兩個 <code>psql</code> 會話:丟失更新,然後 Repeatable Read;寫偏斜,然後 Serializable,然後 <code>UNIQUE</code>。把 50 執行緒的超賣測試帶入 P2。</div>
+  </div>
+  <p class="smaller muted">Docker 中的 Postgres 16,僅繫結到 <code>127.0.0.1:5432</code>。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>存在一個 <code>(event_id, status)</code> 上的索引。下面哪些會用到它:<code>WHERE event_id = 7</code>、<code>WHERE status = 'held'</code>、<code>WHERE event_id = 7 AND status = 'held'</code>?</li>
+      <li class="fragment" data-fragment-index="1">兩個事務在 Postgres 的 Repeatable Read 下各自檢查“A12 空閒嗎?”,併為 A12 插入一行。會發生什麼,正確的修復是什麼?</li>
+      <li class="fragment" data-fragment-index="2">一個 AI 的程式碼在 Read Committed 下,把“SELECT seats、檢查、UPDATE seats = value”包在 <code>BEGIN … COMMIT</code> 中。安全嗎?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) 第一個和第三個(最左字首)。第二個無法定位;它會掃描,正如我們真實的 <code>EXPLAIN</code> 所顯示的。(2) 兩者都會提交:這是寫偏斜,因為它們寫的是不同的行。用 <code>UNIQUE (event_id, seat_label)</code> 修復(或可序列化 + 重試)。(3) 不安全。Read Committed 允許丟失更新;事務只保證原子性。應使用原子條件更新或 <code>FOR UPDATE</code>。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>資料比程式碼活得更久:謹慎設計模式,<b>用約束強制保證不變數</b></li>
+    <li>批判性地閱讀 SQL:連線型別、<code>NULL</code> 和扇出會悄悄給出錯誤結果</li>
+    <li>索引:以寫入代價把 O(n) 變成 O(log n)。<b>在接近真實的規模下用 <code>EXPLAIN</code> 驗證</b></li>
+    <li>“它在事務裡”不是安全論據:<b>說出異常和機制</b></li>
+    <li>先檢查後寫入是 AI 的經典缺陷:原子更新、鎖、約束,或可序列化 + 重試</li>
+    <li>遷移必須能與仍在執行的程式碼一起工作;預設使用關係型</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸閱讀</h2>
+  <ul class="smaller">
+    <li>Martin Kleppmann, <i>Designing Data-Intensive Applications</i>, chapters 2, 3, and 7</li>
+    <li>PostgreSQL 文件:"Transaction Isolation" 和 "Using EXPLAIN"</li>
+    <li>Markus Winand, <i>Use The Index, Luke!</i> (use-the-index-luke.com)</li>
+    <li>Berenson et al., "A Critique of ANSI SQL Isolation Levels" (1995)</li>
+    <li>SQLite 文件:"Query Planning" 和 "EXPLAIN QUERY PLAN"</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { sideList, sideTable } = Viz.util;
+
+  // ---------------------------------------------------------------- ER diagram
+  Viz.graph('#graph-er', {
+    height: 400, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'users', x: 110, y: 150, shape: 'rect', w: 190, h: 70, label: 'users', sub: 'id PK · email UNIQUE' },
+      { id: 'events', x: 610, y: 150, shape: 'rect', w: 200, h: 70, label: 'events', sub: 'id PK · capacity · seats_sold' },
+      { id: 'bookings', x: 360, y: 260, shape: 'rect', w: 230, h: 70, label: 'bookings', sub: 'event_id FK · user_id FK · qty' },
+      { id: 'fav', x: 360, y: 40, shape: 'rect', w: 200, h: 60, label: 'favorites', sub: 'PK (user_id, event_id)' },
+      { id: 'pay', x: 610, y: 365, shape: 'rect', w: 200, h: 60, label: 'payments', sub: 'booking_id FK · amount_cents' },
+    ],
+    edges: [
+      { from: 'bookings', to: 'users', id: 'bu', label: 'N:1' }, { from: 'bookings', to: 'events', id: 'be', label: 'N:1' },
+      { from: 'fav', to: 'users', id: 'fu' }, { from: 'fav', to: 'events', id: 'fe' }, { from: 'pay', to: 'bookings', id: 'pb' },
+    ],
+    frames: [
+      { nodes: { fav: { hidden: true }, pay: { hidden: true } }, edges: { bu: 'faint', be: 'faint' }, caption: '三張核心表。每張都有唯一標識一行的主鍵。', side: sideList('主鍵', ['users.id', 'events.id', 'bookings.id']) },
+      { edges: { bu: 'blue', be: 'blue' }, nodes: { bookings: 'blue' }, caption: '一對多:外部索引鍵放在“多”的一側。資料庫會拒絕指向不存在的活動的預訂。', side: sideList('外部索引鍵', ['bookings.event_id → events', 'bookings.user_id → users']) },
+      { nodes: { fav: { hidden: false, cls: 'purple' } }, edges: { fu: 'blue', fe: 'blue' }, caption: '多對多:帶複合主鍵的連線表,使使用者對同一個活動只能收藏一次', side: sideList('連線表', ['favorites(user_id, event_id)']) },
+      { nodes: { pay: { hidden: false } }, edges: { pb: 'blue' }, caption: '支付引用預訂。金額用整數美分,絕不用 FLOAT。', side: sideList('型別', ['amount_cents BIGINT', 'starts_at TIMESTAMPTZ']) },
+      { nodes: { events: { cls: 'ok', badge: 'CHECK' }, bookings: { cls: 'ok', badge: 'CHECK' }, users: { cls: 'ok', badge: 'UNIQUE' } }, caption: '約束在每次寫入時編碼業務規則,無論是哪條程式碼路徑在寫', side: sideList('規則', ['seats_sold ≤ capacity', 'qty > 0', 'status ∈ {held, paid, cancelled}', 'email unique']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- constraints terminal (real)
+  Viz.terminal('#term-constraints', {
+    title: 'sqlite3 3.51.0 · demo.db', prompt: 'sqlite>', interval: 1500,
+    steps: [
+      { comment: '上一張幻燈片的模式,改寫為 SQLite 版本', cmd: 'PRAGMA foreign_keys = ON;', out: '' },
+      { cmd: 'UPDATE events SET seats_sold = 101 WHERE id = 1;', out: 'Runtime error: CHECK constraint failed: seats_sold BETWEEN 0 AND capacity (19)', cls: 'err', caption: '超賣:被拒絕' },
+      { cmd: "INSERT INTO bookings (event_id, user_id, qty, status) VALUES (1, 99, 1, 'paid');", out: 'Runtime error: FOREIGN KEY constraint failed (19)', cls: 'err', caption: '為不存在的使用者建立預訂:被拒絕' },
+      { cmd: "INSERT INTO users (email) VALUES ('ana@example.com');", out: 'Runtime error: UNIQUE constraint failed: users.email (19)', cls: 'err', caption: '重複的郵箱:被拒絕' },
+      { cmd: "INSERT INTO bookings (event_id, user_id, qty, status) VALUES (1, 1, 1, 'payed');", out: "Runtime error: CHECK constraint failed: status IN ('held','paid','cancelled') (19)", cls: 'err', caption: '狀態裡的拼寫錯誤:被拒絕。沒有這個 CHECK,"payed" 會永遠躺在表裡,不匹配任何查詢。' },
+      { cmd: 'SELECT NULL = NULL AS eq, NULL IS NULL AS is_null;', out: '┌────┬─────────┐\n│ eq │ is_null │\n├────┼─────────┤\n│    │ 1       │\n└────┴─────────┘', caption: '額外內容:NULL = NULL 的結果是 NULL(不為真)。請使用 IS NULL。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- update anomaly
+  (() => {
+    const base = [
+      [101, 7, 'Jazz Night', 'ana'], [102, 7, 'Jazz Night', 'ben'], [103, 9, 'Poetry Slam', 'ana'], [104, 7, 'Jazz Night', 'cai'], [105, 7, 'Jazz Night', 'dee'],
+    ];
+    const row = (r, cls) => ({ label: '預訂 ' + r[0], cells: [{ v: '活動 ' + r[1] }, { v: r[2], cls, w: 3 }, { v: r[3] }] });
+    const head = { label: 'bookings', cells: [{ v: 'event_id', cls: 'ghost' }, { v: 'event_name', cls: 'ghost', w: 3 }, { v: 'user', cls: 'ghost' }] };
+    const late = 'Jazz Night (Late Show)';
+    Viz.cells('#cells-anomaly', {
+      interval: 1800,
+      frames: [
+        { rows: [head].concat(base.map((r) => row(r, r[1] === 7 ? 'blue' : ''))), caption: '活動名稱被複制到了每個預訂中:同一個事實有 4 份副本' },
+        { rows: [head].concat(base.map((r) => row(r[1] === 7 && r[0] !== 105 ? [r[0], r[1], late, r[3]] : r, r[1] === 7 ? (r[0] === 105 ? 'bad' : 'ok') : ''))), html: "<code>UPDATE bookings SET event_name = 'Jazz Night (Late Show)' WHERE id IN (101, 102, 104)</code>", caption: '主辦方給活動改了名。這次更新的範圍被限定在“本週的預訂”,漏掉了預訂 105。' },
+        { rows: [head].concat(base.map((r) => row(r[1] === 7 && r[0] !== 105 ? [r[0], r[1], late, r[3]] : r, r[0] === 105 ? 'bad' : ''))), html: '<code>SELECT DISTINCT event_name FROM bookings WHERE event_id = 7</code> → <b>2 行</b>', caption: '<b>更新異常</b>:資料現在自相矛盾。哪個名字才對?資料庫裡沒有任何東西能告訴你。' },
+        { rows: [{ label: 'events', cells: [{ v: 'id 7' }, { v: late, cls: 'ok', w: 3 }] }, { label: 'bookings', cells: [101, 102, 104, 105].map((id) => ({ v: id, sub: '活動 7' })) }], html: '<code>UPDATE events SET name = \'Jazz Night (Late Show)\' WHERE id = 7</code>', caption: '規範化之後:名稱只存在於一行中。一次更新,不可能產生矛盾。預訂通過 id 引用活動。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- JOIN row by row
+  (() => {
+    const B = [{ id: 1, e: 1, u: 'ana', q: 2, s: 'paid' }, { id: 2, e: 1, u: 'ben', q: 3, s: 'paid' }, { id: 3, e: 2, u: 'ana', q: 1, s: 'held' }];
+    const E = [{ id: 1, n: 'Jazz Night' }, { id: 2, n: 'Robotics Expo' }, { id: 3, n: 'Poetry Slam' }];
+    const frames = [];
+    const out = [];
+    const snap = (bi, ej, match, caption) => frames.push({
+      rows: [
+        { label: 'bookings b', cells: B.map((b, k) => ({ v: 'b' + b.id, sub: 'event_id=' + b.e, cls: k === bi ? 'hl' : '' })) },
+        { label: 'events e', cells: E.map((e, k) => ({ v: 'e' + e.id, sub: e.n, cls: k === ej ? (match ? 'ok' : 'bad') : '' })) },
+        { label: '結果', cells: out.length ? out.map((o) => ({ v: o.v, sub: o.sub, cls: 'ok' })) : [{ v: '(空)', cls: 'ghost' }] },
+      ],
+      caption,
+    });
+    snap(-1, -1, false, '兩張表。ON 條件決定哪些配對成為結果行。');
+    B.forEach((b, bi) => E.forEach((e, ej) => {
+      const m = b.e === e.id;
+      if (m) out.push({ v: `b${b.id} · ${e.n}`, sub: `${b.u} · ${b.q} · ${b.s}` });
+      snap(bi, ej, m, `b${b.id}.event_id = ${b.e}, e.id = ${e.id}:${m ? '<b>匹配</b> → 輸出一行' : '不匹配'}`);
+    }));
+    snap(-1, 2, false, `${out.length} 行結果。Poetry Slam (e3) 什麼也沒匹配到,所以內連線悄悄地把它丟掉了。`);
+    Viz.cells('#cells-join', { frames, interval: 700 });
+  })();
+
+  // ---------------------------------------------------------------- LEFT JOIN ON vs WHERE
+  (() => {
+    const ev = (name, sub, cls) => ({ v: name, sub, cls });
+    Viz.cells('#cells-left', {
+      interval: 1900,
+      frames: [
+        { html: "<code>FROM events e LEFT JOIN bookings b ON b.event_id = e.id <b>AND b.status = 'paid'</b></code>", rows: [{ label: 'Jazz Night', cells: [ev('b1', 'paid · 2', 'ok'), ev('b2', 'paid · 3', 'ok')] }], caption: '每個活動都被保留。Jazz Night 匹配到兩個已支付的預訂。' },
+        { html: "<code>FROM events e LEFT JOIN bookings b ON b.event_id = e.id <b>AND b.status = 'paid'</b></code>", rows: [{ label: 'Jazz Night', cells: [ev('b1', 'paid · 2', 'ok'), ev('b2', 'paid · 3', 'ok')] }, { label: 'Robotics', cells: [ev('NULL', 'b3 是 held:不匹配', 'ghost')] }, { label: 'Poetry', cells: [ev('NULL', '沒有預訂', 'ghost')] }], caption: 'Robotics Expo 唯一的預訂是 held,所以它不滿足 ON 條件。這個活動仍被保留,用 NULL 填充。' },
+        { html: "<code>… GROUP BY e.id</code> → <code>COALESCE(SUM(b.qty), 0)</code>", rows: [{ label: '結果', cells: [ev('Jazz Night', 'sold 5', 'ok'), ev('Robotics Expo', 'sold 0', 'ok'), ev('Poetry Slam', 'sold 0', 'ok')] }], caption: '“每個活動售出的座位數,包括沒有銷售的活動”:3 行。正確。' },
+        { html: "<code>… LEFT JOIN bookings b ON b.event_id = e.id <b>WHERE b.status = 'paid'</b></code>", rows: [{ label: 'Jazz Night', cells: [ev('b1', 'paid · 2', 'ok'), ev('b2', 'paid · 3', 'ok')] }, { label: 'Robotics', cells: [ev('b3', "held ≠ 'paid'", 'bad')] }, { label: 'Poetry', cells: [ev('NULL', "NULL = 'paid' → 不為真", 'bad')] }], caption: '把過濾條件移到 WHERE:它在連線<i>之後</i>執行,而用 NULL 填充的行通不過它' },
+        { html: "<code>… WHERE b.status = 'paid' GROUP BY e.id</code>", rows: [{ label: '結果', cells: [ev('Jazz Night', 'sold 5', 'ok'), ev('Robotics Expo', '被丟棄', 'dim'), ev('Poetry Slam', '被丟棄', 'dim')] }], caption: 'LEFT JOIN 變成了內連線。沒有銷售的活動悄悄地從報表中消失了。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- SQL terminal (real)
+  Viz.terminal('#term-sql', {
+    title: 'sqlite3 · .mode box', prompt: 'sqlite>', interval: 1700,
+    steps: [
+      { cmd: 'SELECT b.id, e.name, u.email, b.qty, b.status FROM bookings b JOIN events e ON e.id = b.event_id JOIN users u ON u.id = b.user_id;', out: '┌────┬───────────────┬─────────────────┬─────┬────────┐\n│ id │     name      │      email      │ qty │ status │\n├────┼───────────────┼─────────────────┼─────┼────────┤\n│ 1  │ Jazz Night    │ ana@example.com │ 2   │ paid   │\n│ 2  │ Jazz Night    │ ben@example.com │ 3   │ paid   │\n│ 3  │ Robotics Expo │ ana@example.com │ 1   │ held   │\n└────┴───────────────┴─────────────────┴─────┴────────┘' },
+      { cmd: "SELECT e.name, COALESCE(SUM(b.qty),0) AS sold FROM events e LEFT JOIN bookings b ON b.event_id = e.id AND b.status = 'paid' GROUP BY e.id;", out: '┌───────────────┬──────┐\n│     name      │ sold │\n├───────────────┼──────┤\n│ Jazz Night    │ 5    │\n│ Robotics Expo │ 0    │\n│ Poetry Slam   │ 0    │\n└───────────────┴──────┘' },
+      { cmd: "… LEFT JOIN bookings b ON b.event_id = e.id WHERE b.status = 'paid' GROUP BY e.id;", out: '┌────────────┬──────┐\n│    name    │ sold │\n├────────────┼──────┤\n│ Jazz Night │ 5    │\n└────────────┴──────┘', cls: 'err', caption: '真實輸出:兩個活動消失了' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- fan-out
+  (() => {
+    const bk = [2, 3], rv = [5, 4, 3];
+    const pairs = []; bk.forEach((q) => rv.forEach((s) => pairs.push({ q, s })));
+    Viz.cells('#cells-fanout', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: 'bookings', cells: bk.map((q) => ({ v: 'qty ' + q, cls: 'blue' })) }, { label: 'reviews', cells: rv.map((s) => ({ v: s + '★', cls: 'purple' })) }], caption: 'Jazz Night:2 個預訂(5 個座位),3 條評價' },
+        { rows: [{ label: '連線結果', cells: pairs.map((p) => ({ v: 'qty ' + p.q, sub: p.s + '★', cls: 'hl' })) }], html: '<code>events JOIN bookings JOIN reviews</code>', caption: '同時連線兩張一對多的表:2 × 3 = 6 行。每個預訂針對每條評價都出現一次。' },
+        { rows: [{ label: '連線結果', cells: pairs.map((p) => ({ v: 'qty ' + p.q, sub: p.s + '★', cls: 'bad' })) }, { label: 'SUM(qty)', cells: [{ v: '15', cls: 'bad', sub: '應為 5' }] }], caption: 'SUM(qty) = 15,高了三倍。COUNT(reviews) = 6,翻了一倍。沒有報錯,只是結果錯了。' },
+        { rows: [{ label: '修復後', cells: [{ v: '5', sub: 'SUM(qty)', cls: 'ok' }, { v: '3', sub: 'reviews', cls: 'ok' }] }], html: '分別聚合每張子表(子查詢或 CTE),然後再連線結果', caption: '修復:先聚合,再連線' },
+      ],
+    });
+  })();
+  Viz.terminal('#term-fanout', {
+    title: 'sqlite3 · fanout.sql', prompt: 'sqlite>', interval: 1800,
+    steps: [
+      { cmd: 'SELECT e.name, SUM(b.qty) AS sold, COUNT(r.id) AS reviews FROM events e JOIN bookings b ON ... JOIN reviews r ON ... GROUP BY e.id;', out: '┌────────────┬──────┬─────────┐\n│    name    │ sold │ reviews │\n├────────────┼──────┼─────────┤\n│ Jazz Night │ 15   │ 6       │\n└────────────┴──────┴─────────┘', cls: 'err' },
+      { cmd: 'SELECT e.name, (SELECT SUM(qty) FROM bookings WHERE event_id = e.id) AS sold, (SELECT COUNT(*) FROM reviews WHERE event_id = e.id) AS reviews FROM events e;', out: '┌────────────┬──────┬─────────┐\n│    name    │ sold │ reviews │\n├────────────┼──────┼─────────┤\n│ Jazz Night │ 5    │ 3       │\n└────────────┴──────┴─────────┘', cls: 'ok', caption: '兩個查詢的真實輸出' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- full scan cells
+  (() => {
+    const ids = [17, 903, 42, 5512, 88, 42, 7310, 260, 4401, 42, 19, 6650, 311, 980, 42, 77];
+    const frames = [];
+    let found = 0;
+    const mk = (k, caption) => ({
+      rows: [{ label: '堆頁面', cells: ids.map((u, j) => ({ v: u, top: '第 ' + (j + 1) + ' 行', cls: j < k ? (u === 42 ? 'ok' : 'dim') : j === k ? 'hl' : '' })) }],
+      pointers: k < ids.length ? [{ row: 0, col: k, label: '讀取', cls: 'amber' }] : [],
+      caption,
+    });
+    frames.push(mk(-1, '每一行的 user_id。沒有任何東西告訴資料庫那些 42 在哪裡。'));
+    ids.forEach((u, k) => { if (u === 42) found++; frames.push(mk(k, `第 ${k + 1} 行:user_id = ${u}${u === 42 ? ' ✓ 匹配' : ''} · 已讀取行數:${k + 1} · 匹配數:${found}`)); });
+    frames.push(mk(ids.length, `完成:讀取了全部 16 行才找到 4 行。它不能提前停止:最後一行裡可能還有另一個 42。在 1,000,000 行時,它要讀取 1,000,000 行。`));
+    Viz.cells('#cells-scan', { frames, interval: 450, cellWidth: 62 });
+  })();
+
+  // ---------------------------------------------------------------- B-tree lookup
+  Viz.graph('#graph-btree', {
+    height: 400, interval: 1400, directed: true, side: true,
+    nodes: [
+      { id: 'root', x: 360, y: 40, shape: 'rect', w: 200, h: 46, label: '25000 | 50000 | 75000' },
+      { id: 'a', x: 110, y: 160, shape: 'rect', w: 190, h: 46, label: '40 | 6000 | 12000' },
+      { id: 'b', x: 360, y: 160, shape: 'rect', w: 170, h: 46, label: '…', cls: 'ghost' },
+      { id: 'c', x: 600, y: 160, shape: 'rect', w: 170, h: 46, label: '…', cls: 'ghost' },
+      { id: 'l1', x: 40, y: 280, shape: 'rect', w: 76, h: 46, label: '<40' },
+      { id: 'l2', x: 140, y: 280, shape: 'rect', w: 110, h: 46, label: '40 … 5999' },
+      { id: 'l3', x: 260, y: 280, shape: 'rect', w: 90, h: 46, label: '…', cls: 'ghost' },
+      { id: 'rows', x: 140, y: 380, shape: 'pill', w: 260, h: 36, label: '(42,paid)→row 3, row 6, …' },
+    ],
+    edges: [
+      { from: 'root', to: 'a', id: 'ra' }, { from: 'root', to: 'b', id: 'rb' }, { from: 'root', to: 'c', id: 'rc' },
+      { from: 'a', to: 'l1', id: 'a1' }, { from: 'a', to: 'l2', id: 'a2' }, { from: 'a', to: 'l3', id: 'a3' }, { from: 'l2', to: 'rows', id: 'lr' },
+    ],
+    frames: [
+      { nodes: { rows: { hidden: true } }, caption: 'user_id 上的索引:一棵由頁面構成的平衡樹,鍵按排序順序存放。真實的頁面容納數百個鍵。', side: sideTable(['', '讀取'], [['頁面', '0']]) },
+      { nodes: { root: 'current' }, caption: '42 < 25000:進入第一個子節點', side: sideTable(['', '讀取'], [['頁面', '1']]) },
+      { nodes: { root: 'visited', a: 'current' }, edges: { ra: 'active' }, caption: '40 ≤ 42 < 6000:進入第二個子節點', side: sideTable(['', '讀取'], [['頁面', '2']]) },
+      { nodes: { a: 'visited', l2: 'current' }, edges: { a2: 'active' }, caption: '葉子頁面:值為 42 的條目是相鄰的,因為鍵是排序的', side: sideTable(['', '讀取'], [['頁面', '3']]) },
+      { nodes: { l2: 'ok', rows: { hidden: false, cls: 'ok' } }, edges: { lr: 'ok' }, packets: [{ from: 'l2', to: 'rows', label: '行 id' }], caption: '沿著行指標找到資料。只需讀取 3 個頁面,而不是一百萬行。排序的順序也讓範圍查詢和 ORDER BY 變得便宜。', side: sideTable(['', '讀取'], [['頁面', '3 + 匹配項'], ['全表掃描', '1,000,000']]) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- depth plot
+  Viz.plot('#plot-depth', {
+    x: [1e3, 1e9], y: [1, 1e9], logX: true, logY: true, mode: 'sweep', sweepSteps: 30, interval: 180,
+    xlabel: '表中的行數', ylabel: '每次查詢的讀取次數',
+    series: [
+      { label: '全表掃描:讀取的行數', f: (n) => n, color: 3 },
+      { label: 'B 樹,扇出 200:讀取的頁面數', f: (n) => Math.ceil(Math.log(n) / Math.log(200)), color: 1 },
+    ],
+    sweepCaption: (n) => `${Math.round(n).toLocaleString()} 行:掃描要讀取 ${Math.round(n).toLocaleString()} 行;B 樹大約讀取 ${Math.ceil(Math.log(n) / Math.log(200))} 個頁面,每層一個。這是模型,不是實測。`,
+  });
+
+  // ---------------------------------------------------------------- explain terminal (real)
+  Viz.terminal('#term-explain', {
+    title: 'sqlite3 3.51.0 · big.db (1,000,000 bookings)', prompt: 'sqlite>', interval: 1700,
+    steps: [
+      { cmd: "EXPLAIN QUERY PLAN SELECT * FROM bookings WHERE user_id = 42 AND status = 'paid';", outHtml: 'QUERY PLAN\n`--<span class="r">SCAN bookings</span>', caption: '沒有索引:全表掃描' },
+      { cmd: 'CREATE INDEX idx_user_status ON bookings(user_id, status);', out: 'Run Time: real 0.218 user 0.182859 sys 0.029656', caption: '建立一次索引:大約 0.2 秒' },
+      { cmd: "EXPLAIN QUERY PLAN SELECT * FROM bookings WHERE user_id = 42 AND status = 'paid';", outHtml: 'QUERY PLAN\n`--<span class="g">SEARCH bookings USING INDEX idx_user_status (user_id=? AND status=?)</span>' },
+      { cmd: "EXPLAIN QUERY PLAN SELECT * FROM bookings WHERE status = 'held';", outHtml: 'QUERY PLAN\n`--<span class="r">SCAN bookings</span>', caption: '只用 status 無法使用以 user_id 開頭的索引:最左字首規則(下一張幻燈片)' },
+      { comment: '在表的副本上執行計時迴圈(shell)', cmd: '.shell python3 timing.py', outHtml: 'no index:   <span class="r">18.524 ms/query</span>  (avg of 50)\nCREATE INDEX on 1,000,000 rows: 0.208 s\nwith index: <span class="g">0.0059 ms/query</span>  (avg of 5000)', caption: '每次查詢從 18.5 毫秒降到 6 微秒:大約快了 3,000 倍' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- leftmost prefix cells
+  (() => {
+    const entries = [[17, 'paid'], [42, 'held'], [42, 'paid'], [42, 'paid'], [42, 'paid'], [58, 'held'], [58, 'paid'], [88, 'cancelled'], [88, 'held'], [91, 'paid'], [103, 'held'], [103, 'paid']];
+    const row = (pred, extra) => ({ label: '索引', cells: entries.map(([u, s]) => ({ v: u, sub: s, cls: pred ? (pred(u, s) ? 'ok' : 'dim') : '' })) });
+    Viz.cells('#cells-prefix', {
+      interval: 2000, cellWidth: 74,
+      frames: [
+        { rows: [row(null)], caption: '先按 user_id 排序,再在每個使用者內按 status 排序,就像(姓,名)' },
+        { rows: [row((u) => u === 42)], html: '<code>WHERE user_id = 42</code>', caption: '✓ 一段連續的範圍:定位到第一個 42,讀到它結束為止' },
+        { rows: [row((u, s) => u === 42 && s === 'paid')], html: "<code>WHERE user_id = 42 AND status = 'paid'</code>", caption: '✓ 一段更窄的連續範圍' },
+        { rows: [row((u, s) => s === 'held')], html: "<code>WHERE status = 'held'</code>", caption: '✕ 分散在整個索引中:沒有可以定位的地方。規劃器只能掃描。(我們真實的計劃顯示的是 SCAN。)' },
+        { rows: [row((u) => u >= 42 && u <= 88)], html: '<code>WHERE user_id BETWEEN 42 AND 88 ORDER BY user_id</code>', caption: '✓ 對前導列的範圍查詢和排序是免費的' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- write cost (real)
+  Viz.terminal('#term-writes', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 ins.py', out: 'insert 100,000 rows with 0 secondary indexes: 0.036 s\ninsert 100,000 rows with 3 secondary indexes: 0.119 s', caption: '真實執行:每次插入都必須更新每一個索引' }],
+  });
+
+  // ---------------------------------------------------------------- N+1 sequence
+  Viz.sequence('#seq-nplus1', {
+    actors: [{ id: 'app', label: '應用', cls: 'blue' }, { id: 'db', label: '資料庫' }],
+    rowHeight: 36, width: 620,
+    intro: '一個列出 1,000 個活動及其預訂數量的頁面',
+    steps: [
+      { from: 'app', to: 'db', label: 'SELECT * FROM events', caption: '查詢 1:列表' },
+      { from: 'db', to: 'app', label: '1,000 行', dashed: true },
+      { from: 'app', to: 'db', label: 'COUNT … event_id = 1', cls: 'amber', caption: '然後為每個活動各發一次查詢' },
+      { from: 'db', to: 'app', label: '12', dashed: true },
+      { from: 'app', to: 'db', label: 'COUNT … event_id = 2', cls: 'amber' },
+      { from: 'db', to: 'app', label: '0', dashed: true },
+      { note: '……還有 998 次往返……', over: ['app', 'db'], cls: 'bad', caption: '1,001 次往返。每一次都要付出網路延遲。' },
+      { from: 'app', to: 'db', label: '一條 GROUP BY 查詢', cls: 'green', caption: '修復:一條聚合查詢(或 ORM 的預載入)' },
+      { from: 'db', to: 'app', label: '1,000 行 (id, count)', dashed: true, cls: 'green' },
+    ],
+  });
+
+  Viz.terminal('#term-nplus1', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 nplus1.py', out: 'N+1 loop:      1001 queries, 22 ms\none aggregate: 1 query,  28 ms   same result: True', caption: '用 sqlite3 的 set_trace_callback 計數。在程序內:沒有網路,所以 N+1 看起來甚至還有競爭力。' }],
+  });
+  Viz.plot('#plot-nplus1', {
+    x: [0, 2], y: [0, 2.2], mode: 'sweep', sweepSteps: 20, interval: 220,
+    xlabel: '到資料庫的往返時間(毫秒)', ylabel: '頁面耗時(秒)',
+    series: [
+      { label: 'N+1:1,001 次往返', f: (t) => (1001 * t + 22) / 1000, color: 3 },
+      { label: '1 條聚合查詢', f: (t) => (t + 28) / 1000, color: 1 },
+    ],
+    sweepCaption: (t) => `每次往返 ${t.toFixed(1)} 毫秒時:N+1 ≈ ${((1001 * t + 22) / 1000).toFixed(2)} 秒,聚合 ≈ ${((t + 28) / 1000).toFixed(3)} 秒。根據實測的查詢代價做的示意性算術。`,
+  });
+
+  // ---------------------------------------------------------------- atomicity (real)
+  Viz.terminal('#term-atom', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1600,
+    steps: [{ cmd: 'python3 atom.py', outHtml: 'autocommit (no transaction):\n  error: CHECK constraint failed: qty &gt; 0\n  <span class="r">seats_sold = 2  bookings = 0</span>\ninside BEGIN ... COMMIT:\n  error: CHECK constraint failed: qty &gt; 0\n  <span class="g">seats_sold = 0  bookings = 0</span>', caption: '真實執行。沒有事務時,計數器顯示賣出了 2 個座位,背後卻沒有任何預訂。有了事務,ROLLBACK 也會撤銷那次更新。' }],
+  });
+
+  // ---------------------------------------------------------------- WAL
+  Viz.graph('#graph-wal', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'app', x: 100, y: 190, shape: 'rect', w: 150, h: 56, label: '應用' },
+      { id: 'mem', x: 400, y: 190, shape: 'rect', w: 200, h: 70, label: '資料庫記憶體', sub: '緩衝池' },
+      { id: 'wal', x: 760, y: 80, shape: 'db', w: 200, h: 80, label: '磁碟上的 WAL', sub: '只追加' },
+      { id: 'data', x: 760, y: 300, shape: 'db', w: 200, h: 80, label: '資料檔案' },
+    ],
+    edges: [{ from: 'app', to: 'mem', id: 'am' }, { from: 'mem', to: 'wal', id: 'mw' }, { from: 'mem', to: 'data', id: 'md' }, { from: 'wal', to: 'mem', id: 'wm' }],
+    frames: [
+      { edges: { wm: { hidden: true } }, packets: [{ from: 'app', to: 'mem', label: 'UPDATE + COMMIT' }], nodes: { mem: { sub: '頁面在記憶體中被修改' } }, caption: '變更先應用到記憶體中的頁面' },
+      { packets: [{ from: 'mem', to: 'wal', label: '日誌記錄' }], nodes: { wal: { cls: 'blue', sub: '已追加 + fsync' } }, caption: '追加一條小的、順序的日誌記錄並執行 fsync。直到此刻,COMMIT 才被確認。' },
+      { packets: [{ from: 'mem', to: 'app', label: 'COMMIT ok', cls: 'ok' }], caption: '已持久:提交已經落到磁碟上,即使資料檔案還沒有更新' },
+      { nodes: { mem: { cls: 'down', sub: '斷電' } }, caption: '在資料檔案寫入之前崩潰。記憶體沒了。' },
+      { nodes: { mem: { cls: 'ok', sub: '正在重放日誌' } }, edges: { wm: { hidden: false, cls: 'ok' } }, packets: [{ from: 'wal', to: 'mem', label: '重放', cls: 'ok' }], caption: '重啟時,資料庫重放日誌。每一個已確認的提交都被恢復。' },
+      { packets: [{ from: 'mem', to: 'data', label: '檢查點' }], nodes: { data: 'ok' }, caption: '資料檔案稍後在後臺寫入(檢查點)。隨機寫入被批次處理;日誌寫入是順序的,速度很快。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- isolation sequences
+  const ACT = [{ id: 't1', label: 'T1', cls: 'blue' }, { id: 'db', label: 'events 行' }, { id: 't2', label: 'T2', cls: 'purple' }];
+  Viz.sequence('#seq-dirty', {
+    actors: ACT, rowHeight: 38, interval: 1300,
+    intro: 'T2 是一次結賬,它的銀行卡即將被拒絕。示意:Postgres 從不允許這種情況。',
+    steps: [
+      { from: 't2', to: 'db', label: 'BEGIN; SET seats_sold = 100', cls: 'purple', caption: 'T2 寫入了,但尚未提交' },
+      { from: 't1', to: 'db', label: 'SELECT seats_sold', cls: 'blue' },
+      { from: 'db', to: 't1', label: '100(未提交!)', cls: 'red', dashed: true, caption: 'T1 讀到了 T2 未提交的寫入' },
+      { from: 't1', to: 't1', label: '顯示“已售罄”', caption: '並據此採取行動' },
+      { from: 't2', to: 'db', label: 'ROLLBACK(銀行卡被拒)', cls: 'purple' },
+      { note: 'seats_sold 實際上是 99。T1 依據的是從未存在過的資料。', over: ['t1', 't2'], cls: 'bad' },
+      { note: '由以下級別防止:Read Committed(Postgres 的預設)及以上', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+  Viz.sequence('#seq-nonrep', {
+    actors: [{ id: 't1', label: 'T1 結賬', cls: 'blue' }, { id: 'db', label: 'events 行' }, { id: 't2', label: 'T2 管理員', cls: 'purple' }], rowHeight: 38, interval: 1300,
+    intro: '一個事務把同一行讀了兩次',
+    steps: [
+      { from: 't1', to: 'db', label: 'BEGIN; SELECT price', cls: 'blue' },
+      { from: 'db', to: 't1', label: '40 USD', dashed: true, caption: 'T1 向買家顯示 40 USD' },
+      { from: 't2', to: 'db', label: 'UPDATE price = 50 USD; COMMIT', cls: 'purple', caption: '管理員修改了價格並提交' },
+      { from: 't1', to: 'db', label: 'SELECT price  (同一個事務)', cls: 'blue' },
+      { from: 'db', to: 't1', label: '50 USD', dashed: true, cls: 'red', caption: '同一個查詢、同一個事務,答案卻不同' },
+      { note: '核對的是 40 USD,收費卻是 50 USD', over: ['t1', 't2'], cls: 'bad' },
+      { note: '由以下級別防止:Repeatable Read(整個事務使用同一個快照)', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+  Viz.sequence('#seq-lost', {
+    actors: ACT, rowHeight: 38, interval: 1300,
+    intro: '兩個買家,只剩一個座位(seats_sold = 99,capacity = 100)',
+    steps: [
+      { from: 't1', to: 'db', label: 'SELECT seats_sold', cls: 'blue' },
+      { from: 'db', to: 't1', label: '99', dashed: true },
+      { from: 't2', to: 'db', label: 'SELECT seats_sold', cls: 'purple' },
+      { from: 'db', to: 't2', label: '99', dashed: true, caption: '兩者都讀到 99,並且都通過了應用程式碼中的“99 + 1 ≤ 100”檢查' },
+      { from: 't1', to: 'db', label: 'SET seats_sold = 100; COMMIT', cls: 'blue' },
+      { from: 't2', to: 'db', label: 'SET seats_sold = 100; COMMIT', cls: 'purple', caption: 'T2 用相同的值覆蓋了 T1 的寫入' },
+      { note: '賣出兩個座位,只記了一個。兩個買家都拿到了票。', over: ['t1', 't2'], cls: 'bad' },
+      { note: '由以下方式防止:原子的 SET seats_sold = seats_sold + 1 … WHERE、FOR UPDATE,', over: ['t1', 't2'], cls: 'ok' },
+      { note: '或 Postgres 中的 Repeatable Read(T2 會得到序列化錯誤)', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+  Viz.sequence('#seq-skew', {
+    actors: [{ id: 't1', label: 'T1', cls: 'blue' }, { id: 'db', label: 'seat_assignments' }, { id: 't2', label: 'T2', cls: 'purple' }], rowHeight: 38, interval: 1300,
+    intro: '指定座位。規則:每個座位最多一個預訂。',
+    steps: [
+      { from: 't1', to: 'db', label: "COUNT WHERE seat = 'A12'", cls: 'blue' },
+      { from: 'db', to: 't1', label: '0:空閒', dashed: true },
+      { from: 't2', to: 'db', label: "COUNT WHERE seat = 'A12'", cls: 'purple' },
+      { from: 'db', to: 't2', label: '0:空閒', dashed: true, caption: '兩者檢查同一個條件,都看到“空閒”' },
+      { from: 't1', to: 'db', label: "INSERT (A12, booking 1)", cls: 'blue' },
+      { from: 't2', to: 'db', label: "INSERT (A12, booking 2)", cls: 'purple', caption: '各自插入一個不同的新行。沒有人覆蓋任何人。' },
+      { from: 't1', to: 'db', label: 'COMMIT ✓', cls: 'blue' },
+      { from: 't2', to: 'db', label: 'COMMIT ✓', cls: 'purple' },
+      { note: 'A12 有兩個預訂。快照隔離看不到寫-寫衝突。', over: ['t1', 't2'], cls: 'bad' },
+      { note: '由以下方式防止:Serializable(其中一箇中止;重試)或 UNIQUE (event_id, seat)', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- isolation matrix
+  (() => {
+    const cols = ['髒讀', '不可重複讀', '幻讀', '丟失更新', '寫偏斜'];
+    const levels = [
+      ['Read Uncommitted', [1, 0, 0, 0, 0], '按 Read Committed 處理'],
+      ['Read Committed', [1, 0, 0, 0, 0], '預設級別'],
+      ['Repeatable Read', [1, 1, 1, 1, 0], '快照;序列化錯誤'],
+      ['Serializable', [1, 1, 1, 1, 1], '必須重試被中止的事務'],
+    ];
+    const head = { label: '級別', cells: cols.map((c) => ({ v: c, cls: 'ghost' })) };
+    const row = ([n, v, note]) => ({ label: n, cells: v.map((p) => ({ v: p ? '✓' : '✕', cls: p ? 'ok' : 'bad' })), note });
+    const frames = [{ rows: [head], caption: '五種異常。每個級別能防止哪些?' }];
+    levels.forEach((l, k) => frames.push({ rows: [head].concat(levels.slice(0, k + 1).map(row)), caption: ['Postgres 把 Read Uncommitted 當作 Read Committed:永遠不會有髒讀', '<b>Read Committed(Postgres 預設)</b>:每條語句看到的是已提交的資料。丟失更新和寫偏斜都有可能發生。', 'Repeatable Read:每個事務一個快照。Postgres 在這裡也阻止幻讀(SQL 標準並不要求這一點)。寫偏斜仍然可能發生。', 'Serializable:就像一次一個地執行。代價是:一些事務會以 SQLSTATE 40001 中止,必須重試。'][k] }));
+    Viz.cells('#cells-iso', { frames, interval: 1800, cellWidth: 128 });
+  })();
+
+  // ---------------------------------------------------------------- race terminal (real)
+  Viz.terminal('#term-race', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1700,
+    steps: [{ cmd: 'python3 race.py', outHtml: 'book_buggy: 50 buyers, capacity 10 -> <span class="r">successes=50 bookings=50 seats_sold=1</span>\nbook_atomic: 50 buyers, capacity 10 -> <span class="g">successes=10 bookings=10 seats_sold=10</span>', caption: '真實輸出:有缺陷的版本為 10 個座位賣出了 50 張票,而它的計數器顯示 1' }],
+  });
+
+  // ---------------------------------------------------------------- atomic update sequence
+  Viz.sequence('#seq-atomic', {
+    actors: ACT, rowHeight: 38, interval: 1300,
+    intro: '只剩一個座位。Postgres 的行鎖行為;示意(我們的 SQLite 演示用的是 BEGIN IMMEDIATE,即單寫入者鎖)。',
+    steps: [
+      { from: 't1', to: 'db', label: 'UPDATE … +1 WHERE id=7 AND seats_sold+1 <= capacity', cls: 'blue', caption: '檢查和寫入是同一條語句' },
+      { from: 'db', to: 'db', label: '99 → 100,行被 T1 鎖定' },
+      { from: 't2', to: 'db', label: '同樣的 UPDATE', cls: 'purple' },
+      { note: 'T2 等待 T1 的行鎖', over: ['db', 't2'], caption: 'T2 在行鎖上阻塞,而不是讀到一個過時的值' },
+      { from: 't1', to: 'db', label: 'COMMIT', cls: 'blue' },
+      { from: 'db', to: 'db', label: '重新檢查 WHERE:100 + 1 <= 100?否', caption: '鎖釋放之後,Postgres 針對新的行重新計算 WHERE 子句' },
+      { from: 'db', to: 't2', label: 'UPDATE 0', dashed: true, cls: 'red' },
+      { from: 't2', to: 't2', label: '0 行 → 409 已售罄' },
+      { note: '恰好賣出一個座位。沒有可能出錯的應用層檢查。', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- skew terminal (real)
+  Viz.terminal('#term-skew', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1700,
+    steps: [{ cmd: 'python3 skew.py', outHtml: 'no constraint\n  A checks A12 free? True\n  B checks A12 free? True\n  A inserts A12 for booking 1: ok\n  B inserts A12 for booking 2: ok\n  rows for A12: <span class="r">[(1,), (2,)]</span>\nunique\n  A checks A12 free? True\n  B checks A12 free? True\n  A inserts A12 for booking 1: ok\n  B inserts A12 for booking 2: <span class="g">IntegrityError: UNIQUE constraint failed: seat_assignments.event_id, seat_assignments.seat_label</span>\n  rows for A12: <span class="g">[(1,)]</span>', caption: '真實執行:兩個連線,各自先檢查再插入。約束把重複預訂變成了你可以處理的錯誤。' }],
+  });
+
+  // ---------------------------------------------------------------- injection (real)
+  Viz.terminal('#term-inj', {
+    title: 'zsh · /tmp/slides-15', prompt: '$', interval: 1700,
+    steps: [{ cmd: 'python3 inj.py', outHtml: "SELECT id, email FROM users WHERE email = 'nobody@example.com' <span class=\"r\">OR '1'='1'</span>\n<span class=\"r\">[(1, 'ana@example.com'), (2, 'ben@example.com'), (3, 'cai@example.com')]</span>\n<span class=\"g\">[]</span>", caption: '真實執行。用 f-string 拼出的查詢返回了每個使用者;引數化的查詢則正確地什麼也沒返回。' }],
+  });
+
+  // ---------------------------------------------------------------- migration
+  Viz.graph('#graph-migrate', {
+    height: 380, interval: 1700, directed: true, side: true,
+    nodes: [
+      { id: 'v1', x: 130, y: 90, shape: 'rect', w: 230, h: 64, label: 'app v1', sub: '讀取並寫入 qty' },
+      { id: 'v2', x: 130, y: 290, shape: 'rect', w: 230, h: 64, label: 'app v2', sub: ' ' },
+      { id: 'qty', x: 560, y: 90, shape: 'rect', w: 170, h: 56, label: 'qty', sub: '列' },
+      { id: 'quant', x: 560, y: 290, shape: 'rect', w: 170, h: 56, label: 'quantity', sub: '列' },
+    ],
+    edges: [{ from: 'v1', to: 'qty', id: 'v1q' }, { from: 'v2', to: 'qty', id: 'v2q' }, { from: 'v2', to: 'quant', id: 'v2n' }, { from: 'qty', to: 'quant', id: 'bf' }],
+    frames: [
+      { nodes: { v2: { hidden: true }, quant: { hidden: true } }, edges: { v1q: 'ok' }, caption: '現狀:v1 讀取並寫入 qty', side: sideList('狀態', ['v1 執行中']) },
+      { nodes: { v2: { hidden: false, sub: '讀取 quantity' }, quant: { hidden: false, cls: 'ok' }, qty: { cls: 'bad', sub: '已被重新命名' } }, edges: { v1q: 'bad', v2n: 'ok', v2q: { hidden: true } }, packets: [{ from: 'v1', to: 'qty', lost: true, label: 'SELECT qty' }], caption: '<b>錯誤的做法</b>:一步完成 RENAME COLUMN。在滾動部署期間,v1 伺服器會因 "column qty does not exist" 而失敗。', side: sideList('宕機', ['v1 仍在處理流量']) },
+      { reset: true, nodes: { v2: { sub: '兩列都寫,讀取 qty' }, quant: { cls: 'blue', sub: '新列,可為空' } }, edges: { v1q: 'ok', v2q: 'ok', v2n: 'blue', bf: { hidden: true } }, caption: '1 · <b>擴充套件</b>:新增 quantity(可為空)。部署 v2,它同時寫兩列,仍然讀取 qty。v1 和 v2 可以並行執行。', side: sideList('步驟', ['擴充套件']) },
+      { edges: { bf: { hidden: false, cls: 'active' } }, packets: [{ from: 'qty', to: 'quant', label: '一批 10k' }, { from: 'qty', to: 'quant', label: '一批', delay: 0.6 }], nodes: { quant: { cls: 'blue', sub: '已回填' } }, caption: '2 · 分小批<b>回填</b>舊行,這樣就不會有長時間的鎖', side: sideList('步驟', ['回填']) },
+      { nodes: { v1: { hidden: true }, v2: { sub: '讀取 quantity' } }, edges: { bf: { hidden: true }, v2n: 'ok' }, caption: '3 · 在 quantity 完整之後,把讀取<b>切換</b>過去。v1 被徹底淘汰。', side: sideList('步驟', ['切換讀取']) },
+      { nodes: { qty: { hidden: true }, quant: { cls: 'ok', sub: '列' }, v2: { sub: 'v3:只用 quantity' } }, caption: '4 · <b>收縮</b>:在後續的釋出中,一旦沒有任何程式碼讀取 qty,就刪除它(備份之後)', side: sideList('步驟', ['收縮']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dynamo access pattern
+  (() => {
+    const items = [['EVENT#7', 'META'], ['EVENT#7', 'BOOKING#101'], ['EVENT#7', 'BOOKING#102'], ['EVENT#7', 'BOOKING#104'], ['EVENT#9', 'META'], ['EVENT#9', 'BOOKING#103']];
+    const row = (pred, extra) => ({ label: '條目', cells: items.map(([pk, sk]) => ({ v: pk, sub: sk, cls: pred ? (pred(pk, sk) ? 'ok' : 'dim') : 'blue' })) });
+    Viz.cells('#cells-dynamo', {
+      interval: 2000, cellWidth: 140,
+      frames: [
+        { rows: [row(null)], caption: '分割槽鍵 EVENT#id;排序鍵 META 或 BOOKING#id。為了一個問題而選擇:“一個活動及其預訂”。' },
+        { rows: [row((pk) => pk === 'EVENT#7')], html: '<code>Query(PK = "EVENT#7")</code>', caption: '✓ 所設計的訪問模式:一個分割槽、一次快速請求,在任何規模下都是如此' },
+        { rows: [row((pk, sk) => sk === 'BOOKING#101' || sk === 'BOOKING#103')], html: '“使用者 ana 的所有預訂”(101、103)', caption: '✕ 沒有按使用者建鍵:要麼全表 Scan,要麼預先設計一個新的二級索引(GSI)' },
+        { rows: [row(() => false)], html: '“上個月每個活動的收入,並與場館連線”', caption: '✕ 沒有連線,沒有即席聚合。要匯出到分析型儲存。在 Postgres 中,這每一個都只是一條查詢。' },
+      ],
+    });
+  })();
+});
+</script>
+</body>
+</html>

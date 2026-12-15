@@ -37,8 +37,9 @@
   (function () {
     const m = location.pathname.match(/\/index(\.[a-z]{2})?\.html$/) || (location.pathname.endsWith('/') ? [] : null);
     if (!m) return;
-    const cur = (document.documentElement.lang || 'en').toLowerCase().slice(0, 2);
-    const langs = [['en', 'English', 'index.html'], ['zh', '中文', 'index.zh.html'], ['es', 'Español', 'index.es.html']];
+    const l = (document.documentElement.lang || 'en').toLowerCase();
+    const cur = /^zh-(hant|tw|hk|mo)/.test(l) ? 'zh-hant' : l.slice(0, 2);
+    const langs = [['en', 'English', 'index.html'], ['zh', '简体中文', 'index.zh.html'], ['zh-hant', '繁體中文', 'index.zh-hant.html'], ['es', 'Español', 'index.es.html']];
     const box = document.createElement('div');
     box.className = 'lang-switch';
     box.style.cssText = 'position:fixed;top:10px;right:14px;z-index:30;display:flex;gap:6px;opacity:.7';
@@ -49,7 +50,7 @@
       const a = document.createElement('a');
       a.textContent = name;
       a.href = file + location.hash;
-      a.hreflang = code === 'zh' ? 'zh-CN' : code;
+      a.hreflang = { zh: 'zh-Hans', 'zh-hant': 'zh-Hant' }[code] || code;
       a.style.cssText = 'font:600 13px/1 system-ui,sans-serif;color:#555;background:rgba(255,255,255,.85);border:1px solid #ccc;border-radius:6px;padding:5px 9px;text-decoration:none';
       box.append(a);
     }
@@ -62,7 +63,8 @@
     document.querySelectorAll('.reveal .slides section').forEach((sec) => {
       if (sec.querySelector(':scope > section') || sec.querySelector(':scope > .wm-slide')) return; // stacks: mark the leaves
       const d = document.createElement('div');
-      d.className = 'wm-slide'; d.setAttribute('aria-hidden', 'true'); d.textContent = WM + ' · All rights reserved';
+      d.className = 'wm-slide'; d.setAttribute('aria-hidden', 'true'); const hl = (document.documentElement.lang || 'en').toLowerCase();
+      d.textContent = WM + ' · ' + (/^zh-(hant|tw|hk|mo)/.test(hl) ? '保留所有權利' : hl.startsWith('zh') ? '保留所有权利' : hl.startsWith('es') ? 'Todos los derechos reservados' : 'All rights reserved');
       d.style.cssText = 'position:absolute;left:50%;top:694px;transform:translateX(-50%);white-space:nowrap;font:700 15px/1 system-ui,sans-serif;color:#64748b;opacity:.6;pointer-events:none;user-select:none;letter-spacing:.02em;z-index:5;text-shadow:0 0 3px #fff';
       sec.append(d);
     });

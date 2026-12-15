@@ -1,0 +1,1159 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>14 · 物件導向與函式式設計</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  #cells-states .cell { font-size: 14px; }
+  .core-code pre { font-size: 0.48em; }
+  #term-core .term-body, #term-fragile .term-body { height: 120px; }
+  .codecmp pre { font-size: 0.62em; }
+  .reveal pre.fragile { font-size: 0.5em; }
+  #cells-isp .cell { font-size: 14px; }
+  .lines-hl { font-family: var(--mono); font-size: 16px; background:#272822; color:#f8f8f2; border-radius:10px; padding:10px 14px; line-height:1.45; white-space:pre; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.22); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .45; }
+  .pf { display:flex; flex-wrap:wrap; gap:8px; font-size:0.62em; }
+  .pf span { font-family: var(--mono); background: var(--surface); border:2px solid var(--line); border-radius:8px; padding:4px 10px; }
+</style>
+</head>
+<body data-footer="模組 14 · 物件導向與函式式設計">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 4 單元 · 軟體設計 · 模組 14</div>
+  <h1>物件導向與函式式設計</h1>
+  <p class="subtitle">自己設計型別和介面,把實現委託出去。</p>
+  <p class="meta">AI 輔助軟體開發 · 第 2 學期,第 2 周</p>
+  <aside class="notes">上週講的是識別代價高昂的結構。本週講的是一開始就創造好的結構,這是你能交給 AI 的最有價值的東西。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>程式碼質量</small></div>
+    <div class="on"><b>14</b><small>物件導向與函式式設計</small></div>
+    <div><b>15</b><small>資料庫</small></div>
+    <div><b>16</b><small>API 設計</small></div>
+    <div><b>P2</b><small>票務服務</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>物件保護不變數</li>
+        <li>值物件與實體</li>
+        <li>介面與多型</li>
+        <li>組合優於繼承</li>
+        <li>把 SOLID 當作評審提問</li>
+        <li>依賴注入(包括時鐘)</li>
+        <li>值得認識的五種模式</li>
+        <li>函式式核心,命令式外殼</li>
+        <li>介面優先的委託</li>
+      </ol>
+    </div>
+    <div>
+      <h4>貫穿示例:P2 的領域</h4>
+      <div id="graph-domain"></div>
+    </div>
+  </div>
+  <aside class="notes">給新手的術語表:類(class)= 物件的藍圖;物件(object)= 由類構造出的一個事物,把資料和操作捆綁在一起;方法(method)= 屬於某個類的函式;介面(interface)= 某個部分向其他部分提供的操作;不變數(invariant)= 必須始終成立的條件;副作用(side effect)= 函式返回值之外任何可見的變化(寫檔案、傳送訊息)。</aside>
+</section>
+
+<section>
+  <h2>為什麼重要</h2>
+  <div class="cols">
+    <div class="card fragment"><h4>給 AI 一個設計……</h4>型別、介面、歸屬規則。每個部分都小而明確,所以即使是中等水平的模型也能可靠地補全實現。</div>
+    <div class="card fragment"><h4>……或者給它一個願望</h4>“寫一個座位保留系統。”沒有可供填充的結構,所以即使是強大的模型也會寫出一團亂麻:用字串表示狀態,到處是 <code>datetime.now()</code>,不變數在某些路徑上被檢查而在另一些路徑上沒有。</div>
+  </div>
+  <div class="callout fragment">本模組的核心工作流:<b>先設計介面,再委託實現</b>。</div>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks">
+    <li><b>解釋</b>封裝、不變數、介面、多型、組合、繼承</li>
+    <li><b>設計</b>一個讓無效狀態無法被構造出來的類</li>
+    <li><b>選擇</b>繼承還是組合,並說明理由</li>
+    <li><b>運用</b> SOLID 作為評審提問,而不是需要背誦的規則</li>
+    <li><b>識別</b>策略、介面卡、工廠、觀察者、倉儲,以及它們何時屬於過度設計</li>
+    <li><b>分離</b>純邏輯與副作用(“函式式核心,命令式外殼”)</li>
+    <li><b>撰寫</b>介面優先的規格說明,並委託其實現</li>
+  </ul>
+</section>
+
+<!-- ============================================================ OBJECTS -->
+<section class="section-slide">
+  <h2>1 · 物件保護不變數</h2>
+  <p>不是為了組織程式碼,而是為了強制執行規則</p>
+</section>
+
+<section>
+  <h2>設計 A:一袋資料</h2>
+  <p class="smaller">不變數:<code>0 ≤ seats_sold ≤ capacity</code>。誰來強制執行它?</p>
+  <div id="trace-bag"></div>
+  <aside class="notes">沒有人。每個呼叫方都必須記得這條規則。如果有 20 個呼叫方是由智慧體在多個會話中寫出來的,至少會有一個忘記。</aside>
+</section>
+
+<section>
+  <h2>設計 B:由物件強制執行</h2>
+  <div id="trace-event"></div>
+  <aside class="notes">座位數只在一個地方改變,並且會檢查規則。_seats_sold 按約定是私有的。公共介面只允許合法的狀態轉換。</aside>
+</section>
+
+<section>
+  <h2>讓無效狀態無法表示</h2>
+  <p class="smaller">一個預訂有 <code>status: str</code>、<code>paid_at: datetime | None</code>、<code>refunded_at: datetime | None</code>。能存在多少種組合?</p>
+  <div id="cells-states"></div>
+  <aside class="notes">列舉(enum)= 取值固定的型別,所以像 'payed' 這樣的拼寫錯誤不可能出現。建構函式(constructor)= 建立物件時執行的方法;把過期時間設為必需的構造引數,意味著沒有過期時間就不可能存在保留物件。</aside>
+</section>
+
+<section>
+  <h2>縱深防禦</h2>
+  <p class="smaller">物件只在<b>一個程序</b>內保護它的不變數。P2 會針對共享資料庫同時執行許多請求。</p>
+  <div id="graph-depth"></div>
+  <div class="callout smaller">所以資料庫也必須強制保證 <code>seats_sold &lt;= capacity</code>(模組 11 和 15)。物件提供友好的錯誤;約束讓超賣不可能發生。</div>
+  <aside class="notes">縱深防禦(defense in depth)= 多層相互獨立的保護,因此某一層失效不會致命。“程序”= 一個正在執行的程式(模組 10);“併發地”= 在時間上重疊(模組 11);資料庫是永久儲存資料的共享程式(模組 15)。</aside>
+</section>
+
+<!-- ============================================================ VALUE OBJECTS -->
+<section class="section-slide">
+  <h2>2 · 值物件與實體</h2>
+  <p>身份與相等</p>
+</section>
+
+<section>
+  <h2>兩種領域物件</h2>
+  <div class="cols">
+    <div class="card"><h4>實體:身份持續存在</h4><code>User</code>、<code>Order</code>、<code>Booking</code>。兩個都叫“Ana Lee”的使用者仍然是不同的使用者。通過 ID 比較。狀態隨時間變化。</div>
+    <div class="card"><h4>值物件:由值定義</h4><code>Money(1500, "USD")</code>、<code>DateRange(start, end)</code>、<code>EmailAddress("a@b.com")</code>。值相等則相等。<b>不可變。</b></div>
+  </div>
+  <table class="smaller" style="margin-top:16px">
+    <tr><th>基本型別偏執(模組 13)</th><th>值物件</th><th>它排除了什麼</th></tr>
+    <tr><td><code>price: float</code></td><td><code>Money(cents: int, currency)</code></td><td>舍入誤差、把美元加到歐元上、負價格</td></tr>
+    <tr><td><code>email: str</code></td><td><code>EmailAddress</code></td><td>未經校驗或未規範化的郵箱</td></tr>
+    <tr><td><code>start, end</code></td><td><code>DateRange</code></td><td><code>end &lt; start</code></td></tr>
+  </table>
+  <aside class="notes">領域物件(domain object)= 對業務中某個事物(一張票、金額)建模的類。不可變(immutable)= 建立後不能更改。資料類(dataclass)是主要用來儲存帶標籤欄位的 Python 類;frozen=True 使其不可變。</aside>
+</section>
+
+<section>
+  <h2>演示:一個凍結的資料類在履行職責</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim>
+@dataclass(frozen=True)
+class Money:
+    cents: int
+    currency: str
+
+    def __post_init__(self):
+        if self.cents &lt; 0:
+            raise ValueError("negative money")
+
+    def __add__(self, other):
+        if other.currency != self.currency:
+            raise ValueError("currency mismatch")
+        return Money(self.cents + other.cents,
+                     self.currency)
+    </code></pre>
+    <div id="term-money"></div>
+  </div>
+  <aside class="notes">真實的 Python 3.12 輸出。注意最後一行:這個型別通過儲存整數美分避免了浮點數問題。</aside>
+</section>
+
+<!-- ============================================================ INTERFACES -->
+<section class="section-slide">
+  <h2>3 · 介面與多型</h2>
+  <p>針對契約編寫的程式碼可以配合任何實現工作</p>
+</section>
+
+<section>
+  <h2>介面就是契約</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim>
+class PaymentGateway(Protocol):
+    def charge(self, customer_id: str, amount: Money,
+               idempotency_key: str) -&gt; ChargeResult: ...
+    def refund(self, charge_id: str,
+               amount: Money) -&gt; RefundResult: ...
+
+class StripeGateway:           # production: talks to the network
+    def charge(self, customer_id, amount, idempotency_key): ...
+    def refund(self, charge_id, amount): ...
+
+class FakeGateway:             # tests: records calls, no network
+    def __init__(self):
+        self.charges = []
+    def charge(self, customer_id, amount, idempotency_key):
+        self.charges.append((customer_id, amount, idempotency_key))
+        return ChargeResult(ok=True, charge_id=f"fake-{len(self.charges)}")
+    def refund(self, charge_id, amount):
+        return RefundResult(ok=True)
+    </code></pre>
+    <div class="smaller">
+      <p><code>typing.Protocol</code> = 結構化型別:任何方法匹配的類都滿足它。不需要繼承。</p>
+      <p>預訂程式碼只依賴 <code>PaymentGateway</code>。</p>
+      <div class="callout ok">這是提升可測試性最重要的一個設計手法。</div>
+    </div>
+  </div>
+  <aside class="notes">Python 中的 Protocol 用來書寫介面:只有方法名和簽名而沒有方法體(... 表示省略方法體)。替身(fake)是測試中使用的簡單替代實現。冪等鍵(idempotency key)= 一個唯一 ID,使重複的請求不會被處理兩次(模組 12)。</aside>
+</section>
+
+<section>
+  <h2>多型:同樣的呼叫,不同的方法</h2>
+  <p class="smaller">Python <b>在呼叫時</b>到物件的實際類上查詢 <code>charge</code>(動態分派)。</p>
+  <div id="trace-dispatch"></div>
+  <aside class="notes">多型(“多種形態”)= 針對介面編寫的程式碼可以配合任何實現工作,就像一個插頭能插進任何形狀相同的插座。</aside>
+</section>
+
+<section>
+  <h2>替換實現</h2>
+  <div id="graph-swap"></div>
+  <aside class="notes">服務本身從不改變。生產環境得到真實的介面卡;測試得到替身。替身還能模擬用真實服務商很難觸發的失敗(銀行卡被拒、超時)。</aside>
+</section>
+
+<section>
+  <h2>用查詢表替換條件分支</h2>
+  <div id="frames-table"></div>
+</section>
+
+<!-- ============================================================ COMPOSITION -->
+<section class="section-slide">
+  <h2>4 · 組合優於繼承</h2>
+  <p>“有一個”通常勝過“是一種”</p>
+</section>
+
+<section>
+  <h2>繼承會發生組合爆炸</h2>
+  <div id="graph-explode"></div>
+  <aside class="notes">繼承(inheritance)= 子類建立在父類之上,複用並重寫它的行為。組合(composition)= 通過組合物件(“有一個”)而不是擴充套件父類(“是一種”)來構建行為。組合爆炸(combinatorially)= 類的數量隨每個新選項成倍增加。</aside>
+</section>
+
+<section>
+  <h2>組合:把獨立的部件組合起來</h2>
+  <div class="cols w40">
+    <pre><code class="language-python" data-trim>
+@dataclass(frozen=True)
+class Ticket:
+    seat: Seat
+    tier: Tier                 # GENERAL, VIP
+    discounts: tuple[Discount, ...]
+
+def price(t: Ticket) -&gt; Money:
+    p = t.tier.base_price
+    for d in sorted(t.discounts,
+                    key=lambda d: d.order):
+        p = d.apply(p)
+    return max(p, Money(0, p.currency))
+    </code></pre>
+    <div id="cells-compose"></div>
+  </div>
+</section>
+
+<section>
+  <h2>脆弱基類問題</h2>
+  <div class="cols w60">
+    <pre class="fragile"><code class="language-python" data-trim>
+class Collection:                  # a base class you don't own
+    def __init__(self): self.items = []
+    def add(self, x): self.items.append(x)
+    def add_all(self, xs):
+        for x in xs: self.add(x)   # implemented via add()
+
+class CountingCollection(Collection):   # your subclass
+    def __init__(self): super().__init__(); self.count = 0
+    def add(self, x): self.count += 1; super().add(x)
+    def add_all(self, xs): self.count += len(xs); super().add_all(xs)
+
+c = CountingCollection(); c.add_all(["a", "b", "c"])
+print("items:", len(c.items), "count:", c.count)
+    </code></pre>
+    <div>
+      <div id="term-fragile"></div>
+      <p class="smaller">子類依賴的不僅是父類<b>做什麼</b>,還有它<b>如何</b>實現 <code>add_all</code>。一旦改變父類的內部實現,每個子類都可能悄悄出錯。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>里氏替換:<code>Square</code> 不是 <code>Rectangle</code></h2>
+  <div id="trace-liskov"></div>
+</section>
+
+<section>
+  <h2>經驗法則</h2>
+  <ul>
+    <li>僅在真正的、<b>穩定</b>的“是一種”關係中使用繼承,最好<b>只有一層深</b>,並且主要用於實現介面。</li>
+    <li>其他情況都使用組合。</li>
+    <li>運用<b>里氏測試</b>:凡是程式碼期望父類的地方,能否傳入子類而不產生意外?</li>
+    <li class="fragment">壞味道:子類對繼承來的方法丟擲“不支援”(例如繼承 <code>list</code> 的 <code>ReadOnlyList</code>,其 <code>append</code> 會丟擲異常)。</li>
+  </ul>
+  <div class="callout ai smaller fragment">向小模型要“普通票、VIP 票、學生票和早鳥票的類”,你通常會得到一個繼承層級。然後再要“一張學生早鳥 VIP 票”(實驗 14.2)。</div>
+</section>
+
+<!-- ============================================================ SOLID -->
+<section class="section-slide">
+  <h2>5 · 把 SOLID 當作評審提問</h2>
+  <p>降低預期變更成本的工具</p>
+</section>
+
+<section>
+  <h2>評審時要問的五個問題</h2>
+  <table class="smaller">
+    <tr><th>原則</th><th>評審提問</th><th>違反時的壞味道</th></tr>
+    <tr><td><b>S</b>ingle responsibility(單一職責)</td><td>只有一個修改的理由嗎?</td><td><code>BookingService</code> 還負責發郵件和渲染 PDF</td></tr>
+    <tr><td><b>O</b>pen/closed(開閉)</td><td>不修改已測試的程式碼就能新增變體嗎?</td><td>新增檔位 → 在五個地方修改有 10 個分支的 <code>if</code></td></tr>
+    <tr><td><b>L</b>iskov substitution(里氏替換)</td><td>每個子類都能替代它的父類嗎?</td><td>子類丟擲“不支援”</td></tr>
+    <tr><td><b>I</b>nterface segregation(介面隔離)</td><td>客戶端是否只依賴它用到的部分?</td><td>一個有 30 個方法的 <code>Storage</code>;每個替身都要實現全部 30 個</td></tr>
+    <tr><td><b>D</b>ependency inversion(依賴倒置)</td><td>邏輯依賴的是抽象,而不是基礎設施嗎?</td><td>業務方法內部出現 <code>psycopg.connect(...)</code></td></tr>
+  </table>
+  <aside class="notes">SOLID 是物件導向設計的五條原則。把每一條都當作評審時的提問。這裡的抽象(abstraction)指隱藏細節的介面;基礎設施(infrastructure)指真實的資料庫、網路和外部服務。</aside>
+</section>
+
+<section>
+  <h2>S:只有一個修改的理由</h2>
+  <div id="graph-srp"></div>
+</section>
+
+<section>
+  <h2>O:不修改已測試程式碼就能新增變體</h2>
+  <div id="frames-ocp"></div>
+</section>
+
+<section>
+  <h2>I:客戶端只依賴它用到的部分</h2>
+  <p class="smaller">一個有很多方法的 <code>Storage</code> 介面。每個客戶端實際呼叫的是哪些?</p>
+  <div id="cells-isp"></div>
+</section>
+
+<section>
+  <h2>D:依賴抽象</h2>
+  <div class="cols codecmp">
+    <div>
+      <h4 class="bad">難以測試</h4>
+      <pre><code class="language-python" data-trim>
+class BookingService:
+    def __init__(self):
+        self.db = PostgresRepository(os.environ["DB_URL"])
+        self.payments = StripeGateway(os.environ["STRIPE_KEY"])
+
+    def book(self, user_id, event_id, qty):
+        if datetime.now() &gt; ...:          # hidden input
+            ...
+      </code></pre>
+    </div>
+    <div>
+      <h4 class="good">可測試</h4>
+      <pre><code class="language-python" data-trim>
+class BookingService:
+    def __init__(self, repo: EventRepository,
+                 payments: PaymentGateway,
+                 clock: Clock):
+        self.repo = repo
+        self.payments = payments
+        self.clock = clock
+
+    def book(self, user_id, event_id, qty):
+        if self.clock.now() &gt; ...:
+            ...
+      </code></pre>
+    </div>
+  </div>
+  <div class="callout warn smaller">過度應用 SOLID 本身也是一種失敗:為只有一個實現的程式碼製造只含一個方法的介面和層層間接。只在它能降低你<b>真正預期</b>的變更成本時才應用某條原則。</div>
+</section>
+
+<!-- ============================================================ DI -->
+<section class="section-slide">
+  <h2>6 · 依賴注入</h2>
+  <p>把協作者傳進來,而不是自己去取</p>
+</section>
+
+<section>
+  <h2>注入一切不確定的東西</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">時間、隨機數、UUID、網路、配置。</p>
+      <pre><code class="language-python" data-trim>
+class Clock(Protocol):
+    def now(self) -&gt; datetime: ...
+
+class SystemClock:
+    def now(self): return datetime.now(UTC)
+
+class FakeClock:
+    def __init__(self, t): self.t = t
+    def now(self): return self.t
+    def advance(self, **kw): self.t += timedelta(**kw)
+      </code></pre>
+    </div>
+    <div>
+      <div class="callout bad smaller">“測試在月底最後一天失敗” / “……在 UTC 晚上 11 點到午夜之間失敗” / “……200 次執行中失敗一次”:幾乎總是因為時鐘或隨機源沒有注入。</div>
+      <pre><code class="language-python" data-trim>
+def test_hold_expires_exactly_at_10_minutes():
+    clock = FakeClock(T0)
+    holds = HoldManager(capacity=4, clock=clock)
+    h = holds.place_hold("u1", qty=2)
+    clock.advance(minutes=10)
+    holds.release_expired()
+    assert holds.seats_available() == 4
+      </code></pre>
+    </div>
+  </div>
+  <aside class="notes">依賴注入(dependency injection)= 把物件所需的協作者傳給它,而不是讓它自己建立。不確定的(nondeterministic)= 每次執行可能給出不同的結果(當前時間、隨機數、網路回覆)。UUID 是通用唯一隨機 ID。</aside>
+</section>
+
+<section>
+  <h2>組合根</h2>
+  <p class="smaller">不需要 DI 框架:建構函式引數,加上啟動時<b>一個</b>把所有東西連線起來的地方。</p>
+  <div id="graph-root"></div>
+</section>
+
+<!-- ============================================================ PATTERNS -->
+<section class="section-slide">
+  <h2>7 · 值得認識的五種模式</h2>
+  <p>知道它們的用途,也知道什麼時候是過度設計</p>
+</section>
+
+<section>
+  <h2>這五種</h2>
+  <table class="smaller">
+    <tr><th>模式</th><th>用途</th><th>示例</th><th>何時屬於過度設計……</th></tr>
+    <tr><td><b>策略(Strategy)</b></td><td>在執行時替換演算法</td><td>定價規則、重試策略</td><td>只有一種策略</td></tr>
+    <tr><td><b>介面卡(Adapter)</b></td><td>用你的介面包裝第三方 API</td><td><code>StripeGateway</code></td><td>在外部邊界上很少如此</td></tr>
+    <tr><td><b>工廠(Factory)</b></td><td>集中處理複雜的構造</td><td>配置好的 HTTP 客戶端</td><td>構造只有一行</td></tr>
+    <tr><td><b>觀察者/事件(Observer / events)</b></td><td>在不耦合的情況下對變化作出反應</td><td><code>TicketPurchased</code> → 郵件、資料分析</td><td>只有一個監聽者,同步執行,不會增加</td></tr>
+    <tr><td><b>倉儲(Repository)</b></td><td>把持久化隱藏在類似集合的 API 後面</td><td><code>EventRepository.get(id)</code></td><td>只查詢一次的指令碼</td></tr>
+  </table>
+  <p class="smaller muted">訪問者、享元、備忘錄等其餘模式:遇到時再去查。</p>
+  <aside class="notes">設計模式(design pattern)是一種有名字的、可複用的解決方案形態。介面卡用你自己的介面包裝第三方介面;倉儲把持久化(資料如何儲存)隱藏在類似集合的介面後面;觀察者讓各部分在不直接耦合的情況下對事件作出反應。</aside>
+</section>
+
+<section>
+  <h2>策略</h2>
+  <p class="smaller">演算法是一個你傳入的物件。策略改變時,呼叫方不用改變。</p>
+  <div id="graph-strategy"></div>
+</section>
+
+<section>
+  <h2>介面卡</h2>
+  <p class="smaller">把第三方 API 翻譯成<b>你的</b>介面,讓供應商的命名、錯誤和怪癖止步於一個檔案。</p>
+  <div id="graph-adapter"></div>
+</section>
+
+<section>
+  <h2>工廠</h2>
+  <p class="smaller">由一個函式負責構建配置正確的物件。呼叫方只需要索取,不必自己組裝。</p>
+  <div id="graph-factory"></div>
+  <aside class="notes">它的價值在於超時、重試和認證只需決定一次。沒有它,AI 生成的程式碼庫往往會長出五個略有不同的 HTTP 客戶端,其中一個還沒有超時。</aside>
+</section>
+
+<section>
+  <h2>倉儲</h2>
+  <p class="smaller">持久化藏在類似集合的介面後面。業務邏輯永遠看不到 SQL。</p>
+  <div id="graph-repo"></div>
+</section>
+
+<section>
+  <h2>觀察者(事件)</h2>
+  <p class="smaller">預訂程式碼宣佈發生了什麼。它不知道誰在監聽。</p>
+  <div id="graph-observer"></div>
+</section>
+
+<section>
+  <h2>當 AI 過度設計時</h2>
+  <p class="smaller">被要求寫一個只有兩條規則的“靈活定價”時,模型生成了下面這樣的東西。數一數呼叫方與算術運算之間隔了幾層。</p>
+  <div id="graph-overeng"></div>
+</section>
+
+<!-- ============================================================ FUNCTIONAL -->
+<section class="section-slide">
+  <h2>8 · 受益良多的函式式思想</h2>
+  <p>不需要函式式語言</p>
+</section>
+
+<section>
+  <h2>純還是不純?</h2>
+  <p class="smaller">純 = 輸出只取決於輸入,沒有副作用。逐項點選進行分類。</p>
+  <table class="smaller">
+    <tr><th>函式</th><th>純嗎?</th></tr>
+    <tr><td><code>price(ticket, rules) -&gt; Money</code></td><td class="fragment good">純</td></tr>
+    <tr><td><code>charge_card(customer, amount)</code></td><td class="fragment bad">網路副作用</td></tr>
+    <tr><td>呼叫 <code>datetime.now()</code> 的 <code>is_expired(hold)</code></td><td class="fragment bad">隱藏輸入:時鐘</td></tr>
+    <tr><td><code>is_expired(hold, now)</code></td><td class="fragment good">純</td></tr>
+    <tr><td><code>sorted(bookings, key=...)</code></td><td class="fragment good">純(返回一個新列表)</td></tr>
+    <tr><td><code>bookings.sort(key=...)</code></td><td class="fragment bad">修改了它的引數</td></tr>
+    <tr><td>使用 <code>uuid4()</code> 的 <code>new_booking_id()</code></td><td class="fragment bad">隱藏輸入:隨機性</td></tr>
+  </table>
+  <p class="smaller fragment">純函式:極易測試(無需準備環境,無需模擬物件),可以安全地併發執行,也便於 AI 根據規格正確生成。</p>
+  <aside class="notes">純函式(pure function)= 輸出只取決於輸入並且沒有副作用,就像數學函式。不純 = 它讀取隱藏輸入(時間、檔案、網路),或者修改了自身之外的東西。</aside>
+</section>
+
+<section>
+  <h2>不可變性:“誰修改了這個列表?”</h2>
+  <div class="cols">
+    <div id="cells-alias"></div>
+    <div id="term-default"></div>
+  </div>
+</section>
+
+<section>
+  <h2>函式式核心,命令式外殼</h2>
+  <div id="graph-core"></div>
+</section>
+
+<section>
+  <h2>核心:純粹且可窮盡測試</h2>
+  <div class="cols w60 core-code">
+    <pre><code class="language-python" data-trim>
+def decide_booking(ev: Snapshot, qty: int, now: datetime):
+    if qty &lt;= 0:
+        return Reject("qty must be positive")
+    if now &gt;= ev.sales_close_at:
+        return Reject("sales closed")
+    if qty &gt; ev.seats_remaining:
+        return Reject("sold out")
+    return Accept(ev.price_cents * qty, now + HOLD)
+
+@pytest.mark.parametrize("qty, now, expected", [
+    (1, T - 1h, Accept(2500, ...)),
+    (4, T - 1h, Accept(10000, ...)),     # exactly all seats
+    (5, T - 1h, Reject("sold out")),
+    (0, T - 1h, Reject("qty must be positive")),
+    (1, T,      Reject("sales closed")), # boundary: closes AT T
+    (5, T,      Reject("sales closed")), # which check wins?
+    ...
+])
+    </code></pre>
+    <div>
+      <div id="term-core"></div>
+      <p class="smaller">沒有資料庫,沒有時鐘,沒有模擬物件。八個用例,包括兩個邊界和一個優先順序問題,只需 10 毫秒。</p>
+      <div class="callout lab smaller">實驗 14.3 會對你的 P2 預訂處理函式這樣做。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ INTERFACE FIRST -->
+<section class="section-slide">
+  <h2>9 · 先設計介面</h2>
+  <p>AI 輔助工程的核心工作流</p>
+</section>
+
+<section>
+  <h2>工作流</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>從需求中找名詞和動詞</small></div>
+    <div><b>2</b><small>型別、簽名、文件字串</small></div>
+    <div><b>3</b><small>針對介面寫測試</small></div>
+    <div class="on"><b>4</b><small>一次委託一個介面</small></div>
+    <div><b>5</b><small>評審:契約遵守了嗎?</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <pre><code class="language-python" data-trim>
+class HoldManager:
+    def place_hold(self, user_id: str, qty: int) -&gt; Hold:
+        """Hold qty seats for HOLD_DURATION.
+
+        Pre:  1 &lt;= qty &lt;= seats_available()
+        Post: seats_available() decreases by qty
+        Raises: SoldOut if qty &gt; seats_available()
+        Invariant: held + sold &lt;= capacity, always.
+        """
+    </code></pre>
+    <div class="smaller">
+      <p>提示詞:<i>“Implement the methods in holds.py so that all tests in test_holds.py pass. <b>Do not change any signatures or tests.</b>”</i></p>
+      <p>第 1–3 步和第 5 步由你來做。第 4 步交給 AI。</p>
+    </div>
+  </div>
+  <aside class="notes">文件字串(docstring)= 函式簽名下方三引號中的說明文字。前置條件(precondition)= 呼叫前必須成立的事;後置條件(postcondition)= 呼叫後保證成立的事。Pytest 是 Python 的測試執行器:名為 test_... 的函式會被自動執行。假時鐘(fake clock)是時間由你手動設定的測試物件。</aside>
+</section>
+
+<section>
+  <h2>評審介面漂移</h2>
+  <p class="smaller">測試通過了。現在把已實現的簽名與你的規格做 diff。</p>
+  <div id="frames-drift"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 在這方面如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>檢測/預防</th></tr>
+    <tr><td>貧血模型</td><td>公共欄位、沒有行為;規則散落在“服務”中</td><td>“不變數在哪裡被強制保證?我能繞過它嗎?”</td></tr>
+    <tr><td>模式濫用</td><td>為兩條規則寫出 <code>AbstractPricingStrategyFactoryProvider</code></td><td>數一數實現和呼叫方的數量</td></tr>
+    <tr><td>預設使用繼承</td><td>很深的層級;子類把一切都重寫</td><td>里氏替換;“如果它既是 VIP 又是學生票呢?”</td></tr>
+    <tr><td>隱藏依賴</td><td>邏輯中出現 <code>datetime.now()</code>、<code>random</code>、<code>os.environ</code></td><td>用 grep 搜尋它們;要求注入</td></tr>
+    <tr><td>介面漂移</td><td>多出引數、返回型別改變、未記錄的異常</td><td>把簽名與規格做 diff;型別檢查器</td></tr>
+    <tr><td>可變的共享預設值</td><td><code>def add(item, items=[])</code>;返回內部列表</td><td>返回副本或不可變型別</td></tr>
+    <tr><td>到處都是模擬物件</td><td>測試測的是模擬物件本身</td><td>使用替身和純函式;只在外部邊界使用模擬</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>這個型別有哪些不變數?有沒有任何路徑可以繞過它們?</li>
+      <li>無效狀態是否可以被表示(自由格式的狀態、“可選”的必需欄位)?</li>
+      <li>金額、ID 和時間使用專門的型別了嗎?</li>
+      <li>繼承:是真正的、較淺的“是一種”嗎?組合會不會更簡單?</li>
+      <li>有沒有子類違反了父類的契約?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>時鐘、隨機數、配置、I/O 是被注入的嗎?</li>
+      <li>每個抽象都有真實的、當前的需求作為依據嗎?</li>
+      <li>決策與副作用分離,無需模擬物件即可測試嗎?</li>
+      <li>實現與介面完全一致:簽名、返回型別、已記錄的錯誤?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>14.1 介面優先</b><br>基線提示詞與你自己寫的 <code>holds.py</code> 簽名 + 使用假時鐘的 8 個失敗測試。比較可測試性、不變數、邊界情況。</div>
+    <div class="callout lab smaller"><b>14.2 組合</b><br>看著繼承層級在“學生早鳥 VIP”上爆炸,用 Tier + Discounts 重新設計,測試順序是確定的且價格 ≥ 0。</div>
+    <div class="callout lab smaller"><b>14.3 P2 的函式式核心</b><br>標出預訂處理函式中的每一行 I/O,提取出純函式 <code>decide_booking</code>,並用表驅動測試覆蓋至少 10 種情況。</div>
+  </div>
+  <p class="smaller muted">14.1 使用 7B–14B 的模型;14.2 使用小模型(它更容易想到繼承)。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li><code>Hold</code> 類有一個公共的 <code>expires_at</code> 屬性,由服務在構造之後設定。設計上的問題是什麼?</li>
+      <li class="fragment" data-fragment-index="1">一個測試在本地通過,卻在 UTC 23:00 到 00:00 之間於 CI 中失敗。最可能的原因是什麼?</li>
+      <li class="fragment" data-fragment-index="2">一個 AI 添加了 <code>PricingStrategyFactory</code>,只有一種策略和一個呼叫方。批准嗎?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) 在構造和賦值之間,會存在一個無效的保留物件(沒有過期時間),而且任何呼叫方之後都能修改過期時間。應把它設為凍結型別上必需的構造引數。(2) 業務邏輯直接呼叫了 <code>datetime.now()</code>(或 <code>date.today()</code>),而本地時間與 UTC 的日期不同。應注入時鐘。(3) 不批准。它增加了兩層,卻沒有當前的需求。使用普通函式,等第二條規則真正出現時再引入策略。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>物件的存在是為了<b>保護不變數</b>;讓無效狀態無法被構造出來</li>
+    <li>在邊界處依賴<b>介面</b>;注入協作者,包括時鐘</li>
+    <li>優先使用<b>組合</b>;謹慎、淺層地繼承,並通過里氏測試</li>
+    <li>SOLID 和模式降低的是<b>預期</b>變更的成本;過度應用就會增加成本</li>
+    <li><b>純函式式核心</b>加薄外殼,是最容易測試、也最容易委託的程式碼</li>
+    <li><b>自己設計介面和測試</b>,然後再委託實現</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸閱讀</h2>
+  <ul class="smaller">
+    <li>Freeman &amp; Robson, <i>Head First Design Patterns</i>, 2nd ed. (2020)</li>
+    <li>Gary Bernhardt, "Boundaries" (2012) and "Functional Core, Imperative Shell"</li>
+    <li>Scott Wlaschin, <i>Domain Modeling Made Functional</i> (2018)</li>
+    <li>Sandi Metz, <i>Practical Object-Oriented Design</i>, 2nd ed. (2018)</li>
+    <li>Python 文件:<code>dataclasses</code>、<code>typing.Protocol</code>、<code>enum</code></li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c]) => `<span class="${c || ''}">${esc(t) || ' '}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- domain model
+  Viz.graph('#graph-domain', {
+    width: 560, height: 330, directed: true, interval: 1200,
+    nodes: [
+      { id: 'ev', x: 110, y: 70, shape: 'rect', w: 160, h: 60, label: 'Event', sub: 'capacity, starts_at' },
+      { id: 'seat', x: 420, y: 70, shape: 'rect', w: 160, h: 60, label: 'Seat', sub: 'section, row, number' },
+      { id: 'hold', x: 110, y: 250, shape: 'rect', w: 160, h: 60, label: 'Hold', sub: 'expires_at(值)' },
+      { id: 'bk', x: 420, y: 250, shape: 'rect', w: 160, h: 60, label: 'Booking', sub: 'status: enum' },
+    ],
+    edges: [{ from: 'ev', to: 'seat', label: '有多個' }, { from: 'hold', to: 'seat', label: '保留' }, { from: 'bk', to: 'hold', label: '確認' }, { from: 'hold', to: 'ev', label: '屬於' }],
+    frames: [
+      { caption: '四個概念。實體:Event、Booking。Hold 是短期存在的;Seat 由它的位置標識。' },
+      { nodes: { ev: 'blue', bk: 'blue' }, caption: '<b>實體</b>(藍色):狀態變化時身份持續存在' },
+      { nodes: { hold: 'purple' }, caption: '<b>不變數的持有者</b>:Hold 保證 已保留 + 已售 ≤ 容量,並且恰好過期一次' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bag of data
+  Viz.trace('#trace-bag', {
+    code: `
+event = {"capacity": 100, "seats_sold": 0}
+
+# checkout.py
+if event["seats_sold"] + 2 <= event["capacity"]:
+    event["seats_sold"] += 2
+
+# admin_bulk_import.py  (written in another session)
+event["seats_sold"] += 150
+
+# refunds.py
+event["seats_sold"] -= 5`,
+    frames: [
+      { line: 1, vars: { capacity: 100, seats_sold: 0 }, caption: '一個字典。任何程式碼都可以寫入任何值。' },
+      { line: [4, 5], vars: { capacity: 100, seats_sold: 2 }, caption: 'checkout.py 記得這條規則' },
+      { line: 8, vars: { capacity: 100, seats_sold: 152 }, error: '不變數被破壞:152 > 容量 100。沒有丟擲任何錯誤。', caption: '批次匯入忘記了它。沒有任何東西報錯。' },
+      { line: 11, vars: { capacity: 100, seats_sold: 147 }, caption: '之後的程式碼建立在被破壞的狀態之上。147 是從哪裡來的?每個寫入者都有嫌疑。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Event class
+  Viz.trace('#trace-event', {
+    code: `
+class Event:
+    def __init__(self, event_id, capacity):
+        if capacity <= 0:
+            raise ValueError("capacity must be positive")
+        self._id, self._capacity = event_id, capacity
+        self._seats_sold = 0
+
+    @property
+    def seats_remaining(self):
+        return self._capacity - self._seats_sold
+
+    def sell(self, qty):
+        if qty <= 0:
+            raise ValueError("qty must be positive")
+        if qty > self.seats_remaining:
+            raise SoldOut(self._id, qty, self.seats_remaining)
+        self._seats_sold += qty`,
+    frames: [
+      { line: [2, 3, 5, 6], vars: { _capacity: 100, _seats_sold: 0 }, caption: 'Event("jazz", 100):建構函式會校驗;容量為 0 的 Event 不可能存在' },
+      { line: [12, 13, 15], vars: { qty: 2, seats_remaining: 100 }, caption: 'sell(2):兩個檢查都通過' },
+      { line: 17, vars: { _capacity: 100, _seats_sold: 2 }, caption: '整個程式碼庫中唯一修改 _seats_sold 的一行' },
+      { line: [12, 13, 15], vars: { qty: 150, seats_remaining: 98 }, caption: '批次匯入呼叫 sell(150)' },
+      { line: 16, vars: { qty: 150, seats_remaining: 98 }, error: "SoldOut('jazz', 150, 98)  # 請求數量, 剩餘數量", caption: '在犯錯的那一刻就被拒絕,並且錯誤準確說明了發生了什麼' },
+      { line: [12, 13, 14], vars: { qty: -5 }, error: 'ValueError: qty must be positive', caption: '退款也無法偷偷塞進一個負數的銷售量。它們需要自己的方法和自己的規則。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- unrepresentable states
+  (() => {
+    const statuses = ['"held"', '"paid"', '"refunded"'];
+    const combos = [];
+    for (const st of statuses) for (const p of [false, true]) for (const r of [false, true]) combos.push({ st, p, r });
+    const valid = (c) => (c.st === '"held"' && !c.p && !c.r) || (c.st === '"paid"' && c.p && !c.r) || (c.st === '"refunded"' && c.p && c.r);
+    const row = (key, f, showValid) => ({ label: key, cells: combos.map((c) => ({ v: f(c), cls: showValid ? (valid(c) ? 'ok' : 'bad') : '' })) });
+    const rows = (sv) => [row('status', (c) => c.st.replace(/"/g, ''), sv), row('paid_at', (c) => (c.p ? 't' : '—'), sv), row('refunded_at', (c) => (c.r ? 't' : '—'), sv)];
+    Viz.cells('#cells-states', {
+      interval: 1800, cellWidth: 76,
+      frames: [
+        { rows: rows(false), caption: '3 種狀態 × 2 × 2 = 12 種可表示的組合(這還沒算像 "payed" 這樣的拼寫錯誤)' },
+        { rows: rows(true), caption: '只有 <b>3</b> 種是有意義的。其餘 9 種都是缺陷,只等某條程式碼路徑把它們創建出來:“已退款但從未支付”、“已保留卻已支付”。' },
+        { rows: [{ label: 'type', cells: [{ v: 'Held(expires_at)', cls: 'ok', w: 3 }, { v: 'Paid(paid_at)', cls: 'ok', w: 3 }, { v: 'Refunded(paid_at, refunded_at)', cls: 'ok', w: 4 }] }], html: '<code>Booking = Held | Paid | Refunded</code>:每種狀態對應一個小的凍結資料類,各自恰好只有該狀態所需的欄位', caption: '重新設計後:只有 3 種有效狀態可以被構造出來。那 9 種缺陷現在是不可能的,而不只是被測試覆蓋。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- defense in depth
+  Viz.graph('#graph-depth', {
+    height: 330, interval: 1400, directed: true,
+    nodes: [
+      { id: 'a', x: 140, y: 90, shape: 'rect', w: 200, h: 60, label: '請求 A', sub: 'Event 物件:已售 99' },
+      { id: 'b', x: 140, y: 250, shape: 'rect', w: 200, h: 60, label: '請求 B', sub: 'Event 物件:已售 99' },
+      { id: 'db', x: 680, y: 170, shape: 'db', w: 220, h: 100, label: 'events 行', sub: 'seats_sold 99 / 100' },
+    ],
+    edges: [{ from: 'a', to: 'db', id: 'ad' }, { from: 'b', to: 'db', id: 'bd' }],
+    frames: [
+      { caption: '兩個 Web 工作程序在同一時刻載入同一個活動。每個都有自己的記憶體中的 Event。' },
+      { nodes: { a: { cls: 'ok', sub: 'sell(1) ✓ (99+1 ≤ 100)' }, b: { cls: 'ok', sub: 'sell(1) ✓ (99+1 ≤ 100)' } }, caption: '每個物件都針對自己那份過時的副本,正確地檢查了它的不變數' },
+      { packets: [{ from: 'a', to: 'db', label: '儲存 100' }, { from: 'b', to: 'db', label: '儲存 100', delay: 0.3 }], nodes: { db: { cls: 'bad', sub: '賣出 2 個,只記了 1 個' } }, caption: '兩者都儲存了。賣出兩個座位,只記了一個:這就是模組 11 中的丟失更新。' },
+      { reset: true, nodes: { db: { cls: 'blue', sub: 'CHECK (seats_sold ≤ capacity)' } }, caption: '修復:資料庫也強制保證這條規則,使用原子條件更新或 CHECK 約束(模組 15)' },
+      { packets: [{ from: 'a', to: 'db', label: '+1', cls: 'ok' }, { from: 'b', to: 'db', label: '+1', cls: 'bad', lost: true, delay: 0.3 }], nodes: { a: 'ok', b: { cls: 'bad', sub: 'SoldOut(來自資料庫)' }, db: { cls: 'ok', sub: 'seats_sold 100 / 100' } }, caption: '第二個請求被資料庫拒絕。物件提供友好的錯誤;約束提供保證。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Money terminal (real)
+  Viz.terminal('#term-money', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: "Money(1500, 'USD') + Money(250, 'USD')", out: "Money(cents=1750, currency='USD')", cls: 'ok' },
+      { cmd: "Money(1500, 'USD') + Money(250, 'EUR')", out: 'ValueError: currency mismatch', cls: 'err' },
+      { cmd: "Money(-5, 'USD')", out: 'ValueError: negative money', cls: 'err', caption: '構造時校驗:無效的 Money 永遠不會存在' },
+      { cmd: 'm.cents = 1', out: "dataclasses.FrozenInstanceError: cannot assign to field 'cents'", cls: 'err', caption: '不可變:一旦檢查過,就永遠有效' },
+      { comment: '整數美分避免了什麼', cmd: '0.1 + 0.2 == 0.3', out: 'False' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dispatch trace
+  Viz.trace('#trace-dispatch', {
+    code: `
+def checkout(gateway: PaymentGateway, cart):
+    result = gateway.charge(cart.customer, cart.total, cart.key)
+    return result.ok
+
+# in production
+checkout(StripeGateway(api_key), cart)
+
+# in a test
+fake = FakeGateway()
+checkout(fake, cart)
+assert fake.charges == [("u1", Money(5000, "USD"), "k-1")]`,
+    frames: [
+      { line: 6, stack: [{ fn: '<module>', vars: {} }], caption: '生產環境傳入一個 StripeGateway' },
+      { line: 2, stack: [{ fn: '<module>', vars: {} }, { fn: 'checkout', vars: { gateway: 'StripeGateway', 'type(gateway).charge': 'StripeGateway.charge' } }], caption: 'gateway.charge 在 type(gateway) 上查詢 charge:對服務商發起 HTTPS 呼叫' },
+      { line: 9, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[])' } }], caption: '測試傳入一個 FakeGateway' },
+      { line: 2, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[])' } }, { fn: 'checkout', vars: { gateway: 'FakeGateway', 'type(gateway).charge': 'FakeGateway.charge' } }], caption: '<b>同一行程式碼</b>,不同的方法:替身只是記錄這次呼叫' },
+      { line: 11, stack: [{ fn: '<module>', vars: { fake: 'FakeGateway(charges=[(…)])' } }], caption: '測試檢查扣了什麼款:無需網路,無需 API 金鑰,只需幾微秒' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DI swap graph
+  Viz.graph('#graph-swap', {
+    height: 380, interval: 1400, directed: true,
+    nodes: [
+      { id: 'svc', x: 130, y: 190, shape: 'rect', w: 180, h: 64, label: 'BookingService' },
+      { id: 'pg', x: 450, y: 190, shape: 'rect', w: 200, h: 64, label: 'PaymentGateway', sub: '«interface»', cls: 'blue' },
+      { id: 'stripe', x: 780, y: 90, shape: 'rect', w: 180, h: 56, label: 'StripeGateway' },
+      { id: 'net', x: 780, y: 20, shape: 'pill', w: 170, h: 34, label: '網際網路 ☁', cls: 'ghost' },
+      { id: 'fake', x: 780, y: 300, shape: 'rect', w: 180, h: 56, label: 'FakeGateway', sub: 'charges = [...]' },
+    ],
+    edges: [{ from: 'svc', to: 'pg', label: '依賴' }, { from: 'pg', to: 'stripe', id: 'ps', label: '生產' }, { from: 'pg', to: 'fake', id: 'pf', label: '測試' }, { from: 'stripe', to: 'net', id: 'sn' }],
+    frames: [
+      { edges: { ps: 'dashed', pf: 'dashed' }, caption: 'BookingService 只知道介面' },
+      { edges: { ps: 'ok', pf: 'faint' }, nodes: { stripe: 'ok' }, packets: [{ from: 'svc', to: 'stripe', via: ['pg'], label: 'charge' }], caption: '生產環境的裝配:真實的介面卡,通過網路呼叫服務商' },
+      { edges: { ps: 'faint', pf: 'ok' }, nodes: { stripe: '', fake: 'ok' }, packets: [{ from: 'svc', to: 'fake', via: ['pg'], label: 'charge' }], caption: '測試環境的裝配:替身。同樣的服務程式碼,無需網路,結果確定' },
+      { nodes: { fake: { cls: 'amber', sub: 'decline_next = True' } }, packets: [{ from: 'fake', to: 'svc', via: ['pg'], label: '被拒絕', cls: 'bad' }], caption: '額外好處:替身可以按需模擬銀行卡被拒或超時,而這對真實的服務商很難做到' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lookup table frames
+  Viz.frames('#frames-table', {
+    interval: 2400,
+    frames: [
+      { html: codeBlock([['def discount(kind, price):'], ['    if kind == "student":', 'old'], ['        return price * 0.8', 'old'], ['    elif kind == "senior":', 'old'], ['        return price * 0.75', 'old'], ['    elif kind == "staff":', 'old'], ['        return price * 0.5', 'old'], ['    elif kind == "child":', 'old'], ['        return price * 0.6', 'old'], ['    else:'], ['        return price']]), caption: '越來越長的 if/elif 鏈。新增一種型別就意味著修改已測試的程式碼,而且 AI 常常在別處重複這條鏈。' },
+      { html: codeBlock([['DISCOUNT_RATE = {', 'new'], ['    Kind.STUDENT: Decimal("0.80"),', 'new'], ['    Kind.SENIOR:  Decimal("0.75"),', 'new'], ['    Kind.STAFF:   Decimal("0.50"),', 'new'], ['    Kind.CHILD:   Decimal("0.60"),', 'new'], ['}', 'new'], [''], ['def discount(kind: Kind, price_cents: int) -> int:'], ['    rate = DISCOUNT_RATE.get(kind, Decimal("1"))'], ['    return int(price_cents * rate)']]), caption: '用資料,而不是分支:新增一種型別只需一行,而且業務方也可以評審這張表。通常比每條規則一個類更簡單。' },
+      { html: codeBlock([['class PricingRule(Protocol):', 'new'], ['    def apply(self, price_cents: int) -> int: ...', 'new'], [''], ['class StudentDiscount:'], ['    def apply(self, p): return p * 80 // 100'], [''], ['class BuyTwoGetOneFree:'], ['    def apply_to_cart(self, items): ...'], ['', ''], ['# use polymorphism when rules differ in BEHAVIOR,'], ['# a table when they differ only in DATA']]), caption: '當規則需要不同的<i>邏輯</i>時,多型才物有所值。選擇可行的最簡單形式。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- inheritance explosion
+  (() => {
+    const nodes = [
+      { id: 't', x: 480, y: 40, shape: 'rect', w: 120, h: 40, label: 'Ticket' },
+      { id: 'g', x: 220, y: 130, shape: 'rect', w: 150, h: 40, label: 'GeneralTicket' },
+      { id: 'v', x: 740, y: 130, shape: 'rect', w: 130, h: 40, label: 'VIPTicket' },
+      { id: 'gs', x: 90, y: 230, shape: 'rect', w: 150, h: 40, label: 'StudentGeneral' },
+      { id: 'ge', x: 300, y: 230, shape: 'rect', w: 170, h: 40, label: 'EarlyBirdGeneral' },
+      { id: 'vs', x: 640, y: 230, shape: 'rect', w: 130, h: 40, label: 'StudentVIP' },
+      { id: 've', x: 850, y: 230, shape: 'rect', w: 150, h: 40, label: 'EarlyBirdVIP' },
+      { id: 'gse', x: 200, y: 330, shape: 'rect', w: 230, h: 40, label: 'StudentEarlyBirdGeneral', cls: 'bad' },
+      { id: 'vse', x: 750, y: 330, shape: 'rect', w: 200, h: 40, label: 'StudentEarlyBirdVIP', cls: 'bad' },
+    ];
+    const edges = [['t', 'g'], ['t', 'v'], ['g', 'gs'], ['g', 'ge'], ['v', 'vs'], ['v', 've'], ['gs', 'gse'], ['ge', 'gse'], ['vs', 'vse'], ['ve', 'vse']].map(([a, b]) => ({ from: b, to: a, directed: true }));
+    const hid = (ids) => Object.fromEntries(ids.map((i) => [i, { hidden: true }]));
+    Viz.graph('#graph-explode', {
+      nodes, edges, height: 370, interval: 1600,
+      frames: [
+        { nodes: hid(['gs', 'ge', 'vs', 've', 'gse', 'vse']), caption: '兩個檔位:3 個類。還算合理。' },
+        { nodes: { gs: { hidden: false }, ge: { hidden: false }, vs: { hidden: false }, ve: { hidden: false } }, caption: '增加兩種折扣(學生、早鳥):每個 檔位 × 折扣 都要一個子類。共 7 個類。' },
+        { nodes: { gse: { hidden: false }, vse: { hidden: false } }, caption: '“學生購買早鳥 VIP 票”:要麼多重繼承,要麼再來一個類。共 9 個類,還出現了菱形繼承。' },
+        { caption: '一般而言:T 個檔位 × 2<sup>D</sup> 種折扣組合。3 個檔位、4 種折扣就是 48 個類,而且對 Ticket 的每次修改都會波及所有這些類。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- composition cells
+  (() => {
+    const tiers = [['普通', 4000], ['VIP', 12000]];
+    const disc = [['—', (p) => p], ['學生 −20%', (p) => Math.floor(p * 0.8)], ['早鳥 −$10', (p) => p - 1000], ['學生 + 早鳥', (p) => Math.floor(p * 0.8) - 1000]];
+    const frames = [{ rows: [{ label: '檔位', cells: tiers.map(([n, p]) => ({ v: n, sub: '$' + p / 100 })) }, { label: '折扣', cells: disc.slice(1, 3).map(([n]) => ({ v: n, cls: 'purple' })) }], caption: '2 個檔位物件 + 2 個折扣物件。組合不需要新的類。' }];
+    tiers.forEach(([tn, tp], ti) => {
+      frames.push({
+        rows: [{ label: tn, cells: disc.map(([dn, f]) => ({ v: '$' + (f(tp) / 100).toFixed(2), sub: dn, cls: 'ok' })) }].concat(ti ? [{ label: tiers[0][0], cells: disc.map(([dn, f]) => ({ v: '$' + (f(tiers[0][1]) / 100).toFixed(2), sub: dn, cls: '' })) }] : []),
+        caption: `${tn}:每種組合只是折扣元組的不同取值,按規定的順序應用`,
+      });
+    });
+    frames.push({ rows: [{ label: '學生 VIP 早鳥', cells: [{ v: '$120.00', sub: '基礎價' }, { v: '$96.00', sub: '× 0.8', cls: 'purple' }, { v: '$86.00', sub: '− $10', cls: 'purple' }, { v: '$86.00', sub: 'max(p, 0)', cls: 'ok' }] }], caption: '原本棘手的情形現在只是普通資料。順序很重要(先打 8 折再減 $10 ≠ 先減 $10 再打 8 折),所以它是規格的一部分。' });
+    Viz.cells('#cells-compose', { frames, interval: 1700, cellWidth: 120 });
+  })();
+
+  // ---------------------------------------------------------------- fragile terminal (real)
+  Viz.terminal('#term-fragile', {
+    title: 'zsh · /tmp/slides-14', prompt: '$', interval: 1500,
+    steps: [
+      { cmd: 'python3 fragile.py', outHtml: 'items: 3 count: <span class="r">6</span>', caption: '真實輸出。add_all 先加了 3,然後父類的 add_all 又呼叫被重寫的 add 加了 3 次。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Liskov trace
+  Viz.trace('#trace-liskov', {
+    code: `
+class Rectangle:
+    def set_width(self, w): self.w = w
+    def set_height(self, h): self.h = h
+    def area(self): return self.w * self.h
+
+class Square(Rectangle):
+    def set_width(self, w): self.w = self.h = w
+    def set_height(self, h): self.w = self.h = h
+
+def stretch(r: Rectangle):           # valid for ANY Rectangle
+    r.set_width(5)
+    r.set_height(2)
+    assert r.area() == 10
+
+stretch(Square())`,
+    frames: [
+      { line: 15, vars: {}, caption: '一個針對 Rectangle 契約編寫的函式收到了一個 Square' },
+      { line: 11, vars: { 'r.w': 5, 'r.h': 5 }, caption: 'Square.set_width 同時也設定了高度' },
+      { line: 12, vars: { 'r.w': 2, 'r.h': 2 }, caption: '……而 set_height 同時也設定了寬度。我們剛設定的寬度沒了。' },
+      { line: 13, vars: { 'r.w': 2, 'r.h': 2, 'r.area()': 4 }, error: 'AssertionError: 4 != 10', caption: '在數學上正方形是矩形;但在行為上它破壞了父類的契約(“設定高度不影響寬度”)。不滿足里氏替換。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- SRP graph
+  Viz.graph('#graph-srp', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'bs', x: 470, y: 190, shape: 'rect', w: 230, h: 80, label: 'BookingService', sub: '1,100 行', cls: 'bad' },
+      { id: 'r1', x: 120, y: 60, shape: 'pill', w: 200, h: 40, label: '定價規則變化', cls: 'amber' },
+      { id: 'r2', x: 120, y: 320, shape: 'pill', w: 200, h: 40, label: '郵件文案變化', cls: 'amber' },
+      { id: 'r3', x: 820, y: 60, shape: 'pill', w: 200, h: 40, label: 'PDF 版式變化', cls: 'amber' },
+      { id: 'r4', x: 820, y: 320, shape: 'pill', w: 200, h: 40, label: '保留規則變化', cls: 'amber' },
+      { id: 'p', x: 120, y: 190, shape: 'rect', w: 150, h: 50, label: 'pricing.py', cls: 'ok' },
+      { id: 'n', x: 470, y: 330, shape: 'rect', w: 150, h: 50, label: 'Notifier', cls: 'ok' },
+      { id: 'd', x: 470, y: 50, shape: 'rect', w: 150, h: 50, label: 'TicketPdf', cls: 'ok' },
+      { id: 'h', x: 820, y: 190, shape: 'rect', w: 150, h: 50, label: 'HoldManager', cls: 'ok' },
+    ],
+    edges: [
+      { from: 'r1', to: 'bs', id: 'a1' }, { from: 'r2', to: 'bs', id: 'a2' }, { from: 'r3', to: 'bs', id: 'a3' }, { from: 'r4', to: 'bs', id: 'a4' },
+      { from: 'r1', to: 'p', id: 'b1' }, { from: 'r2', to: 'n', id: 'b2' }, { from: 'r3', to: 'd', id: 'b3' }, { from: 'r4', to: 'h', id: 'b4' },
+    ],
+    frames: [
+      { nodes: { p: { hidden: true }, n: { hidden: true }, d: { hidden: true }, h: { hidden: true } }, edges: { a1: 'bad', a2: 'bad', a3: 'bad', a4: 'bad' }, caption: '四個互不相關的修改理由全都落在同一個類上。每次修改都有可能影響另外三個(發散式變化)。' },
+      { nodes: { p: { hidden: false }, n: { hidden: false }, d: { hidden: false }, h: { hidden: false }, bs: { cls: 'blue', sub: '只負責協調:80 行' } }, edges: { a1: { hidden: true }, a2: { hidden: true }, a3: { hidden: true }, a4: { hidden: true } }, caption: '按修改的理由拆分。BookingService 負責協調這四個協作者。' },
+      { packets: [{ from: 'r2', to: 'n', label: '新文案' }], nodes: { n: 'current' }, caption: '修改郵件文案只涉及 Notifier。預訂邏輯甚至不會出現在 diff 裡。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OCP frames
+  Viz.frames('#frames-ocp', {
+    interval: 2400,
+    frames: [
+      { html: codeBlock([['# pricing.py, checkout.py, invoice.py, refunds.py, admin.py:'], ['if tier == "general":'], ['    base = 4000'], ['elif tier == "vip":'], ['    base = 12000'], ['elif tier == "balcony":       # NEW: added in 5 places', 'old'], ['    base = 6000', 'old']]), caption: '新增 "balcony" 意味著要修改五個已測試檔案中的同一條分支鏈。漏掉一個,發票就會與結賬不一致。' },
+      { html: codeBlock([['@dataclass(frozen=True)'], ['class Tier:'], ['    name: str'], ['    base_price_cents: int'], [''], ['TIERS = {t.name: t for t in ['], ['    Tier("general", 4000),'], ['    Tier("vip", 12000),'], ['    Tier("balcony", 6000),          # NEW: one line', 'new'], [']}']]), caption: '對擴充套件開放(新增一個 Tier),對修改關閉(不改動任何現有分支)。每個呼叫方都使用 tier.base_price_cents。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ISP cells
+  (() => {
+    const methods = ['get', 'put', 'delete', 'list', 'scan', 'bulk_import', 'export_csv', 'vacuum', 'replicate', 'set_ttl'];
+    const users = { 'BookingService': ['get', 'put'], 'ReportJob': ['scan', 'export_csv'], 'AdminTool': ['get', 'delete', 'bulk_import', 'vacuum'] };
+    const row = (name, used, show) => ({ label: name, cells: methods.map((m) => ({ v: used.includes(m) ? '●' : '', cls: show ? (used.includes(m) ? 'ok' : 'dim') : (used.includes(m) ? 'ok' : '') })) });
+    Viz.cells('#cells-isp', {
+      interval: 1800, cellWidth: 98,
+      frames: [
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }], caption: '一個臃腫的介面:10 個方法(真實的往往有 30 個)' },
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }].concat(Object.entries(users).map(([n, u]) => row(n, u, false))), caption: '每個客戶端只用其中 2–4 個' },
+        { rows: [{ label: 'Storage', cells: methods.map((m) => ({ v: m, cls: 'blue' })) }].concat(Object.entries(users).map(([n, u]) => row(n, u, true))), caption: '然而,為 BookingService 的測試準備的替身必須實現全部 10 個方法,而且對 vacuum() 的修改會迫使 BookingService 重新編譯和重新測試' },
+        { rows: [{ label: 'EventReader', cells: [{ v: 'get', cls: 'ok' }, { v: 'put', cls: 'ok' }] }, { label: 'ReportSource', cells: [{ v: 'scan', cls: 'ok' }, { v: 'export_csv', cls: 'ok' }] }, { label: 'AdminStore', cells: ['get', 'delete', 'bulk_import', 'vacuum'].map((v) => ({ v, cls: 'ok' })) }], caption: '拆分為按角色劃分的介面。同一個類仍然可以實現全部三個;每個客戶端只依賴屬於它自己的那個。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- composition root
+  Viz.graph('#graph-root', {
+    height: 380, interval: 1300, directed: true,
+    nodes: [
+      { id: 'main', x: 110, y: 190, shape: 'rect', w: 170, h: 70, label: 'main.py', sub: '組合根', cls: 'purple' },
+      { id: 'cfg', x: 110, y: 50, shape: 'pill', w: 150, h: 40, label: '環境變數 / 配置' },
+      { id: 'repo', x: 450, y: 60, shape: 'rect', w: 200, h: 50, label: 'PostgresEventRepo' },
+      { id: 'pay', x: 450, y: 150, shape: 'rect', w: 200, h: 50, label: 'StripeGateway' },
+      { id: 'clk', x: 450, y: 240, shape: 'rect', w: 200, h: 50, label: 'SystemClock' },
+      { id: 'svc', x: 800, y: 190, shape: 'rect', w: 200, h: 70, label: 'BookingService', sub: '(repo, pay, clock)', cls: 'blue' },
+      { id: 'api', x: 800, y: 340, shape: 'rect', w: 200, h: 50, label: 'HTTP 處理函式' },
+    ],
+    edges: [{ from: 'cfg', to: 'main' }, { from: 'main', to: 'repo' }, { from: 'main', to: 'pay' }, { from: 'main', to: 'clk' }, { from: 'repo', to: 'svc' }, { from: 'pay', to: 'svc' }, { from: 'clk', to: 'svc' }, { from: 'svc', to: 'api' }],
+    frames: [
+      { caption: '唯一知道具體類、環境變數和金鑰的地方' },
+      { packets: [{ from: 'cfg', to: 'main', label: 'DB_URL, KEY' }], caption: '在啟動時只讀取一次配置' },
+      { packets: [{ from: 'main', to: 'repo', label: 'new' }, { from: 'main', to: 'pay', label: 'new', delay: 0.2 }, { from: 'main', to: 'clk', label: 'new', delay: 0.4 }], nodes: { repo: 'ok', pay: 'ok', clk: 'ok' }, caption: '構造基礎設施' },
+      { packets: [{ from: 'repo', to: 'svc', label: '' }, { from: 'pay', to: 'svc', label: '', delay: 0.2 }, { from: 'clk', to: 'svc', label: '', delay: 0.4 }], nodes: { svc: 'ok' }, caption: '把它們注入進去。測試用替身,以三行程式碼構建自己的小型組合根。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- strategy
+  Viz.graph('#graph-strategy', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 140, y: 160, shape: 'rect', w: 190, h: 70, label: 'Checkout', sub: 'rule.apply(price)' },
+      { id: 'i', x: 470, y: 160, shape: 'rect', w: 180, h: 60, label: 'PricingRule', sub: '«interface»', cls: 'blue' },
+      { id: 's1', x: 800, y: 60, shape: 'rect', w: 200, h: 46, label: 'StandardPricing' },
+      { id: 's2', x: 800, y: 160, shape: 'rect', w: 200, h: 46, label: 'SurgePricing ×1.5' },
+      { id: 's3', x: 800, y: 260, shape: 'rect', w: 200, h: 46, label: 'StudentDiscount' },
+    ],
+    edges: [{ from: 'c', to: 'i' }, { from: 'i', to: 's1', id: 'e1' }, { from: 'i', to: 's2', id: 'e2' }, { from: 'i', to: 's3', id: 'e3' }],
+    frames: [
+      { edges: { e1: 'ok', e2: 'faint', e3: 'faint' }, nodes: { s1: 'ok' }, packets: [{ from: 'c', to: 's1', via: ['i'], label: '$40' }], caption: '平常的一天:標準定價' },
+      { edges: { e1: 'faint', e2: 'ok' }, nodes: { s1: '', s2: 'ok' }, packets: [{ from: 'c', to: 's2', via: ['i'], label: '$40' }], caption: '開售時需求旺盛:傳入一個不同的策略。Checkout 保持不變。' },
+      { caption: '如果永遠只有一種策略,就是過度設計。那時它只是一個函式。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- adapter
+  Viz.graph('#graph-adapter', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'svc', x: 120, y: 160, shape: 'rect', w: 170, h: 60, label: 'BookingService' },
+      { id: 'ad', x: 470, y: 160, shape: 'rect', w: 220, h: 80, label: 'StripeGateway', sub: '介面卡:1 個檔案', cls: 'purple' },
+      { id: 'sdk', x: 820, y: 160, shape: 'rect', w: 200, h: 60, label: 'stripe SDK', sub: '供應商 API' },
+    ],
+    edges: [{ from: 'svc', to: 'ad', label: 'charge(customer, Money, key)' }, { from: 'ad', to: 'sdk', label: 'PaymentIntent.create(...)' }],
+    frames: [
+      { caption: '左邊是你的介面,右邊是供應商的介面' },
+      { packets: [{ from: 'svc', to: 'ad', label: 'Money(5000)' }], caption: '你的領域型別進入:以美分表示的 Money,你的冪等鍵' },
+      { packets: [{ from: 'ad', to: 'sdk', label: 'amount=5000, idempotency_key=…' }], caption: '介面卡把它們翻譯成供應商的引數' },
+      { packets: [{ from: 'sdk', to: 'ad', label: 'CardError(code="card_declined")', cls: 'bad' }, { from: 'ad', to: 'svc', label: 'ChargeResult(ok=False, reason=DECLINED)', cls: 'amber', delay: 1 }], caption: '供應商的錯誤被翻譯成<b>你的</b>結果型別。供應商的異常永遠不會洩漏到這個檔案之外。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- factory
+  Viz.graph('#graph-factory', {
+    height: 340, interval: 1500, directed: true,
+    nodes: [
+      { id: 'a', x: 110, y: 60, shape: 'rect', w: 170, h: 46, label: 'payments.py', sub: ' ' },
+      { id: 'b', x: 110, y: 170, shape: 'rect', w: 170, h: 46, label: 'email.py', sub: ' ' },
+      { id: 'c', x: 110, y: 280, shape: 'rect', w: 170, h: 46, label: 'geocode.py', sub: ' ' },
+      { id: 'f', x: 470, y: 170, shape: 'rect', w: 240, h: 80, label: 'make_http_client(cfg)', sub: '工廠', cls: 'purple' },
+      { id: 'o', x: 820, y: 170, shape: 'rect', w: 230, h: 110, label: 'HttpClient', sub: 'timeout=3s · retries=2 · auth', cls: 'ok' },
+    ],
+    edges: [{ from: 'a', to: 'f', id: 'af' }, { from: 'b', to: 'f', id: 'bf' }, { from: 'c', to: 'f', id: 'cf' }, { from: 'f', to: 'o', id: 'fo', label: '構建' }],
+    frames: [
+      { nodes: { f: { hidden: true }, o: { hidden: true }, a: { sub: 'timeout=10' }, b: { sub: 'retries=5' }, c: { cls: 'bad', sub: '沒有超時!' } }, caption: '沒有工廠:每個模組都構建自己的客戶端,各不相同。其中一個在供應商變慢時會永遠掛起。' },
+      { nodes: { f: { hidden: false }, o: { hidden: false }, a: { sub: ' ' }, b: { sub: ' ' }, c: { cls: '', sub: ' ' } }, caption: '有了工廠:構造規則集中在一個地方' },
+      { packets: [{ from: 'a', to: 'o', via: ['f'], label: 'cfg' }, { from: 'c', to: 'o', via: ['f'], label: 'cfg', delay: 0.4 }], caption: '每個呼叫方得到的都是同一個配置正確的客戶端。當構造只有一行時則是過度設計。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- repository
+  Viz.graph('#graph-repo', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'svc', x: 120, y: 160, shape: 'rect', w: 170, h: 60, label: 'BookingService' },
+      { id: 'r', x: 450, y: 160, shape: 'rect', w: 220, h: 80, label: 'EventRepository', sub: 'get(id) · save(event)', cls: 'blue' },
+      { id: 'pg', x: 810, y: 80, shape: 'db', w: 180, h: 80, label: 'PostgresEventRepo' },
+      { id: 'mem', x: 810, y: 250, shape: 'rect', w: 200, h: 56, label: 'InMemoryEventRepo', sub: '字典,供測試使用' },
+    ],
+    edges: [{ from: 'svc', to: 'r' }, { from: 'r', to: 'pg', id: 'rp' }, { from: 'r', to: 'mem', id: 'rm' }],
+    frames: [
+      { packets: [{ from: 'svc', to: 'pg', via: ['r'], label: 'get(7)' }], edges: { rp: 'ok', rm: 'faint' }, caption: '生產環境:SQL 只存在於 PostgresEventRepo 中' },
+      { packets: [{ from: 'svc', to: 'mem', via: ['r'], label: 'get(7)' }], edges: { rp: 'faint', rm: 'ok' }, caption: '單元測試:以字典為後端的替身。整合測試仍然針對真實的 Postgres 執行真實的實現(模組 21)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- observer
+  Viz.graph('#graph-observer', {
+    height: 330, interval: 1500, directed: true,
+    nodes: [
+      { id: 'b', x: 140, y: 160, shape: 'rect', w: 180, h: 60, label: 'BookingService' },
+      { id: 'bus', x: 450, y: 160, shape: 'pill', w: 200, h: 50, label: '事件', cls: 'purple' },
+      { id: 'e', x: 800, y: 60, shape: 'rect', w: 180, h: 46, label: 'EmailReceipt' },
+      { id: 'a', x: 800, y: 160, shape: 'rect', w: 180, h: 46, label: 'Analytics' },
+      { id: 'w', x: 800, y: 260, shape: 'rect', w: 180, h: 46, label: 'WaitlistUpdater' },
+    ],
+    edges: [{ from: 'b', to: 'bus', label: '釋出' }, { from: 'bus', to: 'e' }, { from: 'bus', to: 'a' }, { from: 'bus', to: 'w', id: 'bw' }],
+    frames: [
+      { nodes: { w: { hidden: true } }, packets: [{ from: 'b', to: 'bus', label: 'TicketPurchased' }], caption: '預訂程式碼釋出 "TicketPurchased(booking_id, user_id)"' },
+      { packets: [{ from: 'bus', to: 'e', label: '' }, { from: 'bus', to: 'a', label: '' }], nodes: { e: 'ok', a: 'ok' }, caption: '各個監聽者獨立地作出反應' },
+      { nodes: { w: { hidden: false, cls: 'amber' } }, packets: [{ from: 'bus', to: 'w', label: '新增!' }], caption: '新增新的監聽者而不必觸碰 BookingService。(跨程序時,這就變成了佇列:模組 24。)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- over-engineering
+  (() => {
+    const layers = ['caller', 'PricingFacade', 'PricingStrategyFactoryProvider', 'AbstractPricingStrategyFactory', 'DefaultPricingStrategyFactory', 'PricingStrategyRegistry', 'AbstractPricingStrategy', 'StudentPricingStrategy'];
+    const nodes = layers.map((l, k) => ({ id: 'l' + k, x: 480, y: 25 + k * 52, shape: 'rect', w: Math.max(170, l.length * 10.5), h: 38, label: l, cls: k === 7 ? 'ok' : k ? 'bad' : '' }));
+    nodes.push({ id: 'fn', x: 480, y: 210, shape: 'rect', w: 460, h: 64, label: 'def student_price(cents): return cents * 80 // 100', cls: 'ok' });
+    const edges = layers.slice(1).map((_, k) => ({ from: 'l' + k, to: 'l' + (k + 1), directed: true, id: 'e' + k }));
+    edges.push({ from: 'l0', to: 'fn', id: 'efn', directed: true });
+    const all = (p) => Object.fromEntries(layers.map((_, k) => ['l' + k, p]));
+    Viz.graph('#graph-overeng', {
+      nodes, edges, height: 420, interval: 1700,
+      frames: [
+        { nodes: { fn: { hidden: true } }, edges: { efn: { hidden: true } }, caption: '為了 <code>price × 0.8</code> 用了 8 個類、7 次跳轉。只有兩條規則;只有一個呼叫方。' },
+        { packets: [{ from: 'l0', to: 'l7', via: ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'], label: 'price' }], caption: '每個讀者(以及未來每一次 AI 的修改)都必須沿著這條路徑才能找到那行算術' },
+        { nodes: Object.assign(all({ hidden: true }), { l0: { hidden: false }, fn: { hidden: false } }), edges: { efn: { hidden: false } }, caption: '評審意見:“每一層各有多少個實現和呼叫方?換成一個函式;等第二條會變化的規則真正出現時再新增策略。”' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- aliasing cells
+  (() => {
+    const box = (vals, cls) => vals.map((v) => ({ v, cls }));
+    Viz.cells('#cells-alias', {
+      interval: 1700,
+      frames: [
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'blue') }], html: '<code>held = event.seats</code>', caption: '沒有複製:兩個名字指向<b>同一個</b>列表物件' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'blue') }, { label: 'held', cells: [{ v: '↑ 同一個物件', cls: 'ghost', w: 2 }] }], html: '<code>held = event.seats</code>', caption: '兩個引用,一個列表' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'", "'B7'"], 'bad') }, { label: 'held', cells: [{ v: '↑ 同一個物件', cls: 'ghost', w: 3 }] }], html: "<code>held.append('B7')</code>", caption: '向 held 追加元素,悄悄地改變了 event。“誰修改了這個列表?”' },
+        { rows: [{ label: 'event.seats', cells: box(["'A1'", "'A2'"], 'ok') }, { label: 'held', cells: box(["'A1'", "'A2'", "'B7'"], 'blue') }], html: "<code>event.seats</code> 是一個 <code>tuple</code>;<code>held = list(event.seats)</code>", caption: '不可變資料(元組、凍結的資料類)或顯式的複製,使這個缺陷不可能發生' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-default', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: 'def add_item(item, items=[]):\n...     items.append(item); return items', out: '' },
+      { cmd: "add_item('a')", out: "['a']" },
+      { cmd: "add_item('b')", out: "['a', 'b']", cls: 'err', caption: '真實輸出。預設列表在函式定義時只建立一次,被每次呼叫共享。這是 AI 生成程式碼中的經典缺陷。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- functional core graph
+  Viz.graph('#graph-core', {
+    height: 400, interval: 1400, directed: true,
+    groups: [{ x: 20, y: 20, w: 920, h: 360, label: '命令式外殼:handle_booking()(很薄;幾個整合測試)', cls: 'amber' }, { x: 340, y: 120, w: 280, h: 160, label: '函式式核心(純)', cls: 'blue solid' }],
+    nodes: [
+      { id: 'req', x: 110, y: 100, shape: 'pill', w: 150, h: 40, label: 'HTTP 請求' },
+      { id: 'db', x: 110, y: 300, shape: 'db', w: 140, h: 70, label: 'repo' },
+      { id: 'clk', x: 110, y: 200, shape: 'pill', w: 130, h: 40, label: '時鐘' },
+      { id: 'core', x: 480, y: 210, shape: 'rect', w: 220, h: 70, label: 'decide_booking()', sub: '(snapshot, request, now)', cls: 'blue' },
+      { id: 'pay', x: 840, y: 120, shape: 'rect', w: 150, h: 46, label: '支付' },
+      { id: 'resp', x: 840, y: 300, shape: 'pill', w: 160, h: 40, label: 'HTTP 響應' },
+    ],
+    edges: [{ from: 'req', to: 'core' }, { from: 'db', to: 'core' }, { from: 'clk', to: 'core' }, { from: 'core', to: 'pay' }, { from: 'core', to: 'resp' }],
+    frames: [
+      { caption: '決策在中間;所有副作用都被推到邊緣' },
+      { packets: [{ from: 'req', to: 'core', label: 'qty=2' }, { from: 'db', to: 'core', label: '快照', delay: 0.2 }, { from: 'clk', to: 'core', label: 'now', delay: 0.4 }], caption: '外殼收集輸入:解析請求、載入快照、讀取時鐘' },
+      { nodes: { core: 'current' }, caption: '核心負責決策。沒有 I/O,所以結果是確定的,可以用一張用例表來測試。' },
+      { nodes: { core: 'ok' }, packets: [{ from: 'core', to: 'pay', label: 'Accept($50)' }, { from: 'core', to: 'resp', label: '201', delay: 0.4 }], caption: '外殼負責執行這個決策。非常適合委託:用示例來規定核心;外殼短到可以逐行評審。' },
+    ],
+  });
+
+  Viz.terminal('#term-core', {
+    title: 'zsh · /tmp/slides-14', prompt: '$', interval: 1500,
+    steps: [{ cmd: 'python3 -m pytest -q test_core.py', outHtml: '........                                     [100%]\n<span class="g">8 passed in 0.01s</span>', caption: '對上面那張表的真實執行' }],
+  });
+
+  // ---------------------------------------------------------------- interface drift frames
+  Viz.frames('#frames-drift', {
+    interval: 2600,
+    frames: [
+      { html: codeBlock([['# your spec'], ['def place_hold(self, user_id: str, qty: int) -> Hold:'], ['def confirm(self, hold_id: str) -> Booking:'], ['def release_expired(self) -> int:'], [''], ['# the AI\'s implementation (all 8 tests pass)'], ['def place_hold(self, user_id: str, qty: int, ttl: int = 600) -> Hold:', 'old'], ['def confirm(self, hold_id: str) -> Booking | None:', 'old'], ['def release_expired(self, now=datetime.now()) -> int:', 'old']]), caption: '測試通過了,但契約在三個地方發生了變化' },
+      { html: '<ul class="smaller"><li><b>擴大了介面:</b><code>ttl</code> 引數。現在呼叫方可以選擇保留時長,而這是一條業務規則。刪掉它。</li><li><b>改變了返回型別:</b><code>Booking | None</code>。你的規格說 confirm 會丟擲 <code>HoldExpired</code>;返回 <code>None</code> 會把一個檢查推給每個呼叫方。型別檢查器會標出它。</li><li><b>隱藏的時鐘,只求值一次:</b><code>now=datetime.now()</code> 在匯入時就被計算,之後永遠不變。在長時間執行的伺服器中,過期功能會悄悄失效。應使用注入的時鐘。</li></ul>', caption: '每次都要把簽名與規格做 diff。測試檢查的是你想到的行為;簽名 diff 檢查的是契約。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

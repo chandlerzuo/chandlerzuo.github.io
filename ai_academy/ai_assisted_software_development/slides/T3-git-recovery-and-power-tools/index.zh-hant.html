@@ -1,0 +1,897 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>T3 · Git 恢復與進階工具</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+#cells-danger .cell { min-height: 40px; padding: 0 6px; } #cells-danger .cells-stage { gap: 4px; }
+
+  .reveal .cmdgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; font-size: 0.62em; }
+  .reveal .cmdgrid .card code { font-size: 0.95em; }
+  .reveal .bigq { font-size: 1.1em; font-weight: 700; }
+  .reveal .timeline-note { font-size: 0.6em; color: var(--muted); }
+  #cells-bisect .cell { min-width: 44px; min-height: 50px; }
+  #cells-bisect .cells-label { width: 0; }
+  #graph-reflog .node-label, #graph-cherry .node-label, #graph-secret .node-label, #graph-amend .node-label { font-size: 13px; }
+  .viz .term-body { height: 330px; }
+  .viz.term-tall .term-body { height: 400px; }
+  .viz.term-short .term-body { height: 250px; }
+</style>
+</head>
+<body data-footer="工具箱 T3 · Git 恢復與進階工具">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">工具箱專題 · T3 · 第 1 學期第 11 周</div>
+  <h1>Git 恢復與進階工具</h1>
+  <p class="subtitle">撤銷任何操作。恢復看似丟失的東西。找出東西在哪裡、為什麼發生了變化。</p>
+  <p class="meta">AI 輔助軟體開發 · 建立在模組 04、T1 和 T2 之上</p>
+  <aside class="notes">這個工作坊把 Git 從學生害怕的東西變成安全網。本幻燈片中的每一處終端輸出都是真實的,取自實驗場景指令碼,使用通用的 Student 身份。開始前先核對詞彙:倉庫是專案資料夾加上它被記錄的歷史;提交是一份已儲存的快照;分支是提交上一個可移動的標籤;HEAD 是你現在所在的提交;index(暫存區)儲存為下一次提交選中的改動;工作區是磁碟上的普通檔案;遠端倉庫是伺服器上的共享副本;diff 是兩個版本之間行改動的列表;shell 命令是你在終端中輸入的一行內容,而像 --hard 這樣的標誌是改變其行為的選項。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>04</b><small>Git 基礎</small></div>
+    <div><b>T1</b><small>提交圖、分支</small></div>
+    <div><b>T2</b><small>遠端倉庫、PR、變基</small></div>
+    <div class="on"><b>T3</b><small>恢復與進階工具</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>你的工作所在的三個地方</li>
+        <li>選擇合適的撤銷方式</li>
+        <li>reflog 安全網</li>
+        <li>stash 和 cherry-pick</li>
+        <li>在 PR 之前整理歷史</li>
+        <li>bisect、blame、pickaxe</li>
+        <li>為並行智慧體準備的 worktree</li>
+        <li>鉤子與已提交的金鑰</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">所有輸出都來自 <code>toolkit/T3-…/lab/</code> 中的場景指令碼。它們使用固定的時間戳和通用身份,所以<b>你的雜湊會與這些幻燈片一致</b>。</div>
+      <div class="callout smaller">動畫:<b>▶</b> 播放,<b>▶|</b> 單步。按鍵:<code>]</code> 下一步,<code>[</code> 返回,<code>\</code> 播放/暫停。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>為什麼這很重要</h2>
+  <div class="cols c3" style="margin-top:16px">
+    <div class="card fragment"><h4>智慧體打字很快</h4><code>git reset --hard</code> 或 <code>git clean -fdx</code> 在你讀完之前就已經運行了。你需要知道它毀掉了什麼,以及什麼還能恢復。</div>
+    <div class="card fragment"><h4>恐懼阻礙效率</h4>如果你害怕 Git,你就永遠不讓智慧體靠近倉庫,或者丟掉一下午本來可以恢復的工作。</div>
+    <div class="card fragment"><h4>進階工具節省數小時</h4><code>bisect</code> 用 log₂ n 步找到導致問題的提交。Worktree 讓三個智慧體同時執行。鉤子把金鑰擋在門外。</div>
+  </div>
+  <p class="fragment" style="margin-top:20px"><b>幾乎所有已提交的東西都不會真正丟失。</b>學會這些安全網,Git 就成為你能放手讓智慧體工作的原因。</p>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks">
+    <li><b>選擇</b> 合適的撤銷方式,取決於你在撤銷什麼以及它是否已被推送</li>
+    <li><b>恢復</b> 丟失的提交和被刪除的分支:用 reflog</li>
+    <li><b>整理</b> 分支的歷史再評審;用 cherry-pick <b>移動</b>單個提交</li>
+    <li><b>定位</b> 導致問題的提交(用 bisect),以及某一行的來源(用 blame 和 pickaxe)</li>
+    <li><b>安全地執行</b> 並行智慧體:用 worktree</li>
+    <li><b>防止</b> 金鑰被提交(用鉤子),並在漏網時<b>正確應對</b></li>
+    <li><b>拒絕</b> 智慧體提議的破壞性 Git 命令</li>
+  </ul>
+</section>
+
+<!-- ============================================================ THREE PLACES -->
+<section class="section-slide">
+  <h2>1 · 你的工作所在的三個地方</h2>
+  <p>每個撤銷命令都由它改變其中哪些來定義</p>
+  <aside class="notes">通俗地說:工作區 = 你編輯的檔案;index(暫存區)= 你用 git add 為下一次提交標記的改動;分支/HEAD = 已儲存的歷史,而 HEAD 是你所站的提交。HEAD~1 表示 HEAD 之前的那個提交。指標只是命名某個提交的標籤。</aside>
+</section>
+
+<section>
+  <h2>工作區、index、分支</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card"><h4>工作區</h4>磁碟上此刻的檔案。<br><code>git status</code>、<code>git diff</code></div>
+    <div class="card"><h4>Index(暫存區)</h4>下一次提交將包含的內容。<br><code>git diff --staged</code></div>
+    <div class="card"><h4>HEAD → 分支 → 提交</h4>你的分支所指向的提交。<br><code>git log</code></div>
+  </div>
+  <table style="margin-top:20px">
+    <tr><th><code>git reset &lt;commit&gt;</code></th><th>分支指標</th><th>Index</th><th>工作區</th></tr>
+    <tr><td><code>--soft</code></td><td>移動</td><td>保留</td><td>保留</td></tr>
+    <tr><td><code>--mixed</code>(預設)</td><td>移動</td><td>重置</td><td>保留</td></tr>
+    <tr><td><code>--hard</code></td><td>移動</td><td>重置</td><td class="bad">重置:編輯被銷燬</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>每種 reset 模式移動什麼</h2>
+  <p class="smaller">我們位於提交 C3,它把 <code>pricing.py</code> 從 v2 改成了 v3。用 <code>git reset --&lt;mode&gt; HEAD~1</code> 撤銷它。</p>
+  <div id="cells-reset"></div>
+  <aside class="notes">逐步演示:soft 只移動分支,所以 C3 的改動仍然是已暫存的。mixed 還會重置 index,所以改動現在只是工作區中的一次編輯。hard 重置一切,v3 的內容從磁碟上消失,儘管 C3 本身仍然在 reflog 中。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:三種模式</h2>
+  <div id="term-reset" class="term-short"></div>
+  <aside class="notes">來自 lost-commit 場景的真實輸出。status 中左列的 M 表示已暫存;右列表示未暫存。</aside>
+</section>
+
+<!-- ============================================================ UNDO MATRIX -->
+<section class="section-slide">
+  <h2>2 · 選擇合適的撤銷方式</h2>
+  <p>先問:這個推送過嗎?</p>
+  <aside class="notes">已推送指已上傳到遠端倉庫,即伺服器上的共享副本,所以隊友可能已經有了這些提交。Amend 替換最後一個提交;revert 新增一個與舊提交相反的新提交;restore 用已提交或已暫存的版本覆蓋檔案;ORIG_HEAD 是合併或 reset 之前 HEAD 所在的位置。</aside>
+</section>
+
+<section>
+  <h2>撤銷對照表</h2>
+  <table class="smaller">
+    <tr><th>我想撤銷……</th><th>尚未推送</th><th>已推送 / 已共享</th></tr>
+    <tr><td>對某個檔案的未提交編輯</td><td><code>git restore file</code> <span class="bad">(會銷燬它們)</span></td><td>不適用</td></tr>
+    <tr><td>暫存某個檔案</td><td><code>git restore --staged file</code></td><td>不適用</td></tr>
+    <tr><td>上一次提交的資訊,或遺漏的檔案</td><td><code>git commit --amend</code></td><td>改為做一個新提交</td></tr>
+    <tr><td>最近 N 個提交,保留改動</td><td><code>git reset --soft</code> / <code>--mixed HEAD~N</code></td><td>逐個 <code>git revert</code></td></tr>
+    <tr><td>最近 N 個提交及其改動</td><td><code>git reset --hard HEAD~N</code></td><td>逐個 <code>git revert</code></td></tr>
+    <tr><td>某個特定的舊提交</td><td><code>git revert &lt;hash&gt;</code> 或 <code>rebase -i</code></td><td><code>git revert &lt;hash&gt;</code></td></tr>
+    <tr><td>一次合併</td><td><code>git reset --hard ORIG_HEAD</code></td><td><code>git revert -m 1 &lt;merge&gt;</code></td></tr>
+  </table>
+  <div class="callout warn smaller">規則:<b>絕不要改寫別人可能已在其基礎上工作的提交。</b>在右邊一列中,歷史只會增長。</div>
+</section>
+
+<section>
+  <h2>在共享歷史上 reset 與 revert</h2>
+  <div id="graph-revert"></div>
+  <aside class="notes">前半部分:reset 加強制推送把你的 main 移回去了,但你的隊友仍然有 D。他們下一次 push 或 pull 會一團糟。後半部分:revert 新增 D′,它撤銷 D。歷史只會增長,所以隊友只需 pull。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:<code>git revert</code></h2>
+  <div id="term-revert" class="term-short"></div>
+  <div class="callout ok smaller">有問題的提交仍然在那裡,這是好事。記錄顯示了發生了什麼以及如何撤銷的,任何人 pull 都不會衝突。</div>
+</section>
+
+<section>
+  <h2><code>--amend</code> 替換提交</h2>
+  <div class="cols w60">
+    <div id="graph-amend"></div>
+    <div class="smaller">
+      <p>Amend 不是編輯一個提交。它建立一個帶有新雜湊的<b>新</b>提交,並把分支移到它那裡。</p>
+      <p>真實雜湊:<code>71dafef</code> → <code>989b875</code>。</p>
+      <div class="callout warn">對未推送的提交沒問題。對已推送的提交,它和其他改寫一樣。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ REFLOG -->
+<section class="section-slide">
+  <h2>3 · reflog</h2>
+  <p>Git 的黑匣子飛行記錄儀</p>
+</section>
+
+<section>
+  <h2>一個智慧體“清理”了一番</h2>
+  <p class="smaller">它在 <code>feature/discounts</code> 上運行了 <code>git reset --hard HEAD~2</code>,並運行了 <code>git branch -D experiment/caching</code>。看看提交去了哪裡。</p>
+  <div id="graph-reflog"></div>
+  <aside class="notes">不可達指沒有分支指向它。它不意味著被刪除。物件會一直保留到垃圾回收,而 gc 不會移除 reflog 仍然引用的任何東西(預設保留 30 到 90 天)。垃圾回收(git gc)是 Git 定期清理,刪除沒有任何東西引用的資料。懸空 blob 是 Git 儲存了但沒有任何提交引用的檔案內容;git fsck --lost-found 會列出它們。WIP 意為進行中的工作。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:救援</h2>
+  <div id="term-reflog" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>reflog <i>無法</i>挽救的東西</h2>
+  <div id="term-lose"></div>
+  <div class="callout bad smaller">reflog 記錄的是<b>提交</b>。被 <code>reset --hard</code>、<code>restore</code> 或 <code>checkout .</code> 銷燬的未暫存編輯就沒了。已暫存的內容會短暫地作為懸空 blob 存活。</div>
+</section>
+
+<section>
+  <h2>讓這一切奏效的習慣</h2>
+  <div class="cols middle">
+    <div>
+      <p class="bigq">在放手讓智慧體幹活之前先提交。</p>
+      <pre><code class="language-bash" data-trim>
+git switch -c ai/try-caching
+git add -A &amp;&amp; git commit -m "WIP before agent session"
+# … agent works …
+git diff HEAD~1          # review everything it did
+      </code></pre>
+    </div>
+    <div class="callout ok">一個 WIP 提交毫無成本:你會在 PR 之前把它整理乾淨(第 5 節)。未提交的工作<b>沒有</b>安全網。</div>
+  </div>
+</section>
+
+<!-- ============================================================ STASH & CHERRY-PICK -->
+<section class="section-slide">
+  <h2>4 · stash 和 cherry-pick</h2>
+  <p>擱置工作,以及移動單個提交</p>
+</section>
+
+<section>
+  <h2><code>git stash</code>:未提交工作的架子</h2>
+  <div id="cells-stash"></div>
+  <div class="callout warn smaller">stash 很容易被遺忘,而 <code>git stash drop</code> 或 <code>clear</code> 會丟棄它們。對於比快速切換更久的情況,在分支上用 WIP 提交。</div>
+</section>
+
+<section>
+  <h2>Cherry-pick:複製一個提交</h2>
+  <p class="smaller">對 <code>util.py</code> 的一個修復提交在了功能分支上,但 <code>main</code> 現在就需要它。</p>
+  <div id="graph-cherry"></div>
+</section>
+
+<section>
+  <h2>真實輸出:cherry-pick,然後變基</h2>
+  <div id="term-cherry" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ CLEAN HISTORY -->
+<section class="section-slide">
+  <h2>5 · 在 PR 之前整理歷史</h2>
+  <p>只在你自己的、未共享的分支上</p>
+</section>
+
+<section>
+  <h2>評審者會讀你的歷史</h2>
+  <div id="cells-messy"></div>
+  <aside class="notes">每個最終的提交都應當單獨看有意義並通過測試。這正是讓 revert 和 bisect 在數月後仍然有用的原因。</aside>
+</section>
+
+<section>
+  <h2>真實的互動式變基</h2>
+  <div id="term-rebase" class="term-tall"></div>
+  <aside class="notes">實際使用時,計劃會在你的編輯器中開啟。這裡的編輯是指令碼化的,以便輸出可復現。exec 行設定最終的提交資訊;reword 也可以。</aside>
+</section>
+
+<section>
+  <h2>Fixup 提交與 autosquash</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>發現較早提交中有問題?不要做一個“fix typo”提交。把它標記為<b>針對那個提交</b>的 fixup:</p>
+      <pre><code class="language-bash" data-trim>
+git commit --fixup=&lt;hash&gt;
+git rebase -i --autosquash main
+      </code></pre>
+      <p>Git 會重新排序,並把每個 <code>fixup!</code> 提交併入其目標。</p>
+    </div>
+    <div id="term-fixup"></div>
+  </div>
+</section>
+
+<section>
+  <div class="callout ai">
+    <ul class="tight">
+      <li>對已經推送並共享的分支建議 <code>rebase</code> 或 <code>--amend</code>,隨後 <code>push --force</code></li>
+      <li>把所有東西壓成一個 2,000 行的提交,無法評審,也無法部分回退</li>
+      <li>通過整體選取一邊來“解決”變基衝突,悄悄丟掉隊友的改動</li>
+    </ul>
+  </div>
+  <div class="callout review">
+    <ul class="tight">
+      <li>這個分支只屬於我嗎?有人拉取過它嗎?</li>
+      <li>每個產生的提交都能構建並通過測試嗎?<code>git rebase -x "pytest -q" main</code></li>
+      <li>如果我必須強制推送自己的分支:用 <code>--force-with-lease</code>,絕不用單純的 <code>--force</code></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================================================ FINDING CHANGES -->
+<section class="section-slide">
+  <h2>6 · 找出何時、為何發生了變化</h2>
+  <p>bisect、blame 和 pickaxe</p>
+  <aside class="notes">術語:二分查詢測試範圍的中間,並丟棄不可能包含答案的那一半。正規表示式(regex)是一種文本模式,例如 cents.*percent,其中 .* 表示任意內容。雜湊是像 44134c6 這樣命名一個提交的短程式碼。退出碼是程式結束時返回的數字:0 表示成功,其他值表示失敗;bisect run 依賴它。</aside>
+</section>
+
+<section>
+  <h2>五個問題,五個工具</h2>
+  <table>
+    <tr><th>問題</th><th>工具</th></tr>
+    <tr><td>哪個提交弄壞了這個行為?</td><td><code>git bisect run &lt;check&gt;</code></td></tr>
+    <tr><td>誰最後改了這一行,在哪個提交中?</td><td><code>git blame -L 10,20 file</code></td></tr>
+    <tr><td>哪些提交新增或刪除了這個確切的字串?</td><td><code>git log -S "text"</code></td></tr>
+    <tr><td>哪些提交改動了匹配某個正規表示式的行?</td><td><code>git log -G "regex"</code></td></tr>
+    <tr><td>那時這個檔案是什麼樣子?</td><td><code>git show &lt;hash&gt;:path</code></td></tr>
+  </table>
+  <div class="callout smaller"><b>blame 是為了理解,不是為了怪罪。</b>在你或 AI “簡化”一行奇怪的程式碼之前,先找到解釋它為什麼存在的提交和 PR。</div>
+</section>
+
+<section>
+  <h2>Bisect:在歷史上做二分查詢</h2>
+  <p class="smaller">20 個提交。<code>check.py</code> 在第一個上通過,在 HEAD 上失敗。這些是 git 實際測試的提交,按它測試的順序排列。</p>
+  <div id="cells-bisect"></div>
+  <aside class="notes">這是在實驗場景上執行 git bisect run 得到的真實序列:提交 9、14、11、13、12。五次執行,而不是最多二十次。這與模組 08 中 lower_bound 的不變式相同:範圍左邊的一切是好的,右邊的一切是壞的。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:<code>git bisect run</code></h2>
+  <div id="term-bisect" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>為什麼 bisect 能擴充套件</h2>
+  <div class="cols w60 middle">
+    <div id="plot-bisect"></div>
+    <div class="smaller">
+      <table>
+        <tr><th>提交數</th><th>測試執行次數</th></tr>
+        <tr><td>20</td><td>≈ 5</td></tr>
+        <tr><td>1,000</td><td>≈ 10</td></tr>
+        <tr><td>1,000,000</td><td>≈ 20</td></tr>
+      </table>
+      <div class="callout warn">前提是每個提交都可測試。巨大的壓縮提交和損壞的中間提交會讓 bisect 變得無用。<code>exit 125</code> 表示“跳過這個”。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>真實輸出:blame 和 pickaxe</h2>
+  <div id="term-blame"></div>
+  <aside class="notes">第一行 blame 上的 ^ 字首標記邊界(根)提交。-S 統計確切字串出現的次數;-G 用正規表示式匹配改動的行,所以它也能找到最初寫下“cents * percent”的那個提交。</aside>
+</section>
+
+<!-- ============================================================ WORKTREES -->
+<section class="section-slide">
+  <h2>7 · Worktree</h2>
+  <p>每個智慧體一份檢出</p>
+</section>
+
+<section>
+  <h2>三個智慧體,三個 worktree,一份歷史</h2>
+  <div id="graph-worktree"></div>
+  <aside class="notes">每個 worktree 是一個獨立的目錄,檢出著自己的分支,共享同一個 .git 物件儲存。智慧體無法覆蓋彼此的檔案,每個分支的 diff 都是隔離的,所以你可以逐個評審併合並。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:<code>git worktree</code></h2>
+  <div id="term-worktree"></div>
+  <div class="callout ok smaller">Git 拒絕兩次檢出同一個分支。這個拒絕避免了兩個智慧體悄悄編輯同一個分支。</div>
+</section>
+
+<!-- ============================================================ HOOKS & SECRETS -->
+<section class="section-slide">
+  <h2>8 · 鉤子與金鑰</h2>
+  <p>把錯誤擋在門外,並在有錯誤漏進來時做出應對</p>
+  <aside class="notes">鉤子是 Git 在設定時刻自動執行的小指令碼;以非零程式碼退出的 pre-commit 鉤子會取消提交。金鑰是像密碼或 API 金鑰(向某個服務標識並授權你的程式的字串)這樣的憑據。輪換金鑰指吊銷它使舊值失效,並簽發一個新的。CI 是對每次 push 自動執行檢查的伺服器。</aside>
+</section>
+
+<section>
+  <h2>一個 pre-commit 鉤子</h2>
+  <div id="seq-hook"></div>
+  <aside class="notes">鉤子位於 .git/hooks 中,不受版本控制,而 --no-verify 會跳過它們。團隊用 pre-commit 框架共享它們,並在 CI 和伺服器端金鑰掃描中重複這些檢查。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:鉤子攔住了一個(假的)金鑰</h2>
+  <div id="term-hook" class="term-short"></div>
+</section>
+
+<section>
+  <h2>“刪除金鑰”並沒有刪除它</h2>
+  <div id="graph-secret"></div>
+  <aside class="notes">這是安全部分最重要的一張幻燈片。機器人在幾分鐘內就會掃描公開的推送。事後改寫歷史會清理你的倉庫,但無法召回已經產生的副本。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:證明它還在,然後移除它</h2>
+  <div id="term-secret" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>按順序應對</h2>
+  <ol>
+    <li class="fragment"><b>立即輪換金鑰。</b>吊銷它並簽發一個新的。如果它曾被推送,就假定它已被複制。</li>
+    <li class="fragment"><b>改寫歷史</b>:用 git filter-repo(或 BFG);對少量未推送的提交用互動式變基。然後讓 reflog 過期並 gc。</li>
+    <li class="fragment"><b>協調</b>與所有克隆過的人一起強制推送;請託管服務商清除快取的檢視。</li>
+    <li class="fragment"><b>防止再次發生:</b>pre-commit 掃描器、把 <code>.env</code> 加入 <code>.gitignore</code>、通過環境變數或金鑰管理器獲取金鑰(模組 18)。</li>
+  </ol>
+  <div class="callout bad smaller fragment">只做第 2 步而不做第 1 步是經典錯誤,而這正是你讓智慧體“移除金鑰”時它會做的事。</div>
+</section>
+
+<section>
+  <h2>大檔案</h2>
+  <aside class="notes">克隆是倉庫的完整副本,包括所有歷史。.gitignore 是列出 Git 永不應跟蹤的路徑的檔案。node_modules 是下載的 JavaScript 庫的資料夾,而模型權重是包含學習得到的數字的巨大檔案。Git LFS 在 Git 中儲存小指標,把大的內容放在單獨的伺服器上。</aside>
+  <div class="cols middle">
+    <div>
+      <p>Git 在每個克隆中<b>永遠儲存每個檔案的每個版本</b>。</p>
+      <p class="smaller">一個 200 MB 的資料集提交 10 次 ≈ 每個克隆中 <b>2 GB</b>,而移除它意味著改寫歷史。</p>
+      <ul class="smaller">
+        <li>用 <code>.gitignore</code> 排除資料集、模型權重、構建產物、<code>node_modules/</code>、<code>.venv/</code></li>
+        <li>使用物件儲存,或 <b>Git LFS</b>(Git 中存指標,內容放在別處)</li>
+      </ul>
+    </div>
+    <div class="callout ai">智慧體在下載模型或安裝包之後很樂意執行 <code>git add -A</code>。每次提交前檢查 <code>git status</code> 和 <code>git diff --staged --stat</code>。</div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>Git 災難恢復清單</h2>
+  <ol class="smaller">
+    <li><b>停下來。</b>先不要再執行更多命令去“修復”它。</li>
+    <li><code>git status</code>:在變基中途?合併中途?分離的 HEAD?</li>
+    <li>在操作中途拿不準?<code>git rebase --abort</code> / <code>merge --abort</code> / <code>cherry-pick --abort</code></li>
+    <li>備份:<code>git branch backup/before-fix</code> 或複製該目錄</li>
+    <li><code>git reflog</code> → 找到最後一個良好的位置 → <code>git branch rescue/x &lt;hash&gt;</code>,然後用 <code>git log</code> 和 <code>git show</code> 檢查</li>
+    <li>已暫存但丟失的內容:<code>git fsck --lost-found</code></li>
+    <li>它碰到了已推送的分支嗎?在任何強制推送之前<b>告訴你的團隊</b></li>
+  </ol>
+</section>
+
+<section>
+  <h2>審查智慧體提議的命令</h2>
+  <div id="cells-danger"></div>
+</section>
+
+<section>
+  <h2>AI 如何把 Git 恢復搞錯</h2>
+  <table class="tiny">
+    <tr><th>失誤</th><th>示例</th><th>檢測 / 預防</th></tr>
+    <tr><td>破壞性的“清理”</td><td>用 <code>reset --hard</code>、<code>checkout .</code>、<code>clean -fdx</code> 來“重新開始”(連 <code>.env</code> 也刪了)</td><td>先提交;對這些要求批准</td></tr>
+    <tr><td>改寫共享歷史</td><td>對已推送的分支 <code>--amend</code> / 變基,然後 <code>push --force</code></td><td>問“推送過嗎?”;優先 revert;<code>--force-with-lease</code></td></tr>
+    <tr><td>通過刪除來“解決”衝突</td><td>選一邊,或者兩邊都不要,於是測試通過是因為功能沒了</td><td>對照兩個父提交審查合併後的 diff</td></tr>
+    <tr><td>虛假的恢復建議</td><td>“從 reflog 恢復未提交的改動”</td><td>要知道:reflog 只跟蹤提交</td></tr>
+    <tr><td>靠刪除來“修復”金鑰</td><td>在新提交中移除金鑰並報告成功</td><td><code>git log -S</code>;先輪換</td></tr>
+    <tr><td>提交垃圾</td><td><code>.venv/</code>、<code>node_modules/</code>、權重、<code>.env</code></td><td><code>git status</code>;好的 <code>.gitignore</code></td></tr>
+    <tr><td>幻覺出的標誌</td><td><code>git undo</code>、<code>git reset --safe</code>;soft 和 hard 混淆</td><td><code>git help</code>;在副本上試驗</td></tr>
+    <tr><td>用糟糕的檢查做 bisect</td><td>檢查在舊提交上因無關原因而失敗</td><td>在已知良好和已知有問題的提交上驗證;<code>exit 125</code> 跳過</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>有命令會丟棄未提交的工作嗎?有備份嗎?</li>
+      <li>它會改寫提交嗎?這些提交被推送過嗎?</li>
+      <li>有 <code>push --force</code> 嗎?能改為 <code>--force-with-lease</code>,或用 revert 嗎?</li>
+      <li>衝突之後:diff 保留了<b>兩邊</b>的意圖嗎?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>提交之前:有金鑰、環境、構建產物、大檔案嗎?</li>
+      <li>已提交的金鑰:<b>首先</b>輪換了嗎?</li>
+      <li>每個提交單獨都能通過測試嗎?</li>
+      <li>每個智慧體一個 worktree 和一個分支嗎?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T3.1 恢復智慧體毀掉的東西</b><br>用 reflog 救回被 reset 的提交和一個被刪除的分支。與本地模型的建議比較。</div>
+    <div class="callout lab smaller"><b>T3.2 整理歷史並 cherry-pick</b><br>六個雜亂的提交 → 兩個好的;把一個修復移到 main。</div>
+    <div class="callout lab smaller"><b>T3.3 Bisect、blame、pickaxe</b><br>找出弄壞折扣計算的那個“簡化”。模型只憑 diff 能發現它嗎?</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="callout lab smaller"><b>T3.4 金鑰與鉤子</b><br>證明假金鑰在歷史中,移除它,安裝鉤子,寫出事故說明。</div>
+    <div class="callout lab smaller"><b>T3.5(拓展)三個 worktree</b><br>三個 Aider 會話在三個分支上;逐個評審併合並。</div>
+  </div>
+  <p class="tiny muted">在任何倉庫之外執行場景指令碼:<code>./make_lost_commit_scenario.sh /tmp/t3-lost</code></p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>一位隊友在 <code>main</code> 上的一個提交昨天弄壞了生產環境,此後其他人已經拉取了。哪條命令可以撤銷它?</li>
+      <li class="fragment" data-fragment-index="1">一個智慧體在有兩小時未暫存編輯的情況下運行了 <code>git checkout .</code>。Git 能把它們找回來嗎?</li>
+      <li class="fragment" data-fragment-index="2">在 1,000,000 個提交上 bisect:大約需要多少次測試執行?</li>
+      <li class="fragment" data-fragment-index="3">十分鐘前一個金鑰被推送到公開倉庫,兩分鐘後又在新提交中被刪除。第一步是什麼?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1)<code>git revert &lt;hash&gt;</code>:歷史只會增長,所以沒人的副本會壞。(2)不能。它們從未被提交或暫存,所以 reflog 和 <code>fsck</code> 都無從下手。在智慧體會話之前提交 WIP。(3)約 20(log₂ 10⁶ ≈ 19.9)。(4)<b>輪換金鑰。</b>假定它在被推送的那一刻就已被複制。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>工作區、index、分支:每個撤銷都由它改變其中哪些來定義</li>
+    <li><b>已推送?用 revert。</b>未推送?用 reset、amend 或變基。</li>
+    <li><b>reflog</b> 保留已提交的工作;<b>在智慧體會話之前提交</b></li>
+    <li>在評審之前整理<i>你的</i>分支;絕不改寫共享歷史</li>
+    <li><b>bisect</b> 用 log₂ n 步找到問題;<b>blame</b> 和 <b>log -S</b> 解釋原因</li>
+    <li>一個智慧體,一個 <b>worktree</b>,一個分支</li>
+    <li>被提交的金鑰就是洩露:<b>先輪換</b>,再改寫,再新增鉤子</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  // ---------------------------------------------------------------- reset modes
+  (() => {
+    const commits = (at, dimC3) => ({ label: '提交', cells: [{ v: 'C1', sub: 'v1', w: 1 }, { v: 'C2', sub: 'v2', w: 1 }, { v: 'C3', sub: 'v3', w: 1, cls: dimC3 ? 'dim' : '' }] });
+    const place = (label, v, cls, note) => ({ label, cells: [{ v: `pricing.py ${v}`, w: 3, cls }], note });
+    const st = (at, idx, wt, opts = {}) => ({
+      rows: [commits(at, opts.dim), place('index', idx, opts.ic, opts.inote), place('工作區', wt, opts.wc, opts.wnote)],
+      pointers: [{ row: 0, col: at, label: 'HEAD → feature' }],
+    });
+    const frames = [
+      Object.assign(st(2, 'v3', 'v3'), { caption: '起點:分支指向 C3。index 和工作區都與 C3(v3)一致。' }),
+      Object.assign(st(1, 'v3', 'v3', { dim: true, ic: 'blue', inote: '已暫存:v2 → v3' }), { caption: '<b>--soft</b>:只有分支指標移到 C2。index 仍然儲存著 v3,所以 C3 的改動是<b>已暫存的</b>,可以隨時重新提交。' }),
+      Object.assign(st(2, 'v3', 'v3'), { caption: '回到起點……' }),
+      Object.assign(st(1, 'v2', 'v3', { dim: true, ic: 'hl', wc: 'blue', wnote: '未暫存的編輯:v3' }), { caption: '<b>--mixed</b>(預設):指標移動,index 被重置為 C2。改動只作為<b>未暫存的</b>編輯存活。' }),
+      Object.assign(st(2, 'v3', 'v3'), { caption: '回到起點……' }),
+      Object.assign(st(1, 'v2', 'v2', { dim: true, ic: 'hl', wc: 'bad', wnote: 'v3 已從磁碟消失' }), { caption: '<b>--hard</b>:指標、index<b>和</b>工作區全部重置。v3 從磁碟上消失;C3 只在 reflog 中存活。任何未提交的編輯都會被銷燬。' }),
+    ];
+    Viz.cells('#cells-reset', { frames, interval: 2200 });
+  })();
+
+  Viz.terminal('#term-reset', {
+    title: 'zsh: lost-commit 場景', interval: 1600,
+    steps: [
+      { cmd: 'git reset --soft HEAD~1 && git status --short', out: 'M  pricing.py', caption: '第一列的“M ”:已暫存' },
+      { cmd: 'git log --oneline -1', out: '44134c6 Support a percentage discount in total()' },
+      { comment: '場景的新副本', cmd: 'git reset --mixed HEAD~1 && git status --short', out: 'Unstaged changes after reset:\nM\tpricing.py\n M pricing.py', caption: '第二列的“ M”:未暫存的編輯' },
+      { comment: '場景的新副本', cmd: 'git reset --hard HEAD~1 && git status --short', out: 'HEAD is now at 44134c6 Support a percentage discount in total()', cls: 'err', caption: '沒有任何可報告的:改動已從工作區消失' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- revert vs reset
+  (() => {
+    const X = [120, 280, 440, 600, 760];
+    const nodes = [], edges = [];
+    ['A', 'B', 'C', 'D', 'D′'].forEach((c, k) => {
+      nodes.push({ id: 'y' + k, x: X[k], y: 120, label: c });
+      nodes.push({ id: 't' + k, x: X[k], y: 320, label: c });
+      if (k) { edges.push({ from: 'y' + (k - 1), to: 'y' + k, directed: true }); edges.push({ from: 't' + (k - 1), to: 't' + k, directed: true }); }
+    });
+    const groups = [{ x: 30, y: 50, w: 900, h: 140, label: '你的倉庫(以及 push 之後的 origin)', cls: 'blue' }, { x: 30, y: 250, w: 900, h: 140, label: '隊友的克隆', cls: 'amber' }];
+    const hide = { y4: { hidden: true }, t4: { hidden: true } };
+    Viz.graph('#graph-revert', {
+      nodes, edges, groups, width: 960, height: 410, interval: 1700,
+      frames: [
+        { nodes: Object.assign({}, hide, { y3: { cls: 'bad', badge: 'main' }, t3: { cls: 'bad', badge: 'main' } }), caption: '提交 D 有問題,而且已經被推送。你的隊友已經拉取了它。' },
+        { nodes: { y3: { cls: 'down', badge: '' }, y2: { badge: 'main' } }, caption: '<b>選項 1:reset。</b><code>git reset --hard C</code> 把你的 main 移回 C。D 在你的倉庫中成了孤兒……' },
+        { packets: [{ from: 'y2', to: 't2', label: 'push --force' }], caption: '……而 <code>git push --force</code> 讓 origin 與之一致。但隊友仍然有 D,並在其上繼續工作。' },
+        { nodes: { t3: { cls: 'bad', badge: '已分叉!' } }, caption: '他們的歷史與 origin 的已經分叉。他們下一次 pull 會出現衝突,或者更糟,把 D 重新引入。<b>改寫共享歷史會弄壞別人的副本。</b>' },
+        { reset: true, nodes: Object.assign({}, hide, { y3: { cls: 'bad' }, t3: { cls: 'bad', badge: 'main' }, y2: {} }), caption: '<b>選項 2:revert。</b>同樣的起點。' },
+        { nodes: { y4: { hidden: false, cls: 'ok', badge: 'main', sub: '撤銷 D' }, y3: { cls: 'bad', badge: '' } }, caption: '<code>git revert D</code> 新增一個<b>新</b>提交 D′,它應用 D 的逆操作。歷史只會增長。' },
+        { nodes: { t4: { hidden: false, cls: 'ok', badge: 'main' }, t3: { badge: '' } }, packets: [{ from: 'y4', to: 't4', label: 'pull' }], caption: '隊友只需 pull:快進,沒有衝突。<b>對共享歷史來說,revert 是安全的撤銷。</b>' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-revert', {
+    title: 'zsh', interval: 1600,
+    steps: [
+      { cmd: 'git revert --no-edit HEAD', out: '[feature/discounts 9d1185a] Revert "Add student_discount helper"\n Date: Sat Jan 3 00:26:40 2026 +0000\n 1 file changed, 4 deletions(-)' },
+      { cmd: 'git log --oneline', out: '9d1185a Revert "Add student_discount helper"\na4b664e Add student_discount helper\n44134c6 Support a percentage discount in total()\n189df98 Add pricing.total', cls: 'ok', caption: '原始提交保留;revert 位於其上' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- amend
+  Viz.graph('#graph-amend', {
+    width: 760, height: 300, interval: 1500,
+    nodes: [{ id: 'i', x: 110, y: 150, label: 'ec40c4', r: 34 }, { id: 'a', x: 330, y: 150, label: '71dafe', r: 34, sub: '"Bump v"' }, { id: 'b', x: 330, y: 150, label: '989b87', r: 34, sub: '"Bump v" + c.py' }],
+    edges: [{ from: 'i', to: 'a', directed: true }, { from: 'i', to: 'b', directed: true, id: 'ib' }],
+    frames: [
+      { nodes: { b: { hidden: true }, a: { badge: 'main' } }, caption: '提交 71dafef "Bump v"。然後你發現漏了 c.py。' },
+      { nodes: { a: { cls: 'current' } }, caption: '<code>git add c.py &amp;&amp; git commit --amend --no-edit</code>' },
+      { nodes: { a: { hidden: true }, b: { hidden: false, cls: 'ok', badge: 'main' } }, caption: '一個<b>新</b>提交 989b875 替換了它。舊的現在不可達(但仍在 reflog 中)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- reflog rescue
+  Viz.graph('#graph-reflog', {
+    width: 960, height: 380, side: true, interval: 1800,
+    nodes: [
+      { id: 'A', x: 100, y: 200, label: '189df9', r: 34, sub: 'pricing.total' },
+      { id: 'B', x: 290, y: 200, label: '44134c', r: 34, sub: 'discount' },
+      { id: 'C', x: 480, y: 200, label: 'a4b664', r: 34, sub: 'student_discount' },
+      { id: 'E', x: 680, y: 90, label: '4b728d', r: 34, sub: 'memoize totals' },
+    ],
+    edges: [{ from: 'A', to: 'B', directed: true }, { from: 'B', to: 'C', directed: true }, { from: 'C', to: 'E', directed: true }],
+    frames: [
+      { nodes: { A: { badge: 'main' }, C: { badge: 'feature/discounts' }, E: { badge: 'experiment/caching' } }, side: Viz.util.sideList('分支', ['main', 'feature/discounts', 'experiment/caching']), caption: '之前:main 之上有兩個分支的真實工作。' },
+      { nodes: { B: 'down', C: { cls: 'down', badge: '' }, A: { badge: 'main, feature' } }, side: Viz.util.sideList('分支', ['main', 'feature/discounts', 'experiment/caching']), caption: '<code>git reset --hard HEAD~2</code>:feature/discounts 現在指向 189df98。B 和 C <b>不可達</b>:沒有分支指向它們。' },
+      { nodes: { E: { cls: 'down', badge: '' } }, side: Viz.util.sideList('分支', ['main', 'feature/discounts']), caption: '<code>git branch -D experiment/caching</code>:E 也不可達了。<code>git log --all</code> 只顯示 189df98。' },
+      { side: '<div class="side-title">git reflog</div><div style="font-family:var(--mono);font-size:13px;line-height:1.5">189df98 HEAD@{0} reset<br><b>a4b664e HEAD@{1}</b> checkout<br><b>4b728d2 HEAD@{2}</b> commit: memoize<br>a4b664e HEAD@{3} checkout<br>a4b664e HEAD@{4} commit<br>44134c6 HEAD@{5} commit</div>', caption: '但物件仍然在倉庫裡,而 <b>reflog</b> 記得 HEAD 去過的每一個位置。' },
+      { nodes: { B: 'ok', C: { cls: 'ok', badge: 'rescue/discounts' } }, side: Viz.util.sideList('分支', ['main', 'feature/discounts', 'rescue/discounts']), caption: '<code>git branch rescue/discounts HEAD@{1}</code>:一個分支再次指向 C,於是 B 和 C 又可達了。' },
+      { nodes: { E: { cls: 'ok', badge: 'rescue/caching' } }, side: Viz.util.sideList('分支', ['main', 'feature/discounts', 'rescue/discounts', 'rescue/caching']), caption: '<code>git branch rescue/caching 4b728d2</code>:被刪除分支的工作也回來了。<b>已提交的東西一個都沒丟。</b>' },
+    ],
+  });
+
+  Viz.terminal('#term-reflog', {
+    title: 'zsh: /tmp/t3-lost', interval: 1700,
+    steps: [
+      { cmd: 'git log --oneline --all', out: '189df98 Add pricing.total', cls: 'err', caption: '工作看起來丟了' },
+      { cmd: 'git reflog', outHtml: '189df98 HEAD@{0}: reset: moving to HEAD~2\n<span class="y">a4b664e HEAD@{1}</span>: checkout: moving from experiment/caching to feature/discounts\n<span class="y">4b728d2 HEAD@{2}</span>: commit: Experiment: memoize totals\na4b664e HEAD@{3}: checkout: moving from feature/discounts to experiment/caching\na4b664e HEAD@{4}: commit: Add student_discount helper\n44134c6 HEAD@{5}: commit: Support a percentage discount in total()\n189df98 HEAD@{6}: checkout: moving from main to feature/discounts\n189df98 HEAD@{7}: commit (initial): Add pricing.total' },
+      { cmd: 'git branch rescue/discounts HEAD@{1}', out: '' },
+      { cmd: 'git log --oneline rescue/discounts', out: 'a4b664e Add student_discount helper\n44134c6 Support a percentage discount in total()\n189df98 Add pricing.total', cls: 'ok' },
+      { cmd: 'git fsck --no-reflogs --unreachable', out: 'unreachable blob ab27595cda04a364d58c72e8cf571f3fccfd4427\nunreachable commit 4b728d2a051f63b12091a7a42b2d3452ce17bbef\nunreachable tree fdc698bdfac42185dbfa927aae3cf32a86392e1c', caption: 'caching 的提交仍然存在。<code>git branch rescue/caching 4b728d2</code> 能把它帶回來。' },
+    ],
+  });
+
+  Viz.terminal('#term-lose', {
+    title: 'zsh', interval: 1700,
+    steps: [
+      { cmd: 'git status --short', out: ' M a.py\nM  b.py', caption: 'a.py:未暫存的編輯(兩小時的工作)。b.py:已暫存,未提交。' },
+      { cmd: 'git reset --hard', out: 'HEAD is now at ec40c46 init', cls: 'err' },
+      { cmd: 'git reflog', out: 'ec40c46 HEAD@{0}: reset: moving to HEAD\nec40c46 HEAD@{1}: commit (initial): init', caption: '從未做過任何提交,所以 reflog 無從幫忙' },
+      { cmd: 'git fsck --lost-found', out: 'dangling blob 40900a52700718ce9130c16238882fd94f845ecc' },
+      { cmd: 'git show 40900a5', out: 'w = 2  # staged but not committed', cls: 'ok', caption: '<b>已暫存的</b> b.py 內容可以恢復。未暫存的 a.py 編輯永遠沒了。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stash
+  Viz.cells('#cells-stash', {
+    interval: 1700,
+    frames: [
+      { rows: [{ label: '工作區', cells: [{ v: 'pricing.py + TAX = 0.08', w: 3, cls: 'blue' }], note: '做到一半的改動' }, { label: 'stash', cells: [{ v: '', w: 3 }] }, { label: '分支', cells: [{ v: 'feature/discounts @ a4b664e', w: 3 }] }], caption: '你正在改動中途,一份緊急的缺陷報告來了。' },
+      { rows: [{ label: '工作區', cells: [{ v: '乾淨', w: 3, cls: 'ok' }] }, { label: 'stash', cells: [{ v: 'stash@{0}: half-done tax change', w: 3, cls: 'blue' }] }, { label: '分支', cells: [{ v: 'feature/discounts @ a4b664e', w: 3 }] }], caption: '<code>git stash push -m "half-done tax change"</code>:編輯被移到 stash 棧上;工作區是乾淨的。' },
+      { rows: [{ label: '工作區', cells: [{ v: '熱修復工作……', w: 3, cls: 'hl' }] }, { label: 'stash', cells: [{ v: 'stash@{0}: half-done tax change', w: 3, cls: 'blue' }] }, { label: '分支', cells: [{ v: 'main(修復缺陷)', w: 3, cls: 'hl' }] }], caption: '切換分支,修復,提交。' },
+      { rows: [{ label: '工作區', cells: [{ v: 'pricing.py + TAX = 0.08', w: 3, cls: 'blue' }] }, { label: 'stash', cells: [{ v: '', w: 3 }] }, { label: '分支', cells: [{ v: 'feature/discounts @ a4b664e', w: 3 }] }], caption: '回到功能分支,<code>git stash pop</code> 重新應用該編輯並把它從棧中刪除(真實輸出:“Dropped refs/stash@{0}”)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- cherry-pick
+  Viz.graph('#graph-cherry', {
+    width: 960, height: 360, interval: 1700,
+    nodes: [
+      { id: 'm', x: 90, y: 270, label: 'bf5bd9', r: 30 },
+      { id: 'mp', x: 300, y: 270, label: 'b76046', r: 34, sub: 'fix(副本)' },
+      { id: 'w1', x: 230, y: 90, label: '186125', r: 34, sub: 'wip' },
+      { id: 'w2', x: 370, y: 90, label: '6bc2fa', r: 34, sub: 'more wip' },
+      { id: 'f', x: 510, y: 90, label: '10be16', r: 34, sub: 'parse_amount fix' },
+      { id: 'w3', x: 650, y: 90, label: '…', r: 34, sub: 'oops, tests, review' },
+      { id: 'r1', x: 450, y: 270, label: '325e7a', r: 34, sub: 'wip' },
+      { id: 'r2', x: 590, y: 270, label: 'c16ba9', r: 34, sub: 'more wip' },
+      { id: 'r3', x: 730, y: 270, label: '…', r: 34, sub: 'oops, tests, review' },
+    ],
+    edges: [
+      { from: 'm', to: 'w1', directed: true }, { from: 'w1', to: 'w2', directed: true }, { from: 'w2', to: 'f', directed: true }, { from: 'f', to: 'w3', directed: true },
+      { from: 'm', to: 'mp', directed: true }, { from: 'mp', to: 'r1', directed: true }, { from: 'r1', to: 'r2', directed: true }, { from: 'r2', to: 'r3', directed: true },
+    ],
+    frames: [
+      { nodes: { mp: { hidden: true }, r1: { hidden: true }, r2: { hidden: true }, r3: { hidden: true }, m: { badge: 'main' }, w3: { badge: 'feature' }, f: 'amber' }, caption: '<code>parse_amount</code> 的修復(10be163)位於功能分支的中間。' },
+      { nodes: { mp: { hidden: false, cls: 'ok', badge: 'main' }, m: { badge: '' } }, packets: [{ from: 'f', to: 'mp', label: 'cherry-pick', cls: 'amber' }], caption: '<code>git switch main &amp;&amp; git cherry-pick 10be163</code> 在 main 上建立了一個帶有新雜湊 b760461 的<b>副本</b>。' },
+      { nodes: { r1: { hidden: false, cls: 'frontier' }, r2: { hidden: false, cls: 'frontier' }, r3: { hidden: false, cls: 'frontier', badge: 'feature' }, w3: { badge: '' }, w1: 'down', w2: 'down', f: 'down' }, caption: '之後,<code>git rebase main</code> 把功能提交重放到 main 上,並<b>跳過</b>那個修復,因為它的補丁已經存在。' },
+    ],
+  });
+
+  Viz.terminal('#term-cherry', {
+    title: 'zsh: /tmp/t3-messy', interval: 1700,
+    steps: [
+      { cmd: 'git switch main', out: "Switched to branch 'main'" },
+      { cmd: 'git cherry-pick 10be163', out: '[main b760461] parse_amount: accept thousands separators (main needs this too!)\n Date: Thu Jan 1 16:00:00 2026 +0000\n 1 file changed, 2 insertions(+), 1 deletion(-)', cls: 'ok' },
+      { cmd: 'git switch feature/report-totals && git rebase main', out: 'warning: skipped previously applied commit 10be163\nhint: use --reapply-cherry-picks to include skipped commits\nSuccessfully rebased and updated refs/heads/feature/report-totals.', caption: 'Git 認出了重複的補丁並丟棄了它' },
+      { cmd: 'git log --oneline main..', out: 'a4d878b address review\nfdce102 tests\n1367752 oops fix typo\nc16ba9e more wip\n325e7a0 wip', caption: '仍然很雜亂,這是下一節的內容' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- messy history cells
+  (() => {
+    const before = [['325e7a0', 'wip'], ['c16ba9e', 'more wip'], ['1367752', 'oops fix typo'], ['fdce102', 'tests'], ['a4d878b', 'address review']];
+    const row = (label, list, clsFn) => ({ label, cells: list.map(([h, m], k) => ({ v: m, top: h, cls: clsFn ? clsFn(k) : '', w: 2 })) });
+    Viz.cells('#cells-messy', {
+      interval: 1900,
+      frames: [
+        { rows: [row('之前', before)], caption: '五個提交,最舊的在前。評審者看不出每一個是做什麼的,而且“more wip”甚至無法執行(它有個拼寫錯誤)。' },
+        { rows: [row('之前', before, (k) => (k < 3 ? 'blue' : 'purple'))], caption: '按意圖分組:三個提交構建功能(藍色),兩個新增它的測試(紫色)。' },
+        { rows: [row('之前', before, (k) => (k < 3 ? 'blue' : 'purple')), row('計劃', [['pick', 'wip'], ['fixup', 'more wip'], ['fixup', 'oops fix typo'], ['pick', 'tests'], ['fixup', 'address review']], (k) => (k === 0 || k === 3 ? 'ok' : 'hl'))], caption: '在變基計劃中:每組的第一個用 <b>pick</b>,其餘的 <b>fixup</b> 到它裡面。' },
+        { rows: [row('之前', before, () => 'dim'), { label: '之後', cells: [{ v: 'Add total amount to report.summarize; treat None rows as empty', top: 'f621ad0', w: 6, cls: 'ok' }, { v: 'Test summarize totals and None rows', top: '6a4ad24', w: 4, cls: 'ok' }] }], caption: '兩個提交,每個都有意義,每個都能執行。雜湊來自實驗的真實輸出。' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-rebase', {
+    title: 'zsh: /tmp/t3-messy', interval: 1800,
+    steps: [
+      { comment: 'git 在你的編輯器中開啟的計劃(已去掉註釋)', cmd: 'git rebase -i main', out: 'pick 325e7a0 # wip\npick c16ba9e # more wip\npick 1367752 # oops fix typo\npick fdce102 # tests\npick a4d878b # address review' },
+      { comment: '你把它改成這樣', outHtml: '<span class="g">pick</span>  325e7a0 wip\n<span class="y">fixup</span> c16ba9e more wip\n<span class="y">fixup</span> 1367752 oops fix typo\n<span class="m">exec</span>  git commit --amend -q -m "Add total amount to report.summarize; treat None rows as empty"\n<span class="g">pick</span>  fdce102 tests\n<span class="y">fixup</span> a4d878b address review\n<span class="m">exec</span>  git commit --amend -q -m "Test summarize totals and None rows"' },
+      { comment: '儲存並關閉編輯器', outHtml: 'Executing: git commit --amend -q -m "Add total amount …"\nExecuting: git commit --amend -q -m "Test summarize totals and None rows"\n<span class="g">Successfully rebased and updated refs/heads/feature/report-totals.</span>' },
+      { cmd: 'git log --oneline main..', out: '6a4ad24 Test summarize totals and None rows\nf621ad0 Add total amount to report.summarize; treat None rows as empty', cls: 'ok' },
+      { cmd: 'python3 -m pytest -q', out: '2 passed in 0.00s', cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#term-fixup', {
+    title: 'zsh', interval: 1700,
+    steps: [
+      { cmd: 'git commit --fixup=f621ad0', out: '[feature/report-totals 397f211] fixup! Add total amount to report.summarize; treat None rows as empty\n 1 file changed, 1 insertion(+)' },
+      { cmd: 'git log --oneline main..', out: '397f211 fixup! Add total amount to report.summarize; …\n6a4ad24 Test summarize totals and None rows\nf621ad0 Add total amount to report.summarize; …' },
+      { cmd: 'git rebase -i --autosquash main', out: 'Successfully rebased and updated refs/heads/feature/report-totals.', caption: '原樣接受預先填好的計劃' },
+      { cmd: 'git log --oneline main..', out: '0b62d02 Test summarize totals and None rows\n7ff02d4 Add total amount to report.summarize; treat None rows as empty', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- bisect cells (real sequence)
+  (() => {
+    const n = 20, bad = 13;
+    const tested = [[9, true], [14, false], [11, true], [13, false], [12, true]];
+    const known = {};
+    const frames = [];
+    const row = (cur) => ({
+      label: '',
+      cells: Array.from({ length: n }, (_, k) => ({
+        v: k === bad && known[k] === false && frames.final ? '✕' : k,
+        cls: k === cur ? 'hl' : known[k] === true ? 'ok' : known[k] === false ? 'bad' : '',
+        sub: '',
+      })),
+    });
+    known[0] = true; known[n - 1] = false;
+    frames.push({ rows: [row()], caption: '已知:提交 0 是好的,提交 19(HEAD)是壞的。在它們之間的某處是第一個壞提交。' });
+    let lo = 0, hi = n - 1, step = 0;
+    for (const [c, good] of tested) {
+      step++;
+      frames.push({ rows: [row(c)], pointers: [{ col: c, label: `測試 ${step}` }], caption: `第 ${step} 次執行:檢出提交 ${c} 並執行 <code>python3 check.py</code>……` });
+      if (good) { for (let k = lo; k <= c; k++) known[k] = true; lo = c; } else { for (let k = c; k <= hi; k++) known[k] = false; hi = c; }
+      frames.push({ rows: [row()], caption: good ? `提交 ${c} 是<b>好的</b> ⇒ 它之前的一切都是好的。剩餘範圍:${c + 1}–${hi}。` : `提交 ${c} 是<b>壞的</b> ⇒ 它之後的一切都是壞的。剩餘範圍:${lo + 1}–${c}。` });
+    }
+    frames.push({ rows: [{ label: '', cells: Array.from({ length: n }, (_, k) => ({ v: k, cls: k < bad ? 'ok' : k === bad ? 'purple' : 'bad', sub: '' })) }], pointers: [{ col: bad, label: 'Simplify…', cls: 'purple' }], caption: `12 好,13 壞 ⇒ <b>提交 13 是第一個壞提交</b>。只用 5 次執行就找到了,而不是最多 19 次。`, hold: 2 });
+    Viz.cells('#cells-bisect', { frames, interval: 1300, cellWidth: 40 });
+  })();
+
+  Viz.terminal('#term-bisect', {
+    title: 'zsh: /tmp/t3-bisect', interval: 1500,
+    steps: [
+      { cmd: 'python3 check.py; echo $?', out: '1', cls: 'err', caption: 'HEAD 壞了(退出碼 1)' },
+      { cmd: 'git bisect start HEAD $(git rev-list --max-parents=0 HEAD)', out: 'Bisecting: 9 revisions left to test after this (roughly 3 steps)\n[366ff8b72763f9a21eaef73850c7a5d7c907170a] Update changelog (9)' },
+      { cmd: 'git bisect run python3 check.py', outHtml: "running 'python3' 'check.py'\nBisecting: 4 revisions left to test after this (roughly 2 steps)\n[4424bfa…] Update changelog (14)\nrunning 'python3' 'check.py'\nBisecting: 2 revisions left to test after this (roughly 1 step)\n[c78d6a7…] Update changelog (11)\nrunning 'python3' 'check.py'\nBisecting: 0 revisions left to test after this (roughly 1 step)\n[4476e8b…] Simplify discount arithmetic\nrunning 'python3' 'check.py'\nBisecting: 0 revisions left to test after this (roughly 0 steps)\n[3052ad0…] Update changelog (12)\nrunning 'python3' 'check.py'\n<span class=\"y\">4476e8bd6c3c37cecd7e00a24c13ee8792717ecb is the first bad commit</span>\n    Simplify discount arithmetic\n CHANGELOG.md | 1 +\n shop.py      | 3 ++-\n<span class=\"g\">bisect found first bad commit</span>", caption: '長雜湊用 … 縮短了' },
+      { cmd: 'git bisect reset', out: "Previous HEAD position was 3052ad0 Update changelog (12)\nSwitched to branch 'main'" },
+    ],
+  });
+
+  Viz.plot('#plot-bisect', {
+    x: [1, 1000000], y: [0, 22], logX: true, mode: 'reveal', interval: 1600, height: 360,
+    xlabel: '範圍內的提交數(對數刻度)', ylabel: '測試執行次數',
+    series: [{ label: 'bisect:⌈log₂ n⌉ 次執行', f: (n) => Math.ceil(Math.log2(Math.max(1, n))), color: 1, caption: '每次執行都把範圍減半。歷史翻倍只多一次執行。' }],
+  });
+
+  Viz.terminal('#term-blame', {
+    title: 'zsh: /tmp/t3-bisect', interval: 1600,
+    steps: [
+      { cmd: 'git blame -L 1,4 shop.py', out: '^6b6ce04 (Student 2026-01-01 13:00:00 +0000 1) def apply_discount(cents, percent):\n4476e8bd (Student 2026-01-02 02:00:00 +0000 2)     # simplified\n4476e8bd (Student 2026-01-02 02:00:00 +0000 3)     return int(cents * (1 - percent / 100))', caption: '第 2–3 行來自 4476e8b' },
+      { cmd: 'git log -S "percent / 100" --oneline', out: '4476e8b Simplify discount arithmetic', caption: '-S:改變了這個確切字串出現次數的提交' },
+      { cmd: 'git log -G "cents \\* percent" --oneline', out: '4476e8b Simplify discount arithmetic\n6b6ce04 Add apply_discount and its check', caption: '-G:改動的行匹配該正規表示式的提交,包括最初的版本' },
+      { cmd: 'git show 6b6ce04:shop.py', out: 'def apply_discount(cents, percent):\n    return cents - cents * percent // 100', cls: 'ok', caption: '整數分的算術。這個“簡化”引入了浮點數:int(1999 × 0.85) = 1699,而不是 1700。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- worktrees
+  Viz.graph('#graph-worktree', {
+    width: 960, height: 400, interval: 1500,
+    nodes: [
+      { id: 'git', x: 480, y: 330, shape: 'db', w: 180, h: 70, label: 'shop/.git', sub: '一份共享的歷史' },
+      { id: 'w0', x: 140, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop', sub: '[main](你)' },
+      { id: 'w1', x: 370, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop-fix', sub: '[agent/fix-discount]' },
+      { id: 'w2', x: 600, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop-tests', sub: '[agent/add-tests]' },
+      { id: 'w3', x: 830, y: 190, shape: 'rect', w: 190, h: 58, label: '~/work/shop-docs', sub: '[agent/docs]' },
+      { id: 'a1', x: 370, y: 55, shape: 'pill', w: 120, h: 40, label: '智慧體 1', cls: 'purple' },
+      { id: 'a2', x: 600, y: 55, shape: 'pill', w: 120, h: 40, label: '智慧體 2', cls: 'purple' },
+      { id: 'a3', x: 830, y: 55, shape: 'pill', w: 120, h: 40, label: '智慧體 3', cls: 'purple' },
+    ],
+    edges: [
+      { from: 'w0', to: 'git' }, { from: 'w1', to: 'git' }, { from: 'w2', to: 'git' }, { from: 'w3', to: 'git' },
+      { from: 'a1', to: 'w1', directed: true }, { from: 'a2', to: 'w2', directed: true }, { from: 'a3', to: 'w3', directed: true },
+    ],
+    frames: [
+      { nodes: { w1: { hidden: true }, w2: { hidden: true }, w3: { hidden: true }, a1: { hidden: true }, a2: { hidden: true }, a3: { hidden: true } }, caption: '一個倉庫,一份檢出:你在 main 上。' },
+      { nodes: { w1: { hidden: false, cls: 'blue' }, w2: { hidden: false, cls: 'blue' }, w3: { hidden: false, cls: 'blue' } }, caption: '執行三次 <code>git worktree add -b agent/&lt;task&gt; ../shop-&lt;task&gt;</code>:三個目錄,三個分支,一個 <code>.git</code>。' },
+      { nodes: { a1: { hidden: false }, a2: { hidden: false }, a3: { hidden: false } }, packets: [{ from: 'a1', to: 'w1', label: '編輯', cls: 'purple' }, { from: 'a2', to: 'w2', label: '編輯', cls: 'purple' }, { from: 'a3', to: 'w3', label: '編輯', cls: 'purple' }], caption: '每個智慧體在自己的目錄中工作。它們無法覆蓋彼此的檔案,也無法切換彼此的分支。' },
+      { packets: [{ from: 'w1', to: 'git', label: '提交' }, { from: 'w2', to: 'git', label: '提交' }, { from: 'w3', to: 'git', label: '提交' }], caption: '每個 worktree 的提交都落進共享的歷史,各自在自己的分支上。' },
+      { nodes: { w1: 'ok' }, edges: { 'w1-git': 'ok' }, caption: '你一次評審一個分支的 diff(<code>git diff main...agent/fix-discount</code>),然後合併它。重複。' },
+      { nodes: { w3: { hidden: true }, a3: { hidden: true } }, caption: '任務完成或放棄時執行 <code>git worktree remove ../shop-docs</code>。' },
+    ],
+  });
+
+  Viz.terminal('#term-worktree', {
+    title: 'zsh: ~/work/shop', interval: 1500,
+    steps: [
+      { cmd: 'git worktree add -b agent/fix-discount ../shop-fix', out: "Preparing worktree (new branch 'agent/fix-discount')\nHEAD is now at 51921d2 Update changelog (19)" },
+      { cmd: 'git worktree add -b agent/add-tests ../shop-tests', out: "Preparing worktree (new branch 'agent/add-tests')\nHEAD is now at 51921d2 Update changelog (19)" },
+      { cmd: 'git worktree add -b agent/docs ../shop-docs', out: "Preparing worktree (new branch 'agent/docs')\nHEAD is now at 51921d2 Update changelog (19)" },
+      { cmd: 'git worktree list', out: '~/work/shop       51921d2 [main]\n~/work/shop-docs  51921d2 [agent/docs]\n~/work/shop-fix   51921d2 [agent/fix-discount]\n~/work/shop-tests 51921d2 [agent/add-tests]' },
+      { cmd: 'git switch agent/docs', out: "fatal: 'agent/docs' is already used by worktree at '~/work/shop-docs'", cls: 'err', caption: 'Git 保護你不會對同一個分支做兩次檢出' },
+      { cmd: 'git worktree remove ../shop-docs && git worktree list', out: '~/work/shop       51921d2 [main]\n~/work/shop-fix   51921d2 [agent/fix-discount]\n~/work/shop-tests 51921d2 [agent/add-tests]' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- hook sequence
+  Viz.sequence('#seq-hook', {
+    actors: [{ id: 'a', label: '你 / 智慧體', cls: 'purple' }, { id: 'g', label: 'git commit' }, { id: 'h', label: '.git/hooks/pre-commit', cls: 'amber' }, { id: 'r', label: '倉庫', cls: 'green' }],
+    intro: 'pre-commit 鉤子在提交建立之前執行。非零退出會阻止它。',
+    steps: [
+      { from: 'a', to: 'g', label: 'git commit -m "Add settings"' },
+      { from: 'g', to: 'h', label: '執行鉤子' },
+      { from: 'h', to: 'h', label: '掃描已暫存的新增行' },
+      { from: 'h', to: 'g', label: 'exit 1:發現金鑰', cls: 'red', dashed: true },
+      { from: 'g', to: 'a', label: '提交被阻止', cls: 'red', dashed: true, caption: '沒有任何東西進入倉庫' },
+      { note: '把金鑰移到環境變數中', over: ['a'] },
+      { from: 'a', to: 'g', label: 'git commit(再次)' },
+      { from: 'g', to: 'h', label: '執行鉤子' },
+      { from: 'h', to: 'g', label: 'exit 0', cls: 'green', dashed: true },
+      { from: 'g', to: 'r', label: '提交 ce03e3f', cls: 'green' },
+    ],
+  });
+
+  Viz.terminal('#term-hook', {
+    title: 'zsh: /tmp/hookdemo', interval: 1600,
+    steps: [
+      { cmd: 'cp lab/hooks/pre-commit .git/hooks/ && chmod +x .git/hooks/pre-commit', out: '' },
+      { cmd: 'git commit -m "Add settings"', out: 'pre-commit: possible secret in staged changes:\n+API_KEY = "FAKE_API_KEY_0000_not_real"\nMove it to an environment variable or secrets manager. (Bypass: git commit --no-verify, only if you\'re sure.)', cls: 'err' },
+      { comment: 'settings.py 現在讀取 os.environ["API_KEY"]', cmd: 'git add settings.py && git commit -m "Add settings"', out: '[main ce03e3f] Add settings\n 1 file changed, 2 insertions(+)\n create mode 100644 settings.py', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- secret timeline
+  Viz.graph('#graph-secret', {
+    width: 960, height: 400, interval: 1800,
+    groups: [{ x: 20, y: 30, w: 920, h: 150, label: '你的倉庫', cls: 'blue' }, { x: 20, y: 240, w: 920, h: 150, label: '推送之後就超出你的控制', cls: 'red' }],
+    nodes: [
+      { id: 'c1', x: 100, y: 110, label: '11c26c', r: 34, sub: 'env var' },
+      { id: 'c2', x: 270, y: 110, label: 'e0de3b', r: 34, sub: 'KEY added' },
+      { id: 'c3', x: 440, y: 110, label: 'bdb140', r: 34, sub: 'still has KEY' },
+      { id: 'c4', x: 610, y: 110, label: '8ad589', r: 34, sub: 'KEY "removed"' },
+      { id: 'c5', x: 780, y: 110, label: 'b2200a', r: 34, sub: 'notes' },
+      { id: 'o', x: 250, y: 320, shape: 'db', w: 140, h: 60, label: 'origin', sub: '公開託管平臺' },
+      { id: 'bot', x: 520, y: 320, shape: 'rect', w: 150, h: 54, label: '掃描機器人', sub: '幾分鐘' },
+      { id: 'fork', x: 780, y: 320, shape: 'rect', w: 170, h: 54, label: 'fork、CI 日誌', sub: '快取' },
+    ],
+    edges: [{ from: 'c1', to: 'c2', directed: true }, { from: 'c2', to: 'c3', directed: true }, { from: 'c3', to: 'c4', directed: true }, { from: 'c4', to: 'c5', directed: true }, { from: 'o', to: 'bot', directed: true }, { from: 'o', to: 'fork', directed: true, id: 'ofork' }],
+    frames: [
+      { nodes: { c3: { hidden: true }, c4: { hidden: true }, c5: { hidden: true }, o: { hidden: true }, bot: { hidden: true }, fork: { hidden: true }, c2: 'bad' }, caption: '一個智慧體為了“在本地能跑”而硬編碼了 <code>API_KEY = "FAKE_API_KEY_0000_not_real"</code>。' },
+      { nodes: { c3: { hidden: false, cls: 'bad' }, c4: { hidden: false, cls: 'ok' }, c5: { hidden: false, cls: 'ok', badge: 'main' } }, caption: '之後它被“修復”了:一個提交移除了這一行。當前檔案是乾淨的……' },
+      { nodes: { c2: { cls: 'bad', badge: 'KEY' }, c3: { cls: 'bad', badge: 'KEY' } }, caption: '……但每個提交都是完整的快照。<code>git log -S</code> 能找到新增和移除它的提交(e0de3bf、8ad589a)。其間的每個快照仍然包含它,<b>永遠</b>。' },
+      { nodes: { o: { hidden: false, cls: 'bad' } }, packets: [{ from: 'c5', to: 'o', label: 'git push' }], caption: '然後它被推送了。整個歷史隨之而去。' },
+      { nodes: { bot: { hidden: false, cls: 'bad' }, fork: { hidden: false, cls: 'bad' } }, packets: [{ from: 'o', to: 'bot', label: 'KEY', cls: 'bad' }, { from: 'o', to: 'fork', label: 'KEY', cls: 'bad' }], caption: '機器人在幾分鐘內就會掃描公開的推送。fork、CI 日誌和快取保留著副本。<b>現在改寫你的歷史無法召回它們。輪換金鑰。</b>' },
+    ],
+  });
+
+  Viz.terminal('#term-secret', {
+    title: 'zsh: /tmp/t3-secret', interval: 1600,
+    steps: [
+      { cmd: 'grep -r FAKE_API_KEY . --exclude-dir=.git', out: '(無輸出:當前檔案是乾淨的)', cls: 'dim' },
+      { cmd: 'git log -S FAKE_API_KEY --oneline', out: '8ad589a Remove hard-coded key\ne0de3bf Make client work locally', cls: 'err' },
+      { comment: '尚未推送,所以可以改寫:在計劃中,把 "pick e0de3bf" 改為 "drop e0de3bf"', cmd: 'git rebase -i --empty=drop e0de3bf~1', out: 'dropping 8ad589a… Remove hard-coded key -- patch contents already upstream\nSuccessfully rebased and updated refs/heads/main.' },
+      { cmd: 'git log -S FAKE_API_KEY --oneline --all', out: '(無輸出)', cls: 'ok' },
+      { cmd: 'git rev-list --all --reflog | xargs git grep -l FAKE_API_KEY', out: 'bdb1406f454fce9acfdc3b9f4ab8b365b6de669a:app.py\ne0de3bfa1d1bcb8d92cf716c4a17fd7a5c7807b1:app.py', cls: 'err', caption: '舊提交仍然在倉庫裡,可以從 reflog 到達' },
+      { cmd: 'git reflog expire --expire=now --all && git gc --prune=now -q', out: '' },
+      { cmd: 'git rev-list --all --reflog | xargs git grep -l FAKE_API_KEY', out: '(無輸出:已從這個倉庫中消失)', cls: 'ok', caption: '在本地消失了。如果它曾被推送,別處的副本仍然存在。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dangerous commands
+  (() => {
+    const cmds = [
+      ['git status / diff / log / reflog', 'ok', '只讀:始終沒問題'],
+      ['git switch -c ai/task', 'ok', '安全:新分支'],
+      ['git stash push', 'ok', '安全;容易被遺忘'],
+      ['git revert &lt;hash&gt;', 'ok', '在共享分支上是安全的'],
+      ['git commit --amend', 'hl', '僅當未推送時'],
+      ['git rebase -i main', 'hl', '僅限你自己的分支'],
+      ['git reset --hard HEAD~2', 'bad', '銷燬未提交的工作'],
+      ['git clean -fdx', 'bad', '刪除未跟蹤的以及被忽略的檔案(.env!)'],
+      ['git checkout . / git restore .', 'bad', '丟棄所有未暫存的編輯'],
+      ['git push --force', 'bad', '為所有人改寫遠端倉庫'],
+    ];
+    const frames = [];
+    for (let k = 1; k <= cmds.length; k++) {
+      frames.push({
+        rows: cmds.slice(0, k).map(([c, cls, note]) => ({ cells: [{ v: `<code style="font-size:15px">${c}</code>`, w: 3, cls }, { v: `<span style="font-size:14px;font-weight:500">${note}</span>`, w: 2, cls }] })),
+        caption: k === cmds.length ? '<b>綠色:</b>讓它執行。<b>琥珀色:</b>檢查它是否已推送。<b>紅色:</b>停下來,確認有備份,或者這是有意為之。' : '',
+      });
+    }
+    Viz.cells('#cells-danger', { frames, interval: 900 });
+  })();
+});
+</script>
+</body>
+</html>

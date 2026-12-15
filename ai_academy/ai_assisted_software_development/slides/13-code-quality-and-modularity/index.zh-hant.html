@@ -1,0 +1,1193 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>13 · 程式碼質量與模組化</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* deck-local: moving-node diagram */
+  .mv-svg { width: 100%; height: auto; max-height: 430px; display: block; }
+  .mv-group rect { fill: var(--surface); stroke: var(--line); stroke-width: 2; stroke-dasharray: 6 4; transition: opacity 400ms; }
+  .mv-group text { font: 700 15px var(--font); fill: var(--muted); transition: opacity 400ms; }
+  .mv-group.mud rect { fill: #fef2f2; stroke: #fecaca; }
+  .mv-group.mod rect { fill: #eef4ff; stroke: #bcd0fb; stroke-dasharray: none; }
+  .mv-group.off rect, .mv-group.off text { opacity: 0; }
+  .mv-edge { stroke: #9aa3b2; stroke-width: 2.2; transition: stroke 300ms, opacity 300ms; }
+  .mv-edge.bad { stroke: var(--bad); stroke-width: 2.6; }
+  .mv-edge.ok { stroke: var(--ok); stroke-width: 3.5; }
+  .mv-edge.off { opacity: 0; }
+  .mv-node rect { fill: #fff; stroke: #64748b; stroke-width: 2; rx: 8; transition: fill 300ms, stroke 300ms; }
+  .mv-node text { font: 700 15px var(--font); fill: var(--ink); }
+  .mv-node.hl rect { fill: #fde68a; stroke: var(--amber); stroke-width: 3; }
+  .mv-node.glob rect { fill: var(--bad-soft); stroke: var(--bad); }
+  .mv-node.ok rect { fill: var(--ok-soft); stroke: var(--ok); }
+  .mv-stat { font: 700 16px var(--font); fill: var(--ink); }
+  .cells-label { width: 150px; }
+  .mod-box { display: inline-block; border: 3px solid var(--ink); background: var(--surface); margin-right: 18px; vertical-align: bottom; }
+  .codecmp pre { font-size: 0.52em; }
+  .lines-hl { font-family: var(--mono); font-size: 15px; background:#272822; color:#f8f8f2; border-radius:10px; padding:10px 14px; line-height:1.45; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.25); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .gone { background: rgba(239,68,68,.25); text-decoration: line-through; display:inline-block; width:100%; }
+</style>
+</head>
+<body data-footer="模組 13 · 程式碼質量與模組化">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 4 單元 · 軟體設計 · 模組 13</div>
+  <h1>程式碼質量與模組化</h1>
+  <p class="subtitle">程式碼質量就是下一次改動的成本。</p>
+  <p class="meta">AI 輔助軟體開發 · 第 2 學期,第 1 周</p>
+  <aside class="notes">歡迎來到第 2 學期。第 4 單元是軟體設計。本模組對任何程式碼都只問一個問題:下一次改動會有多昂貴?AI 讓編寫程式碼變得廉價,卻沒有讓修改程式碼變得廉價。</aside>
+</section>
+
+<section>
+  <h2>我們的位置</h2>
+  <div class="pipeline">
+    <div><b>12</b><small>網路</small></div>
+    <div class="on"><b>13</b><small>程式碼質量</small></div>
+    <div><b>14</b><small>物件導向與函式式設計</small></div>
+    <div><b>15–16</b><small>資料與 API</small></div>
+    <div><b>P2</b><small>票務服務</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>“複雜性”究竟指什麼</li>
+        <li>可讀性:名稱、函式、巢狀</li>
+        <li>模組:內聚與耦合</li>
+        <li>深模組與資訊隱藏</li>
+        <li>DRY,以及何時可以重複自己</li>
+        <li>把程式碼異味作為評審詞彙</li>
+        <li>藉助特徵化測試安全地重構</li>
+        <li>讓工具檢查工具能檢查的事</li>
+      </ol>
+    </div>
+    <div>
+      <h4>貫穿示例</h4>
+      <p class="smaller">實驗中的 <code>ticket_report.py</code>:一個一次性寫成的、76 行、“基本能用”的銷售報表。本幻燈片中的每個演示輸出都來自實際執行它。</p>
+      <div class="callout smaller">動畫:<b>▶</b> 播放,<b>▶|</b> 單步,或按 <code>]</code> / <code>[</code> / <code>\</code>。</div>
+    </div>
+  </div>
+  <aside class="notes">給新手解釋術語:重構 = 在不改變程式碼行為的前提下重新組織程式碼。模組 = 有清晰邊界的一塊程式碼(函式、檔案或服務)。測試 = 檢查程式碼是否給出預期答案的小程式。CI = 對每次改動自動執行檢查的伺服器。程式碼庫 = 一個專案的全部原始碼。</aside>
+</section>
+
+<section>
+  <h2>為什麼重要</h2>
+  <p>智慧體幾分鐘內就能寫出一千行可執行的程式碼。六週後,有人提出:<i>“允許對部分參加的活動退款。”</i></p>
+  <div class="cols c3" style="margin-top:18px">
+    <div class="card fragment"><h4>被複制 4 次</h4>退款規則存在於四個地方,每處都略有不同。哪一個才對?</div>
+    <div class="card fragment"><h4>一個 400 行的函式</h4>HTTP 解析、定價、資料庫寫入和郵件,全都交織在一起。</div>
+    <div class="card fragment"><h4>每次改動都會弄壞點什麼</h4>沒有人能安全地修改它,包括智慧體。</div>
+  </div>
+  <div class="callout fragment smaller">模型一次只能看到程式碼庫的一部分(模組 03)。帶有隱藏依賴的糾纏程式碼,會導致<b>區域性看似合理、整體卻出錯</b>的編輯。</div>
+  <aside class="notes">要強調:AI 同樣是糟糕結構的受害者。它只讀到程式碼的一個視窗;如果退款規則分散在四個檔案裡,它就只會更新它能看到的那一個。</aside>
+</section>
+
+<section>
+  <h2>下一次改動的成本</h2>
+  <p class="smaller">同一個團隊,同樣的 AI 工具。每次修改糾纏的程式碼,都會讓下一次稍微貴一點;少量的維護就能讓曲線幾乎保持平坦。</p>
+  <div id="plot-debt"></div>
+  <aside class="notes">這是一個示意模型,不是實測資料:整潔程式碼的成本每次改動線性增長 2%,糾纏程式碼的成本每次改動複合增長 6%。重要的是曲線的形狀:複合增長最終會超過線性增長,而且來得很突然。</aside>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks">
+    <li><b>解釋</b>複雜性,即變更放大、認知負荷和未知的未知</li>
+    <li><b>識別</b> AI 生成程式碼中的程式碼異味,並能說出它們的名稱</li>
+    <li><b>評估</b>模組邊界,依據內聚、耦合和“深模組”</li>
+    <li><b>選擇</b>能讓意圖一目瞭然的名稱、簽名和錯誤風格</li>
+    <li><b>規劃</b>重構,把它拆成小而經過測試、保持行為不變的步驟</li>
+    <li><b>指揮</b> AI 在不改變行為的前提下重構,並<b>驗證</b>它確實沒有改變</li>
+    <li><b>區分</b>重構與重寫,並知道各自在什麼時候是合理的</li>
+  </ul>
+</section>
+
+<!-- ============================================================ COMPLEXITY -->
+<section class="section-slide">
+  <h2>1 · “複雜性”是什麼意思</h2>
+  <p>系統結構中任何使其難以理解和修改的東西</p>
+</section>
+
+<section>
+  <h2>三種症狀(Ousterhout)</h2>
+  <table>
+    <tr><th>症狀</th><th>表現</th><th>示例</th></tr>
+    <tr><td><b>變更放大</b></td><td>一個簡單的改動需要在許多地方編輯</td><td>5% 的費用被硬編碼在九個檔案中</td></tr>
+    <tr class="fragment"><td><b>認知負荷</b></td><td>為了安全地修改,你必須在腦子裡記住很多東西</td><td><code>process()</code> 會修改一個全域性快取,而 <code>render()</code> 稍後會讀取它</td></tr>
+    <tr class="fragment"><td><b>未知的未知</b></td><td>不清楚你需要知道什麼、需要改什麼</td><td>修改日誌行的日期格式,弄壞了一個解析該日誌行的夜間報表</td></tr>
+  </table>
+  <div class="callout warn fragment smaller">未知的未知最糟糕:對於前兩種,至少你事先知道代價。</div>
+</section>
+
+<section>
+  <h2>變更放大</h2>
+  <p class="smaller">產品提出:“把服務費從 5% 提高到 6%。”這會涉及多少個檔案?</p>
+  <div id="graph-amp"></div>
+  <aside class="notes">前半部分:費率常量分散各處,所以這個變更請求會擴散到九個檔案,並且有一個被漏掉。後半部分:由一個定價模組掌管這個決策;改動只涉及一個檔案。</aside>
+</section>
+
+<section>
+  <h2>認知負荷:你看不見的狀態</h2>
+  <p class="smaller"><code>render()</code> 的簽名裡沒有任何東西說明它依賴於 <code>process()</code> 先執行過。</p>
+  <div id="trace-cache"></div>
+</section>
+
+<section>
+  <h2>未知的未知</h2>
+  <p class="smaller">一個模組裡看似無害的改動,弄壞了一個沒人知道依賴它的模組。</p>
+  <div id="graph-unknown"></div>
+</section>
+
+<section>
+  <h2>複雜性是逐步累積的</h2>
+  <p class="smaller">沒有哪一次提交會讓程式碼庫變得無法維護。每次 AI 的改動都小而合理,並被單獨評審。</p>
+  <div id="cells-decay"></div>
+  <div class="callout ai smaller">智慧體加快了這一過程:每個 diff 單獨看都沒問題,而整體結構卻在退化。必須有人審視全域性,而這個人就是你。</div>
+</section>
+
+<!-- ============================================================ READABILITY -->
+<section class="section-slide">
+  <h2>2 · 可讀性</h2>
+  <p>名稱、函式、巢狀、註釋</p>
+</section>
+
+<section>
+  <h2>名稱承載了大部分含義</h2>
+  <div class="cols codecmp">
+    <pre><code class="language-python" data-trim>
+def calc(d, f):
+    t = 0
+    for x in d:
+        if x[2] and not f:
+            t += x[1] * 1.08
+        else:
+            t += x[1]
+    return t
+    </code></pre>
+    <pre><code class="language-python" data-trim>
+SALES_TAX_RATE = Decimal("0.08")
+
+def order_total(line_items: list[LineItem],
+                tax_exempt: bool) -> Decimal:
+    total = Decimal("0")
+    for item in line_items:
+        if item.taxable and not tax_exempt:
+            total += item.price * (1 + SALES_TAX_RATE)
+        else:
+            total += item.price
+    return total
+    </code></pre>
+  </div>
+  <p class="smaller">行為和形狀都相同。現在讀者可以對照需求來檢查它,<b>而且</b>它還暴露了一個隱藏的缺陷:用浮點數表示金額(模組 09)。</p>
+</section>
+
+<section>
+  <h2>重新命名,一次一步</h2>
+  <p class="smaller">成本最低、價值很高的重構。每一步都是機械的,並且保持行為不變。</p>
+  <div id="frames-rename"></div>
+</section>
+
+<section>
+  <h2>經得起檢驗的命名準則</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>描述做什麼,而不是怎麼做:</b>用 <code>active_users</code>,而不是 <code>filtered_list</code></li>
+      <li><b>布林值讀起來像問句:</b><code>is_expired</code>、<code>has_seats_available</code></li>
+      <li><b>有歧義時帶上單位:</b><code>timeout_seconds</code>、<code>price_cents</code></li>
+      <li><b>名稱長度 ∝ 作用域:</b>3 行迴圈裡的 <code>i</code> 沒問題;模組級別的 <code>d</code> 就不行</li>
+      <li><b>一個概念一個詞:</b>同一個意思不要混用 <code>fetch_</code>、<code>get_</code>、<code>load_</code></li>
+    </ul>
+    <div>
+      <table class="smaller">
+        <tr><th>來自實驗</th><th>更好的寫法</th></tr>
+        <tr><td><code>go(path, flag, flag2)</code></td><td><code>build_report(path, hide_empty, show_buyers)</code></td></tr>
+        <tr><td><code>data</code>, <code>d["rev"]</code></td><td><code>totals_by_event</code>, <code>t.gross</code></td></tr>
+        <tr><td><code>p[4] == "paid"</code></td><td><code>row.status is Status.PAID</code></td></tr>
+        <tr><td><code>errs</code></td><td><code>bad_row_count</code></td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>衛語句:讓正常路徑一路讀下去</h2>
+  <div class="cols codecmp">
+    <pre><code class="language-python" data-trim data-line-numbers="2,3,4|5|1-12">
+def book(user, event, qty):
+    if user is not None:
+        if event.is_open:
+            if qty &lt;= event.remaining:
+                return reserve(user, event, qty)
+            else:
+                raise SoldOut()
+        else:
+            raise EventClosed()
+    else:
+        raise NotAuthenticated()
+    </code></pre>
+    <pre><code class="language-python" data-trim data-line-numbers="2-7|8">
+def book(user, event, qty):
+    if user is None:
+        raise NotAuthenticated()
+    if not event.is_open:
+        raise EventClosed()
+    if qty &gt; event.remaining:
+        raise SoldOut()
+    return reserve(user, event, qty)
+    </code></pre>
+  </div>
+  <p class="smaller">左:要看哪個錯誤對應哪個檢查,你得跨 3 層去匹配 <code>else</code>。右:每個前置條件都緊挨著它的錯誤。</p>
+  <div class="callout q smaller fragment">衛語句的順序重要嗎?<span class="fragment">重要:匿名使用者詢問一個已關閉的活動,得到的是 <code>NotAuthenticated</code>,而不是 <code>EventClosed</code>。這個順序是行為的一部分(也是安全方面的考慮:不要向匿名使用者透露活動狀態)。</span></div>
+</section>
+
+<section>
+  <h2>標誌引數與註釋</h2>
+  <div class="cols">
+    <div>
+      <h4>標誌引數</h4>
+      <pre><code class="language-python" data-trim>
+send(msg, True, False)          # ?
+go("sales.csv", True, False)    # ?
+
+send(msg, urgent=True)          # 可讀
+send_urgent(msg)                # 或者拆成兩個函式
+      </code></pre>
+      <p class="smaller">在函式內部切換行為的布林值是<b>控制耦合</b>:呼叫者在操控被呼叫者的內部。</p>
+    </div>
+    <div>
+      <h4>註釋解釋<i>為什麼</i></h4>
+      <pre><code class="language-python" data-trim>
+i += 1   # increment i                     (噪音)
+
+# 支付提供商在部署期間會返回約 30 秒的 503;
+# 重試是安全的,因為每筆扣款都帶有冪等鍵。
+for attempt in range(3): ...               (有價值)
+      </code></pre>
+      <div class="callout ai smaller">AI 的輸出充斥著說明“是什麼”的註釋,缺少說明“為什麼”的註釋。評審時,刪掉前一種,並要求補上後一種。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ MODULES -->
+<section class="section-slide">
+  <h2>3 · 模組、內聚、耦合</h2>
+  <p>模組是任何帶有介面和實現的東西</p>
+</section>
+
+<section>
+  <h2>模組 = 介面 + 實現</h2>
+  <div class="pipeline">
+    <div><b>函式</b><small>簽名</small></div>
+    <div><b>類</b><small>公有方法</small></div>
+    <div><b>檔案</b><small>匯出的名稱</small></div>
+    <div><b>包</b><small><code>__init__</code> API</small></div>
+    <div><b>服務</b><small>HTTP / RPC API</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="card"><h4>內聚:高為好</h4>模組內容彼此屬於一體的緊密程度。一個包含費用、折扣和稅則的 <code>pricing</code> 模組是內聚的。</div>
+    <div class="card"><h4>耦合:低為好</h4>一個模組對另一個模組內部細節的依賴程度。如果 <code>notifications.py</code> 讀取 <code>booking._state["seats"]</code>,它們就是緊耦合。</div>
+  </div>
+  <p class="smaller muted">同樣的思想適用於每一種規模,從 10 行的函式到一整批服務(第 6 單元)。</p>
+  <aside class="notes">介面 = 外部可以使用的部分(函式的名稱和引數;服務的 URL)。實現 = 隱藏在內部的部分。像 _state 這樣的前導下劃線,按約定表示該名稱是私有的。類是資料與使用它的函式的捆綁體(模組 14);包是一個存放相關檔案的資料夾;RPC 是呼叫另一臺機器上的函式。</aside>
+</section>
+
+<section>
+  <h2>內聚:拆解 <code>utils.py</code></h2>
+  <p class="smaller">十二個函式之所以湊在一起,是因為“utils”什麼都收。按它們會發生變化的原因來分組。</p>
+  <div id="mv-utils"></div>
+</section>
+
+<section>
+  <h2>耦合的種類,從最差到最好</h2>
+  <div id="frames-coupling"></div>
+</section>
+
+<section>
+  <h2>時間耦合:“按順序呼叫這些”</h2>
+  <p class="smaller">AI 生成的類常常需要先 <code>init()</code>,再 <code>load()</code>,再 <code>run()</code>。沒有任何東西強制這一點。</p>
+  <div id="trace-temporal"></div>
+  <div class="callout ok smaller">修復:讓物件一經構造就可立即使用。在 <code>__init__</code> 中接收配置,或者讓工廠函式返回一個完全載入好的物件。</div>
+</section>
+
+<section>
+  <h2>重構“大泥球”</h2>
+  <p class="smaller"><code>ticket_report.go()</code> 內部的各項職責及其依賴。紅色的邊經過全域性變數。</p>
+  <div id="mv-mud"></div>
+  <aside class="notes">慢慢逐步演示。每一步都把一項職責移入一個掌管單一決策的模組。最後,糾纏的邊被四個狹窄的介面取代。提問:如果費用規則變了,哪個模組要改?如果 CSV 格式變了呢?如果我們增加 JSON 輸出呢?</aside>
+</section>
+
+<!-- ============================================================ DEEP MODULES -->
+<section class="section-slide">
+  <h2>4 · 深模組與資訊隱藏</h2>
+  <p>簡單的介面,背後有大量功能</p>
+</section>
+
+<section>
+  <h2>深與淺</h2>
+  <div class="cols middle">
+    <div class="center">
+      <div><span class="mod-box" style="width:90px;height:230px"></span><span class="mod-box" style="width:300px;height:40px"></span></div>
+      <p class="smaller"><b>深</b>(上窄,身高) &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <b>淺</b>(上寬,身矮)</p>
+      <p class="tiny muted">上邊 = 你必須學習的介面。面積 = 你得到的功能。</p>
+    </div>
+    <div>
+      <div class="card fragment"><h4>深:檔案系統</h4><code>open / read / write / close</code>:四個呼叫隱藏了快取、磁碟佈局、許可權、日誌。</div>
+      <div class="card fragment" style="margin-top:12px"><h4>淺:getter/setter 包裝</h4>包在字典外面的 <code>get_x() set_x() get_y() set_y()</code>:增加了介面,什麼也沒隱藏。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>資訊隱藏:把每個可能的變化放到一堵牆後面</h2>
+  <p class="smaller">問自己:<i>什麼可能會變,並且每個這樣的決策能否只存在於一個模組裡?</i>這裡:P2 更換支付提供商。</p>
+  <div id="graph-hide"></div>
+  <aside class="notes">Parnas 1972:按可能變化的設計決策來分解,而不是按流程圖的步驟。改造前的提供商決策:四個檔案都知道 Stripe SDK。改造後:由一個介面卡(模組 14)把它隱藏起來。</aside>
+</section>
+
+<section>
+  <h2>P2 中該隱藏的決策</h2>
+  <table class="smaller">
+    <tr><th>可能改變的決策</th><th>應該被誰知道</th><th>隱藏在</th></tr>
+    <tr><td>資料庫引擎與 SQL</td><td>1 個模組</td><td><code>EventRepository</code></td></tr>
+    <tr><td>支付提供商</td><td>1 個模組</td><td><code>PaymentGateway</code> 介面卡</td></tr>
+    <tr><td>定價與費用規則</td><td>1 個模組</td><td><code>pricing.quote(...)</code></td></tr>
+    <tr><td>通知渠道(郵件、簡訊)</td><td>1 個模組</td><td><code>Notifier</code></td></tr>
+    <tr><td>佔座保留時長</td><td>1 個常量</td><td>配置中的 <code>HOLD_DURATION</code></td></tr>
+  </table>
+  <div class="callout lab smaller">實驗 13.3:在你的 P2 倉庫裡對每個決策執行 <code>grep</code>,數一數有多少檔案“知道”它,並提出該由哪個模組掌管。</div>
+</section>
+
+<!-- ============================================================ DRY -->
+<section class="section-slide">
+  <h2>5 · 不要重複自己</h2>
+  <p>……以及何時可以重複自己</p>
+</section>
+
+<section>
+  <h2>DRY 講的是知識,而不是程式碼行</h2>
+  <p class="smaller">退款規則(“退款減去一筆不可退的費用”)被貼上到了四個地方。看看一次政策變更會發生什麼。</p>
+  <div id="cells-dry"></div>
+</section>
+
+<section>
+  <h2>何時重複才是正確的選擇</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def library_late_fee(days):
+    return min(days * 25, 1000)   # cents
+
+def transfer_late_fee(days):
+    return min(days * 25, 1000)   # cents
+      </code></pre>
+      <p class="smaller">今天完全一樣。要合併它們嗎?</p>
+    </div>
+    <div class="fragment">
+      <p class="smaller"><b>不要。</b>它們是由不同的人負責的不同業務規則。當圖書館提高上限時,門票費用不能跟著變。合併它們會造出<b>虛假的抽象</b>,它會長出一個 <code>kind</code> 引數,接著又長出一個 <code>if</code>。</p>
+      <div class="callout smaller"><b>三次法則:</b>容忍重複兩次;到第三次出現時,在你明白真正變化的是什麼之後再抽象。</div>
+    </div>
+  </div>
+  <div class="callout ai smaller fragment">AI 在兩個方向上都會失敗:它複製貼上邏輯,而不復用它看不見的輔助函式;被要求“清理”時,又會發明一個帶五個引數、覆蓋所有情形的抽象。</div>
+</section>
+
+<!-- ============================================================ SMELLS -->
+<section class="section-slide">
+  <h2>6 · 程式碼異味</h2>
+  <p>不是缺陷:而是下一次改動將代價高昂的跡象</p>
+</section>
+
+<section>
+  <h2>評審的詞彙</h2>
+  <table class="tiny">
+    <tr><th>異味</th><th>訊號</th><th>典型修復</th></tr>
+    <tr><td>長函式</td><td>&gt;40 行,有以註釋為標題的“段落”</td><td>每段提取為一個函式</td></tr>
+    <tr><td>上帝物件</td><td>每個功能都要碰的一個類</td><td>按職責拆分</td></tr>
+    <tr><td>重複的邏輯</td><td>同一條規則出現在多處</td><td>提取並複用</td></tr>
+    <tr><td>長引數列表</td><td>5 個以上引數,常常一起傳遞</td><td>引數物件</td></tr>
+    <tr><td>基本型別偏執</td><td>金額用 float,狀態用魔法字串</td><td>值型別、列舉</td></tr>
+    <tr><td>特性依戀</td><td>函式主要使用另一個物件的資料</td><td>把它移到那裡</td></tr>
+    <tr><td>霰彈式修改</td><td>一個改動 → 需要編輯許多檔案</td><td>合併該決策</td></tr>
+    <tr><td>發散式變化</td><td>一個檔案因許多互不相關的原因而改動</td><td>拆分它</td></tr>
+    <tr><td>臆測的通用性</td><td>只有一個使用者的鉤子</td><td>需要時再加,先移除</td></tr>
+    <tr><td>魔法數字</td><td><code>* 0.05</code>、<code>&gt; 100</code></td><td>具名常量</td></tr>
+  </table>
+  <p class="smaller">精確地命名一種異味,會讓你的評審意見和提示詞都可以付諸行動。</p>
+  <aside class="notes">簡要釋義:上帝物件是包辦一切的一個類;引數物件把相關引數捆綁成一條記錄;列舉是固定的允許值列表;魔法數字是像 0.05 這樣沒有解釋的字面量;浮點數(float)是不精確的帶小數點的數(模組 09),因此用來表示金額有風險。</aside>
+</section>
+
+<section>
+  <h2>尋找異味:<code>ticket_report.py</code></h2>
+  <div id="trace-smells"></div>
+  <aside class="notes">逐步演示:每一幀高亮相關的行並說出異味的名稱。在你翻到下一步之前,先讓學生喊出這是什麼異味。</aside>
+</section>
+
+<section>
+  <h2>是測量出來的,不是猜出來的</h2>
+  <div class="cols c3">
+    <div class="card center"><h4>長度</h4><p style="font-size:2em;margin:0"><b>54</b></p><code>go()</code> 中的行數</div>
+    <div class="card center"><h4>圈複雜度</h4><p style="font-size:2em;margin:0"><b>16</b></p>獨立路徑(&gt;10 就值得看一看)</div>
+    <div class="card center"><h4>重複</h4><p style="font-size:2em;margin:0"><b>11</b></p>行在索引 <code>data[p[0]]</code></div>
+  </div>
+  <p class="smaller">圈複雜度 = 1 + 判斷點的數量(<code>if</code>、<code>for</code>、<code>while</code>、<code>except</code>,以及每多一個 <code>and</code>/<code>or</code>)。它大致是覆蓋每條路徑所需的最少測試數。</p>
+  <aside class="notes">這些數字是用一個基於 ast 的小指令碼對實驗檔案執行得到的:54 行,複雜度 16,data[p[0]] 出現在 11 行上,費用的魔法數字 2.5/0.05/100 出現在 6 行上。</aside>
+</section>
+
+<!-- ============================================================ REFACTORING -->
+<section class="section-slide">
+  <h2>7 · 安全地重構</h2>
+  <p>改變結構,保持行為,並加以證明</p>
+</section>
+
+<section>
+  <h2>紀律</h2>
+  <ol>
+    <li class="fragment"><b>先寫測試。</b>沒有測試?編寫<b>特徵化測試</b>來固定當前行為,包括你認為錯誤的行為。</li>
+    <li class="fragment"><b>每次只做一個小改動:</b>重新命名、提取、移動、內聯、引數物件。</li>
+    <li class="fragment"><b>每一步之後執行測試。</b>每個綠色的步驟之後提交。</li>
+    <li class="fragment"><b>絕不在同一次提交中混合重構與行為變更。</b>評審者無法分辨哪些行是有意的改動。</li>
+  </ol>
+  <div class="callout warn smaller fragment">“你認為錯誤的行為”也要被固定下來。把它記下來,完成重構,然後在單獨、標註清楚的提交中修復它。</div>
+  <aside class="notes">提交是在 git 中儲存的你的改動快照(工具箱 T1)。特徵化測試記錄程式碼今天的行為,無論對錯,這樣你就能判斷重構是否改變了什麼。“綠色”表示測試通過。</aside>
+</section>
+
+<section>
+  <h2>演示:它實際上做了什麼?</h2>
+  <p class="smaller">在改動任何東西之前,先執行它。以下是實驗檔案及其 <code>sales.csv</code> 的真實輸出。</p>
+  <div id="term-quirks"></div>
+  <aside class="notes">所有輸出都是在臨時目錄中執行實驗起始檔案捕獲的。怪異之處:(1) 一條 pending 行會建立一個幽靈活動 E4,同時還被計為壞行;(2) 退款仍然要付費用;(3) 呼叫 go() 兩次會讓所有數字翻倍,因為狀態是全域性的;(4) 金額用浮點數。</aside>
+</section>
+
+<section>
+  <h2>特徵化測試固定今天的行為</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim>
+import importlib
+import ticket_report
+
+def fresh():
+    # go() 把狀態儲存在模組級全域性變數中
+    return importlib.reload(ticket_report)
+
+def test_report_lines():
+    t = fresh()
+    assert t.go("sales.csv") == [
+      "E1 | Robotics Expo | tickets=4 | gross=50.0 | ...",
+      ...
+      "WARNING: 3 bad rows",
+    ]
+
+def test_refunds_still_pay_fees():   # 怪異之處:固定下來,但不認可
+    assert "fees=5.0" in fresh().go("sales.csv")[0]
+
+def test_second_call_double_counts():  # 怪異之處:全域性狀態
+    t = fresh(); t.go("sales.csv")
+    assert t.go("sales.csv")[0].startswith(
+        "E1 | Robotics Expo | tickets=8")
+    </code></pre>
+    <div class="smaller">
+      <p>它們檢查<b>確切的輸出值</b>,而不是“能執行”。</p>
+      <p>怪異行為對應的測試都有標註。之後每一個都會成為單獨、有意的缺陷修復。</p>
+      <div class="callout review">評審 AI 寫的特徵化測試:它們斷言了具體的值嗎?覆蓋了空輸入、退款、沒有銷售的活動、格式錯誤的行嗎?智慧體有沒有動被測試的檔案?</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>演示:安全網抓住了一次“乾淨”的重寫</h2>
+  <p class="smaller">提示詞:<i>“Refactor this file to be clean and well-structured.”</i>結果看起來很棒:有 dataclass、具名常量、f-string。然後執行測試。</p>
+  <div id="term-pytest"></div>
+</section>
+
+<section>
+  <h2>一次性重構改變的每一處行為</h2>
+  <table class="smaller">
+    <tr><th>行為</th><th>原版</th><th>“乾淨”的重寫</th></tr>
+    <tr><td>已退款行的費用</td><td>收取(E1 的 fees = 5.0)</td><td>被去掉(2.50)</td></tr>
+    <tr><td>Pending 行</td><td>幽靈活動 E4 + 計為壞行</td><td>只計為壞行</td></tr>
+    <tr><td>第二次呼叫</td><td>重複計數(全域性狀態)</td><td>全新的合計</td></tr>
+    <tr><td>數字格式</td><td><code>gross=50.0</code>, <code>refunds=0</code></td><td><code>gross=50.00</code>, <code>refunds=0.00</code></td></tr>
+    <tr><td><code>--buyers</code> 標誌</td><td>增加 <code>unique_buyers=</code></td><td><b>被悄悄移除</b></td></tr>
+  </table>
+  <div class="callout ai smaller">其中有些是改進!這正是重點:它們必須是<b>決策</b>,在單獨的提交中公開做出,而不是“清理”的副作用。一個解析 <code>gross=50.0</code> 的下游指令碼剛剛壞了。</div>
+</section>
+
+<section>
+  <h2>改用逐步方式</h2>
+  <p class="smaller">每一步一個提示詞:<i>“Perform only this refactoring: &lt;step&gt;. Do not change behavior. Do not change the tests.”</i></p>
+  <div id="cells-steps"></div>
+</section>
+
+<section>
+  <h2>提取函式:前 → 後</h2>
+  <div id="frames-extract"></div>
+  <aside class="notes">費用規則在 paid 和 refunded 兩個分支中重複了。把它提取一次,然後給魔法數字命名。行為完全相同,包括退款也要付費用這個怪異之處:那是單獨的一次提交。</aside>
+</section>
+
+<section>
+  <h2>拆分階段:解析 → 計算 → 格式化</h2>
+  <p class="smaller">把“理解輸入”、“做計算”和“呈現結果”分開。每個階段只有一個變化的原因,而中間那個是純函式。</p>
+  <div id="graph-phase"></div>
+</section>
+
+<section>
+  <h2>構成大部分重構的手法</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>提取函式:</b>把一個連貫的程式碼塊抽成一個有名字的函式</li>
+      <li><b>內聯:</b>反向操作,當某個抽象毫無價值時使用</li>
+      <li><b>重新命名:</b>成本最低、價值很高的重構</li>
+      <li><b>移動函式:</b>把行為放到它所使用的資料旁邊</li>
+    </ul>
+    <ul class="smaller">
+      <li><b>用多型或查詢表替換條件語句</b>(模組 14)</li>
+      <li><b>引入引數物件 / 值物件</b></li>
+      <li><b>拆分階段:</b>解析 → 計算 → 格式化</li>
+      <li><b>用引數替換全域性變數</b>(我們就是這樣修復 <code>data</code> 和 <code>errs</code> 的)</li>
+    </ul>
+  </div>
+  <p class="smaller muted">IDE 和智慧體能機械而出色地執行這些手法。你的工作是規劃順序並驗證每一步。</p>
+</section>
+
+<section>
+  <h2>重構還是重寫?</h2>
+  <div class="cols">
+    <div class="card"><h4>在以下情況下漸進式重構……</h4>
+      <ul class="tight">
+        <li>程式碼在生產環境中,並且積累了許多修復</li>
+        <li>行為只有部分被明確規定</li>
+        <li>測試覆蓋率很低(先寫特徵化測試)</li>
+      </ul></div>
+    <div class="card"><h4>在以下情況下重寫……</h4>
+      <ul class="tight">
+        <li>程式碼很小,規格明確</li>
+        <li>存在新版本必須通過的測試套件</li>
+        <li>你可以讓新舊版本並排執行並比較</li>
+      </ul></div>
+  </div>
+  <div class="callout ai smaller">有了 AI,“直接重新生成一份乾淨的”很誘人。但這會丟掉多年來不為人知的邊界情況處理。讓重寫變得安全的是測試套件,而不是模型。</div>
+</section>
+
+<!-- ============================================================ TOOLS -->
+<section class="section-slide">
+  <h2>8 · 自動化質量工具</h2>
+  <p>讓機器檢查機器能檢查的事</p>
+</section>
+
+<section>
+  <h2>格式化工具、程式碼檢查工具、型別檢查器</h2>
+  <div class="cols">
+    <div>
+      <table class="smaller">
+        <tr><th>工具</th><th>能捕獲</th></tr>
+        <tr><td><b>格式化工具</b>(<code>ruff format</code>、<code>prettier</code>)</td><td>徹底消除風格爭論</td></tr>
+        <tr><td><b>程式碼檢查工具(linter)</b>(<code>ruff</code>、<code>eslint</code>)</td><td>未使用的名稱、裸 <code>except</code>、有風險的寫法</td></tr>
+        <tr><td><b>型別檢查器</b>(<code>mypy</code>、<code>pyright</code>、<code>tsc</code>)</td><td>在執行前發現錯誤的型別、缺失的 <code>None</code> 檢查</td></tr>
+      </table>
+      <p class="smaller">在 CI(模組 20)中執行它們,讓 AI 的輸出與所有人的輸出遵循同一標準。</p>
+  <aside class="notes">格式化工具:把程式碼重寫成統一的排版。Linter:不執行程式碼就掃描它,並標出可能的錯誤。型別檢查器:在程式執行之前,驗證各個值是否按其宣告的種類(數字、文本、列表)使用。CI:對每次改動執行這些檢查的伺服器(模組 20)。</aside>
+    </div>
+    <div id="term-lint"></div>
+  </div>
+  <aside class="notes">這個終端是示意:錄製環境中沒有安裝 ruff 和 mypy。ruff 的發現是它的預設規則集對這個檔案會報告的內容(E741 含糊的名稱 l、E722 裸 except);mypy 的示例展示了它能捕獲的那類 Optional 缺陷。</aside>
+</section>
+
+<section>
+  <h2>把約定作為上下文</h2>
+  <div class="cols w60">
+    <pre><code class="language-markdown" data-trim>
+# CONVENTIONS.md(傳給每一次智慧體會話)
+- 金額用整數分(`price_cents: int`),絕不用 float。
+- 狀態是 `domain/status.py` 中的列舉。
+- 錯誤:丟擲 `domain/errors.py` 中的領域異常;
+  只有 HTTP 層把它們轉換為狀態碼。
+- 日誌用 `log.info("event", key=value)`;不用 f-string。
+- 共享的輔助函式放在 `lib/`;新增之前先搜尋。
+- 超過 40 行的函式,評審時需要說明理由。
+- 測試:pytest,每個模組一個檔案,用 `Clock` 提供假時鐘。
+    </code></pre>
+    <div class="smaller">
+      <p>每次生成都是獨立的,所以沒有這個檔案,智慧體每次會話都會發明一套新約定。</p>
+      <p><code>aider --read CONVENTIONS.md</code> 每次都會把它放入上下文。</p>
+  <aside class="notes">Aider 是終端裡的 AI 程式設計助手;--read 把一個檔案作為只讀參考載入到模型的提示詞中。“上下文”指模型在一次請求中能看到的一切。pip install ruff mypy 會安裝這兩個工具;pip 是 Python 的包安裝器。</aside>
+      <div class="callout lab">實驗 13.2 會衡量它:統計在沒有該檔案、有該檔案、以及執行 <code>ruff</code> 和 <code>mypy</code> 之後,兩個端點各自的約定違規數。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 在這方面如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>檢測 / 預防</th></tr>
+    <tr><td>重新發明輔助函式</td><td>在已有的旁邊又新寫了 <code>parse_date()</code></td><td>把智慧體指向相關模組;用 grep 搜尋重複項</td></tr>
+    <tr><td>靜默的行為變化</td><td>“重構”去掉了一個標誌、改變了一種格式</td><td>特徵化測試;“列出每一處行為差異”</td></tr>
+    <tr><td>過度抽象</td><td>為一個 30 行的指令碼寫工廠和登錄檔</td><td>“這有多少個呼叫者?”</td></tr>
+    <tr><td>註釋噪音</td><td>複述每一行的註釋</td><td>只要求寫“為什麼”的註釋</td></tr>
+    <tr><td>上帝函式</td><td>一個提示詞 → 一個 200 行函式</td><td>在提示詞中指定結構</td></tr>
+    <tr><td>不一致的約定</td><td>命名、錯誤、日誌風格混雜</td><td><code>CONVENTIONS.md</code> + linter</td></tr>
+    <tr><td>重構與功能混在一起</td><td>“既然我在這裡,我還改了……”</td><td>每個提示詞一項任務;拒絕混合的 diff</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>我能僅憑名稱和簽名就知道每個函式做什麼嗎?</li>
+      <li>每個函式是否在一個抽象層次上只做一件事?</li>
+      <li>是否有應該成為常量或列舉的魔法數字或字串?</li>
+      <li>這是否重複了已有的邏輯?(去搜一搜。)</li>
+      <li>有沒有伸手去取另一個模組的內部,或依賴共享的可變狀態?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>是否存在隱藏的時間耦合?</li>
+      <li>新的抽象是否有不止一個當前用途來支撐?</li>
+      <li>註釋是否解釋了<i>為什麼</i>,並且仍然準確?</li>
+      <li>如果是重構:行為不變,測試不變,沒有夾帶功能改動?</li>
+      <li>格式化工具、linter、型別檢查器是否通過?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>13.1 大泥球</b><br>按名稱列出異味,讓智慧體編寫特徵化測試,用 4–6 個“一次一個提示詞”的步驟重構,然後與一次性的“把它弄乾淨”作比較。</div>
+    <div class="callout lab smaller"><b>13.2 把約定作為上下文</b><br>衡量一份 20 行的 <code>CONVENTIONS.md</code> 能在多大程度上提高一致性,以及 <code>ruff</code>/<code>mypy</code> 能自動捕獲什麼。</div>
+    <div class="callout lab smaller"><b>13.3 P2 中的邊界</b><br>五個可能改變的決策、知道每個決策的檔案,以及對 AI 所提模組邊界的批判。</div>
+  </div>
+  <p class="smaller muted">13.1 使用你的機器能執行的最大模型;13.2 使用小而快的模型。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>智慧體的“重構”PR 還把預設超時從 30 秒改成了 10 秒。你會提出什麼要求?</li>
+      <li class="fragment" data-fragment-index="1"><code>ReportFormatter</code> 類只有一個公有方法,只在一個地方使用。是深還是淺?要保留嗎?</li>
+      <li class="fragment" data-fragment-index="2">“修改 CSV 的列順序弄壞了夜間財務匯出”屬於 Ousterhout 的哪一種症狀?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) 拆開:一個測試不變的純重構 PR,以及一個單獨的行為變更 PR 來說明新超時的理由。(2) 取決於它隱藏了什麼。如果該方法在小介面後面隱藏了真正的格式化邏輯,它就是深的,沒問題。如果它只是轉發給 <code>str.format</code>,就把它內聯,因為只有一個呼叫者不足以支撐這一層。(3) 未知的未知:沒有任何東西告訴你那個匯出依賴列順序。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>程式碼質量就是<b>下一次改動的成本</b>;當 AI 來寫程式碼時,人類主要在閱讀和修改</li>
+    <li>說清症狀:<b>變更放大</b>、<b>認知負荷</b>,還是<b>未知的未知</b></li>
+    <li>高內聚、低耦合,以及隱藏可能變化之決策的<b>深模組</b></li>
+    <li><b>DRY 適用於知識</b>,而不是碰巧看起來相像的程式碼行</li>
+    <li>以<b>小而經過測試、保持行為不變的步驟</b>重構;絕不與功能改動混在一起</li>
+    <li>明確地把你的約定交給 AI;用工具來強制執行</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸閱讀</h2>
+  <ul class="smaller">
+    <li>John Ousterhout,<i>A Philosophy of Software Design</i>,第 2 版(2021):第 2–5 章和第 10 章</li>
+    <li>Martin Fowler,<i>Refactoring</i>,第 2 版(2018):第 1–3 章;把目錄當作參考</li>
+    <li>David Parnas,"On the Criteria To Be Used in Decomposing Systems into Modules,"<i>CACM</i>(1972)</li>
+    <li>Michael Feathers,<i>Working Effectively with Legacy Code</i>(2004):特徵化測試</li>
+    <li>Ruff 和 mypy 文件</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+// Deck-local component: nodes that animate between positions (for "move into modules" refactors).
+function movingGraph(el, o) {
+  const W = o.width || 960, H = o.height || 400, NW = o.nodeW || 150, NH = 38;
+  const { s } = Viz.util;
+  const states = [];
+  let cur = { pos: {}, cls: {}, groups: {}, edges: o.edges || [] };
+  for (const f of o.frames) {
+    const n = { pos: Object.assign({}, cur.pos, f.pos || {}), cls: Object.assign({}, cur.cls, f.cls || {}), groups: Object.assign({}, cur.groups, f.groups || {}), edges: f.edges || cur.edges, stat: f.stat != null ? f.stat : cur.stat };
+    states.push(n); cur = n;
+  }
+  let svg, nodeEls = {}, groupEls = {}, edgeLayer, statEl, shown = {}, raf;
+  const draw = (pos, st) => {
+    edgeLayer.innerHTML = '';
+    for (const [a, b, c] of st.edges) {
+      if (!pos[a] || !pos[b]) continue;
+      edgeLayer.append(s('line', { class: 'mv-edge ' + (c || ''), x1: pos[a][0], y1: pos[a][1], x2: pos[b][0], y2: pos[b][1] }));
+    }
+    for (const [id, g] of Object.entries(nodeEls)) if (pos[id]) g.setAttribute('transform', `translate(${pos[id][0]},${pos[id][1]})`);
+  };
+  return Viz.custom(el, {
+    frames: o.frames, interval: o.interval || 1700,
+    init(stage) {
+      svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mv-svg' });
+      for (const g of o.groups || []) {
+        const ge = s('g', { class: 'mv-group ' + (g.cls || '') });
+        ge.append(s('rect', { x: g.x, y: g.y, width: g.w, height: g.h, rx: 12 }));
+        const t = s('text', { x: g.x + 10, y: g.y + 20 }); t.textContent = g.label; ge.append(t);
+        svg.append(ge); groupEls[g.id] = { el: ge, base: g.cls || '' };
+      }
+      edgeLayer = s('g'); svg.append(edgeLayer);
+      for (const n of o.nodes) {
+        const g = s('g', { class: 'mv-node' });
+        const w = n.w || NW;
+        g.append(s('rect', { x: -w / 2, y: -NH / 2, width: w, height: NH, rx: 8 }));
+        const t = s('text', { 'text-anchor': 'middle', y: 5 }); t.textContent = n.label; g.append(t);
+        svg.append(g); nodeEls[n.id] = g;
+      }
+      statEl = s('text', { class: 'mv-stat', x: W - 10, y: H - 10, 'text-anchor': 'end' }); svg.append(statEl);
+      stage.append(svg);
+    },
+    render(f, i, stage, prev) {
+      const st = states[i];
+      for (const [id, g] of Object.entries(groupEls)) g.el.setAttribute('class', `mv-group ${g.base} ${st.groups[id] === false ? 'off' : ''}`);
+      for (const [id, g] of Object.entries(nodeEls)) g.setAttribute('class', 'mv-node ' + (st.cls[id] || ''));
+      statEl.textContent = st.stat || '';
+      cancelAnimationFrame(raf);
+      const from = Object.assign({}, shown), to = st.pos;
+      const animate = prev === i - 1 && Object.keys(from).length;
+      if (!animate) { shown = Object.assign({}, to); draw(shown, st); return; }
+      const dur = Math.max(250, (this.opts.interval / this.speed) * 0.7), t0 = performance.now();
+      const stepFn = (now) => {
+        const u = Math.min(1, (now - t0) / dur), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+        const p = {};
+        for (const id of Object.keys(to)) { const a = from[id] || to[id], b = to[id]; p[id] = [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e]; }
+        draw(p, st);
+        if (u < 1) raf = requestAnimationFrame(stepFn); else shown = Object.assign({}, to);
+      };
+      raf = requestAnimationFrame(stepFn);
+    },
+  });
+}
+
+Deck.ready(() => {
+  // ---------------------------------------------------------------- debt plot (illustrative model)
+  Viz.plot('#plot-debt', {
+    x: [0, 60], y: [0, 40], mode: 'sweep', sweepSteps: 40, interval: 160,
+    xlabel: '已做的改動次數', ylabel: '每次改動耗時(小時,示意)',
+    series: [
+      { label: '糾纏:每次改動讓下一次增加 6%', f: (t) => 1.5 * Math.pow(1.06, t), color: 3 },
+      { label: '有維護:每次改動 +2%,之後會償還', f: (t) => 2 * (1 + 0.02 * t), color: 1 },
+    ],
+    sweepCaption: (t) => `${Math.round(t)} 次改動之後:糾纏 ≈ 每次改動 ${(1.5 * Math.pow(1.06, t)).toFixed(1)} 小時,有維護 ≈ ${(2 * (1 + 0.02 * t)).toFixed(1)} 小時。示意模型,不是資料。`,
+  });
+
+  // ---------------------------------------------------------------- change amplification
+  (() => {
+    const files = ['checkout.py', 'cart.py', 'refunds.py', 'invoice.py', 'admin.py', 'reports.py', 'email.py', 'api.py', 'mobile_api.py'];
+    const nodes = [{ id: 'req', x: 90, y: 200, shape: 'rect', w: 140, h: 56, label: '費用 5% → 6%', cls: 'amber' }];
+    const edges = [];
+    files.forEach((f, k) => {
+      const col = k % 3, row = Math.floor(k / 3);
+      nodes.push({ id: 'f' + k, x: 370 + col * 190, y: 80 + row * 120, shape: 'rect', w: 150, h: 46, label: f, sub: '* 0.05' });
+      edges.push({ from: 'req', to: 'f' + k, cls: 'faint' });
+    });
+    nodes.push({ id: 'pricing', x: 560, y: 200, shape: 'rect', w: 170, h: 60, label: 'pricing.py', sub: 'SERVICE_FEE_RATE', cls: 'blue' });
+    edges.push({ from: 'req', to: 'pricing', directed: true });
+    const hideP = { pricing: { hidden: true } };
+    const fadeFiles = Object.fromEntries(files.map((_, k) => ['f' + k, { hidden: true }]));
+    Viz.graph('#graph-amp', {
+      nodes, edges, height: 400, interval: 1300,
+      frames: [
+        { nodes: hideP, caption: '費率在九個檔案中都被寫成字面量 <code>0.05</code>' },
+        { packets: files.map((_, k) => ({ from: 'req', to: 'f' + k, label: '', delay: k * 0.12 })), caption: '這個改動必須觸及它們中的每一個……' },
+        { nodes: Object.fromEntries(files.map((_, k) => ['f' + k, { cls: k === 6 ? 'bad' : 'ok', sub: k === 6 ? '被漏掉:0.05' : '0.06' }])), caption: '……結果漏掉了一個。現在郵件裡寫的是 5%,而結賬時收的是 6%。' },
+        { nodes: Object.assign({}, fadeFiles, { pricing: { hidden: false } }), caption: '另一種做法:由一個模組掌管這個決策' },
+        { packets: [{ from: 'req', to: 'pricing', label: '6%' }], nodes: { pricing: { cls: 'ok', sub: 'SERVICE_FEE_RATE = 0.06' } }, caption: '改動只涉及一行,而每個呼叫者都會自動採用它。這就是消除變更放大所帶來的好處。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cognitive load: hidden cache
+  Viz.trace('#trace-cache', {
+    code: `
+_cache = {}
+
+def process(order):
+    _cache["total"] = sum(i.price for i in order.items)
+
+def render(order):
+    return f"Total: {_cache['total']}"
+
+# 一個新端點,由只看到了 render() 的智慧體編寫:
+print(render(order))`,
+    frames: [
+      { line: 1, vars: { _cache: '{}' }, caption: '一個模組級字典:共享的可變狀態' },
+      { line: 3, vars: { _cache: '{}' }, caption: 'process() 把它當作副作用來寫入。它的簽名沒有說明這一點。' },
+      { line: 6, vars: { _cache: '{}' }, caption: 'render() 從中讀取。它的簽名同樣沒有說明這一點。' },
+      { line: 10, vars: { _cache: '{}' }, caption: '一個新的呼叫者單獨使用 render()。就簽名所承諾的內容來說,這是合理的。' },
+      { line: 7, vars: { _cache: '{}' }, error: "KeyError: 'total'", caption: '要安全地使用 render(),你必須知道 process()、_cache,以及它們的執行順序。這些知識就是認知負荷。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- unknown unknowns
+  Viz.graph('#graph-unknown', {
+    height: 380, interval: 1400, directed: true,
+    nodes: [
+      { id: 'svc', x: 130, y: 120, shape: 'rect', w: 170, h: 56, label: '預訂服務', sub: '寫日誌行' },
+      { id: 'log', x: 470, y: 120, shape: 'db', w: 140, h: 70, label: 'app.log' },
+      { id: 'dash', x: 800, y: 70, shape: 'rect', w: 170, h: 52, label: '日誌檢視器' },
+      { id: 'fin', x: 800, y: 260, shape: 'rect', w: 200, h: 60, label: '夜間財務任務', sub: '對日誌文本做正則匹配', cls: 'ghost' },
+      { id: 'dev', x: 130, y: 300, shape: 'pill', w: 170, h: 46, label: '你', cls: 'amber' },
+    ],
+    edges: [{ from: 'svc', to: 'log' }, { from: 'log', to: 'dash' }, { from: 'log', to: 'fin', id: 'lf' }, { from: 'dev', to: 'svc', label: '修改日期格式', id: 'ds' }],
+    frames: [
+      { nodes: { fin: { hidden: true } }, edges: { lf: { hidden: true }, ds: { hidden: true } }, caption: '你能看到的:服務寫日誌,人在檢視器裡讀它們' },
+      { edges: { ds: { hidden: false, cls: 'active' } }, packets: [{ from: 'dev', to: 'svc', label: 'MM/DD → ISO' }], caption: '一個合理的改動:把日誌時間戳改成 ISO 8601。測試通過。評審通過。' },
+      { packets: [{ from: 'svc', to: 'log', label: '2026-03-01T…' }, { from: 'log', to: 'dash', label: '', delay: 1 }], nodes: { dash: 'ok' }, caption: '日誌檢視器處理得很好' },
+      { nodes: { fin: { hidden: false, cls: 'bad', sub: '解析出 0 行' } }, edges: { lf: { hidden: false, cls: 'bad' } }, packets: [{ from: 'log', to: 'fin', label: '?', cls: 'bad' }], caption: '凌晨 2 點,一個沒人提過的任務用正規表示式解析這些行,並報告營收為 $0。<b>沒有任何東西告訴你它的存在。</b>' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- incremental decay
+  (() => {
+    const commits = ['新增退款', '修復時區缺陷', 'VIP 定價', '促銷碼', '修復 VIP+促銷', '團體銷售', '修復舍入', '學生價'];
+    const ifs = [3, 4, 6, 9, 11, 14, 15, 19];
+    const files = [1, 1, 2, 3, 3, 4, 4, 5];
+    const frames = [{ rows: [{ label: '提交', cells: commits.map(() => ({ v: '' })) }, { label: '分支數', cells: commits.map(() => ({ v: '' })) }, { label: '含價格的檔案', cells: commits.map(() => ({ v: '' })) }], caption: '對同一個定價函式的八次小的、經過評審並已合併的提交' }];
+    commits.forEach((c, k) => {
+      frames.push({
+        rows: [
+          { label: '提交', cells: commits.map((x, j) => ({ v: j <= k ? '✓' : '', sub: j <= k ? x : '', cls: j === k ? 'ok' : '' })) },
+          { label: '分支數', cells: ifs.map((v, j) => ({ v: j <= k ? v : '', cls: j <= k ? (v > 10 ? 'bad' : v > 6 ? 'hl' : '') : '' })) },
+          { label: '含價格的檔案', cells: files.map((v, j) => ({ v: j <= k ? v : '', cls: j <= k && v > 2 ? 'bad' : '' })) },
+        ],
+        caption: `“${c}”:一個${k % 2 ? '一行的' : '很小的'} diff,單獨看沒問題。函式中的分支數:${ifs[k]};計算價格的檔案數:${files[k]}。`,
+      });
+    });
+    frames[frames.length - 1].caption = '沒有哪一次提交是糟糕的。合在一起:19 個分支,價格邏輯分散在 5 個檔案裡。示意性的歷史。';
+    Viz.cells('#cells-decay', { frames, interval: 1300, cellWidth: 110 });
+  })();
+
+  // ---------------------------------------------------------------- rename frames
+  (() => {
+    const base = [
+      'def calc(d, f):',
+      '    t = 0',
+      '    for x in d:',
+      '        if x[2] and not f:',
+      '            t += x[1] * 1.08',
+      '        else:',
+      '            t += x[1]',
+      '    return t',
+    ];
+    const steps = [
+      { caption: '起點:讀者必須逆向推斷每一個名稱', sub: [] },
+      { caption: '重新命名 <code>calc</code> → <code>order_total</code>:說明它計算的是什麼', sub: [['calc', 'order_total']] },
+      { caption: '<code>d</code> → <code>line_items</code>, <code>x</code> → <code>item</code>', sub: [['calc', 'order_total'], ['(d, ', '(line_items, '], ['in d:', 'in line_items:'], ['for x', 'for item'], ['x[', 'item['], ['x[', 'item[']] },
+      { caption: '<code>f</code> → <code>tax_exempt</code>, <code>t</code> → <code>total</code>', sub: [['calc', 'order_total'], ['(d, ', '(line_items, '], ['in d:', 'in line_items:'], ['for x', 'for item'], ['x[', 'item['], ['x[', 'item['], [', f)', ', tax_exempt)'], ['not f', 'not tax_exempt'], ['t = 0', 'total = 0'], ['t +=', 'total +='], ['t +=', 'total +='], ['return t', 'return total']] },
+      { caption: '元組下標 → 具名欄位;魔法數字 1.08 → 具名常量。現在你可以對照“除非免稅,應稅商品按 8% 收稅”來檢查它。', sub: 'final' },
+    ];
+    const final = ['SALES_TAX_RATE = 0.08', '', 'def order_total(line_items, tax_exempt):', '    total = 0', '    for item in line_items:', '        if item.taxable and not tax_exempt:', '            total += item.price * (1 + SALES_TAX_RATE)', '        else:', '            total += item.price', '    return total'];
+    const esc = Viz.util.esc;
+    const frames = steps.map((st, k) => {
+      let lines = base.slice(), changed = new Set();
+      if (st.sub === 'final') { lines = final; changed = new Set([0, 2, 5, 6, 8]); }
+      else for (const [a, b] of st.sub) for (let j = 0; j < lines.length; j++) { if (lines[j].includes(a)) { lines[j] = lines[j].replace(a, b); if (k === steps.indexOf(st)) changed.add(j); } }
+      const prevSubs = k > 0 && steps[k - 1].sub !== 'final' ? steps[k - 1].sub.length : 0;
+      return { html: `<div class="lines-hl">${lines.map((l, j) => `<span class="${changed.has(j) && k > 0 ? 'new' : ''}">${esc(l) || ' '}</span>`).join('\n')}</div>`, caption: st.caption };
+    });
+    Viz.frames('#frames-rename', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- utils cohesion
+  (() => {
+    const fns = ['parse_date', 'format_date', 'to_utc', 'retry', 'backoff_delay', 'is_retryable', 'render_email', 'send_email', 'slugify', 'truncate', 'cents_to_str', 'round_cents'];
+    const nodes = fns.map((f) => ({ id: f, label: f + '()', w: 150 }));
+    const scatter = {};
+    const order = [0, 4, 8, 11, 3, 6, 1, 10, 9, 2, 7, 5];
+    order.forEach((fi, k) => { scatter[fns[fi]] = [130 + (k % 4) * 233, 75 + Math.floor(k / 4) * 50]; });
+    const groups = [
+      { id: 'u', x: 20, y: 30, w: 920, h: 180, label: 'utils.py(因任何原因都會改動)', cls: 'mud' },
+      { id: 'd', x: 10, y: 235, w: 180, h: 190, label: 'dates.py', cls: 'mod' },
+      { id: 'r', x: 200, y: 235, w: 180, h: 190, label: 'retry.py', cls: 'mod' },
+      { id: 'e', x: 390, y: 235, w: 180, h: 190, label: 'email.py', cls: 'mod' },
+      { id: 't', x: 580, y: 235, w: 180, h: 190, label: 'text.py', cls: 'mod' },
+      { id: 'm', x: 770, y: 235, w: 180, h: 190, label: 'money.py', cls: 'mod' },
+    ];
+    const at = (gx, k) => [gx + 90, 285 + k * 46];
+    const target = {
+      parse_date: at(10, 0), format_date: at(10, 1), to_utc: at(10, 2),
+      retry: at(200, 0), backoff_delay: at(200, 1), is_retryable: at(200, 2),
+      render_email: at(390, 0), send_email: at(390, 1),
+      slugify: at(580, 0), truncate: at(580, 1),
+      cents_to_str: at(770, 0), round_cents: at(770, 1),
+    };
+    const pick = (...ids) => Object.fromEntries(ids.map((id) => [id, target[id]]));
+    const ok = (...ids) => Object.fromEntries(ids.map((id) => [id, 'ok']));
+    movingGraph('#mv-utils', {
+      nodes, groups, height: 440, interval: 1500, edges: [], nodeW: 150,
+      frames: [
+        { pos: scatter, groups: { u: true, d: false, r: false, e: false, t: false, m: false }, caption: '一個雜物袋:日期、重試、郵件、文本、金額。內聚度低:任何東西變了它都得變。' },
+        { cls: { parse_date: 'hl', format_date: 'hl', to_utc: 'hl' }, caption: '對每個函式問:<b>什麼決策會讓我去編輯它?</b>當日期處理發生變化時,這三個函式都要改。' },
+        { pos: pick('parse_date', 'format_date', 'to_utc'), groups: { d: true }, cls: ok('parse_date', 'format_date', 'to_utc'), caption: '→ <code>dates.py</code>' },
+        { pos: pick('retry', 'backoff_delay', 'is_retryable'), groups: { r: true }, cls: ok('retry', 'backoff_delay', 'is_retryable'), caption: '→ <code>retry.py</code>:重試策略變化時才會改' },
+        { pos: pick('render_email', 'send_email', 'slugify', 'truncate'), groups: { e: true, t: true }, cls: ok('render_email', 'send_email', 'slugify', 'truncate'), caption: '→ <code>email.py</code> and <code>text.py</code>' },
+        { pos: pick('cents_to_str', 'round_cents'), groups: { m: true, u: false }, cls: ok('cents_to_str', 'round_cents'), caption: '→ <code>money.py</code>。每個模組都只有<b>一個變化的原因</b>,它的名稱告訴你該去哪裡找。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- coupling kinds
+  (() => {
+    const kinds = [
+      ['內容耦合', 'bad', 'notifications.py 讀取 <code>booking._state["seats"]</code>', '伸手去取私有資料。任何內部改動都會弄壞呼叫者。'],
+      ['全域性 / 共享狀態', 'bad', 'ticket_report.py 中的 <code>global data, errs</code>', '模組通過可變的全域性變數通訊。呼叫順序在不知不覺中變得重要。'],
+      ['控制耦合', 'hl', '<code>go(path, flag=True, flag2=False)</code>', '呼叫者傳入標誌,操控被呼叫者的內部。'],
+      ['資料耦合', 'ok', '<code>totals = summarize(sales: list[Sale])</code>', '通過定義好的介面,只傳遞所需的資料。這是目標。'],
+    ];
+    const row = (k) => kinds.map((x, j) => `<div class="card" style="flex:1;opacity:${j === k ? 1 : 0.35};border:3px solid ${j === k ? (x[1] === 'ok' ? 'var(--ok)' : x[1] === 'bad' ? 'var(--bad)' : 'var(--amber)') : 'transparent'}"><h4>${j + 1} · ${x[0]}</h4>${j === k ? x[2] : ''}</div>`).join('');
+    Viz.frames('#frames-coupling', {
+      interval: 2200,
+      frames: kinds.map((x, k) => ({ html: `<div style="display:flex;gap:12px">${row(k)}</div><p class="smaller" style="margin-top:18px">${x[3]}</p>`, caption: k === 3 ? '儘量把每一項依賴都往右移' : `從最差到最好:第 ${k + 1} 種,共 4 種` })),
+    });
+  })();
+
+  // ---------------------------------------------------------------- temporal coupling
+  Viz.trace('#trace-temporal', {
+    code: `
+class Report:
+    def init(self, path):
+        self.path = path
+    def load(self):
+        self.rows = open(self.path).readlines()
+    def run(self):
+        return len(self.rows)
+
+r = Report()
+r.init("sales.csv")
+print(r.run())      # forgot load()`,
+    frames: [
+      { line: 9, vars: { r: 'Report()' }, caption: '已構造,但還不能使用' },
+      { line: 10, vars: { 'r.path': "'sales.csv'" }, caption: '一套型別系統一無所知的協議中的第 1 步' },
+      { line: 11, vars: { 'r.path': "'sales.csv'" }, caption: '呼叫者跳過了 load()。沒有任何東西阻止他們。' },
+      { line: 7, vars: { 'r.path': "'sales.csv'" }, error: "AttributeError: 'Report' object has no attribute 'rows'", caption: '在遠離真正錯誤的地方失敗' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- big ball of mud
+  (() => {
+    const N = [['argv', 'sys.argv 標誌'], ['read', '讀取 + 拆分行'], ['valid', '校驗行'], ['parse', '解析價格/數量'], ['fee', '費用規則 ×2'],
+      ['data', '全域性 data'], ['errs', '全域性 errs'], ['buyers', '買家列表'], ['fmt', '格式化行'], ['flags', 'hide/buyers 標誌']];
+    const nodes = N.map(([id, label]) => ({ id, label, w: 170 }));
+    const mud = {};
+    ['fmt', 'read', 'data', 'flags', 'fee', 'errs', 'valid', 'buyers', 'argv', 'parse'].forEach((id, k) => { mud[id] = [130 + (k % 4) * 233, 75 + Math.floor(k / 4) * 52]; });
+    const tangled = [['argv', 'flags'], ['flags', 'fmt'], ['read', 'valid'], ['valid', 'errs', 'bad'], ['parse', 'errs', 'bad'], ['parse', 'fee'], ['fee', 'data', 'bad'], ['parse', 'data', 'bad'], ['buyers', 'data', 'bad'], ['fmt', 'data', 'bad'], ['fmt', 'errs', 'bad'], ['read', 'parse'], ['flags', 'buyers'], ['argv', 'read']];
+    const groups = [
+      { id: 'mud', x: 20, y: 30, w: 920, h: 185, label: 'ticket_report.go():54 行,複雜度 16', cls: 'mud' },
+      { id: 'cli', x: 10, y: 235, w: 220, h: 200, label: 'cli.py', cls: 'mod' },
+      { id: 'parse', x: 245, y: 235, w: 220, h: 200, label: 'parse.py', cls: 'mod' },
+      { id: 'pricing', x: 480, y: 235, w: 220, h: 200, label: 'pricing.py', cls: 'mod' },
+      { id: 'report', x: 715, y: 235, w: 235, h: 200, label: 'report.py', cls: 'mod' },
+    ];
+    const at = (gx, k) => [gx + 110, 282 + k * 45];
+    const clean = [['argv', 'flags'], ['argv', 'read', 'ok'], ['read', 'valid'], ['valid', 'parse'], ['parse', 'errs'], ['parse', 'data', 'ok'], ['fee', 'data', 'ok'], ['data', 'buyers'], ['data', 'fmt'], ['flags', 'fmt', 'ok']];
+    movingGraph('#mv-mud', {
+      nodes, groups, height: 445, interval: 1800, edges: tangled, nodeW: 170,
+      frames: [
+        { pos: mud, groups: { mud: true, cli: false, parse: false, pricing: false, report: false }, stat: '依賴:14 · 經過全域性變數:7', caption: '一切都在一個函數里。紅色的邊經過模組級全域性變數。' },
+        { cls: { read: 'hl', valid: 'hl', parse: 'hl', errs: 'hl' }, caption: '第 1 步:所有關於<i>理解 CSV</i> 的內容屬於一體' },
+        { pos: { read: at(245, 0), valid: at(245, 1), parse: at(245, 2), errs: at(245, 3) }, groups: { parse: true }, cls: { read: 'ok', valid: 'ok', parse: 'ok', errs: 'ok' }, caption: '→ <code>parse.py</code> 返回 <code>(sales, bad_row_count)</code>。全域性的 <code>errs</code> 變成了返回值。' },
+        { pos: { fee: at(480, 0) }, groups: { pricing: true }, cls: { fee: 'ok' }, caption: '→ <code>pricing.py</code>:費用規則,用具名常量只寫一次' },
+        { pos: { data: at(715, 0), buyers: at(715, 1), fmt: at(715, 2) }, groups: { report: true }, cls: { data: 'ok', buyers: 'ok', fmt: 'ok' }, caption: '→ <code>report.py</code>:每個活動的合計(區域性變數,而不是全域性變數)和格式化' },
+        { pos: { argv: at(10, 0), flags: at(10, 1) }, groups: { cli: true, mud: false }, cls: { argv: 'ok', flags: 'ok' }, caption: '→ <code>cli.py</code>:讀取 <code>sys.argv</code>,把標誌變成具名選項' },
+        { edges: clean, stat: '依賴:10 · 經過全域性變數:0', caption: '糾纏的邊變成了狹窄的介面。費用變了,哪個模組要改?CSV 格式呢?增加 JSON 輸出呢?<b>各只改一個。</b>' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- information hiding
+  Viz.graph('#graph-hide', {
+    height: 380, interval: 1500, directed: true,
+    nodes: [
+      { id: 'book', x: 120, y: 70, shape: 'rect', w: 160, h: 46, label: 'booking.py' },
+      { id: 'ref', x: 120, y: 160, shape: 'rect', w: 160, h: 46, label: 'refunds.py' },
+      { id: 'adm', x: 120, y: 250, shape: 'rect', w: 160, h: 46, label: 'admin.py' },
+      { id: 'hook', x: 120, y: 340, shape: 'rect', w: 160, h: 46, label: 'webhooks.py' },
+      { id: 'gw', x: 480, y: 205, shape: 'rect', w: 210, h: 64, label: 'PaymentGateway', sub: 'charge · refund', cls: 'blue' },
+      { id: 'stripe', x: 830, y: 120, shape: 'rect', w: 170, h: 52, label: 'Stripe SDK' },
+      { id: 'other', x: 830, y: 290, shape: 'rect', w: 170, h: 52, label: '新提供商 SDK' },
+    ],
+    edges: [
+      { from: 'book', to: 'stripe', id: 'b-s' }, { from: 'ref', to: 'stripe', id: 'r-s' }, { from: 'adm', to: 'stripe', id: 'a-s' }, { from: 'hook', to: 'stripe', id: 'h-s' },
+      { from: 'book', to: 'gw' }, { from: 'ref', to: 'gw' }, { from: 'adm', to: 'gw' }, { from: 'hook', to: 'gw' },
+      { from: 'gw', to: 'stripe', id: 'g-s' }, { from: 'gw', to: 'other', id: 'g-o' },
+    ],
+    frames: [
+      { nodes: { gw: { hidden: true }, other: { hidden: true } }, edges: { 'b-s': 'bad', 'r-s': 'bad', 'a-s': 'bad', 'h-s': 'bad' }, caption: '之前:四個模組直接匯入 Stripe SDK。提供商這個決策散佈各處。' },
+      { nodes: { other: { hidden: false, cls: 'amber' }, book: 'bad', ref: 'bad', adm: 'bad', hook: 'bad' }, caption: '更換提供商意味著要編輯並重新測試這四個模組,還要找出每個模組裡每一處細微的 Stripe 特有寫法' },
+      { reset: true, nodes: { other: { hidden: true } }, edges: { 'b-s': { hidden: true }, 'r-s': { hidden: true }, 'a-s': { hidden: true }, 'h-s': { hidden: true }, 'g-o': { hidden: true } }, caption: '之後:呼叫者依賴同一個介面。只有介面卡知道 Stripe 的存在。' },
+      { nodes: { other: { hidden: false, cls: 'ok' }, gw: 'ok' }, edges: { 'g-s': 'faint', 'g-o': { hidden: false, cls: 'ok' } }, packets: [{ from: 'gw', to: 'other', label: 'charge' }], caption: '更換提供商現在只需新增一個介面卡。四個呼叫者完全不用改。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- DRY drift
+  (() => {
+    const places = ['checkout.py', 'refunds.py', 'admin.py', 'mobile_api.py'];
+    const mk = (vals, cls, note) => ({ rows: places.map((p, k) => ({ label: p, cells: [{ v: vals[k], cls: cls[k] || '' }], note: note ? note[k] : '' })) });
+    const r = '已付 − $2.50';
+    Viz.cells('#cells-dry', {
+      interval: 1700, cellWidth: 320,
+      frames: [
+        Object.assign(mk([r, r, r, r], []), { caption: '“退款 = 已付金額減去一筆 $2.50 的不可退費用”的四份副本' }),
+        Object.assign(mk([r, r, r, r], ['hl', 'hl', 'hl', 'hl']), { caption: '政策變更:如果活動被主辦方取消,則免除該費用' }),
+        Object.assign(mk(['已付 − 費用,除非主辦方取消', '已付 − 費用,除非主辦方取消', '已付 − 費用,除非取消', r], ['ok', 'ok', 'hl', 'bad'], ['', '', '措辭略有不同 → 規則不同', '被漏掉:沒人知道它在這裡']), { caption: '三處被更新,其中一處略有不同,另有一處被完全漏掉。這些副本已經<b>分歧</b>了。' }),
+        { rows: [{ label: 'refunds.policy', cells: [{ v: 'refund_amount(booking)', cls: 'blue' }], note: '唯一權威的規則' }, ...places.map((p) => ({ label: p, cells: [{ v: '→ refund_amount()', cls: 'ok' }] }))], caption: 'DRY:<b>知識</b>只有一個表示,處處使用' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- smell hunt
+  Viz.trace('#trace-smells', {
+    code: `
+data = {}
+errs = 0
+
+def go(path, flag=False, flag2=False):
+    global errs
+    f = open(path)
+    for l in f.readlines()[1:]:
+        p = l.strip().split(",")
+        try:
+            pr = float(p[2]); q = int(p[3])
+        except:
+            errs = errs + 1; continue
+        if p[4] == "paid":
+            data[p[0]]["rev"] += pr * q
+            if pr * q > 100:
+                data[p[0]]["fees"] += pr * q * 0.05
+            else:
+                data[p[0]]["fees"] += 2.5
+        elif p[4] == "refunded":
+            if pr * q > 100:   # same fee rule, again`,
+    varsLabel: '異味',
+    interval: 2000,
+    frames: [
+      { line: [1, 2, 5], vars: { 異味: '全域性可變狀態', 修復: '返回值 / 引數' }, caption: 'data 和 errs 位於模組級別,所以呼叫 go() 兩次會重複計數' },
+      { line: 4, vars: { 異味: '標誌引數 + 糟糕的名稱', 修復: 'build_report(path, hide_empty=…, show_buyers=…)' }, caption: 'flag 和 flag2 是什麼?不讀函式體,呼叫者根本看不出來' },
+      { line: 6, vars: { 異味: '資源洩漏', 修復: 'with open(path) as f:' }, caption: '檔案從未被關閉' },
+      { line: [8, 10, 13], vars: { 異味: '基本型別偏執', 修復: 'Sale dataclass、Status 列舉' }, caption: 'p[2]、p[3]、p[4]:行是裸列表,狀態是魔法字串,金額是 float' },
+      { line: [11, 12], vars: { 異味: '裸 except', 修復: 'except ValueError:' }, caption: '吞掉了每一種異常,包括拼寫錯誤和 KeyboardInterrupt' },
+      { line: [15, 16, 17, 18], vars: { 異味: '魔法數字', 修復: 'FEE_RATE、FLAT_FEE、FEE_THRESHOLD' }, caption: '0.05、2.5、100:它們是什麼,又由誰決定?' },
+      { line: [15, 16, 17, 18, 20], vars: { 異味: '重複的邏輯', 修復: '提取 fee_for(amount)' }, caption: '費用規則出現了兩次,每個分支一次。改了一處,忘了另一處。' },
+      { line: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], vars: { 異味: '長函式,層次混雜', 修復: '拆分階段:解析 → 計算 → 格式化' }, caption: '檔案 I/O、解析、校驗、定價、彙總、格式化:全在一個函數里' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- real quirks terminal
+  Viz.terminal('#term-quirks', {
+    title: 'zsh · /tmp/slides-13', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 ticket_report.py sales.csv', outHtml: 'E1 | Robotics Expo | tickets=4 | gross=50.0 | refunds=12.5 | <span class="y">fees=5.0</span> | net=32.5\nE2 | Jazz Night | tickets=6 | gross=270.0 | refunds=0 | fees=11.75 | net=258.25\nE3 | Poetry Slam | tickets=10 | gross=0 | refunds=0 | fees=0 | net=0\n<span class="y">E4 | Film Club | tickets=0 | gross=0 | refunds=0 | fees=0 | net=0</span>\nWARNING: 3 bad rows', caption: '怪異之處 1:E1 付了 $5.00 的費用:銷售時 $2.50,退款時又 $2.50。怪異之處 2:E4 之所以存在,只是因為一條“pending”行,而這條行<i>同時</i>還被計為壞行。' },
+      { cmd: 'python3 ticket_report.py sales.csv --hide-empty --buyers', out: 'E1 | Robotics Expo | tickets=4 | gross=50.0 | refunds=12.5 | fees=5.0 | net=32.5 | unique_buyers=1\nE2 | Jazz Night | tickets=6 | gross=270.0 | refunds=0 | fees=11.75 | net=258.25 | unique_buyers=2\nE3 | Poetry Slam | tickets=10 | gross=0 | refunds=0 | fees=0 | net=0 | unique_buyers=0\nWARNING: 3 bad rows', caption: '兩個標誌:隱藏沒有門票的活動,以及增加買家計數' },
+      { cmd: "python3 -c \"import ticket_report as t; t.go('sales.csv'); print(t.go('sales.csv')[0])\"", outHtml: 'E1 | Robotics Expo | <span class="r">tickets=8</span> | <span class="r">gross=100.0</span> | refunds=25.0 | fees=10.0 | net=65.0', caption: '怪異之處 3:在同一程序中呼叫兩次,每個數字都會翻倍。全域性的 <code>data</code> 字典從未被重置。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- pytest terminal
+  Viz.terminal('#term-pytest', {
+    title: 'zsh · /tmp/slides-13', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '原始檔案', cmd: 'python3 -m pytest -q test_characterization.py', outHtml: '....                                                         [100%]\n<span class="g">4 passed in 0.01s</span>' },
+      { comment: '一次性的“乾淨”重構之後', cmd: 'python3 -m pytest -q test_characterization.py', outHtml: `<span class="d">E   AssertionError: assert 'fees=5.0' in 'E1 | Robotics Expo | tickets=4 |
+      gross=50.00 | refunds=12.50 | fees=2.50 | net=35.00'</span>
+...
+=========================== short test summary info ============================
+<span class="r">FAILED</span> test_characterization.py::test_report_lines - AssertionError: assert [...
+<span class="r">FAILED</span> test_characterization.py::test_refunds_still_pay_fees - AssertionError...
+<span class="r">FAILED</span> test_characterization.py::test_pending_row_creates_phantom_event - Ass...
+<span class="r">FAILED</span> test_characterization.py::test_second_call_double_counts - AssertionEr...
+<span class="r">4 failed in 0.02s</span>`, caption: '真實輸出。這次重寫改變了四處可觀察的行為,而測試在評審之前就把每一處都抓住了。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- refactor steps
+  (() => {
+    const steps = ['固定測試', 'with open()', 'fee_for()', '常量', 'Sale dataclass', '解析階段', '區域性而非全域性'];
+    const frames = [];
+    for (let k = 0; k <= steps.length; k++) {
+      frames.push({
+        rows: [
+          { label: '步驟', cells: steps.map((s2, j) => ({ v: j + 1, sub: s2, cls: j < k ? 'ok' : j === k ? 'hl' : '' })) },
+          { label: 'pytest', cells: steps.map((_, j) => ({ v: j < k ? '4 ✓' : '' , cls: j < k ? 'ok' : '' })) },
+          { label: '提交', cells: steps.map((_, j) => ({ v: j < k ? '●' : '', cls: j < k ? 'blue' : '' })) },
+        ],
+        caption: k === 0 ? '先做計劃。每一步是一個提示詞、一次綠色的測試執行、一次提交。' : k === 6 ? '第 7 步是有意改變行為(不再重複計數),所以它是唯一需要修改測試的一步,放在它自己有標註的提交中。' : k === steps.length ? '七個小而便於評審的 diff。如果出了問題,用 <code>git revert</code> 回退其中一步,而不是整個重構。' : `第 ${k} 步:“${steps[k - 1]}” → 測試仍然通過 → 提交`,
+      });
+    }
+    frames[7].rows[1].cells[6] = { v: '4 ✓*', cls: 'hl', sub: '測試已更新' };
+    Viz.cells('#cells-steps', { frames, interval: 1300, cellWidth: 118 });
+  })();
+
+  // ---------------------------------------------------------------- extract function frames
+  (() => {
+    const esc = Viz.util.esc;
+    const block = (lines) => `<div class="lines-hl">${lines.map(([t, c]) => `<span class="${c || ''}">${esc(t) || ' '}</span>`).join('\n')}</div>`;
+    const before = [
+      ['if p[4] == "paid":'], ['    rev += pr * q'], ['    if pr * q > 100:', 'on'], ['        fees += pr * q * 0.05', 'on'], ['    else:', 'on'], ['        fees += 2.5', 'on'], ['elif p[4] == "refunded":'], ['    ref += pr * q'], ['    if pr * q > 100:', 'on'], ['        fees += pr * q * 0.05', 'on'], ['    else:', 'on'], ['        fees += 2.5', 'on'],
+    ];
+    const mid = [
+      ['def fee_for(amount):', 'new'], ['    if amount > 100:', 'new'], ['        return amount * 0.05', 'new'], ['    return 2.5', 'new'], [''],
+      ['if p[4] == "paid":'], ['    rev += pr * q'], ['    fees += fee_for(pr * q)', 'new'], ['elif p[4] == "refunded":'], ['    ref += pr * q'], ['    fees += fee_for(pr * q)   # 保留怪異行為', 'new'],
+    ];
+    const fin = [
+      ['FEE_THRESHOLD = 100', 'new'], ['PERCENT_FEE = 0.05', 'new'], ['FLAT_FEE = 2.5', 'new'], [''],
+      ['def fee_for(amount):'], ['    """服務費:超過 $100 收 5%,否則收固定的 $2.50。"""', 'new'], ['    if amount > FEE_THRESHOLD:', 'new'], ['        return amount * PERCENT_FEE', 'new'], ['    return FLAT_FEE', 'new'],
+    ];
+    Viz.frames('#frames-extract', {
+      interval: 2500,
+      frames: [
+        { html: block(before), caption: '之前:費用規則出現了兩次(已高亮)。要修改它,就得找到兩處。' },
+        { html: block(mid), caption: '提取 <code>fee_for(amount)</code>,並在兩個分支中呼叫它。測試:4 個通過。提交。' },
+        { html: block(fin), caption: '給魔法數字命名,並寫下一行“為什麼”。測試:4 個通過。提交。退款費用這個怪異之處沒有動:修復它是另一個單獨的決策。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- split phase graph
+  Viz.graph('#graph-phase', {
+    height: 300, interval: 1300, directed: true,
+    nodes: [
+      { id: 'csv', x: 90, y: 150, shape: 'db', w: 120, h: 70, label: 'sales.csv' },
+      { id: 'parse', x: 320, y: 150, shape: 'rect', w: 170, h: 70, label: 'parse()', sub: 'rows → list[Sale]' },
+      { id: 'compute', x: 580, y: 150, shape: 'rect', w: 180, h: 70, label: 'summarize()', sub: '純函式:Sales → Totals', cls: 'blue' },
+      { id: 'fmt', x: 840, y: 150, shape: 'rect', w: 170, h: 70, label: 'format()', sub: 'Totals → lines' },
+    ],
+    edges: [{ from: 'csv', to: 'parse' }, { from: 'parse', to: 'compute', label: 'list[Sale]' }, { from: 'compute', to: 'fmt', label: 'dict[id, Totals]' }],
+    frames: [
+      { caption: '三個階段,由普通資料連線' },
+      { nodes: { parse: 'current' }, packets: [{ from: 'csv', to: 'parse', label: 'text' }], caption: '只有 parse() 知道 CSV 的佈局。新的輸入格式?只有它需要改。' },
+      { nodes: { parse: '', compute: 'current' }, packets: [{ from: 'parse', to: 'compute', label: 'Sale(…)' }], caption: 'summarize() 是純函式:沒有檔案,沒有全域性變數。用一個三行的列表就能測試它,不需要 CSV。' },
+      { nodes: { compute: '', fmt: 'current' }, packets: [{ from: 'compute', to: 'fmt', label: 'Totals' }], caption: '只有 format() 知道輸出的佈局。要 JSON 輸出?新增 format_json();其餘部分不動。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- lint terminal (illustrative)
+  Viz.terminal('#term-lint', {
+    title: '示意 · ruff + mypy', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: 'ruff check ticket_report.py', outHtml: 'ticket_report.py:20:9: <span class="r">E741</span> Ambiguous variable name: `l`\nticket_report.py:28:9: <span class="r">E722</span> Do not use bare `except`\nFound 2 errors.' },
+      { cmd: 'mypy booking.py', outHtml: 'booking.py:14: <span class="r">error</span>: Item "None" of "Event | None" has\n  no attribute "remaining"  [union-attr]\nFound 1 error in 1 file (checked 1 source file)', caption: '型別檢查器在任何測試執行之前,就找出了缺失的“未找到活動”分支。示意輸出。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

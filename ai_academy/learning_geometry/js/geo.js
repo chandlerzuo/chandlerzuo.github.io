@@ -20,6 +20,9 @@
   const TAU = Math.PI * 2;
   const DEG = 180 / Math.PI;
 
+  // UI words: translated by js/i18n/<lang>.js when present (keyed by the English text).
+  const tx = (en, vars) => { const u = window.GEO_I18N && window.GEO_I18N.ui; let s = (u && u[en]) || en; if (vars) for (const k in vars) s = s.split('{' + k + '}').join(vars[k]); return s; };
+
   // ------------------------------------------------------------ svg helpers
   function mk(tag, attrs, parent) {
     const e = document.createElementNS(NS, tag);
@@ -34,8 +37,11 @@
     const vb = svg.viewBox && svg.viewBox.baseVal;
     const w = vb && vb.width ? vb.width : svg.clientWidth || 300, h = vb && vb.height ? vb.height : svg.clientHeight || 150;
     const x0 = vb ? vb.x : 0, y0 = vb ? vb.y : 0;
-    const fs = Math.max(9, Math.min(15, w * 0.026));
-    const t = mk('text', { x: x0 + w - fs * 0.5, y: y0 + h - fs * 0.45, class: 'wm', 'text-anchor': 'end', 'font-size': fs.toFixed(1), 'aria-hidden': 'true' }, parent || svg);
+    const fs = Math.max(9, Math.min(14, w * 0.024));
+    // The mark sits in its own thin strip below the drawing, so it never covers labels or points.
+    const strip = fs * 1.5;
+    svg.setAttribute('viewBox', [x0, y0, w, h + strip].join(' '));
+    const t = mk('text', { x: x0 + w - fs * 0.5, y: y0 + h + strip - fs * 0.4, class: 'wm', 'text-anchor': 'end', 'font-size': fs.toFixed(1), 'aria-hidden': 'true' }, parent || svg);
     t.setAttribute('style', 'fill:#475569;fill-opacity:.55;font-weight:700;pointer-events:none;user-select:none;stroke:#fff;stroke-opacity:.6;stroke-width:3px;paint-order:stroke;font-family:system-ui,sans-serif');
     t.textContent = WM_TEXT;
     return t;
@@ -201,7 +207,7 @@
         this.hit = mk('circle', { r: 20, class: 'hit' }, this.g);
         this.hit.setAttribute('tabindex', '0');
         this.hit.setAttribute('role', 'slider');
-        this.hit.setAttribute('aria-label', 'Point ' + (o.label || '') + '. Drag, or use arrow keys.');
+        this.hit.setAttribute('aria-label', tx('Point {label}. Drag, or use arrow keys.', { label: o.label || '' }));
         board._dragify(this);
       }
       if (o.label) {
@@ -503,7 +509,7 @@
       this.host = host;
       if (opts.title) { const t = document.createElement('div'); t.className = 'geo-title'; t.innerHTML = opts.title; host.appendChild(t); }
       const wrap = document.createElement('div'); wrap.className = 'geo-stage'; host.appendChild(wrap);
-      this.svg = mk('svg', { viewBox: `0 0 ${this.w} ${this.h}`, class: 'geo-svg', role: 'img', 'aria-label': opts.alt || 'Interactive diagram' }, wrap);
+      this.svg = mk('svg', { viewBox: `0 0 ${this.w} ${this.h}`, class: 'geo-svg', role: 'img', 'aria-label': opts.alt || tx('Interactive diagram') }, wrap);
       this.svg.style.maxWidth = (opts.maxWidth || this.w) + 'px';
       const defs = mk('defs', null, this.svg);
       const mkr = mk('marker', { id: this.uid + '-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
@@ -514,12 +520,12 @@
       watermark(this.svg, this.layers.top);
       this.readouts = document.createElement('div'); this.readouts.className = 'geo-readouts'; host.appendChild(this.readouts);
       this.toolbar = document.createElement('div'); this.toolbar.className = 'geo-tools'; host.appendChild(this.toolbar);
-      if (opts.reset !== false) this.button('↺ Reset', () => this.reset(), 'reset');
-      if (opts.shuffle) this.button('🎲 Shuffle', () => this.shuffle(), 'shuffle');
+      if (opts.reset !== false) this.button(tx('↺ Reset'), () => this.reset(), 'reset');
+      if (opts.shuffle) this.button(tx('🎲 Shuffle'), () => this.shuffle(), 'shuffle');
       this._raf = null;
       if (opts.hint !== false) {
         this._hintEl = document.createElement('div'); this._hintEl.className = 'geo-hint';
-        this._hintEl.textContent = opts.hint || '👆 Drag the glowing dots!';
+        this._hintEl.textContent = opts.hint || tx('👆 Drag the glowing dots!');
         wrap.appendChild(this._hintEl);
       }
       (window.Geo.boards = window.Geo.boards || []).push(this);
@@ -742,6 +748,6 @@
 
   window.Geo = Object.assign(G, {
     board: (el, o) => new Board(el, o),
-    Board, Point, Straight, Circle, Polygon, Angle, Text, Arc, Custom, COLORS, mk, set, watermark,
+    Board, Point, Straight, Circle, Polygon, Angle, Text, Arc, Custom, COLORS, mk, set, watermark, tx,
   });
 })();

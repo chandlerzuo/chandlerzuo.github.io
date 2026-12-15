@@ -1,0 +1,1359 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>09 · 計算機如何執行程式</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .stage-out { font-size: 30px; }
+  .stage-out .pipeline { margin-bottom: 10px; }
+  .stage-out pre { font-size: 0.5em; margin: 0; }
+  .stage-out pre code { max-height: 330px; overflow: auto; padding: 10px 14px; }
+  .stage-out .note { font-size: 0.55em; color: var(--muted); margin-top: 6px; }
+  .asm-cols pre code { max-height: 470px; font-size: 0.82em; }
+  .latbar { display: grid; grid-template-columns: 300px 1fr 230px; gap: 10px; align-items: center; font-size: 17px; margin: 5px 0; transition: opacity 300ms; }
+  .latbar .lb { text-align: right; font-weight: 600; }
+  .latbar .track { background: var(--surface); height: 22px; border-radius: 4px; position: relative; }
+  .latbar .fill { height: 100%; border-radius: 4px; background: var(--accent); transition: width 600ms ease-out; }
+  .latbar .hum { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .latbar.off { opacity: 0.12; }
+  .latbar.new .fill { background: var(--amber); }
+  .bitgrid .cell { min-width: 64px; }
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  #cells-cache .cell, #cells-cache .ptr { min-width: 60px; font-size: 16px; }
+  #cells-cache .cells-wrap { gap: 3px; }
+  .wheel text { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+  .wheel .slot { fill: #fff; stroke: #94a3b8; stroke-width: 2; }
+  .wheel .slot.neg { fill: var(--bad-soft); }
+  .wheel .slot.pos { fill: var(--ok-soft); }
+  .wheel .slot.cur { fill: #fde68a; stroke: var(--amber); stroke-width: 4; }
+  .wheel .bits { font-size: 12px; fill: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body data-footer="模組 09 · 計算機如何執行程式">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">單元 3 · 計算機系統 · 模組 09</div>
+  <h1>計算機如何執行程式</h1>
+  <p class="subtitle">程式碼<i>所說的</i>與機器<i>所做的</i></p>
+  <p class="meta">AI 輔助軟體開發 · 第 1 學期,第 10 周</p>
+  <aside class="notes">本模組開啟單元 3。今天的一切都關乎原始碼與機器之間的差距:表示方式、記憶體和執行。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>08</b><small>演算法</small></div>
+    <div class="on"><b>09</b><small>執行</small></div>
+    <div><b>10</b><small>作業系統</small></div>
+    <div><b>11</b><small>併發</small></div>
+    <div><b>12</b><small>網路</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <div>
+      <h4>今天</h4>
+      <ol class="smaller">
+        <li>位、位元組與進位制</li>
+        <li>整數與溢位</li>
+        <li>浮點數</li>
+        <li>文本:Unicode 與 UTF-8</li>
+        <li>記憶體層次結構</li>
+        <li>從原始碼到執行的程式</li>
+        <li>棧、堆與垃圾回收</li>
+        <li>時間也是資料</li>
+      </ol>
+    </div>
+    <div>
+      <div class="callout smaller">本講義中的每個終端演示都是在 ARM64 Mac(Apple clang 21、Python 3.12、Node 20)上捕獲的<b>真實輸出</b>。你的數字可能略有不同;但道理不會變。</div>
+      <div class="callout smaller">動畫控制元件:<b>▶</b> 播放,<b>▶|</b> 單步。鍵盤:<code>]</code> 單步,<code>[</code> 後退,<code>\</code> 播放/暫停。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>為什麼這很重要</h2>
+  <div class="cols c3" style="margin-top:10px">
+    <div class="card fragment"><h4>阿麗亞娜 5 號,1996 年</h4>一個 64 位浮點數被轉換成了裝不下它的 16 位整數。火箭在發射後 37 秒自毀。</div>
+    <div class="card fragment"><h4>$0.30000000000000004</h4>購物車、發票和賬本差了零點幾分錢,累積起來就是真金白銀。</div>
+    <div class="card fragment"><h4>會變的 ID</h4>一個 64 位使用者 ID 被 JavaScript 解析後,悄悄變成了一個<i>不同的</i>數。</div>
+  </div>
+  <div class="cols" style="margin-top:14px">
+    <div class="card fragment"><h4>看起來一樣的字串</h4>“José” ≠ “José”:畫素相同,位元組不同。重複的賬號和失敗的查詢。</div>
+    <div class="card fragment"><h4>100 倍的懸崖</h4>服務一直很快,直到資料不再能放進記憶體,然後吞吐量崩潰。</div>
+  </div>
+  <p class="fragment smaller" style="margin-top:14px"><b>這些缺陷在原始碼裡都看不出來。</b>AI 助手是在“所說”的層面上寫程式碼的,並且用 <code>1.0</code> 和 <code>"hello"</code> 這樣的友好數值來測試。</p>
+  <aside class="notes">給初學者的術語:浮點數 = 以二進位制儲存的帶小數點的數;整數 = 整數;解析 = 讀取文本並把它轉換成值;JavaScript 是在網頁瀏覽器中執行的語言;‘記憶體’指 RAM,即計算機快速的工作儲存;‘原始碼’是程式設計師寫的文本。</aside>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>轉換</b>二進位制、十進位制和十六進位制;解釋定寬整數</li>
+    <li><b>預測</b>整數溢位,以及它在 Python、JavaScript、C/Java 和資料庫中有何不同</li>
+    <li><b>解釋</b> IEEE 754 浮點數,達到能預測舍入誤差的程度;為金額和 ID 選擇型別</li>
+    <li><b>解釋</b> Unicode、UTF-8 和規範化,以及文本處理會在哪裡出問題</li>
+    <li><b>使用</b>延遲層次結構(快取、RAM、SSD、網路)來估算效能</li>
+    <li><b>描述</b>編譯、解釋、位元組碼、JIT,以及棧與堆</li>
+    <li><b>解釋</b>垃圾回收,並診斷帶垃圾回收的語言中的洩漏</li>
+    <li><b>正確處理</b>時間:UTC、時區、掛鐘與單調時鐘</li>
+  </ul>
+</section>
+
+<!-- ============================================================ BITS -->
+<section class="section-slide">
+  <h2>1 · 位、位元組與進位制</h2>
+  <p>一切都是數字。數字就是位。</p>
+</section>
+
+<section>
+  <h2>二進位制是基數為 2 的位值</h2>
+  <p class="smaller">每一位的權值是它右邊一位的兩倍。開啟某些位,觀察數值的變化。</p>
+  <div id="cells-binary" class="bitgrid"></div>
+  <aside class="notes">和十進位制的位值(個、十、百)是同樣的思路,只不過用的是 2 的冪。8 位 = 1 位元組 = 256 個值(0 到 255)。給初學者的術語:位是一個二進位制數字,0 或 1(一個關或開的開關);位元組是 8 位。‘基數為 2’表示每一位的權值是 2 的冪,就像基數為 10 用的是 10 的冪。</aside>
+</section>
+
+<section>
+  <h2>十六進位制:每個數字 4 位</h2>
+  <div class="cols w60">
+    <div id="cells-hex" class="bitgrid"></div>
+    <div class="smaller">
+      <p>一個十六進位制數字 = 恰好 4 位,所以一個位元組 = 兩個十六進位制數字:<code>0xff</code> = 255。</p>
+      <p>你會在顏色(<code>#ff8800</code>)、記憶體地址、雜湊、UUID 和位元組轉儲中見到十六進位制。</p>
+      <table class="smaller">
+        <tr><th>位數</th><th>取值個數</th><th>≈</th></tr>
+        <tr><td>2¹⁰</td><td>1,024</td><td>10³(千)</td></tr>
+        <tr><td>2²⁰</td><td>1,048,576</td><td>10⁶(兆)</td></tr>
+        <tr><td>2³⁰</td><td>≈ 1.07 × 10⁹</td><td>10⁹(吉)</td></tr>
+        <tr><td>2³²</td><td>≈ 4.3 × 10⁹</td><td>“43 億”</td></tr>
+        <tr><td>2⁶⁴</td><td>≈ 1.8 × 10¹⁹</td><td></td></tr>
+      </table>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:十六進位制(基數為 16)使用數字 0-9 和 a-f;記憶體地址 = 記憶體中某個位置的編號;雜湊 = 資料的定長指紋;UUID = 很長的、看似隨機的唯一 ID;‘kilo/mega/giga’分別是千/百萬/十億。</aside>
+</section>
+
+<!-- ============================================================ INTEGERS -->
+<section class="section-slide">
+  <h2>2 · 整數與溢位</h2>
+  <p>固定寬度意味著固定範圍</p>
+</section>
+
+<section>
+  <h2>定寬整數</h2>
+  <p class="smaller"><i>k</i> 位<b>無符號</b>整數的範圍是 $0 \ldots 2^k - 1$。<i>k</i> 位<b>有符號</b>整數(補碼)的範圍是 $-2^{k-1} \ldots 2^{k-1} - 1$。</p>
+  <table>
+    <tr><th>型別</th><th>位數</th><th>有符號範圍</th><th>典型用途</th></tr>
+    <tr><td><code>int8</code> / byte</td><td>8</td><td>−128 … 127</td><td>原始位元組、畫素</td></tr>
+    <tr><td><code>int16</code></td><td>16</td><td>−32,768 … 32,767</td><td>音訊取樣(以及阿麗亞娜 5 號的致命轉換)</td></tr>
+    <tr><td><code>int32</code></td><td>32</td><td>−2,147,483,648 … 2,147,483,647</td><td>Java/C# 的 <code>int</code>、許多 SQL <code>INTEGER</code></td></tr>
+    <tr><td><code>int64</code></td><td>64</td><td>≈ ±9.2 × 10¹⁸</td><td>Java 的 <code>long</code>、<code>BIGINT</code>、以 ns 計的時間戳</td></tr>
+  </table>
+  <div class="callout warn smaller fragment">對每個計數器、ID 和列都要問:<b>“五年後最大值是多少?”</b>2³¹ 毫秒只有 <b>24.9 天</b>。</div>
+  <aside class="notes">給初學者的術語:‘定寬’= 這個數始終恰好使用那麼多位,所以存在最大值和最小值;有符號 = 可以為負;無符號 = 從零開始向上;BIGINT/INTEGER 是資料庫的列型別(資料庫儲存有組織的記錄;模組 15);‘ns’= 納秒,十億分之一秒。</aside>
+</section>
+
+<section>
+  <h2>補碼:負數是如何儲存的</h2>
+  <p class="smaller">取負:<b>翻轉每一位,然後加 1</b>。最高位的權值是 $-2^{k-1}$,而不是 $+2^{k-1}$。</p>
+  <div id="cells-twos" class="bitgrid"></div>
+  <aside class="notes">Python 可以驗證:bin(-5 &amp; 0xFF) 是 0b11111011。妙處在於:同一個加法器電路對有符號數和無符號數都適用。你在工作中從不需要手工做這件事,但它解釋了為什麼溢位會迴繞成一個很大的負數。</aside>
+</section>
+
+<section>
+  <h2>溢位會迴繞</h2>
+  <div class="cols w60 middle">
+    <div id="wheel"></div>
+    <div class="smaller">
+      <p>一個 4 位有符號整數只有 16 個位置:−8 … 7。給最大值加 1,就落到最小值上。</p>
+      <p>32 位:<code>2,147,483,647 + 1 → −2,147,483,648</code>。</p>
+      <div class="callout bad">在 C/C++ 中,有符號溢位是<b>未定義行為</b>:編譯器可以假定它永遠不會發生,並把你的邊界檢查最佳化掉。</div>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:溢位 = 結果對於可用的位數來說太大;‘未定義行為’= 語言對會發生什麼不作任何承諾;編譯器是把原始碼翻譯成機器指令的程式(第 30-33 頁幻燈片)。</aside>
+</section>
+
+<section>
+  <h2>演示:跨語言的溢位</h2>
+  <div id="term-int"></div>
+  <aside class="notes">都是真實輸出。ctypes 在 Python 中模擬 C 的定寬型別。Node 的例子是經典案例:JSON.parse 把 64 位 ID 變成浮點數,並悄悄把它舍入到相鄰的偶數。給初學者的術語:ctypes = 一個提供 C 風格定長數字的 Python 模組;Node 是在瀏覽器之外執行 JavaScript 的程式;JSON 是在程式之間傳送結構化資料的文本格式。</aside>
+</section>
+
+<section>
+  <h2>同一個數,不同的語言</h2>
+  <table class="smaller">
+    <tr><th>語言/系統</th><th>整數行為</th></tr>
+    <tr><td>Python</td><td>任意精度。永不溢位;只是會變慢。</td></tr>
+    <tr><td>JavaScript</td><td>數字是 64 位浮點數。僅在 $2^{53} - 1$ = 9,007,199,254,740,991 以內是精確的。超出之後,精度悄悄丟失。</td></tr>
+    <tr><td>Java、C#、Go</td><td>固定寬度;溢位時迴繞。</td></tr>
+    <tr><td>C / C++</td><td>有符號溢位是未定義行為。</td></tr>
+    <tr><td>SQL 資料庫</td><td><code>INTEGER</code> 通常是 32 位;過大的值會報錯或被截斷,取決於設定。</td></tr>
+  </table>
+  <div class="callout smaller fragment">多語言系統會繼承<b>最弱</b>的一環。Python 後端 + JavaScript 前端 = 53 位的 ID,除非你<b>把大 ID 作為字串傳送</b>(Twitter 正是為此增加了 <code>id_str</code>)。</div>
+  <aside class="notes">給初學者的術語:後端是伺服器端的程式;前端是使用者看到的部分,這裡指瀏覽器中的部分;‘把 ID 作為字串傳送’是指給它們加上引號,使它們被當作文本而不是數字。</aside>
+</section>
+
+<!-- ============================================================ FLOATS -->
+<section class="section-slide">
+  <h2>3 · 浮點數</h2>
+  <p>基數為 2 的科學記數法,有 53 位精度</p>
+</section>
+
+<section>
+  <h2>64 位浮點數的結構</h2>
+  <p class="smaller">$\text{value} = (-1)^{\text{sign}} \times 1.\text{fraction}_2 \times 2^{\text{exponent} - 1023}$。這是 <code>0.1</code> 的真實位模式:</p>
+  <div id="cells-floatbits"></div>
+  <aside class="notes">這些位來自 struct.pack('>d', 0.1)。指數 01111111011 = 1019,減去偏置 1023 = -4。小數部分是迴圈的 1001 1001 1001 …,在末尾被舍入(…1010)。這種舍入就是 0.1 並不精確等於 0.1 的原因。Python:(0.1).hex() = 0x1.999999999999ap-4。給初學者的術語:IEEE 754 是定義幾乎所有計算機如何儲存帶小數點的數的標準;符號、指數和小數部分是三個組成部分,就像基數為 2 的科學記數法(1.5 x 10^3);‘偏置’是加到指數上的固定偏移量。</aside>
+</section>
+
+<section>
+  <h2>為什麼 0.1 無法精確</h2>
+  <p class="smaller">把小數轉換成二進位制,方法是反覆乘以 2:整數部分就是下一位。對於 0.1,這個模式會<b>永遠迴圈</b>,就像十進位制中 1/3 = 0.333…。</p>
+  <div id="cells-tenth"></div>
+</section>
+
+<section>
+  <h2>浮點數之間的間隔隨大小增長</h2>
+  <p class="smaller">每一對相鄰的 2 的冪之間只有 2⁵² 個浮點數。相鄰兩個數之間的間隔(一個“ulp”)每過一個 2 的冪就翻倍。</p>
+  <div id="plot-ulp"></div>
+  <aside class="notes">在 1e16 處,相鄰雙精度數之間的間隔是 2,所以 1e16 + 1 會舍入回 1e16。這也是為什麼在 JavaScript 中大於 2^53 的整數不精確:間隔超過了 1。給初學者的術語:ulp = ‘最後一位的單位’,即一個浮點數與下一個之間的間隔;數字越大,間隔越大,所以大的浮點數無法表示每一個整數。</aside>
+</section>
+
+<section>
+  <h2>演示:真實 Python 中的浮點數</h2>
+  <div id="term-float"></div>
+</section>
+
+<section>
+  <h2>金額:絕不用浮點數</h2>
+  <div class="cols">
+    <div id="term-money"></div>
+    <div class="smaller">
+      <ul>
+        <li>儲存<b>整數最小貨幣單位</b>(分)或<b>十進位制型別</b>(<code>Decimal</code>、SQL 的 <code>NUMERIC</code>)</li>
+        <li>要顯式確定<b>舍入規則</b>:四捨五入?銀行家舍入?按行還是按訂單?</li>
+        <li>注意:<code>round(2.675, 2) == 2.67</code>,因為 2.675 實際上是 2.67499999…</li>
+      </ul>
+      <div class="callout ok">浮點數適用於<b>測量值</b>:統計、圖形、機器學習、感測器資料。也就是任何可以接受微小相對誤差的場合。</div>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:最小貨幣單位 = 最小的貨幣單位(分);Decimal / SQL NUMERIC 精確地儲存十進位制數字;銀行家舍入把恰好一半的情形舍入到最近的偶數位;四捨五入(half-up)把 .5 向上進位。</aside>
+</section>
+
+<section>
+  <h2>浮點數的規則</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li><b>永遠不要用 <code>==</code> 比較。</b>使用 <code>math.isclose(a, b, rel_tol=1e-9)</code>。</li>
+      <li><b>永遠不要用浮點數儲存金額。</b></li>
+      <li><b>小心大數加小數。</b><code>1e16 + 1 == 1e16</code>。對長序列求和用 <code>math.fsum</code>。</li>
+      <li><b>特殊值:</b><code>inf</code>、<code>-inf</code>、<code>NaN</code>。</li>
+    </ol>
+    <div class="callout bad smaller">
+      <b>NaN 會傳染,並且會破壞相等性。</b><br>
+      <code>NaN != NaN</code> 為 <code>True</code>,所以排序、去重、集合成員判斷和 <code>==</code> 檢查都會出錯(模組 08 展示了排序返回亂序結果)。JSON 根本無法表示 NaN 或 inf;許多編碼器會輸出無效的 JSON。
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:NaN = ‘非數字’;inf = 無窮大;去重 = 移除重複項;集合是不保留重複項的一組元素。</aside>
+</section>
+
+<!-- ============================================================ TEXT -->
+<section class="section-slide">
+  <h2>4 · 文本:Unicode 與 UTF-8</h2>
+  <p>文本也是數字</p>
+</section>
+
+<section>
+  <h2>碼點 → 位元組</h2>
+  <p class="smaller">Unicode 給每個字元分配一個數字(<b>碼點</b>)。UTF-8 把它編碼為 1–4 個位元組。真實的 <code>.encode('utf-8')</code> 輸出:</p>
+  <div id="cells-utf8"></div>
+  <aside class="notes">給初學者的術語:Unicode 是給每個字元分配一個數字(碼點)的列表;UTF-8 是把這些數字轉換成 1-4 個位元組以便儲存的規則;ASCII 是舊的、僅限英文的子集。</aside>
+</section>
+
+<section>
+  <h2>UTF-8 如何打包一個碼點</h2>
+  <p class="smaller">字首位說明後面跟著幾個位元組。編碼 <b>é</b> = U+00E9:</p>
+  <div id="cells-utf8bits" class="bitgrid"></div>
+  <aside class="notes">ASCII 仍佔 1 個位元組(0xxxxxxx),這就是為什麼純英文文本在 ASCII 和 UTF-8 中是相同的。後續位元組總是以 10 開頭,這就是為什麼在中間截斷會產生無效序列。給初學者的術語:‘後續位元組’= 多位元組字元中跟在後面的位元組;‘無效序列’= 無法解碼成任何字元的位元組。</aside>
+</section>
+
+<section>
+  <h2>演示:文本在哪裡出問題</h2>
+  <div id="term-text"></div>
+</section>
+
+<section>
+  <h2>文本陷阱小結</h2>
+  <table class="tiny">
+    <tr><th>問題</th><th>示例</th><th>修復</th></tr>
+    <tr><td>位元組與字元</td><td>“é”是 2 個位元組;一個 10 <i>位元組</i>的列放不下 10 個帶重音的字元</td><td>清楚你指的是哪種限制</td></tr>
+    <tr><td>什麼是“字元”?</td><td><code>len("👍🏽") == 2</code>;JS 中 <code>"😀".length === 2</code></td><td>對面向用戶的限制,按字形簇計數</td></tr>
+    <tr><td>規範化</td><td>U+00E9 與“e”+ U+0301:看起來一樣,<code>==</code> 為 False</td><td>對識別符號使用 <code>unicodedata.normalize("NFC", s)</code></td></tr>
+    <tr><td>大小寫</td><td><code>"ß".upper() == "SS"</code>;土耳其語不帶點的 ı</td><td>匹配時使用 <code>str.casefold()</code></td></tr>
+    <tr><td>亂碼(Mojibake)</td><td>“cafÃ©”:把 UTF-8 當作 Latin-1 讀取</td><td>始終傳入 <code>encoding="utf-8"</code></td></tr>
+    <tr><td>截斷</td><td>在字元中間切斷位元組 → 無效的 UTF-8</td><td>截斷字元,而不是位元組</td></tr>
+    <tr><td>形似字元</td><td>使用者名稱中西里爾字母“а”與拉丁字母“a”</td><td>安全問題(模組 18)</td></tr>
+  </table>
+  <aside class="notes">給初學者的術語:規範化 = 把同一文本的等價寫法轉換成一種標準形式;casefold = 對所有語言都正確處理的不區分大小寫比較;字形簇 = 使用者看作一個字元的東西;亂碼 = 用錯誤的編碼解碼產生的混亂文本;Latin-1 是一種較舊的單位元組編碼;同形異義字元 = 形似字元。</aside>
+</section>
+
+<!-- ============================================================ MEMORY HIERARCHY -->
+<section class="section-slide">
+  <h2>5 · 記憶體層次結構</h2>
+  <p>計算很便宜。取資料不便宜。</p>
+</section>
+
+<section>
+  <h2>每個工程師都應該知道的延遲數字</h2>
+  <p class="smaller">對數刻度。大致的數量級;真實數字因硬體而異。右列:如果 1 ns 是 1 秒。</p>
+  <div id="lat-bars"></div>
+  <aside class="notes">慢慢逐步展示。從 RAM 到網路的跳躍是日常工作中最重要的:一次跨區域呼叫的代價相當於大約一百萬次 RAM 訪問。給初學者的術語:延遲 = 一次操作花多長時間;暫存器和快取 = CPU(執行指令的晶片)內部或旁邊微小而極快的記憶體;RAM = 主存;SSD = 固態硬碟,用於檔案的快閃記憶體儲存;NVMe = 一種快速的 SSD 連線;‘資料中心’= 一座裝滿伺服器的建築;µs = 百萬分之一秒,ms = 千分之一秒。</aside>
+</section>
+
+<section>
+  <h2>快取按行載入記憶體</h2>
+  <p class="smaller">CPU 一次取一整條<b>快取行</b>(大多數 x86 晶片為 64 位元組,Apple M 系列為 128 位元組)。相鄰的資料是免費的。</p>
+  <div id="cells-cache"></div>
+  <aside class="notes">給初學者的術語:快取行是 CPU 一次載入的記憶體塊;‘快取未命中’是指資料不在快速快取中,必須從較慢的 RAM 取;x86 和 Apple M 系列是兩種 CPU 家族。</aside>
+</section>
+
+<section>
+  <h2>演示:同樣的工作,不同的順序</h2>
+  <div class="cols w60">
+    <div id="term-locality"></div>
+    <div class="smaller">
+      <p>用兩種方式對一個 4096 × 4096 的整數網格(64 MB)求和。加法相同,結果相同。</p>
+      <p><b>按行順序</b>是順序地遍歷記憶體。<b>按列順序</b>每一步跳 16 KB,所以幾乎每次訪問都是快取未命中。</p>
+      <p class="good">相差約 10 倍,純粹來自記憶體佈局。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>你真正會用到的結論</h2>
+  <div class="cols c3">
+    <div class="card"><h4>區域性性很重要</h4>連續的陣列勝過追著指標跑的結構(連結串列、由小物件組成的樹),比大 O 所暗示的要常見得多(模組 07)。</div>
+    <div class="card"><h4>能否放進記憶體是一道懸崖</h4>工作集在 RAM 中:很快。溢位到磁碟(交換):吞吐量可能崩潰 100 倍。</div>
+    <div class="card"><h4>網路最慢</h4>批次處理網路呼叫。迴圈裡的資料庫查詢是 AI 寫的程式碼中最常見的效能缺陷。</div>
+  </div>
+  <div id="plot-cliff"></div>
+  <aside class="notes">給初學者的術語:連續 = 並排存放;追著指標跑 = 跟隨散落在記憶體各處的引用;連結串列和樹 = 由相互指向的小物件構成的資料結構(模組 07);工作集 = 程式正在使用的資料;交換 = 當 RAM 滿時作業系統把記憶體移到磁碟(模組 10)。</aside>
+</section>
+
+<!-- ============================================================ EXECUTION -->
+<section class="section-slide">
+  <h2>6 · 從原始碼到執行的程式</h2>
+  <p>CPU 只執行機器碼</p>
+</section>
+
+<section>
+  <h2>通往機器碼的三條路</h2>
+  <table class="smaller">
+    <tr><th></th><th>提前編譯</th><th>解釋執行(位元組碼虛擬機器)</th><th>JIT 編譯</th></tr>
+    <tr><td>示例</td><td>C、C++、Rust、Go</td><td>CPython、Ruby</td><td>Java(JVM)、JavaScript(V8)、PyPy</td></tr>
+    <tr><td>何時翻譯</td><td>執行之前</td><td>翻譯成位元組碼,然後一次一條指令地執行</td><td>先解釋執行,熱點程式碼在執行時編譯</td></tr>
+    <tr><td>速度</td><td>一開始就很快</td><td>在緊湊迴圈中常常慢 10–100 倍</td><td><b>預熱後</b>很快</td></tr>
+    <tr><td>能發現的錯誤</td><td>很多在編譯期</td><td>在執行時</td><td>取決於語言</td></tr>
+    <tr><td>可移植性</td><td>每個平臺都要重新構建(ARM 與 x86)</td><td>虛擬機器能執行的地方就能執行</td><td>虛擬機器能執行的地方就能執行</td></tr>
+  </table>
+  <aside class="notes">給初學者的術語:機器碼 = CPU 執行的二進位制指令;AOT = 在執行之前編譯成機器碼;VM(虛擬機器)= 模擬一臺簡單計算機來執行位元組碼的程式;位元組碼 = 給那臺虛擬機器的緊湊指令;JIT = ‘即時’,在執行時編譯;CPython 是標準的 Python;JVM 執行 Java;V8 在 Chrome 中執行 JavaScript;ARM 和 x86 是需要不同機器碼的 CPU 家族。</aside>
+</section>
+
+<section>
+  <h2>演示:C 的流水線,逐階段展示</h2>
+  <div id="frames-c" class="stage-out"></div>
+  <aside class="notes">這裡的每個輸出都是真實的:clang -E、-O0 下的 clang -S、對目標檔案使用 nm,以及執行連結後的二進位制檔案。逐步展示,並指出每個階段增加了什麼。給初學者的術語:clang 是一個 C 編譯器;各階段是:預處理(貼上 #include 的檔案、展開宏)、編譯成彙編(人類可讀的機器指令)、彙編成目標檔案(單個原始檔的機器碼,對外部引用留有空缺),以及連結(把目標檔案和庫連線成一個可執行的程式)。符號是目標檔案中函式或變數的名字。</aside>
+</section>
+
+<section>
+  <h2>最佳化器做了什麼</h2>
+  <div class="cols asm-cols">
+    <div>
+      <h4>-O0:逐字翻譯</h4>
+<pre><code class="language-x86asm" data-trim>
+_scaled_sum:
+	sub	sp, sp, #16
+	str	w0, [sp, #12]     ; n -> stack
+	str	wzr, [sp, #8]     ; total = 0
+	mov	w8, #1
+	str	w8, [sp, #4]      ; i = 1
+	b	LBB0_1
+LBB0_1:                   ; loop test
+	ldr	w8, [sp, #4]
+	ldr	w9, [sp, #12]
+	subs	w8, w8, w9
+	b.gt	LBB0_4
+	b	LBB0_2
+LBB0_2:                   ; total += i * 3
+	ldr	w8, [sp, #4]
+	mov	w9, #3
+	mul	w9, w8, w9
+	ldr	w8, [sp, #8]
+	add	w8, w8, w9
+	str	w8, [sp, #8]
+	b	LBB0_3
+LBB0_3:                   ; i++
+	ldr	w8, [sp, #4]
+	add	w8, w8, #1
+	str	w8, [sp, #4]
+	b	LBB0_1
+LBB0_4:
+	ldr	w0, [sp, #8]
+	add	sp, sp, #16
+	ret
+</code></pre>
+    </div>
+    <div>
+      <h4>-O2:迴圈消失了</h4>
+<pre><code class="language-x86asm" data-trim>
+_scaled_sum:
+	subs	w8, w0, #1
+	b.lt	LBB0_2            ; n &lt; 1 -> return 0
+	mov	w9, #6
+	sub	w10, w0, #2
+	umull	x8, w8, w10
+	lsr	x8, x8, #1
+	add	w8, w8, w8, lsl #1
+	madd	w8, w0, w9, w8
+	sub	w0, w8, #3
+	ret
+LBB0_2:
+	mov	w0, #0
+	ret
+</code></pre>
+      <div class="callout smaller">編譯器識別出了 $\sum_{i=1}^{n} 3i$,並用一個閉式公式替換了迴圈:<b>O(n) 變成了 O(1)</b>。這是 ARM64 彙編;-O0 清單中 <code>;</code> 之後的註釋是我們加的,指令是真實的。</div>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:彙編 = 機器指令的可讀文本形式;-O0 和 -O2 是編譯器標誌,分別表示‘不最佳化’和‘最佳化’;暫存器(w8、w9、x8)是 CPU 裡微小的、有名字的儲存槽;這裡的棧是呼叫棧(第 43 頁幻燈片);‘閉式公式’= 取代迴圈的直接計算。</aside>
+</section>
+
+<section>
+  <h2>連結器把各部分連線起來</h2>
+  <p class="smaller"><code>nm</code> 顯示每個目標檔案的符號:<b>T</b> = 在此處定義,<b>U</b> = 未定義,需要從別處獲得。</p>
+  <div id="graph-link"></div>
+  <aside class="notes">給初學者的術語:連結器通過把每個‘未定義’的符號與它被定義的位置匹配,把目標檔案和庫連線成一個程式;庫是別人寫的一捆可複用程式碼。</aside>
+</section>
+
+<section>
+  <h2>演示:連結失敗時</h2>
+  <div id="term-link"></div>
+  <div class="callout ai smaller">當 AI 說“加上這個函式”,而你得到 <code>Undefined symbols</code> 或 <code>undefined reference</code> 時,程式碼其實編譯通過了。是某個檔案或庫沒有被包含進構建。這是構建配置問題,不是程式碼缺陷。</div>
+</section>
+
+<section>
+  <h2>演示:Python 的流水線</h2>
+  <div id="frames-py" class="stage-out"></div>
+  <aside class="notes">來自 python3.12 的真實輸出:python -m tokenize、帶 indent=2 的 ast.dump,以及 dis.dis。CPython 會把位元組碼快取在 __pycache__/*.pyc 檔案中。給初學者的術語:tokenize = 把源文本拆分成詞和符號;解析器構建一棵樹(AST,抽象語法樹)來展示它們如何巢狀;dis(反組譯器)列印位元組碼;.pyc 檔案是快取的位元組碼;__pycache__ 是 Python 存放它們的資料夾。</aside>
+</section>
+
+<section>
+  <h2><code>total += i * 3</code> 的語法樹</h2>
+  <p class="smaller">解析器把 token 轉換成一棵樹。運算子優先順序(先乘後加)現在是<b>結構</b>,而不是文本。</p>
+  <div id="graph-ast"></div>
+</section>
+
+<section>
+  <h2>直譯器是一臺棧式機器</h2>
+  <p class="smaller">逐步展示 <code>total += i * 3</code> 的真實位元組碼,其中 <code>total = 3</code>、<code>i = 2</code>。每條指令都會對<b>值棧</b>做壓入或彈出。</p>
+  <div id="trace-bytecode"></div>
+  <aside class="notes">這些指令中的每一條都要經過直譯器的主迴圈:取操作碼、分派、在執行時檢查型別、分配結果物件。這種逐條指令的開銷就是純 Python 迴圈很慢的原因。給初學者的術語:‘棧式機器’維護一摞值:指令把值壓入棧再彈出;這一摞是‘值棧’,與呼叫棧不同。</aside>
+</section>
+
+<section>
+  <h2>為什麼純 Python 迴圈很慢</h2>
+  <div class="cols w60">
+    <div id="term-numpy"></div>
+    <div class="smaller">
+      <p>同樣是對 1000 萬個整數求和。Python 迴圈每次迭代要執行約 6 條位元組碼指令,每條都帶有型別檢查和物件分配。</p>
+      <p>NumPy 對一個由原始 64 位整陣列成的連續陣列執行一個編譯好的 C 迴圈。</p>
+      <div class="callout ai">AI 很樂意對 10⁸ 個元素寫純 Python 迴圈。要向量化(NumPy),或把工作移到資料庫中。</div>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:NumPy 是一個用 C 寫成的快速陣列運算庫;‘向量化’= 一次性對整個陣列做運算;分配 = 為新物件預留記憶體。</aside>
+</section>
+
+<section>
+  <h2>JIT 編譯(示意)</h2>
+  <p class="smaller">像 V8 這樣的 JavaScript 引擎先解釋執行,統計程式碼執行的頻率,再根據看到的型別對<b>熱點</b>函式進行帶最佳化的編譯。</p>
+  <div id="graph-jit"></div>
+  <div class="callout smaller">這就是為什麼基準測試需要<b>預熱執行</b>(模組 06):前一千次呼叫測量的是直譯器,而不是最佳化後的程式碼。</div>
+  <aside class="notes">給初學者的術語:‘熱點’程式碼執行得非常頻繁;預熱 = JIT 最佳化之前的早期階段;基準測試 = 計時測試。</aside>
+</section>
+
+<section>
+  <h2>靜態型別與動態型別</h2>
+  <div class="cols">
+    <div class="smaller">
+      <p><b>靜態</b>(Java、Go、Rust、TypeScript):型別在執行<b>之前</b>檢查。</p>
+      <p><b>動態</b>(Python、JavaScript):型別在<b>執行時</b>、也就是出錯的那一行執行時才檢查。可能是在生產環境中。</p>
+      <p>Python 的<b>型別提示</b> + 檢查器(<code>mypy</code>、<code>pyright</code>)讓你免費獲得靜態檢查。</p>
+    </div>
+    <div>
+<pre><code class="language-python" data-trim>
+def total_cents(prices: list[int]) -> int:
+    return sum(prices)
+
+# An AI "fix" elsewhere in the codebase:
+total_cents([19.99, 5.00])
+# A type checker flags this before it runs:
+# list[float] is not list[int]
+</code></pre>
+      <div class="callout ok smaller">對於 AI 生成的程式碼,型別檢查器是<b>免費的自動評審員</b>。在 CI 中把它開啟(模組 20)。</div>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:型別 = 值的種類(數字、文本、列表);型別提示是一個可選的標註,如 x: int;mypy 和 pyright 是不執行程式碼就讀取程式碼並報告型別不匹配的工具;CI(持續整合,模組 20)會對每次改動自動執行檢查。</aside>
+</section>
+
+<!-- ============================================================ STACK & HEAP -->
+<section class="section-slide">
+  <h2>7 · 棧、堆與垃圾回收</h2>
+  <p>你的變數究竟存在哪裡</p>
+</section>
+
+<section>
+  <h2>棧幀與堆物件</h2>
+  <p class="smaller">在 Python 中,變數是棧上的<b>名字</b>,繫結到堆上物件的<b>引用</b>。</p>
+  <div id="graph-stackheap"></div>
+  <aside class="notes">棧很小(每個執行緒 1–8 MB)、很快,並且在函式返回時自動釋放。堆存放所有生命週期不與單次呼叫繫結的東西。注意 y = x 複製的是引用,而不是列表。這就是別名(模組 07)。真實的 Python 輸出:執行 y.append(4) 之後,x 是 [1, 2, 3, 4]。給初學者的術語:棧 = 為每個執行中函式呼叫的區域性變數準備的快速記憶體,返回時自動釋放;堆 = 存放生命週期更長的物件的記憶體;引用 = 指明物件位置的指標;執行緒 = 程式中一條獨立的執行線(模組 11);別名 = 同一個物件的兩個名字。</aside>
+</section>
+
+<section>
+  <h2>誰來釋放堆記憶體?</h2>
+  <table class="smaller">
+    <tr><th>策略</th><th>語言</th><th>方式</th><th>失敗模式</th></tr>
+    <tr><td>手動</td><td>C</td><td><code>malloc</code> / <code>free</code></td><td>洩漏;<b>釋放後使用</b>安全漏洞</td></tr>
+    <tr><td>引用計數</td><td>CPython、Swift</td><td>計數降到 0 時釋放</td><td>環需要單獨的收集器</td></tr>
+    <tr><td>追蹤式 GC</td><td>Java、Go、JS、C#</td><td>標記從根可達的一切,釋放其餘部分</td><td>GC 停頓 → 延遲尖峰(模組 19)</td></tr>
+    <tr><td>所有權</td><td>Rust</td><td>編譯器證明何時釋放</td><td>學習曲線更陡</td></tr>
+  </table>
+  <p class="smaller fragment">記憶體安全缺陷在嚴重的安全漏洞中佔很大比例,這就是為什麼政府和大公司現在在新程式碼中大力推動使用<b>記憶體安全的語言</b>。</p>
+  <aside class="notes">給初學者的術語:malloc/free = 在 C 中申請/歸還記憶體;洩漏 = 記憶體永遠不被歸還;釋放後使用 = 使用已經歸還的記憶體;引用計數 = 每個物件記錄有多少東西指向它;‘根’= 全域性變數和棧,可達性從這裡開始;延遲 = 延遲時間。</aside>
+</section>
+
+<section>
+  <h2>引用計數</h2>
+  <div id="graph-refcount"></div>
+</section>
+
+<section>
+  <h2>追蹤式 GC:從根開始標記</h2>
+  <div id="graph-gc"></div>
+</section>
+
+<section>
+  <h2>垃圾回收並不能防止洩漏</h2>
+  <div class="cols">
+    <div>
+      <p class="smaller">只要<b>還有東西引用</b>一個物件,它就會永遠存活。</p>
+      <ul class="smaller">
+        <li>沒有大小限制或過期機制的快取</li>
+        <li>新增後從未移除的事件監聽器</li>
+        <li>以請求或使用者為鍵的全域性登錄檔</li>
+        <li>被閉包捕獲的大物件</li>
+      </ul>
+<pre><code class="language-python" data-trim>
+_cache = {}
+def get_user(user_id):
+    if user_id not in _cache:        # grows forever
+        _cache[user_id] = load(user_id)
+    return _cache[user_id]
+</code></pre>
+    </div>
+    <div id="plot-leak"></div>
+  </div>
+  <aside class="notes">給初學者的術語:監聽器/回撥是註冊後在某事發生時執行的函式;閉包是能記住其定義處變數的函式;登錄檔是共享的查詢表;這裡的‘快取’指儲存下來的結果,而不是 CPU 快取。</aside>
+</section>
+
+<!-- ============================================================ TIME -->
+<section class="section-slide">
+  <h2>8 · 時間也是資料</h2>
+  <p>生產事故的經典來源</p>
+</section>
+
+<section>
+  <h2>正確地儲存時間</h2>
+  <div class="cols">
+    <ul class="smaller">
+      <li><b>Unix 時間</b>:自 1970-01-01 00:00 UTC 以來的秒數。單個數字,沒有時區。儲存某個<b>時刻</b>的正確方式。</li>
+      <li><b>以 UTC 儲存,以本地時間顯示。</b>在邊界處轉換。</li>
+      <li>使用<b>帶時區的</b> datetime:<code>datetime.now(timezone.utc)</code>,而不是裸的 <code>datetime.now()</code>。</li>
+      <li>時區是政治性的。使用 IANA 資料庫(<code>zoneinfo</code>),絕不要硬編碼像 <code>-5</code> 這樣的偏移量。</li>
+    </ul>
+    <div id="term-2038"></div>
+  </div>
+  <aside class="notes">給初學者的術語:UTC = 世界參考時區;Unix 時間 = 自 1970-01-01 UTC 以來的秒數;‘naive’datetime = 沒有附帶時區;‘aware’= 附帶了時區;IANA 資料庫 = 每個時區規則的共享列表。</aside>
+</section>
+
+<section>
+  <h2>演示:真實 Python 中的夏令時陷阱</h2>
+  <div class="cols w60">
+    <div id="term-dst"></div>
+    <div class="smaller">
+      <p>2025-03-09,紐約的時鐘從 01:59 跳到了 03:00。所以 01:00 → 03:00 實際只有<b>一個</b>小時。</p>
+      <p>Python 在兩個共享同一個 <code>tzinfo</code> 的 datetime 相減時,按<b>掛鐘</b>時間計算,得到 2 小時。先轉換成 UTC 才能得到真實經過的時間。</p>
+      <div class="callout ai">向 AI 要“兩個本地時間之間的小時數”,你通常會得到 2 小時的答案。要跨越夏令時邊界來測試。</div>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:DST = 夏令時;tzinfo = 附加在 Python datetime 上的時區;‘掛鐘時間’= 牆上時鐘顯示的時間。</aside>
+</section>
+
+<section>
+  <h2>掛鐘與單調時鐘(示意)</h2>
+  <p class="smaller">NTP 校正在請求進行中把掛鐘往回撥了 2 秒。用 <code>time.time()</code> 測量的超時現在是錯的;<code>time.monotonic()</code> 只會向前走。</p>
+  <div id="plot-clock"></div>
+  <aside class="notes">給初學者的術語:NTP = 網路時間協議,計算機通過網路校正時鐘的方式;掛鐘 = 可調整的系統時間;單調時鐘 = 只會向前走的計數器,用於測量時長。</aside>
+</section>
+
+<section>
+  <h2>不同機器上的時鐘並不一致(示意)</h2>
+  <p class="smaller">伺服器 B 的時鐘慢了 40 ms。按時間戳給事件排序,會把回覆排在請求<b>之前</b>。</p>
+  <div id="seq-clock"></div>
+  <div class="callout smaller">不要僅憑掛鐘時間戳對跨機器的事件排序。使用序列號、單一的順序來源,或邏輯時鐘(模組 24)。</div>
+  <aside class="notes">給初學者的術語:‘邏輯時鐘’= 一種不依賴真即時間來給事件排序的計數器。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我們跳過什麼(以及為什麼)</h2>
+  <ul class="crosses smaller">
+    <li><b>編寫彙編。</b>你現在能認出編譯器產生了什麼;編寫彙編不是入門級技能。</li>
+    <li><b>數字邏輯和 CPU 設計</b>(流水線、分支預測)。在效能工程之外很少能付諸行動。我們保留了延遲層次結構,它<i>是</i>可付諸行動的。</li>
+    <li><b>浮點數的位級細節</b>,超出“53 位精度”及其後果的部分。</li>
+    <li><b>編寫編譯器或直譯器。</b>是一門很好的選修課;這裡我們只需要執行模型。</li>
+    <li><b>C 中的手動記憶體管理。</b>我們解釋它為什麼危險;不做練習。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 如何把這些寫錯</h2>
+  <table class="tiny">
+    <tr><th>失敗型別</th><th>示例</th><th>如何發現/預防</th></tr>
+    <tr><td>用浮點數表示金額</td><td><code>price: float</code>、<code>sum(prices)</code></td><td>在規格說明中要求使用 <code>Decimal</code> 或整數分</td></tr>
+    <tr><td>浮點數相等比較</td><td><code>if balance == 0.0</code></td><td>查詢對計算所得浮點數使用的 <code>==</code></td></tr>
+    <tr><td>經 JavaScript 傳輸的大 ID</td><td>對 64 位 ID 使用 <code>JSON.parse</code></td><td>JSON 中的 ID 是字串;用大於 2⁵³ 的 ID 測試</td></tr>
+    <tr><td>32 位列或計數器</td><td><code>INT</code> 主鍵、32 位毫秒計時器</td><td>“5 年後的最大值是多少?”</td></tr>
+    <tr><td>忽略編碼</td><td>沒有 <code>encoding=</code> 的 <code>open(path)</code></td><td>用非 ASCII、emoji、組合標記測試</td></tr>
+    <tr><td>不帶時區的 datetime</td><td><code>datetime.now()</code>、硬編碼偏移量</td><td>要求使用 UTC、帶時區的 datetime、<code>zoneinfo</code></td></tr>
+    <tr><td>用掛鐘計時長</td><td>用 <code>start = time.time()</code> 做超時</td><td>要求使用 <code>time.monotonic()</code></td></tr>
+    <tr><td>無界記憶體</td><td>只增不減的快取和監聽器列表</td><td>“什麼來淘汰它?”;浸泡測試</td></tr>
+    <tr><td>Python 速度 = C 速度</td><td>對 10⁸ 個元素的純 Python 迴圈</td><td>向量化,或推給資料庫</td></tr>
+    <tr><td>只用友好的測試值</td><td>使用 1.0、2.0、"hello" 的測試</td><td>要求測試規格中包含對抗性數值</td></tr>
+  </table>
+  <aside class="notes">給初學者的術語:ORM、JSON 等類似術語會在後面出現;INT 主鍵 = 資料庫中由 32 位整數構成、用於唯一標識每一行的列。</aside>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>金額:</b>整數分或十進位制型別,並有顯式的舍入規則?</li>
+      <li><b>浮點數:</b>不對計算所得的值使用 <code>==</code>;NaN/inf 已處理?</li>
+      <li><b>整數:</b>考慮過最大值;對 JS,大 ID 用字串?</li>
+      <li><b>文本:</b>所有 I/O 都指定編碼;識別符號用 NFC;<code>casefold()</code>;區分位元組與字元限制?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>時間:</b>UTC、帶時區的 datetime、IANA 時區、時長用單調時鐘?</li>
+      <li><b>記憶體:</b>長生命週期的集合有上限嗎?</li>
+      <li><b>效能:</b>緊湊的純 Python 迴圈?迴圈內部有網路呼叫?</li>
+      <li><b>測試:</b>大數、非 ASCII、夏令時邊界?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols">
+    <div class="callout lab smaller"><b>9.1 浮點數與金額</b><br>預測浮點數的輸出,然後讓本地模型給出含稅的購物車總額,且不提及金額處理。把它搞壞,再用整數分的規格說明重新輸入提示詞。</div>
+    <div class="callout lab smaller"><b>9.2 跨語言的整數</b><br>觀察 32 位迴繞和 JavaScript 的 2⁵³ 上限。讓 AI 寫一個 Python 服務加 JS 客戶端,並檢查它針對大 ID 的“修復”是否真的有效。</div>
+  </div>
+  <div class="cols">
+    <div class="callout lab smaller"><b>9.3 文本與時間陷阱</b><br>用兩種寫法的“José”和“straße”打破一個不區分大小寫的使用者名稱檢查,然後再跨越夏令時打破一個計算小時數的函式。</div>
+    <div class="callout lab smaller"><b>9.4(選做)記憶體層次結構</b><br>在 <code>lab/experiments.py</code> 中,分別在使用和不使用 NumPy 的情況下,對順序訪問與打亂訪問計時。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>一個服務把“自程序啟動以來的毫秒數”存在一個有符號 32 位整數中。它什麼時候會出問題?</li>
+      <li class="fragment" data-fragment-index="1">一個 JavaScript 儀表盤把使用者 9007199254740993 顯示成 9007199254740992。為什麼?怎麼修復?</li>
+      <li class="fragment" data-fragment-index="2">兩個使用者名稱顯示得完全一樣,但“已被佔用”的檢查說它們不同。說出兩個可能的原因。</li>
+      <li class="fragment" data-fragment-index="3">為什麼無論 CPU 多快,<code>scaled_sum</code> 的 <code>-O2</code> 構建在 <i>n</i> 很大時都可能更快?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 執行 2³¹ ms ≈ <b>24.9 天</b>之後,它會迴繞成負數。(2) JS 的數字是 64 位浮點數,僅在 2⁵³ − 1 以內是精確的;把 ID 作為<b>字串</b>傳送。(3) Unicode 規範化問題(預組合與組合重音)、來自另一種文字的形似字元,或沒有使用 <code>casefold()</code> 導致的大小寫差異。(4) 最佳化器把 O(n) 的迴圈替換成了 O(1) 的公式;它做的工作更少,而不是用同樣的工作量做得更快。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>定寬整數會<b>迴繞</b>;JavaScript 僅在 <b>2⁵³</b> 以內是精確的。把大 ID 作為字串傳送。</li>
+    <li>浮點數是<b>近似值</b>:不用 <code>==</code>,不存金額。使用分或 <code>Decimal</code>。</li>
+    <li>文本就是位元組:要<b>規範化</b>、<b>casefold</b>,並且始終指定 <b>UTF-8</b></li>
+    <li><b>區域性性</b>和<b>延遲層次結構</b>解釋了大多數“莫名其妙”的緩慢</li>
+    <li>編譯器提前翻譯並最佳化;CPython 在虛擬機器上執行<b>位元組碼</b>;JIT 需要<b>預熱</b></li>
+    <li>GC 釋放不可達的物件,但<b>可達的垃圾會造成洩漏</b></li>
+    <li>儲存 <b>UTC</b>;用<b>單調</b>時鐘測量時長</li>
+  </ul>
+</section>
+
+</div></div>
+
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- binary place value
+  (() => {
+    const weights = [128, 64, 32, 16, 8, 4, 2, 1];
+    const frames = [];
+    const show = (bits, cap) => {
+      const val = bits.reduce((s, b, k) => s + b * weights[k], 0);
+      frames.push({
+        rows: [
+          { label: '權值', cells: weights.map((w) => ({ v: w, cls: 'ghost' })) },
+          { label: '位', cells: bits.map((b) => ({ v: b, cls: b ? 'blue' : '' })), note: `= <b>${val}</b>` },
+        ],
+        caption: cap.replace('$V', val),
+      });
+    };
+    let bits = [0, 0, 0, 0, 0, 0, 0, 0];
+    show(bits, '所有位都關閉:0');
+    [[7, '開啟 1 的那一位:$V'], [6, '加上 2 的那一位:1 + 2 = $V'], [4, '加上 8 的那一位:8 + 2 + 1 = $V,即 1011₂ = 十一'], [0, '最高位的權值是 128:128 + 11 = $V']].forEach(([k, cap]) => { bits = bits.slice(); bits[k] = 1; show(bits, cap); });
+    show([1, 1, 1, 1, 1, 1, 1, 1], '八位全部開啟:128 + 64 + … + 1 = 2⁸ − 1 = $V,最大的位元組');
+    Viz.cells('#cells-binary', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- hex nibbles
+  (() => {
+    const bin = (n, w) => n.toString(2).padStart(w, '0');
+    const frames = [];
+    const color = [0xff, 0x88, 0x00];
+    frames.push({ rows: [{ label: '位元組', cells: [{ v: '11111111', w: 4 }] }], caption: '一個位元組:8 位。難以閱讀。' });
+    frames.push({ rows: [{ label: '半位元組', cells: [{ v: '1111', cls: 'blue' }, { v: '1111', cls: 'purple' }] }, { label: '十六進位制', cells: [{ v: 'f', cls: 'blue' }, { v: 'f', cls: 'purple' }] }], caption: '拆成兩個 4 位的半位元組。每個是一個十六進位制數字:1111₂ = 15 = f' });
+    frames.push({ rows: [{ label: '十六進位制', cells: [{ v: '0xff', w: 2, cls: 'ok' }] }, { label: '十進位制', cells: [{ v: 255, w: 2 }] }], caption: '0xff = 15 × 16 + 15 = 255' });
+    frames.push({
+      html: '<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span style="display:inline-block;width:64px;height:40px;border-radius:8px;background:#ff8800"></span><code>#ff8800</code> 橙色</div>',
+      rows: [
+        { label: '十六進位制', cells: color.map((c) => ({ v: c.toString(16).padStart(2, '0'), sub: ['紅', '綠', '藍'][color.indexOf(c)] })) },
+        { label: '位', cells: color.map((c) => ({ v: bin(c, 8), cls: 'dim' })) },
+        { label: '十進位制', cells: color.map((c) => c) },
+      ],
+      caption: '一個 CSS 顏色是用十六進位制寫的三個位元組:紅 255、綠 136、藍 0',
+    });
+    Viz.cells('#cells-hex', { frames, interval: 1800 });
+  })();
+
+  // ---------------------------------------------------------------- two's complement
+  (() => {
+    const row = (label, bits, cls, note) => ({ label, cells: bits.split('').map((b) => ({ v: b, cls: b === '1' ? cls : '' })), note });
+    Viz.cells('#cells-twos', {
+      interval: 1700,
+      frames: [
+        { rows: [{ label: '權值', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue', '= 4 + 1 = 5')], caption: '從 8 位的 +5 開始' },
+        { rows: [{ label: '權值', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('翻轉', '11111010', 'amber', '每一位都取反')], caption: '第 1 步:翻轉每一位' },
+        { rows: [{ label: '權值', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('翻轉', '11111010', 'amber'), row('+1', '11111011', 'bad', '= −128 + 123 = <b>−5</b>')], caption: '第 2 步:加 1。讀回來:−128 + 64 + 32 + 16 + 8 + 2 + 1 = −5。Python 也是這樣:bin(-5 &amp; 0xFF) = 0b11111011' },
+        { rows: [{ label: '權值', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('+5', '00000101', 'blue'), row('−5', '11111011', 'bad'), row('和', '00000000', 'ok', '(從最高位溢位的進位被丟棄)')], caption: '檢驗:二進位制中 5 + (−5) 是 1 00000000。第 9 位被丟掉,剩下 0。同一個加法器對有符號數和無符號數都適用。' },
+        { rows: [{ label: '權值', cells: ['−128', 64, 32, 16, 8, 4, 2, 1].map((v) => ({ v, cls: 'ghost' })) }, row('127', '01111111', 'blue', '最大'), row('−128', '10000000', 'bad', '最小')], caption: '範圍:01111111 = 127 是最大的;10000000 = −128 是最小的。負數比正數多一個。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- overflow wheel (custom)
+  (() => {
+    const vals = Array.from({ length: 16 }, (_, k) => k); // unsigned 0..15 around the circle
+    const signed = (u) => (u >= 8 ? u - 16 : u);
+    const seq = [4, 5, 6, 7, 8, 9];
+    const frames = seq.map((u, k) => ({
+      u,
+      caption: k === 0 ? '從 4 開始。每次加 1……' : u === 8 ? '<b>7 + 1 = −8。</b>0111 + 1 = 1000:位模式只是往上數,但最高位現在表示 −8。' : u === 9 ? '繼續:−7。在 32 位中,同樣的事情發生在 2,147,483,647 + 1 時。' : `${signed(seq[k - 1])} + 1 = ${signed(u)}`,
+    }));
+    Viz.custom('#wheel', {
+      frames, interval: 1300,
+      init(stage) {
+        const s = Viz.util.s;
+        const svg = s('svg', { viewBox: '0 0 440 440', class: 'wheel', style: 'width:100%;max-height:420px' });
+        this.slots = vals.map((u) => {
+          const ang = (u / 16) * 2 * Math.PI - Math.PI / 2;
+          const x = 220 + 165 * Math.cos(ang), y = 220 + 165 * Math.sin(ang);
+          const g = s('g');
+          const c = s('circle', { cx: x, cy: y, r: 30, class: 'slot ' + (u >= 8 ? 'neg' : 'pos') });
+          const t = s('text', { x, y: y + 2, 'text-anchor': 'middle' }); t.textContent = signed(u);
+          const b = s('text', { x, y: y + 16, 'text-anchor': 'middle', class: 'bits' }); b.textContent = u.toString(2).padStart(4, '0');
+          g.append(c, t, b); svg.append(g);
+          return c;
+        });
+        const mid = s('text', { x: 220, y: 214, 'text-anchor': 'middle', style: 'font-size:18px;fill:#5b6475' }); mid.textContent = '4 位有符號';
+        const mid2 = s('text', { x: 220, y: 238, 'text-anchor': 'middle', style: 'font-size:15px;fill:#9aa3b2' }); mid2.textContent = '綠色 ≥ 0,紅色 < 0';
+        svg.append(mid, mid2);
+        stage.append(svg);
+      },
+      render(f) { this.slots.forEach((c, u) => c.setAttribute('class', 'slot ' + (u === f.u ? 'cur' : u >= 8 ? 'neg' : 'pos'))); },
+    });
+  })();
+
+  Viz.terminal('#term-int', {
+    title: 'python3.12 · node 20', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: 'Python 整數永不溢位', cmd: '2**64', out: '18446744073709551616', cls: 'ok' },
+      { comment: '用 ctypes 模擬 C 的定寬型別', cmd: 'ctypes.c_int32(2147483647 + 1).value', out: '-2147483648', cls: 'err' },
+      { cmd: 'ctypes.c_uint8(255 + 1).value', out: '0', cls: 'err' },
+      { comment: 'JavaScript:一個 64 位 ID 以 JSON 形式到達', prompt: '$', cmd: `node -e 'console.log(JSON.parse("{\\"id\\": 9007199254740993}").id)'`, out: '9007199254740992', cls: 'err', caption: '悄悄變成了另一個使用者 ID。沒有錯誤,沒有警告。' },
+      { prompt: '$', cmd: "node -e 'console.log(Number.MAX_SAFE_INTEGER)'", out: '9007199254740991', caption: '2⁵³ − 1:超過它,JavaScript 的數字會跳過一些整數' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- float bits of 0.1 (real)
+  (() => {
+    const sign = '0', exp = '01111111011', frac = '1001100110011001100110011001100110011001100110011010';
+    const grp = (s, n) => s.match(new RegExp(`.{1,${n}}`, 'g'));
+    const fracCells = (cls) => grp(frac, 4).map((g, k, arr) => ({ v: g, cls: k === arr.length - 1 ? (cls === 'last' ? 'bad' : 'purple') : 'purple' }));
+    Viz.cells('#cells-floatbits', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: '符號', cells: [{ v: sign, cls: 'blue' }], note: '1 位' }, { label: '指數', cells: [{ v: exp, cls: 'amber', w: 3 }], note: '11 位' }, { label: '小數部分', cells: fracCells(), note: '52 位' }], caption: '0.1 的真實 64 位(來自 struct.pack)' },
+        { rows: [{ label: '符號', cells: [{ v: 0, cls: 'blue' }], note: '正' }, { label: '指數', cells: [{ v: exp, cls: 'amber', w: 3, sub: '= 1019' }], note: '1019 − 1023 = <b>−4</b>' }, { label: '小數部分', cells: fracCells(), note: '1.1001 1001 1001 …₂' }], caption: '指數 1019 減去偏置 1023 = −4,所以數值是 1.1001100…₂ × 2⁻⁴ = 1.6 × 1/16 ≈ 0.1' },
+        { rows: [{ label: '符號', cells: [{ v: 0, cls: 'blue' }] }, { label: '指數', cells: [{ v: exp, cls: 'amber', w: 3 }] }, { label: '小數部分', cells: fracCells('last'), note: '…1001 向上舍入為 …1010' }], caption: '模式 1001 會永遠重複,但只有 52 位。最後一組被舍入了。儲存的值:0.1000000000000000055511151231257827…' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- 0.1 to binary by doubling
+  (() => {
+    const frames = [];
+    let x = 1, d = 10; // x/d = 0.1 exactly, as a fraction
+    const bits = [];
+    const seen = {};
+    frames.push({ rows: [{ label: '值', cells: [{ v: '0.1', cls: 'blue' }] }, { label: '位', cells: [{ v: '0.', cls: 'ghost' }] }], caption: '把小數乘以 2;整數部分(0 或 1)就是下一個二進位制位' });
+    for (let k = 0; k < 10; k++) {
+      const before = (x / d).toFixed(1);
+      x *= 2;
+      const bit = x >= d ? 1 : 0;
+      if (bit) x -= d;
+      bits.push(bit);
+      const after = (x / d).toFixed(1);
+      const rep = seen[after] != null;
+      if (!rep) seen[after] = k;
+      frames.push({
+        rows: [
+          { label: '步驟', cells: [{ v: `${before} × 2 = ${(2 * +before).toFixed(1)}`, w: 4, cls: bit ? 'amber' : '' }] },
+          { label: '位', cells: [{ v: '0.', cls: 'ghost' }].concat(bits.map((b, j) => ({ v: b, cls: j === bits.length - 1 ? 'hl' : b ? 'blue' : '' }))) },
+        ],
+        caption: `${(2 * +before).toFixed(1)}:位 <b>${bit}</b>,接著用 ${after} 繼續` + (k >= 5 && after === '0.2' ? '。<b>我們之前見過 0.2:數字 0011 會永遠重複。</b>' : ''),
+      });
+    }
+    frames.push({ rows: [{ label: '0.1 =', cells: [{ v: '0.0 0011 0011 0011 0011 0011 …₂', w: 8, cls: 'bad' }] }], caption: '一個無限迴圈的二進位制小數。只有 53 位精度,所以必須截斷並舍入,因此 0.1 被儲存成了一個附近的數。' });
+    Viz.cells('#cells-tenth', { frames, interval: 1200 });
+  })();
+
+  // ---------------------------------------------------------------- ulp plot
+  Viz.plot('#plot-ulp', {
+    x: [1, 1e17], y: [1e-16, 100], logX: true, logY: true, mode: 'sweep', sweepSteps: 34, interval: 220,
+    xlabel: '數的大小', ylabel: '到下一個浮點數的間隔',
+    series: [
+      { label: '相鄰雙精度數之間的間隔', f: (x) => Math.pow(2, Math.floor(Math.log2(x)) - 52), color: 0 },
+      { label: '間隔 = 1(整數不再精確)', f: () => 1, color: 3, dashed: true },
+    ],
+    sweepCaption: (x) => {
+      const g = Math.pow(2, Math.floor(Math.log2(x)) - 52);
+      return `在 ${x.toExponential(0)} 附近,下一個浮點數距離 ${g.toExponential(1)}` + (g >= 2 ? '。加 1 沒有任何作用:<b>1e16 + 1 == 1e16</b>。' : g >= 1 ? '。超過 2⁵³ 後,間隔達到 1。' : '');
+    },
+  });
+
+  Viz.terminal('#term-float', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: '0.1 + 0.2', out: '0.30000000000000004', cls: 'err' },
+      { cmd: '0.1 + 0.2 == 0.3', out: 'False', cls: 'err' },
+      { comment: '實際儲存的是什麼', cmd: "f'{0.1:.20f}'", out: "'0.10000000000000000555'" },
+      { cmd: 'math.isclose(0.1 + 0.2, 0.3)', out: 'True', cls: 'ok', caption: '用容差來比較,絕不用 ==' },
+      { cmd: '1e16 + 1 == 1e16', out: 'True', cls: 'err', caption: '這個 1 小於該量級下浮點數之間的間隔' },
+      { cmd: "float('nan') == float('nan')", out: 'False', cls: 'err' },
+    ],
+  });
+
+  Viz.terminal('#term-money', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: 'sum([0.10, 0.10, 0.10])', out: '0.30000000000000004', cls: 'err' },
+      { comment: '整數分', cmd: 'sum([10, 10, 10])', out: '30', cls: 'ok' },
+      { cmd: "sum([Decimal('0.10')] * 3)", out: "Decimal('0.30')", cls: 'ok' },
+      { comment: '$19.99 的 7.25% 稅,四捨五入到分', cmd: "(Decimal('19.99') * Decimal('0.0725')).quantize(Decimal('0.01'), ROUND_HALF_UP)", out: "Decimal('1.45')", cls: 'ok' },
+      { cmd: 'round(2.675, 2)', out: '2.67', cls: 'err', caption: '不是 2.68:最接近 2.675 的浮點數略小於它' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- UTF-8 cells (real bytes)
+  (() => {
+    const chars = [
+      { c: 'A', cp: 'U+0041', bytes: ['41'] },
+      { c: 'é', cp: 'U+00E9', bytes: ['c3', 'a9'] },
+      { c: '€', cp: 'U+20AC', bytes: ['e2', '82', 'ac'] },
+      { c: '😀', cp: 'U+1F600', bytes: ['f0', '9f', '98', '80'] },
+    ];
+    const frames = [];
+    for (let k = 0; k <= chars.length; k++) {
+      const rows = chars.slice(0, k).map((ch, j) => ({
+        label: `${ch.c} ${ch.cp}`,
+        cells: ch.bytes.map((b) => ({ v: b, cls: ['blue', 'ok', 'amber', 'purple'][j] })),
+        note: `${ch.bytes.length} 個位元組`,
+      }));
+      frames.push({ rows: rows.length ? rows : [{ label: '', cells: [] }], caption: k === 0 ? '四個字元,四種截然不同的大小' : ['ASCII 字元是 1 個位元組:與 ASCII 完全相同', '帶重音的拉丁字母:2 個位元組', '大多數其他文字和符號:3 個位元組', 'Emoji 和罕見文字:4 個位元組。len("😀") 在 Python 中是 1,但 "😀".length 在 JavaScript 中是 2(UTF-16)'][k - 1] });
+    }
+    Viz.cells('#cells-utf8', { frames, interval: 1500, cellWidth: 70 });
+  })();
+
+  (() => {
+    const row = (label, cells, note) => ({ label, cells, note });
+    const b = (s, cls) => s.split('').map((x) => ({ v: x, cls }));
+    Viz.cells('#cells-utf8bits', {
+      interval: 1900,
+      frames: [
+        { rows: [row('U+00E9', b('00011101001', 'blue'), '= 233,需要 11 位')], caption: 'é 的碼點是 233 = 11101001₂。補齊到 11 位。' },
+        { rows: [row('U+00E9', b('00011', 'amber').concat(b('101001', 'purple')), '拆成 5 + 6 位')], caption: '2 位元組序列攜帶 11 個有效載荷位:第一個位元組 5 位,第二個位元組 6 位' },
+        { rows: [row('位元組 1', b('110', 'ghost').concat(b('00011', 'amber')), '110xxxxx = “2 位元組起始”'), row('位元組 2', b('10', 'ghost').concat(b('101001', 'purple')), '10xxxxxx = “後續位元組”')], caption: '加上字首:110 表示“2 位元組字元的起始”,10 表示“後續位元組”' },
+        { rows: [row('位元組 1', b('11000011', 'amber'), '= <b>0xc3</b>'), row('位元組 2', b('10101001', 'purple'), '= <b>0xa9</b>')], caption: '結果:c3 a9,正是 Python 的 \'é\'.encode(\'utf-8\') 打印出來的內容。在 c3 之後截斷,就得到無效的 UTF-8。' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-text', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { comment: '寫 é 的兩種方式', cmd: "'\\u00e9' == 'e\\u0301'", out: 'False', cls: 'err' },
+      { cmd: "unicodedata.normalize('NFC', 'e\\u0301') == '\\u00e9'", out: 'True', cls: 'ok' },
+      { cmd: "len('👍🏽')", out: '2', caption: '豎起大拇指 + 膚色修飾符:兩個碼點,一個可見字元' },
+      { cmd: "'ß'.upper()", out: "'SS'" },
+      { comment: '用錯誤的編碼解碼 UTF-8 位元組', cmd: "'café'.encode('utf-8').decode('latin-1')", out: "'cafÃ©'", cls: 'err' },
+      { comment: '按位元組截斷', cmd: "'é'.encode('utf-8')[:1].decode('utf-8')", out: "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc3 in position 0: unexpected end of data", cls: 'err' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency bars (custom, log scale)
+  (() => {
+    const rows = [
+      ['L1 快取訪問', 1, '1 秒'],
+      ['L2 快取', 4, '4 秒'],
+      ['L3 快取', 20, '~20 秒'],
+      ['主存(RAM)', 100, '~2 分鐘'],
+      ['從 RAM 讀取 1 MB', 25e3, '~7 小時'],
+      ['NVMe SSD 隨機讀', 50e3, '~14 小時'],
+      ['同一資料中心內往返', 500e3, '~6 天'],
+      ['從 SSD 讀取 1 MB', 500e3, '~6 天'],
+      ['機械硬碟尋道', 7e6, '~3 個月'],
+      ['美國東部 ↔ 歐洲往返', 80e6, '~2.5 年'],
+    ];
+    const fmt = (ns) => ns < 1e3 ? `${ns} ns` : ns < 1e6 ? `${ns / 1e3} µs` : `${ns / 1e6} ms`;
+    const frames = rows.map((r, k) => ({ k, caption: `${r[0]}: ~${fmt(r[1])}` + (k === 3 ? '。比 L1 慢 100 倍。' : k === 6 ? '。一次網路跳轉 ≈ 5,000 次 RAM 訪問。' : k === 9 ? '。≈ 800,000 次 RAM 訪問。要批次處理網路呼叫。' : '') }));
+    Viz.custom('#lat-bars', {
+      frames, interval: 1300,
+      init(stage) {
+        const h = Viz.util.h;
+        const max = Math.log10(80e6) + 0.3;
+        this.els = rows.map((r) => {
+          const fill = h('div', { class: 'fill' });
+          const el = h('div', { class: 'latbar off' }, h('div', { class: 'lb', text: r[0] }), h('div', { class: 'track' }, fill), h('div', { class: 'hum', html: `${fmt(r[1])} · <b>${r[2]}</b>` }));
+          el._w = Math.max(1.5, ((Math.log10(r[1]) + 0.3) / max) * 100);
+          el._fill = fill;
+          stage.append(el);
+          return el;
+        });
+      },
+      render(f) {
+        this.els.forEach((el, k) => {
+          el.className = 'latbar' + (k > f.k ? ' off' : '') + (k === f.k ? ' new' : '');
+          el._fill.style.width = k <= f.k ? el._w + '%' : '0%';
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- cache line cells
+  (() => {
+    const N = 16;
+    const frames = [];
+    const mk = (state, ptr, cap, extra) => ({
+      rows: [{ label: '記憶體', cells: Array.from({ length: N }, (_, k) => ({ v: `a[${k}]`, top: `+${k * 8}`, cls: state[k] || '' })) }].concat(extra || []),
+      pointers: ptr != null ? [{ col: ptr, label: '讀取' }] : [],
+      caption: cap,
+    });
+    let st = {};
+    frames.push(mk(st, null, '一個由 8 位元組數字組成的陣列,在記憶體中是連續的。這裡的快取行能容納 8 個元素(64 位元組)。'));
+    st = {}; frames.push(mk(Object.assign(st, { 0: 'bad' }), 0, '讀取 a[0]:<b>未命中</b>,到 RAM 走一趟約 100 ns……'));
+    st = {}; for (let k = 0; k < 8; k++) st[k] = k === 0 ? 'bad' : 'blue'; frames.push(mk(st, 0, '……它會把整條 64 位元組的快取行都帶進來:a[0]…a[7]'));
+    for (let k = 1; k < 8; k++) { st = Object.assign({}, st); st[k - 1] = 'ok'; st[k] = 'hl'; frames.push(mk(st, k, `讀取 a[${k}]:<b>命中</b>,約 1 ns`)); }
+    st = Object.assign({}, st); st[7] = 'ok'; st[8] = 'bad'; frames.push(mk(st, 8, 'a[8] 在下一條快取行中:一次未命中,然後再命中 7 次。每 8 次讀取有 1 次未命中。'));
+    frames.push({ rows: [{ label: '連結串列', cells: [{ v: 'n1', cls: 'bad', top: '0x1a40' }, { v: '', cls: 'ghost' }, { v: '', cls: 'ghost' }, { v: 'n3', cls: 'bad', top: '0x9f00' }, { v: '', cls: 'ghost' }, { v: 'n2', cls: 'bad', top: '0x4c80' }, { v: '', cls: 'ghost' }, { v: 'n4', cls: 'bad', top: '0x7310' }] }], caption: '追著指標跑:每個節點都在別的地方,所以<b>每次</b>讀取都可能未命中。同樣是 O(n),但最多慢約 100 倍。' });
+    Viz.cells('#cells-cache', { frames, interval: 900 });
+  })();
+
+  Viz.terminal('#term-locality', {
+    title: 'zsh · clang -O1 locality.c', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'clang -O1 locality.c -o locality', out: '' },
+      { cmd: './locality', out: 'row order:    0.006 s (sum=16777216)\ncolumn order: 0.055 s (sum=16777216)' },
+      { cmd: './locality', out: 'row order:    0.005 s (sum=16777216)\ncolumn order: 0.054 s (sum=16777216)', caption: '可重複:同樣 1670 萬次加法,大約慢 10 倍' },
+    ],
+  });
+
+  Viz.plot('#plot-cliff', {
+    x: [0, 64], y: [0, 110], height: 230, interval: 1500,
+    frames: [{ show: 1, caption: '資料能放進 RAM 時吞吐量保持平穩,一旦作業系統開始交換到磁碟就會崩潰' }],
+    xlabel: '32 GB 機器上的工作集(GB)· 示意', ylabel: '請求數/秒(千)',
+    series: [{ label: '吞吐量', f: (gb) => (gb <= 30 ? 100 - gb * 0.3 : Math.max(1, 91 * Math.exp(-(gb - 30) * 0.9))), color: 0, caption: '資料能放進 RAM 時吞吐量保持平穩,一旦作業系統開始交換到磁碟就會崩潰' }],
+  });
+
+  // ---------------------------------------------------------------- C pipeline (real outputs)
+  (() => {
+    const SRC = `#define SCALE 3
+
+int scaled_sum(int n) {
+    int total = 0;
+    for (int i = 1; i <= n; i++)
+        total += i * SCALE;
+    return total;
+}`;
+    const PRE = `int scaled_sum(int n) {
+    int total = 0;
+    for (int i = 1; i <= n; i++)
+        total += i * 3;
+    return total;
+}`;
+    const ASM = `_scaled_sum:
+	sub	sp, sp, #16
+	str	w0, [sp, #12]
+	str	wzr, [sp, #8]
+	mov	w8, #1
+	str	w8, [sp, #4]
+	b	LBB0_1
+LBB0_1:
+	ldr	w8, [sp, #4]
+	ldr	w9, [sp, #12]
+	subs	w8, w8, w9
+	b.gt	LBB0_4
+	...                (33 lines in total)`;
+    const OBJ = `$ clang -c -O2 add.c -o add.o
+$ file add.o
+add.o: Mach-O 64-bit object arm64
+$ xxd add.o | head -2
+00000000: cffa edfe 0c00 0001 0000 0000 0100 0000  ................
+00000010: 0400 0000 6801 0000 0020 0000 0000 0000  ....h.... ......
+$ nm add.o
+0000000000000000 T _scaled_sum`;
+    const LINK = `$ clang -c -O2 main.c -o main.o
+$ nm main.o
+0000000000000000 T _main
+                 U _printf
+                 U _scaled_sum
+$ clang add.o main.o -o app
+$ ./app
+30
+$ ls -l add.c add.o app        (sizes in bytes)
+141 add.c   560 add.o   33456 app`;
+    const stages = ['原始碼', '預處理', '編譯', '彙編', '連結並執行'];
+    const sub = ['add.c', 'clang -E', 'clang -S', 'clang -c', 'clang *.o'];
+    const pipe = (on) => '<div class="pipeline">' + stages.map((s, k) => `<div class="${k === on ? 'on' : ''}"><b>${s}</b><small>${sub[k]}</small></div>`).join('') + '</div>';
+    const block = (lang, code) => `<pre><code class="hljs">${esc(code)}</code></pre>`;
+    Viz.frames('#frames-c', {
+      interval: 2600,
+      frames: [
+        { html: pipe(0) + block('c', SRC), caption: '輸入:一個帶宏的 C 檔案。這是你寫的。' },
+        { html: pipe(1) + block('c', PRE) + '<div class="note">真實的 <code>clang -E -P add.c</code>:前處理器做了文本替換。SCALE 不見了;它現在就是字面上的 3。</div>', caption: '預處理:宏被展開,#include 被貼上進來。仍然是 C。' },
+        { html: pipe(2) + block('asm', ASM) + '<div class="note">真實的 <code>clang -S -O0</code> 輸出(ARM64)。人類可讀的機器指令:載入、儲存、乘、加、分支。</div>', caption: '編譯:C 變成針對某一種特定 CPU 體系結構的彙編' },
+        { html: pipe(3) + block('', OBJ) + '<div class="note"><code>cffa edfe</code> 是 Mach-O 的魔數。在 Linux 上你會看到 <code>7f 45 4c 46</code>(“ELF”)。</div>', caption: '彙編:彙編變成目標檔案中的二進位制機器碼,並帶有符號表' },
+        { html: pipe(4) + block('', LINK) + '<div class="note">main.o 需要兩個它自己沒有定義的符號(U)。連結器在 add.o 中找到 _scaled_sum,在系統 C 庫中找到 _printf。</div>', caption: '連結:目標檔案和庫被連線成一個執行檔。它能執行:scaled_sum(4) = 3 + 6 + 9 + 12 = 30。' },
+      ],
+    });
+  })();
+
+  Viz.graph('#graph-link', {
+    width: 960, height: 330, directed: true, interval: 1500,
+    nodes: [
+      { id: 'main', x: 150, y: 165, shape: 'rect', w: 200, h: 90, label: 'main.o', sub: 'T _main · U _printf · U _scaled_sum' },
+      { id: 'add', x: 520, y: 70, shape: 'rect', w: 200, h: 64, label: 'add.o', sub: 'T _scaled_sum' },
+      { id: 'libc', x: 520, y: 270, shape: 'rect', w: 200, h: 64, label: 'libSystem(C 庫)', sub: 'T _printf' },
+      { id: 'app', x: 840, y: 165, shape: 'rect', w: 150, h: 64, label: 'app', sub: '執行檔' },
+    ],
+    edges: [{ from: 'main', to: 'add', label: '_scaled_sum?' }, { from: 'main', to: 'libc', label: '_printf?' }, { from: 'add', to: 'app' }, { from: 'libc', to: 'app', dashed: true }],
+    frames: [
+      { nodes: { app: { hidden: true } }, caption: '每個目標檔案都是單獨編譯的,對其他檔案一無所知' },
+      { nodes: { main: 'current' }, edges: { 'main-add': 'active' }, packets: [{ from: 'main', to: 'add', label: '_scaled_sum?' }], caption: '連結器解析 main.o 中未定義的 _scaled_sum……' },
+      { nodes: { add: 'ok' }, edges: { 'main-add': 'ok' }, caption: '……找到了,它在 add.o 中被定義(T)' },
+      { edges: { 'main-libc': 'active' }, packets: [{ from: 'main', to: 'libc', label: '_printf?' }], caption: '_printf 來自系統 C 庫(在載入時動態連結)' },
+      { nodes: { libc: 'ok', main: 'ok', app: { hidden: false, cls: 'blue' } }, edges: { 'main-libc': 'ok', 'add-app': 'ok', 'libc-app': 'ok' }, caption: '所有符號都已解析:得到一個執行檔' },
+    ],
+  });
+
+  Viz.terminal('#term-link', {
+    title: 'zsh', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '忘了包含 add.o', cmd: 'clang main.o -o broken', out: 'Undefined symbols for architecture arm64:\n  "_scaled_sum", referenced from:\n      _main in main.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)', cls: 'err' },
+      { cmd: 'clang add.o main.o -o app && ./app', out: '30', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Python pipeline (real outputs)
+  (() => {
+    const SRC = `def scaled_sum(n):
+    total = 0
+    for i in range(1, n + 1):
+        total += i * 3
+    return total`;
+    const TOK = `4,8-4,13:           NAME           'total'
+4,14-4,16:          OP             '+='
+4,17-4,18:          NAME           'i'
+4,19-4,20:          OP             '*'
+4,21-4,22:          NUMBER         '3'
+4,22-4,23:          NEWLINE        '\\n'
+   … (the whole file: 39 tokens, including INDENT and DEDENT)`;
+    const AST = `Module(
+  body=[
+    AugAssign(
+      target=Name(id='total', ctx=Store()),
+      op=Add(),
+      value=BinOp(
+        left=Name(id='i', ctx=Load()),
+        op=Mult(),
+        right=Constant(value=3)))],
+  type_ignores=[])`;
+    const DIS = `  2           2 LOAD_CONST               1 (0)
+              4 STORE_FAST               1 (total)
+
+  3           6 LOAD_GLOBAL              1 (NULL + range)
+             16 LOAD_CONST               2 (1)
+             18 LOAD_FAST                0 (n)
+             20 LOAD_CONST               2 (1)
+             22 BINARY_OP                0 (+)
+             26 CALL                     2
+             34 GET_ITER
+        >>   36 FOR_ITER                10 (to 60)
+             40 STORE_FAST               2 (i)
+
+  4          42 LOAD_FAST                1 (total)
+             44 LOAD_FAST                2 (i)
+             46 LOAD_CONST               3 (3)
+             48 BINARY_OP                5 (*)
+             52 BINARY_OP               13 (+=)
+             56 STORE_FAST               1 (total)
+             58 JUMP_BACKWARD           12 (to 36)`;
+    const stages = ['原始碼', 'Token', 'AST', '位元組碼', '虛擬機器執行'];
+    const sub = ['scaled.py', 'python -m tokenize', 'ast.dump', 'dis.dis', 'ceval loop'];
+    const pipe = (on) => '<div class="pipeline">' + stages.map((s, k) => `<div class="${k === on ? 'on' : ''}"><b>${s}</b><small>${sub[k]}</small></div>`).join('') + '</div>';
+    const block = (code) => `<pre><code class="hljs">${esc(code)}</code></pre>`;
+    Viz.frames('#frames-py', {
+      interval: 2600,
+      frames: [
+        { html: pipe(0) + block(SRC), caption: 'Python 中的同一個函式' },
+        { html: pipe(1) + block(TOK) + '<div class="note">真實的 <code>python -m tokenize scaled.py</code>,僅第 4 行。每個 token 都有型別、位置(行,列)和文本。</div>', caption: '詞法分析:字元變成詞:名字、運算子、數字' },
+        { html: pipe(2) + block(AST) + '<div class="note">真實的 <code>ast.dump(ast.parse("total += i * 3"), indent=2)</code>。</div>', caption: '語法分析:token 變成一棵體現結構和優先順序的樹' },
+        { html: pipe(3) + block(DIS) + '<div class="note">Python 3.12 上真實的 <code>dis.dis(scaled_sum)</code>。左列:原始碼行號。快取在 <code>__pycache__/*.pyc</code> 中。</div>', caption: '編譯:CPython 把這棵樹編譯成給它自己的虛擬機器用的位元組碼,而不是給 CPU 用的' },
+        { html: pipe(4) + '<div class="callout" style="font-size:0.6em">CPython 直譯器(一個提前編譯好的 C 程式)執行一個迴圈:<b>取</b>下一條位元組碼指令,按其操作碼<b>分派</b>,<b>執行</b>它(在執行時檢查型別),如此重複。CPU 從未見過你的 Python 程式碼,只見過直譯器的機器碼。</div>', caption: '執行:不會為你的函式生成機器碼。這就是它與 C 的區別。' },
+      ],
+    });
+  })();
+
+  Viz.graph('#graph-ast', {
+    width: 960, height: 360, directed: true, interval: 1200,
+    nodes: [
+      { id: 'aug', x: 480, y: 40, shape: 'rect', w: 150, h: 46, label: 'AugAssign' },
+      { id: 'tgt', x: 210, y: 150, shape: 'rect', w: 170, h: 46, label: "Name 'total'", sub: 'Store' },
+      { id: 'op', x: 480, y: 150, shape: 'pill', w: 90, h: 40, label: 'Add' },
+      { id: 'bin', x: 750, y: 150, shape: 'rect', w: 130, h: 46, label: 'BinOp' },
+      { id: 'l', x: 590, y: 280, shape: 'rect', w: 130, h: 46, label: "Name 'i'", sub: 'Load' },
+      { id: 'm', x: 750, y: 280, shape: 'pill', w: 90, h: 40, label: 'Mult' },
+      { id: 'r', x: 900, y: 280, shape: 'rect', w: 110, h: 46, label: 'Constant 3' },
+    ],
+    edges: [{ from: 'aug', to: 'tgt', label: 'target' }, { from: 'aug', to: 'op', label: 'op' }, { from: 'aug', to: 'bin', label: 'value' }, { from: 'bin', to: 'l', label: 'left' }, { from: 'bin', to: 'm' }, { from: 'bin', to: 'r', label: 'right' }],
+    frames: [
+      { nodes: { tgt: { hidden: true }, op: { hidden: true }, bin: { hidden: true }, l: { hidden: true }, m: { hidden: true }, r: { hidden: true } }, caption: '根:一個增強賦值(+=)' },
+      { nodes: { tgt: { hidden: false, cls: 'blue' }, op: { hidden: false } }, caption: '存入什麼位置(total)以及用哪個運算子(Add)' },
+      { nodes: { bin: { hidden: false, cls: 'amber' } }, caption: '要加的值本身是一個表示式……' },
+      { nodes: { l: { hidden: false }, m: { hidden: false }, r: { hidden: false } }, caption: '……i × 3。因為 Mult 在樹中位置更深,所以先求值。優先順序現在就是結構。' },
+      { nodes: { l: 'visited', m: 'visited', r: 'visited', bin: 'visited', tgt: '', aug: 'visited' }, caption: '編譯器自底向上遍歷這棵樹來生成位元組碼:載入 i、載入 3、相乘,然後加到 total 裡' },
+    ],
+  });
+
+  Viz.trace('#trace-bytecode', {
+    lang: '',
+    code: `LOAD_FAST                1 (total)
+LOAD_FAST                2 (i)
+LOAD_CONST               3 (3)
+BINARY_OP                5 (*)
+BINARY_OP               13 (+=)
+STORE_FAST               1 (total)`,
+    varsLabel: '直譯器狀態',
+    frames: [
+      { line: null, vars: { locals: '{total: 3, i: 2}', stack: '[]' }, caption: '之前:total = 3,i = 2。值棧是空的。' },
+      { line: 1, vars: { locals: '{total: 3, i: 2}', stack: '[3]' }, caption: '壓入區域性變數 total 的值' },
+      { line: 2, vars: { locals: '{total: 3, i: 2}', stack: '[3, 2]' }, caption: '壓入 i' },
+      { line: 3, vars: { locals: '{total: 3, i: 2}', stack: '[3, 2, 3]' }, caption: '壓入常量 3' },
+      { line: 4, vars: { locals: '{total: 3, i: 2}', stack: '[3, 6]' }, caption: '彈出兩個,相乘(在執行時先檢查兩者都是整數),壓入 6' },
+      { line: 5, vars: { locals: '{total: 3, i: 2}', stack: '[9]' }, caption: '彈出兩個,相加,壓入 9' },
+      { line: 6, vars: { locals: '{total: 9, i: 2}', stack: '[]' }, caption: '彈出並存入 total。一行 Python 要經過直譯器迴圈的六次分派。' },
+    ],
+  });
+
+  Viz.terminal('#term-numpy', {
+    title: 'python3.12 · numpy 2.5', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '對 0 … 9,999,999 求和', cmd: 'python3 loop_vs_numpy.py', out: 'python loop: 0.465 s   numpy: 0.0010 s   ratio 452x  equal=True', caption: '真實測量:答案相同,快約 450 倍' },
+    ],
+  });
+
+  Viz.graph('#graph-jit', {
+    width: 960, height: 300, directed: true, interval: 1500,
+    nodes: [
+      { id: 'src', x: 90, y: 150, shape: 'rect', w: 130, h: 52, label: 'JS 原始碼' },
+      { id: 'interp', x: 330, y: 150, shape: 'rect', w: 170, h: 64, label: '直譯器', sub: '位元組碼 + 計數器' },
+      { id: 'base', x: 590, y: 60, shape: 'rect', w: 180, h: 60, label: '基線 JIT', sub: '快速生成的機器碼' },
+      { id: 'opt', x: 850, y: 150, shape: 'rect', w: 170, h: 64, label: '最佳化 JIT', sub: '假定型別與所見相同' },
+    ],
+    edges: [{ from: 'src', to: 'interp' }, { from: 'interp', to: 'base', label: '溫熱' }, { from: 'base', to: 'opt', label: '熱點' }, { from: 'opt', to: 'interp', label: '去最佳化', cls: 'dashed' }],
+    frames: [
+      { caption: '快速啟動:立即解析並解釋執行,同時統計每個函式執行的頻率' },
+      { nodes: { interp: 'current' }, packets: [{ from: 'src', to: 'interp', label: '呼叫 ×1' }], caption: '冷程式碼留在直譯器中' },
+      { nodes: { interp: '', base: 'current' }, packets: [{ from: 'interp', to: 'base', label: '呼叫 ×100' }], caption: '溫熱的程式碼會得到廉價的機器碼' },
+      { nodes: { base: '', opt: 'ok' }, packets: [{ from: 'base', to: 'opt', label: '呼叫 ×10,000' }], caption: '熱點程式碼會得到深度最佳化的機器碼,專門針對它所見過的型別(例如“x 始終是整數”)' },
+      { nodes: { opt: 'bad', interp: 'amber' }, edges: { 'opt-interp': 'bad' }, packets: [{ from: 'opt', to: 'interp', label: 'x 是字串?!', cls: 'bad' }], caption: '如果某個假定被打破,引擎會去最佳化,退回到直譯器。各層級的名稱和閾值因引擎而異(示意)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- stack & heap
+  Viz.graph('#graph-stackheap', {
+    width: 960, height: 380, directed: true, interval: 1500,
+    groups: [{ x: 20, y: 20, w: 300, h: 340, label: '棧(棧幀)', cls: 'blue' }, { x: 380, y: 20, w: 560, h: 340, label: '堆(物件)', cls: 'amber' }],
+    nodes: [
+      { id: 'mod', x: 170, y: 310, shape: 'rect', w: 250, h: 60, label: '<module>', sub: 'x, y' },
+      { id: 'fn', x: 170, y: 200, shape: 'rect', w: 250, h: 60, label: 'add_item(items)', sub: 'items' },
+      { id: 'list', x: 560, y: 260, shape: 'rect', w: 220, h: 60, label: '[1, 2, 3]', sub: '列表物件' },
+      { id: 'str', x: 800, y: 120, shape: 'rect', w: 160, h: 56, label: "'hello'", sub: '字串物件' },
+    ],
+    edges: [
+      { from: 'mod', to: 'list', id: 'x', label: 'x' },
+      { from: 'mod', to: 'list', id: 'y', label: '' },
+      { from: 'fn', to: 'list', id: 'items', label: 'items' },
+      { from: 'fn', to: 'str', id: 's', label: 's' },
+    ],
+    frames: [
+      { nodes: { fn: { hidden: true }, str: { hidden: true } }, edges: { y: { hidden: true } }, caption: '<code>x = [1, 2, 3]</code>:列表存在堆上;模組棧幀中的名字 x 引用它' },
+      { edges: { y: { hidden: false, cls: 'amber', label: 'y' } }, caption: '<code>y = x</code> 複製的是<b>引用</b>,而不是列表。兩個名字,一個物件。' },
+      { nodes: { list: { label: '[1, 2, 3, 4]', cls: 'amber' } }, caption: '<code>y.append(4)</code>,然後 <code>print(x)</code> → <code>[1, 2, 3, 4]</code>(真實輸出)。這就是別名。' },
+      { nodes: { fn: { hidden: false, cls: 'current' }, str: { hidden: false } }, edges: { items: 'blue', s: 'blue' }, caption: '呼叫函式會壓入一個棧幀。它的區域性名字同樣引用堆物件,包括同一個列表。' },
+      { nodes: { fn: { hidden: true }, str: 'down' }, caption: '返回會彈出棧幀。不再有東西引用 \'hello\',所以它可以被釋放。列表倖存下來:x 和 y 仍然引用它。' },
+    ],
+  });
+
+  Viz.graph('#graph-refcount', {
+    width: 960, height: 360, directed: true, interval: 1500,
+    nodes: [
+      { id: 'a', x: 120, y: 90, shape: 'rect', w: 110, h: 50, label: '名字 a', cls: 'blue' },
+      { id: 'b', x: 120, y: 270, shape: 'rect', w: 110, h: 50, label: '名字 b', cls: 'blue' },
+      { id: 'o', x: 450, y: 180, shape: 'rect', w: 170, h: 60, label: '字典物件' },
+      { id: 'p', x: 760, y: 90, shape: 'rect', w: 150, h: 56, label: '節點 P' },
+      { id: 'q', x: 760, y: 280, shape: 'rect', w: 150, h: 56, label: '節點 Q' },
+    ],
+    edges: [{ from: 'a', to: 'o' }, { from: 'b', to: 'o' }, { from: 'p', to: 'q', id: 'pq', label: 'next' }, { from: 'q', to: 'p', id: 'qp' }, { from: 'o', to: 'p', id: 'op' }],
+    frames: [
+      { nodes: { b: { hidden: true }, p: { hidden: true }, q: { hidden: true }, o: { badge: '引用數 = 1' } }, caption: '<code>a = {}</code>:一個引用' },
+      { nodes: { b: { hidden: false }, o: { badge: '引用數 = 2' } }, caption: '<code>b = a</code>:兩個引用' },
+      { nodes: { a: { hidden: true }, o: { badge: '引用數 = 1' } }, caption: '<code>del a</code>:回到一個' },
+      { nodes: { b: { hidden: true }, o: { badge: '引用數 = 0', cls: 'down' } }, caption: '<code>del b</code>:零個引用,立即釋放' },
+      { reset: true, nodes: { a: { hidden: true }, b: { hidden: true }, o: { hidden: true }, p: { badge: '引用數 = 1' }, q: { badge: '引用數 = 1' } }, caption: '一個環:P 引用 Q,Q 引用 P。沒有任何變數引用它們中的任何一個……' },
+      { nodes: { a: { hidden: true }, b: { hidden: true }, o: { hidden: true }, p: { badge: '引用數 = 1', cls: 'bad' }, q: { badge: '引用數 = 1', cls: 'bad' } }, caption: '……但每個計數都是 1,永遠不會是 0。純粹的引用計數會洩漏這塊記憶體;CPython 會執行一個單獨的環收集器來找到它。' },
+    ],
+  });
+
+  (() => {
+    const nodes = [
+      { id: 'roots', x: 90, y: 190, shape: 'rect', w: 120, h: 70, label: '根', sub: '全域性變數、棧', cls: 'blue' },
+      { id: 'A', x: 300, y: 90 }, { id: 'B', x: 300, y: 290 }, { id: 'C', x: 500, y: 90 }, { id: 'D', x: 500, y: 290 },
+      { id: 'E', x: 720, y: 90 }, { id: 'F', x: 720, y: 290 }, { id: 'G', x: 880, y: 190 },
+    ];
+    const edges = [{ from: 'roots', to: 'A' }, { from: 'roots', to: 'B' }, { from: 'A', to: 'C' }, { from: 'B', to: 'D' }, { from: 'D', to: 'C' }, { from: 'E', to: 'F' }, { from: 'F', to: 'G' }, { from: 'G', to: 'E' }];
+    Viz.graph('#graph-gc', {
+      nodes, edges, directed: true, width: 960, height: 380, interval: 1300,
+      frames: [
+        { caption: '堆:有些物件能從程式中到達,有些不能' },
+        { nodes: { A: 'frontier', B: 'frontier' }, edges: { 'roots-A': 'tree', 'roots-B': 'tree' }, caption: '標記階段:從根開始(全域性變數、每個執行緒的棧)' },
+        { nodes: { A: 'visited', B: 'visited', C: 'frontier', D: 'frontier' }, edges: { 'A-C': 'tree', 'B-D': 'tree' }, caption: '沿著每個引用走,標記你到達的物件' },
+        { nodes: { C: 'visited', D: 'visited' }, edges: { 'D-C': 'tree' }, caption: 'C 被到達了兩次;只標記一次。標記就是一次圖的遍歷(模組 08 中的 BFS 或 DFS)。' },
+        { nodes: { E: 'bad', F: 'bad', G: 'bad' }, caption: '清除階段:E、F、G 從未被標記。它們互相引用,但沒有任何可達的物件引用它們:垃圾。' },
+        { nodes: { E: { hidden: true }, F: { hidden: true }, G: { hidden: true } }, caption: '已釋放。環對追蹤式 GC 不是問題。代價是:工作是成批發生的,會造成停頓。' },
+      ],
+    });
+  })();
+
+  Viz.plot('#plot-leak', {
+    x: [0, 48], y: [0, 4], height: 330, interval: 1500,
+    frames: [{ show: 2, caption: '每出現一個新的使用者 ID,記憶體就上升一點,直到觸及上限、作業系統殺掉程序(OOM,模組 10)……' }, { show: 3, caption: '……有上限的快取(functools.lru_cache(maxsize=…))會趨於平穩' }],
+    xlabel: '部署後的小時數(示意)', ylabel: '記憶體(GB)',
+    series: [
+      { label: '無界快取', f: (h) => Math.min(3.9, 0.4 + h * 0.08), color: 3, caption: '每出現一個新的使用者 ID,記憶體就上升一點,直到作業系統殺掉程序(OOM,模組 10)……' },
+      { label: '記憶體上限', f: () => 3.9, color: 6, dashed: true },
+      { label: 'LRU 快取,最多 10,000 項', f: (h) => 0.4 + 0.6 * (1 - Math.exp(-h / 3)), color: 1, caption: '……有上限的快取(functools.lru_cache(maxsize=…))會趨於平穩' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- time
+  Viz.terminal('#term-2038', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { comment: '最大的有符號 32 位 Unix 時間', cmd: 'datetime.fromtimestamp(2**31 - 1, timezone.utc)', out: 'datetime.datetime(2038, 1, 19, 3, 14, 7, tzinfo=datetime.timezone.utc)', caption: '2038 年問題:再過一秒,32 位的 time_t 會迴繞到 1901 年' },
+      { comment: '2^31 毫秒,換算成天', cmd: '2**31 / 1000 / 86400', out: '24.855134814814814', caption: '“執行約 25 天后崩潰”的缺陷' },
+    ],
+  });
+
+  Viz.terminal('#term-dst', {
+    title: 'python3.12', prompt: '>>>', interval: 1800,
+    steps: [
+      { cmd: 'ny = ZoneInfo("America/New_York")', out: '' },
+      { cmd: 'a = datetime(2025, 3, 9, 1, 0, tzinfo=ny)', out: '' },
+      { cmd: 'b = datetime(2025, 3, 9, 3, 0, tzinfo=ny)', out: '' },
+      { cmd: 'b - a', out: 'datetime.timedelta(seconds=7200)', cls: 'err', caption: '2 小時:按掛鐘時間計算' },
+      { cmd: 'b.astimezone(timezone.utc) - a.astimezone(timezone.utc)', out: 'datetime.timedelta(seconds=3600)', cls: 'ok', caption: '1 小時:真實經過的時間' },
+    ],
+  });
+
+  Viz.plot('#plot-clock', {
+    x: [0, 10], y: [0, 10], height: 340, interval: 1500,
+    frames: [{ show: 1, caption: '單調時鐘穩步前進。用它來測量時長、超時和基準測試。' }, { show: 2, caption: '在 t = 5 s 時,一次 NTP 校正把掛鐘往回撥了。按 time.time() − start 計算的超時現在短了 2 s,時長甚至可能算出負數。' }],
+    xlabel: '真實經過的時間(s)', ylabel: '時鐘讀數(s)',
+    series: [
+      { label: 'time.monotonic():只會向前走', f: (t) => t, color: 1, caption: '單調時鐘穩步前進。用它來測量時長、超時和基準測試。' },
+      { label: 'time.time():掛鐘,NTP 在 t = 5 時把它往回撥 2 s', f: (t) => (t < 5 ? t + 0.0 : t - 2), color: 3, caption: '在 t = 5 s 時,一次 NTP 校正把掛鐘往回撥了。按 time.time() − start 計算的超時現在短了 2 s,時長甚至可能算出負數。' },
+    ],
+  });
+
+  Viz.sequence('#seq-clock', {
+    actors: [{ id: 'a', label: '伺服器 A(正確)', cls: 'blue' }, { id: 'b', label: '伺服器 B(−40 ms)', cls: 'amber' }, { id: 'log', label: '日誌聚合器' }],
+    steps: [
+      { from: 'a', to: 'b', label: '請求', time: 'A: 12:00:00.000', caption: 'A 按自己的時鐘,在 12:00:00.000 傳送了一個請求' },
+      { from: 'b', to: 'b', label: '處理(5 ms)' },
+      { from: 'b', to: 'a', label: '回覆', dashed: true, time: 'B: 11:59:59.975', caption: 'B 在真即時間 10 ms 後回覆,但 B 的時鐘讀數是 11:59:59.975' },
+      { from: 'a', to: 'log', label: '事件 @ .000' },
+      { from: 'b', to: 'log', label: '事件 @ 59.975' },
+      { note: '按時間戳排序:回覆(59.975)排在請求(.000)之前 ✕', over: ['b', 'log'], cls: 'bad', caption: '合併後的日誌顯示回覆發生在請求之前。根據這份日誌除錯會誤導你。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

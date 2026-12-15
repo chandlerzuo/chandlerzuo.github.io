@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>19 · 可靠性與可觀測性</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .svgviz svg { width: 100%; height: auto; display: block; }
+  .svgviz text { font-family: var(--font); }
+  .svgviz .mono { font-family: var(--mono); }
+  .loglines { font-family: var(--mono); font-size: 15px; line-height: 1.5; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px 14px; white-space: pre-wrap; word-break: break-all; }
+  .loglines .k { color: #93c5fd; } .loglines .v { color: #fde047; } .loglines .bad { color: #fca5a5; } .loglines .dim { color: #64748b; }
+  .loglines .hit { background: rgba(250, 204, 21, 0.2); display: block; border-radius: 4px; }
+  .pm-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .pm-grid .card { font-size: 16px; padding: 10px 12px; }
+  .pm-grid .card h4 { font-size: 17px; margin-bottom: 4px; }
+  .bigcode pre code { font-size: 19px !important; line-height: 1.45 !important; max-height: none !important; }
+  .cb-log { font-family: var(--mono); font-size: 16px; }
+  .alerts .cell, .actions .cell { font-family: var(--font); font-size: 16px; font-weight: 600; text-align: center; line-height: 1.25; padding: 6px 10px; }
+  .alerts .cells-label, .actions .cells-label { font-size: 15px; }
+</style>
+</head>
+<body data-footer="模組 19 · 可靠性與可觀測性">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 5 單元 · 生產工程 · 模組 19</div>
+  <h1>可靠性與可觀測性</h1>
+  <p class="subtitle">當外部世界出狀況時軟體如何表現,以及你如何發現</p>
+  <p class="meta">AI 輔助軟體開發 · 第 2 學期,第 7 周</p>
+  <aside class="notes">整個講座圍繞一個故事展開:一場熱門演唱會開售的早晨,支付服務商從 200 ms 變慢到 20 s。我們會反覆回到這個故事。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>16</b><small>API 設計</small></div>
+    <div><b>18</b><small>安全</small></div>
+    <div class="on"><b>19</b><small>可靠性</small></div>
+    <div><b>20</b><small>交付與 CI/CD</small></div>
+    <div><b>22</b><small>運維</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>“可靠”意味著什麼:SLI、SLO、錯誤預算</li>
+      <li>系統如何失敗</li>
+      <li>遏制失敗的模式:超時、重試、熔斷器、艙壁、負載卸除</li>
+      <li>程式碼中的錯誤處理</li>
+      <li>可觀測性:日誌、指標、鏈路追蹤</li>
+      <li>告警</li>
+      <li>事故與事後復盤</li>
+    </ol>
+    <div class="callout smaller">動畫:<b>▶</b> 播放,<b>▶|</b> 單步。鍵盤:<code>]</code> 下一步,<code>[</code> 上一步,<code>\</code> 播放/暫停。<br><br>本幻燈片中所有演示伺服器都執行在 <code>127.0.0.1</code> 上,並在事後停止。</div>
+  </div>
+  <aside class="notes">通俗說法:生產環境是真實使用者使用的線上系統。可靠性是軟體在出問題時(依賴變慢或崩潰、流量激增)的表現。可觀測性是能從外部看到系統在做什麼。依賴是你的程式碼所依賴的另一個服務或系統。值班指輪流負責在服務出問題時響應的人。</aside>
+</section>
+
+<section>
+  <h2>開售的早晨</h2>
+  <div id="graph-story"></div>
+  <aside class="notes">程式碼中沒有任何通常意義上的錯誤。每一行都通過了單元測試。系統依然宕機,而且沒人說得清是什麼時候開始的。這就是本模組要彌補的缺口。執行緒是處理一個請求的一條執行線(模組 11)。負載均衡器把進來的請求分散到服務的各個副本上。延遲是一個請求花費的時間。健康檢查是平臺定期呼叫的、詢問服務是否正常的 URL。</aside>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>定義</b> SLI、SLO 和錯誤預算,並根據目標<b>計算</b>允許的停機時間</li>
+    <li><b>解釋</b>崩潰、掛起、變慢、過載、部分失敗和級聯失敗,以及遏制它們的模式</li>
+    <li><b>規定</b>超時、帶指數退避和抖動的重試,以及冪等性</li>
+    <li>用結構化日誌、RED/USE 指標和鏈路追蹤為服務<b>埋點</b>,並<b>選擇</b>合適的訊號</li>
+    <li><b>設計</b>基於症狀的燃燒速率告警</li>
+    <li><b>開展</b>基本的事故響應,並<b>撰寫</b>無責事後復盤</li>
+    <li><b>評審</b> AI 程式碼,找出缺失的超時、不安全的重試、被吞掉的錯誤和無用的日誌</li>
+  </ul>
+</section>
+
+<!-- ============================================================ SLOs -->
+<section class="section-slide">
+  <h2>1 · “可靠”意味著什麼</h2>
+  <p>“服務應該可靠”不是一個需求</p>
+</section>
+
+<section>
+  <h2>SLI → SLO → 錯誤預算</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>SLI:指標</h4>反映使用者體驗的一個測量比例。<br><br><code>好事件 / 總事件</code><br><br>例如沒有返回 5xx 的預訂請求;在 &lt; 300 ms 內完成的請求</div>
+    <div class="card smaller"><h4>SLO:目標</h4>一個 SLI 在某個時間視窗內的目標。<br><br>“在 28 天內,99.9% 的預訂請求成功。”<br><br><span class="muted">(<b>SLA</b> 是帶退款的合同;總是比 SLO 更寬鬆。)</span></div>
+    <div class="card smaller"><h4>錯誤預算</h4>允許有 <code>1 − SLO</code> 的請求失敗。<br><br>每月 100 萬次預訂、99.9% 時:允許 <b>1,000 次失敗</b>。<br><br>預算有剩餘 → 承擔風險。預算用完 → 放慢釋出,修復可靠性。</div>
+  </div>
+  <p class="smaller fragment">只有 <b>5xx</b> 計入可用性。400 是呼叫方的錯,不會讓你付出任何代價。</p>
+  <aside class="notes">SLI(服務水平指標):反映使用者體驗的測量數字,例如成功請求的比例。SLO(服務水平目標):該數字在一個時間視窗內的目標。錯誤預算:SLO 允許多少失敗,即 1 減去 SLO。SLA:未達標時有後果的合同。可用性指服務在需要時能正常工作。5xx 是以 5 開頭的 HTTP 狀態碼,表示伺服器出了故障(模組 12)。</aside>
+</section>
+
+<section>
+  <h2>幾個 9,算出來</h2>
+  <div id="cells-nines"></div>
+  <aside class="notes">每一行都是在 JavaScript 裡由 1 − SLO 算出來的。學生應當能在腦子裡列出這張表:每多一個 9,停機時間就除以十。99.9% 叫“三個 9”。允許的停機時間就是 (1 減去可用性) 乘以週期的長度。</aside>
+</section>
+
+<section>
+  <h2>在一個月內花掉預算</h2>
+  <div id="plot-budget"></div>
+  <aside class="notes">99.9% SLO 下一個月的示意。用步進按鈕逐步檢視。虛線是“均勻消耗”。第 9 天那次糟糕的部署,一個下午就吃掉了四分之一個月的預算;到第 21 天,團隊就應該凍結有風險的釋出了。</aside>
+</section>
+
+<section>
+  <h2>燃燒速率:你花得有多快</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>燃燒速率 = 觀測到的錯誤比例 ÷ 預算的錯誤比例。</p>
+      <p>在 99.9% 時,預算比例是 0.1%。1.44% 的錯誤比例就是燃燒速率 <b>14.4</b>。</p>
+      <p>$$\frac{14.4 \times 1\,\text{h}}{30 \times 24\,\text{h}} = 2\%\ \text{of the month's budget}$$</p>
+      <p>快到足以把人叫醒。較慢的燃燒(比如 1×–3×)則改為開工單。</p>
+    </div>
+    <div class="card smaller">
+      <h4>常見的多視窗策略</h4>
+      <table class="tiny">
+        <tr><th>燃燒速率</th><th>長視窗</th><th>短視窗</th><th>動作</th></tr>
+        <tr><td>14.4</td><td>1 h</td><td>5 min</td><td><b>呼叫</b></td></tr>
+        <tr><td>6</td><td>6 h</td><td>30 min</td><td><b>呼叫</b></td></tr>
+        <tr><td>1</td><td>3 天</td><td>6 h</td><td>工單</td></tr>
+      </table>
+      <p class="tiny muted">來自 <i>Site Reliability Workbook</i> 的“Alerting on SLOs”。短視窗讓告警在恢復後能很快停止。</p>
+    </div>
+  </div>
+  <aside class="notes">燃燒速率:你消耗錯誤預算的速度是可持續速度的多少倍。燃燒速率為 1 時,恰好在視窗結束時用完整個預算。</aside>
+</section>
+
+<section>
+  <h2>一條燃燒速率告警,觸發</h2>
+  <div id="plot-burn"></div>
+  <aside class="notes">合成數據,由 JS 生成。僅 5 分鐘視窗的話,第 2 小時那次短暫的尖峰就會觸發呼叫。再要求 1 小時視窗也越線,就抑制了它。在第 6 小時的真實事故中,兩個視窗都越線,於是呼叫觸發。標題中的觸發時間由資料序列計算得出。告警是當測量訊號越過閾值時的自動通知。呼叫(page)某人就是緊急通知他,例如打到他的手機上。</aside>
+</section>
+
+<section>
+  <h2>序列依賴會相乘</h2>
+  <div id="graph-serial"></div>
+  <aside class="notes">每一幀再乘上一個硬依賴。增加一個硬依賴只會降低可用性。然後是冗餘的幾幀:獨立的副本幫助很大,但相關故障(同一個機架、同一次糟糕的部署)會打破獨立性假設。序列意味著每個請求都同時需要它們全部。副本是完全相同的執行中複製。獨立故障指一個故障並不會使另一個更可能故障。</aside>
+</section>
+
+<section>
+  <h2>百分位數,而不是平均值,以及大規模下的尾部</h2>
+  <div class="cols w40">
+    <div class="smaller">
+      <p>99 個請求耗時 50 ms,一個耗時 5 s:平均值 ≈ <b>100 ms</b>,這描述不了任何人。</p>
+      <p>一個扇出到 <i>n</i> 次後端呼叫的頁面,只要<b>任何一次</b>呼叫慢,它就慢:</p>
+      <p>$$P(\text{page hits a call slower than } p_{98}) = 1 - 0.98^{\,n}$$</p>
+      <p class="muted">Dean &amp; Barroso,“The Tail at Scale”(2013)。</p>
+    </div>
+    <div id="plot-tail"></div>
+  </div>
+  <aside class="notes">p99 表示每 100 個請求中有 99 個比這個值快。平均值就是普通的算術平均。尾部延遲指最慢的那百分之幾的請求。</aside>
+</section>
+
+<!-- ============================================================ FAILURES -->
+<section class="section-slide">
+  <h2>2 · 系統如何失敗</h2>
+  <p>慢比宕機更糟</p>
+</section>
+
+<section>
+  <h2>七種失敗方式</h2>
+  <table class="smaller">
+    <tr><th>失敗</th><th>表現</th><th>P2 中的例子</th></tr>
+    <tr><td>崩潰</td><td>程序死亡</td><td>OOM 被殺;未處理的異常</td></tr>
+    <tr><td>掛起</td><td>還活著,但沒有進展</td><td>在沒有超時的套接字上等待</td></tr>
+    <tr><td>變慢(灰色故障)</td><td>能工作,但太慢</td><td>支付服務商耗時 20 s</td></tr>
+    <tr><td>過載</td><td>工作量超過容量</td><td>開售時的流量激增</td></tr>
+    <tr><td>部分失敗</td><td>部分呼叫失敗</td><td>一個數據庫副本磁碟損壞</td></tr>
+    <tr><td>級聯失敗</td><td>一個故障引發其他故障</td><td>下一張幻燈片</td></tr>
+    <tr><td>糟糕的變更</td><td>部署或配置把東西弄壞</td><td>大多數事故都始於此(模組 20)</td></tr>
+  </table>
+  <p class="smaller fragment">崩潰的伺服器幾秒內就會被發現並移除。變慢的伺服器則繼續接收工作,並在上游各處佔住資源。</p>
+  <aside class="notes">程序是執行中的程式(模組 10)。死鎖:兩個任務各自永遠等待對方(模組 11)。GC 停頓:記憶體清理器讓程式短暫凍結。節點是叢集中的一臺機器。灰色故障:能工作,但很糟糕。</aside>
+</section>
+
+<section>
+  <h2>級聯失敗的剖析</h2>
+  <div id="graph-cascade"></div>
+  <aside class="notes">慢慢講這一頁。每臺 API 伺服器有 8 個工作執行緒。每次結賬呼叫都會讓一個執行緒停在那裡等 20 秒的支付響應。幾秒之內每個執行緒都被佔住,包括本該處理 GET /events 的那些。健康檢查超時,負載均衡器摘掉 API-1,它的流量轉移到 API-2,後者垮得更快。使用者重試,負載翻倍。級聯:一個故障引發其他故障。執行緒耗盡意味著所有工作執行緒都忙碌或卡住。部署是把新程式碼釋出到生產環境。</aside>
+</section>
+
+<!-- ============================================================ PATTERNS -->
+<section class="section-slide">
+  <h2>3 · 遏制失敗的模式</h2>
+  <p>超時 · 重試 · 熔斷器 · 艙壁 · 負載卸除 · 降級 · 健康檢查</p>
+</section>
+
+<section>
+  <h2>超時:每次網路呼叫都需要</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+# AI default: no timeout. Hangs as long as the server does.
+resp = requests.post(PAYMENT_URL, json=payload)
+
+# Better: connect timeout, read timeout
+resp = requests.post(PAYMENT_URL, json=payload,
+                     timeout=(1.0, 3.0))
+      </code></pre>
+      <p class="smaller">Python 的 <code>requests</code> 和 <code>urllib</code> 預設<b>沒有</b>超時。</p>
+    </div>
+    <div id="term-timeout"></div>
+  </div>
+  <aside class="notes">真實輸出。slow.py 是 127.0.0.1:9100 上一個 7 行的 http.server,每個請求睡 30 s。沒有超時時,客戶端等滿了 30 秒;設定 timeout=2.0 時,它在 2.01 s 就放棄了。演示之後伺服器已被停止。超時是等待回覆多久後就放棄的限制。requests 是一個流行的、用於呼叫 Web 服務的 Python 庫。(1.0, 3.0) 表示 1 秒的連線限制和 3 秒的讀取限制。</aside>
+</section>
+
+<section>
+  <h2>如何選數字:延遲預算</h2>
+  <div id="seq-budget"></div>
+  <aside class="notes">這個端點承諾 p99 為 1 s。這份預算要分配給它發起的各個呼叫。如果整個請求必須在 1 秒內完成,那麼對某次呼叫設 5 秒超時毫無意義。每個超時要略高於依賴實測的 p99.9,並且落在你自己剩餘的預算之內。延遲預算是你的端點承諾的總時間,必須分配給它發起的所有呼叫。</aside>
+</section>
+
+<section>
+  <h2>重試:何時以及如何</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>只針對<b>瞬時</b>錯誤:連線錯誤、超時、429、503</li>
+      <li>只針對<b>冪等</b>操作,或帶<b>冪等鍵</b>(模組 16)</li>
+      <li><b>指數退避:</b>100、200、400 ms……</li>
+      <li><b>抖動:</b>讓每次等待隨機化</li>
+      <li><b>限制</b>嘗試次數和總時間</li>
+      <li>只在<b>一個</b>層做重試</li>
+    </ul>
+    <pre><code class="language-python" data-trim>
+def call_with_retries(fn, attempts=3, base=0.1, cap=2.0):
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except TransientError:
+            if attempt == attempts - 1:
+                raise
+            # full jitter
+            time.sleep(random.uniform(
+                0, min(cap, base * 2 ** attempt)))
+    </code></pre>
+  </div>
+  <div class="callout bad smaller">絕不要重試 400 或 401。而且“扣款”上的超時並不能告訴你扣款是否發生了,所以盲目重試可能重複扣款。</div>
+  <aside class="notes">瞬時錯誤是暫時性的,第二次嘗試可能成功。429 表示請求過多;503 表示暫時不可用;400 表示你的請求有誤;401 表示未登入。冪等意味著重複執行是安全的(模組 16)。指數退避在每次失敗後等待更久。抖動給等待時間加上隨機性。</aside>
+</section>
+
+<section>
+  <h2>執行中的輔助函式</h2>
+  <div id="term-retry"></div>
+  <aside class="notes">來自 retry_demo.py 的真實輸出,random.seed(4)。假的服務商兩次返回 503,然後成功。注意休眠時間是隨機的,且低於指數上界。</aside>
+</section>
+
+<section>
+  <h2>為什麼要抖動:一次小波動後的 500 個客戶端</h2>
+  <div id="plot-herd"></div>
+  <aside class="notes">這是此刻在你瀏覽器裡執行的一個模擬(帶種子)。500 個客戶端在 t=0 時全部失敗。伺服器每個 50 ms 區間能處理 40 個請求;其餘的失敗並重試。沒有抖動時,每次重試都落在同一個區間並再次失敗:同步的波浪。有全抖動時,重試分散到容量之下,積壓得以清空。標題中的清空時間來自模擬。驚群效應指許多客戶端在同一瞬間重試,壓垮正在恢復的服務。波動(blip)指短暫的中斷。</aside>
+</section>
+
+<section>
+  <h2>只在一個層做重試</h2>
+  <div id="cells-amp"></div>
+  <aside class="notes">閘道器是把請求路由到各服務的前門。重試會跨層相乘:4 層各重試 3 次就是 81 次呼叫。</aside>
+</section>
+
+<section>
+  <h2>熔斷器</h2>
+  <div id="cb"></div>
+  <aside class="notes">由幻燈片 JS 中一個真實的熔斷器實現生成:連續 3 次失敗後斷開,冷卻 3 個節拍,然後放一個探測請求通過。看右側的日誌:斷開期間,呼叫快速失敗而不碰依賴。這既保護了你的執行緒,也給依賴留出恢復的空間。得名於電路斷路器:反覆失敗後它會斷開並停止呼叫。半開狀態放少量測試請求通過,以檢查是否恢復。</aside>
+</section>
+
+<section>
+  <h2>艙壁:一個慢依賴無法拖垮一切</h2>
+  <div id="cells-bulk"></div>
+  <div class="cols" style="margin-top:18px">
+    <div class="card smaller"><h4>在程式碼中</h4>為每個依賴設定單獨的、有界的連線池或訊號量:支付用 <code>httpx.Limits(max_connections=3)</code>;其他一切用另一個客戶端。</div>
+    <div class="card smaller"><h4>當隔艙滿了</h4>不要無限排隊。<i>只對結賬</i>快速失敗並返回明確的 503,讓熔斷器停止發出呼叫。</div>
+  </div>
+  <aside class="notes">與級聯失敗那張幻燈片相同的 8 個執行緒。沒有艙壁時,支付佔住全部 8 個。支付有一個上限為 3 的池,其餘 5 個繼續處理活動和座位佔用。船的比喻:水密隔艙。得名於阻止進水蔓延的船艙。連線池是一組固定的、可重複使用的服務連線。</aside>
+</section>
+
+<section>
+  <h2>負載卸除:快速拒絕,而不是緩慢失敗</h2>
+  <div class="cols w60">
+    <div id="term-queue"></div>
+    <div class="smaller">
+      <p>無界佇列把過載變成無限的延遲,最終記憶體耗盡。</p>
+      <p><b>有界</b>佇列在滿了時有明確定義的行為:帶 <code>Retry-After</code> 的 <code>503</code>,或按客戶端返回 <code>429</code>。</p>
+      <p class="fragment"><b>優雅降級:</b>提前決定要關閉什麼。推薦服務宕了?就顯示不帶推薦的活動頁面。</p>
+    </div>
+  </div>
+  <aside class="notes">來自 queue_demo.py 的真實輸出:queue.Queue(maxsize=3) 搭配 put_nowait。AI 程式碼幾乎總是寫不帶 maxsize 的 queue.Queue()。負載是進來的工作量。卸除(shedding)指丟棄其中一部分。佇列是等待的行列;有界意味著它有最大長度。背壓指滿載時向傳送方施加反壓。</aside>
+</section>
+
+<section>
+  <h2>健康檢查:存活性 vs. 就緒性</h2>
+  <div id="graph-health"></div>
+  <aside class="notes">存活性:程序在執行嗎?如果沒有,就重啟它。就緒性:我現在能提供服務嗎?如果不能,就別再給我發流量。陷阱是一個檢查每個依賴(包括可選依賴)的就緒探針:推薦服務的一次小故障就讓整個叢集退出輪轉。存活性詢問程序是否在執行;沒有就重啟。就緒性詢問它現在能否接收流量。叢集(fleet)是所有執行中的副本;輪轉是當前接收流量的集合。</aside>
+</section>
+
+<!-- ============================================================ ERROR HANDLING -->
+<section class="section-slide">
+  <h2>4 · 程式碼中的錯誤處理</h2>
+  <p>在你理解的範圍邊界處大聲失敗</p>
+</section>
+
+<section>
+  <h2>四條規則</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li><b>只捕獲你能處理的。</b>其餘的讓它們到達頂層處理器,由它記錄日誌並返回 500。</li>
+      <li><b>絕不吞掉錯誤。</b><code>except Exception: pass</code> 會把可見的失敗變成靜默的損壞。</li>
+      <li><b>保留原因:</b><code>raise BookingError(...) from e</code></li>
+      <li><b>4xx vs. 5xx:</b>只有 5xx 計入你的 SLI。</li>
+    </ol>
+    <pre><code class="language-python" data-trim>
+# Typical AI "robustness"
+def get_hold(hold_id):
+    try:
+        return db.fetch_hold(hold_id)
+    except Exception:
+        return None   # DB down? bad SQL? timeout?
+                      # The caller sees "no such hold"
+                      # and returns 404. SLI looks great.
+    </code></pre>
+  </div>
+  <aside class="notes">異常是 Python 發出錯誤訊號的方式。傳播(propagate)指把錯誤向上傳遞給能處理它的處理器。堆疊跟蹤是導致錯誤的函式呼叫列表。</aside>
+</section>
+
+<section>
+  <h2>保留原因</h2>
+  <div id="term-cause"></div>
+  <aside class="notes">來自 cause_demo.py 的真實回溯,Python 3.12,檔案路徑中的目錄已被裁剪。“直接原因”那一段正是你在凌晨 3 點想要的:預訂失敗,是因為支付超時。</aside>
+</section>
+
+<!-- ============================================================ OBSERVABILITY -->
+<section class="section-slide">
+  <h2>5 · 可觀測性</h2>
+  <p>監控告訴你<i>是否</i>出了問題。可觀測性讓你無需釋出新程式碼就能問<i>為什麼</i>。</p>
+</section>
+
+<section>
+  <h2>三種訊號</h2>
+  <table class="smaller">
+    <tr><th>訊號</th><th>是什麼</th><th>適用於</th><th>成本</th></tr>
+    <tr><td><b>日誌</b></td><td>事件的帶時間戳的記錄</td><td>某個請求或錯誤的細節</td><td>資料量大;儲存和搜尋昂貴</td></tr>
+    <tr><td><b>指標</b></td><td>數值時間序列:計數器、儀表盤值、直方圖</td><td>儀表盤、告警、SLO、趨勢</td><td>便宜;經過聚合,因此會丟失細節</td></tr>
+    <tr><td><b>鏈路追蹤</b></td><td>一個請求跨服務的路徑,表現為帶計時的跨度</td><td>時間花在<i>哪裡</i></td><td>中等;通常會取樣</td></tr>
+  </table>
+  <div class="callout smaller"><b>OpenTelemetry</b> 是發出這三種訊號的廠商中立標準。概念學一次就行;儀表盤會變。</div>
+  <aside class="notes">日誌是事件的帶時間戳的書面記錄。指標是隨時間記錄的數字。鏈路追蹤跟隨一個請求跨越多個服務,表現為帶計時的跨度樹(每一步一個)。取樣意味著只記錄一部分。監控告訴你是否出了問題;可觀測性幫助你問為什麼。</aside>
+</section>
+
+<section>
+  <h2>結構化日誌 vs. 非結構化日誌</h2>
+  <div id="frames-logs"></div>
+  <aside class="notes">這行 JSON 是我們演示中結構化日誌器的真實輸出。重點是事後你能問什麼:按 request_id 過濾、按 reason 聚合、計算 duration_ms 的 p99。結構化指帶命名的鍵值欄位(通常是 JSON,一種帶命名欄位的文本格式),程式可以搜尋它們,而不是自由格式的句子。請求 ID 是某個請求的唯一標籤,用來找出它的所有日誌行。日誌級別(DEBUG、INFO、WARNING、ERROR)標記嚴重程度。</aside>
+</section>
+
+<section>
+  <h2>對結構化日誌提問</h2>
+  <div id="term-jq"></div>
+  <aside class="notes">對 /tmp 中一份 6 行示例日誌 app.log 執行 jq 的真實輸出。用 print("booking failed") 的話,你最多隻能 grep -c,它只告訴你發生過兩次,別的什麼都沒有。</aside>
+</section>
+
+<section>
+  <h2>指標:RED 和 USE</h2>
+  <div class="cols">
+    <div class="card"><h4>RED,針對每個端點</h4><ul class="smaller"><li><b>R</b>ate:速率,請求/秒</li><li><b>E</b>rrors:錯誤,失敗請求/秒</li><li><b>D</b>uration:時長,延遲<b>直方圖</b></li></ul><pre><code class="language-text" data-trim>
+http_requests_total{route,method,status}
+http_request_duration_seconds_bucket{route,le}
+    </code></pre></div>
+    <div class="card"><h4>USE,針對每個資源</h4><ul class="smaller"><li><b>U</b>tilization:利用率,忙碌的百分比</li><li><b>S</b>aturation:飽和度,佇列長度、等待的執行緒</li><li><b>E</b>rrors:裝置或池的錯誤</li></ul><p class="smaller muted">對於那次級聯:在任何使用者察覺之前,支付池的飽和度就已經顯示 8/8 個執行緒在等待了。</p></div>
+  </div>
+  <aside class="notes">RED:速率、錯誤、時長,針對請求驅動的服務。USE:利用率、飽和度、錯誤,針對 CPU 或磁碟這類資源。飽和度指有多少工作在等待。計數器只增不減;儀表盤值可增可減;直方圖統計落在各區間內的值的個數。</aside>
+</section>
+
+<section>
+  <h2>延遲直方圖及其百分位數</h2>
+  <div id="hist"></div>
+  <aside class="notes">2,000 個合成延遲,用幻燈片中帶種子的隨機數生成器生成:大多在 45 ms 左右,較慢的 7% 在 200 ms 左右,還有 1% 的尾部延伸到幾秒。這張幻燈片上的每個數字(平均值、p50、p95、p99)都是在 JS 中用最近秩法算出來的。注意平均值落在幾乎沒有請求的位置。直方圖統計有多少請求落在各個時間區間內,據此可以計算百分位數。</aside>
+</section>
+
+<section>
+  <h2>你不能對百分位數求平均</h2>
+  <div id="cells-merge"></div>
+  <aside class="notes">由合成樣本計算:一臺繁忙而健康的伺服器和一臺安靜而緩慢的伺服器。把它們的 p99 求平均得到的數字,對誰都是錯的。合併直方圖(把桶計數相加)才能得到正確的整個叢集的答案,這就是為什麼指標系統儲存的是桶,而不是百分位數。</aside>
+</section>
+
+<section>
+  <h2>基數:按模板打標籤,絕不按原始值</h2>
+  <div id="cells-card"></div>
+  <aside class="notes">基數是不同標籤值的數量;每一個都會建立自己的時間序列。標籤是指標上的名稱標記,例如 route。路由模板是帶佔位符的路徑(/events/{id}),而不是真實的 ID。</aside>
+</section>
+
+<section>
+  <h2>鏈路追蹤:這 3 秒去哪兒了?</h2>
+  <div id="waterfall"></div>
+  <aside class="notes">一次 confirm 請求的示意追蹤。追蹤 ID 在邊緣建立,並通過 W3C traceparent 頭傳播給每個下游呼叫。每個服務都記錄跨度。瀑布圖讓你一眼就看出日誌要花二十分鐘才能拼出來的東西。跨度是追蹤中一個帶計時的步驟。傳播指追蹤 ID 沿著請求頭(請求上帶標籤的後設資料行)傳遞下去。OpenTelemetry 是發出日誌、指標和鏈路追蹤的廠商中立標準。</aside>
+</section>
+
+<section>
+  <h2>哪種訊號回答哪種問題?</h2>
+  <table class="smaller">
+    <tr><th>問題</th><th>首先求助</th></tr>
+    <tr><td>我們這週達到 SLO 了嗎?</td><td class="fragment">指標</td></tr>
+    <tr><td>伺服器對請求 <code>req-7f3a9c</code> 做了什麼?</td><td class="fragment">日誌,按請求 ID 過濾</td></tr>
+    <tr><td>哪一跳讓 <code>/confirm</code> 對部分使用者變慢?</td><td class="fragment">鏈路追蹤</td></tr>
+    <tr><td>週二部署之後記憶體開始上漲了嗎?</td><td class="fragment">指標</td></tr>
+    <tr><td>為什麼只有某個地區的部分使用者看到超時?</td><td class="fragment">先看鏈路追蹤,再看一個例子的日誌</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ ALERTING -->
+<section class="section-slide">
+  <h2>6 · 告警</h2>
+  <p>緊急、可執行、影響使用者,否則就不該呼叫</p>
+</section>
+
+<section>
+  <h2>症狀觸發呼叫;原因放進儀表盤</h2>
+  <div id="cells-alerts"></div>
+  <aside class="notes">有意選了與練習不同的例子。對每一個,問:如果它在凌晨 3 點觸發,有使用者受傷嗎?值班人員能做點什麼嗎?每個呼叫都連結一份執行手冊:它意味著什麼、如何檢查影響、最初的緩解步驟。症狀是使用者感受到的東西(錯誤、變慢);原因是底層的理由(高 CPU)。儀表盤是顯示即時圖表的螢幕。執行手冊是響應某個特定告警的分步指南。告警疲勞:太多嘈雜的告警,讓人開始無視它們。</aside>
+</section>
+
+<!-- ============================================================ INCIDENTS -->
+<section class="section-slide">
+  <h2>7 · 事故與事後復盤</h2>
+  <p>先緩解。後診斷。</p>
+</section>
+
+<section>
+  <h2>一次事故,逐分鐘</h2>
+  <div id="timeline"></div>
+  <aside class="notes">示意時間線。指出其中的間隔:從糟糕的部署到出現症狀 4 分鐘,再過 7 分鐘才呼叫(告警視窗),從呼叫到緩解又過了 17 分鐘。找到根因又花了一個小時,但使用者在 09:31 就不再受影響了,因為團隊先做了回滾。事故是影響使用者的線上問題。緩解指先停止對使用者的影響(例如回滾,即回到上一個版本;或故障轉移,即切換到備份),事後再診斷。</aside>
+</section>
+
+<section>
+  <h2>角色,即使在小團隊中</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>事故指揮官</h4>負責協調和決策。不親自除錯。每隔幾分鐘就問一次“我們的緩解措施是什麼?”</div>
+    <div class="card smaller"><h4>溝通</h4>按計劃為使用者和相關方釋出狀態,即使更新內容是“沒有變化”。</div>
+    <div class="card smaller"><h4>操作人員</h4>動手做事:回滾、故障轉移、卸除負載。每個動作執行前先宣佈。</div>
+  </div>
+  <div class="callout smaller" style="margin-top:16px">在一個共享頻道里保留帶時間戳的日誌。它會成為事後復盤的時間線。</div>
+</section>
+
+<section>
+  <h2>無責事後復盤</h2>
+  <div class="pm-grid">
+    <div class="card fragment"><h4>1 · 摘要與影響</h4>誰、多久、多嚴重;用掉的錯誤預算</div>
+    <div class="card fragment"><h4>2 · 時間線</h4>檢測、升級、緩解、解決</div>
+    <div class="card fragment"><h4>3 · 根因與因素</h4>五個為什麼;預期有不止一個原因</div>
+    <div class="card fragment"><h4>4 · 做得好 / 不好 / 走運</h4>走運是一項發現,而不是安慰</div>
+    <div class="card fragment"><h4>5 · 行動項</h4>有負責人和截止日期;修復系統</div>
+  </div>
+  <div class="callout ok smaller fragment" style="margin-top:16px">“無責”不意味著沒有人負責。它意味著假設人們在已知資訊下做出了合理的行為,並修復那個讓合理行為導致故障的系統。</div>
+  <aside class="notes">事後復盤是事故之後的書面回顧。無責意味著假設人們在已知資訊下做出了合理的行為,轉而修復系統。五個為什麼:反覆追問為什麼,以挖過表面原因。行動項是有負責人和日期的具體後續任務。</aside>
+</section>
+
+<section>
+  <h2>改寫行動項</h2>
+  <div id="cells-actions"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我們跳過什麼(以及為什麼)</h2>
+  <ul class="smaller">
+    <li><b>正式的可靠性數學</b>(馬爾可夫可用性模型、MTBF 分佈)。乘法規則已涵蓋大多數實際推理。</li>
+    <li>深入講解<b>特定廠商的監控產品</b>。工具會變;RED/USE、SLO 和 OpenTelemetry 可以遷移。</li>
+    <li><b>大規模混沌工程平臺。</b>我們在這裡和 P3 中做簡單的故障注入。</li>
+    <li><b>詳細的容量規劃。</b>模組 25 涵蓋了入門級工程師所需要的粗略估算。</li>
+  </ul>
+  <aside class="notes">混沌工程指故意破壞東西以測試韌性。MTBF 是平均故障間隔時間。容量規劃是估算需要多少硬體。</aside>
+</section>
+
+<section>
+  <h2>AI 如何在可靠性上出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>發現 / 預防</th></tr>
+    <tr><td>沒有超時</td><td><code>requests.get(url)</code>;DB 客戶端無限等待</td><td>規格:“每個出站呼叫都有 X 的超時”;lint</td></tr>
+    <tr><td>幼稚的重試</td><td><code>while True: try … except: continue</code>;對 400 重試;沒有抖動</td><td>一個共享的重試輔助函式,帶上限、退避、抖動、可重試列表</td></tr>
+    <tr><td>重試非冪等的呼叫</td><td>在“扣款”外面套重試</td><td>問“如果第一次呼叫成功了呢?”;冪等鍵</td></tr>
+    <tr><td>被吞掉的異常</td><td><code>except Exception: pass</code> / <code>return None</code></td><td>阻塞性評審意見</td></tr>
+    <tr><td>用 print 記日誌</td><td><code>print(f"error {e}")</code>,沒有請求 ID</td><td>帶請求 ID 的結構化日誌器</td></tr>
+    <tr><td>記錄敏感資料</td><td>完整的請求體、認證頭</td><td>脫敏;評審每條日誌行</td></tr>
+    <tr><td>高基數指標</td><td>標籤中含使用者 ID 或原始路徑</td><td>評審標籤集合</td></tr>
+    <tr><td>基於原因的告警</td><td>“CPU &gt; 70%”</td><td>“這表明對使用者有什麼影響?”</td></tr>
+    <tr><td>深度健康檢查</td><td>就緒檢查呼叫每個依賴</td><td>分開存活性和就緒性</td></tr>
+    <tr><td>無界佇列和池</td><td><code>queue.Queue()</code>;每個請求一個執行緒</td><td>負載測試(模組 21);明確的上限</td></tr>
+  </table>
+  <aside class="notes">一個從不停頓且忽略錯誤的重試迴圈,會猛攻一個正在失敗的服務。脫敏指從日誌中移除敏感值。就緒探針是詢問你能否接收流量的健康檢查。</aside>
+</section>
+
+<section>
+  <h2>找出問題</h2>
+  <div class="cols w60">
+    <div class="bigcode"><pre><code class="language-python" data-trim data-line-numbers>
+def send_confirmation_email(booking):
+    while True:
+        try:
+            smtp = smtplib.SMTP(MAIL_HOST)
+            smtp.sendmail(FROM, booking.email, body(booking))
+            print("sent", booking.email,
+                  booking.card_last4, booking.user.password_hash)
+            return True
+        except Exception:
+            pass
+            # loop again immediately
+    </code></pre></div>
+    <div class="smaller">
+      <p>在揭曉之前,找出至少五個可靠性問題。</p>
+      <ul class="crosses fragment tight">
+        <li>無界迴圈,沒有退避,沒有抖動</li>
+        <li>SMTP 連線沒有超時</li>
+        <li>對每個異常都重試,包括永久性的</li>
+        <li>吞掉錯誤:什麼都沒記錄</li>
+        <li><code>print</code>,沒有請求 ID,並且記錄了個人資料和一個雜湊</li>
+        <li>在請求內部執行?那麼郵件故障會阻塞預訂</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="callout review tiny">
+    <ul class="checks tight">
+      <li>每個出站呼叫(HTTP、DB、快取、佇列)都有顯式的超時,並且符合呼叫方的延遲預算</li>
+      <li>重試:僅針對瞬時錯誤、有上限、帶抖動的指數退避、單一層、冪等或帶鍵</li>
+      <li>沒有被吞掉的異常;保留原因;4xx 與 5xx 正確</li>
+      <li>佇列、池和併發有上限,並且在它們滿了時有明確定義的行為</li>
+      <li>日誌是結構化的,帶請求 ID 和合理的級別;不含金鑰或不必要的個人資料</li>
+      <li>每個端點都有 RED 指標;延遲用直方圖;標籤低基數</li>
+      <li>追蹤上下文被傳播到下游呼叫和後臺工作中</li>
+      <li>存活性和就緒性分開;就緒性只檢查關鍵依賴</li>
+      <li>新告警基於症狀、可執行,並帶執行手冊</li>
+      <li>新依賴:當它變慢或宕機時,<i>我們的</i>使用者會怎樣?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>19.1 為 P2 埋點</b><br>自己寫規格(請求 ID、JSON 日誌、帶路由模板的 RED 指標)。讓智慧體實現,並逐行評審差異。然後新增 OpenTelemetry 鏈路追蹤。</div>
+    <div class="callout lab smaller"><b>19.2 行為異常的依賴</b><br>127.0.0.1:9100 上的一個假支付服務商。觀察 30 s 的延遲如何拖垮 <code>GET /events</code>。編寫規格並測試超時、帶抖動的重試、冪等鍵。★ 熔斷器。</div>
+    <div class="callout lab smaller"><b>19.3 SLO 與模擬事故</b><br>定義兩個 SLO 和燃燒速率告警。你的搭檔秘密地弄壞你的服務;你有 20 分鐘去檢測、緩解和診斷。然後撰寫事後復盤。</div>
+  </div>
+  <p class="smaller muted">把每個本地工具的埠都繫結到 <code>127.0.0.1</code>(例如 Docker Compose 中的 <code>"127.0.0.1:9090:9090"</code>)。</p>
+  <aside class="notes">Prometheus 儲存指標,Grafana 據此繪製儀表盤;Docker Compose 用一個檔案啟動多個容器(隔離的環境,工具箱 T6)。curl 是傳送 Web 請求的終端命令。127.0.0.1 表示僅本機。假服務商是你控制的、用於測試的替身伺服器。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>你的 SLO 是 30 天內 99.9%。月中你已經用掉了 80% 的預算。應該改變什麼?</li>
+      <li class="fragment" data-fragment-index="1">某個端點的 p99 是 400 ms。你為了“保險”把客戶端超時設成了 30 s。這有什麼問題?</li>
+      <li class="fragment" data-fragment-index="2">智慧體在 <code>POST /payments</code> 外面加了重試。哪一個問題決定了這樣做是否安全?</li>
+      <li class="fragment" data-fragment-index="3">部署之後平均延遲看起來很平穩,但使用者在抱怨。你該看什麼?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1)你燒得比均勻速度快(1.6 倍速)。放慢有風險的釋出,把精力花在可靠性上,直到燃燒速率降下來。(2)30 s 的超時保護不了你:執行緒會堆積 30 s,呼叫方自己的預算早已耗盡。把它設在略高於依賴 p99.9 的位置,並落在你的延遲預算之內。(3)如果第一次呼叫成功了但響應丟了,重試會重複扣款嗎?只有帶冪等鍵才能重試。(4)尾部:每個路由的 p95、p99、p99.9,以及一次慢請求的追蹤。平均值會掩蓋最慢的那 1%。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>可靠性要被度量:SLI 和 SLO 定義它;<b>錯誤預算</b>把它變成決策。</li>
+    <li><b>慢比宕機更糟。</b>每個網路呼叫都要有超時。</li>
+    <li>重試要麼治癒故障,要麼引發故障:<b>退避、抖動、上限、單一層、冪等性</b>。</li>
+    <li><b>給一切設上限。</b>寧可快速拒絕,也不要接收自己完不成的工作。</li>
+    <li>帶請求 ID 的結構化日誌、作為直方圖的 RED 指標以及鏈路追蹤,讓問題可被診斷。</li>
+    <li>對<b>症狀</b>發出呼叫,並帶執行手冊。事故中<b>先緩解</b>,再撰寫無責事後復盤。</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const S = Viz.util.s, esc = Viz.util.esc;
+  // seeded PRNG (mulberry32) so every viz is reproducible
+  const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const normal = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+  const pct = (sorted, p) => sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
+  const fmtDur = (min) => min >= 1440 ? (min / 1440).toFixed(2) + ' 天' : min >= 60 ? (min / 60).toFixed(1) + ' 小時' : min >= 1 ? min.toFixed(1) + ' 分鐘' : (min * 60).toFixed(0) + ' 秒';
+
+  // ---------------------------------------------------------------- story
+  Viz.graph('#graph-story', {
+    width: 960, height: 380, directed: true, interval: 1800, side: true,
+    nodes: [
+      { id: 'u', x: 90, y: 190, shape: 'rect', w: 130, h: 56, label: '粉絲', sub: '10:00 開售' },
+      { id: 'lb', x: 290, y: 190, shape: 'rect', w: 130, h: 56, label: '負載均衡' },
+      { id: 'api', x: 500, y: 190, shape: 'rect', w: 150, h: 64, label: '票務 API', sub: 'P2' },
+      { id: 'pay', x: 740, y: 100, shape: 'rect', w: 160, h: 56, label: '支付', sub: 'p50 200 ms' },
+      { id: 'db', x: 740, y: 290, shape: 'db', w: 130, h: 70, label: 'Postgres' },
+    ],
+    edges: [{ from: 'u', to: 'lb' }, { from: 'lb', to: 'api' }, { from: 'api', to: 'pay' }, { from: 'api', to: 'db' }],
+    frames: [
+      { packets: [{ from: 'u', to: 'lb', via: ['api', 'pay'], label: '結賬', cls: 'ok' }], side: '<div class="side-title">09:59</div>一切正常。結賬 p99 為 450 ms。', caption: '一個平常的早晨' },
+      { nodes: { pay: { cls: 'amber', sub: 'p50 20 s' } }, packets: [{ from: 'api', to: 'pay', label: '等待中……', cls: 'amber', stay: true }], side: '<div class="side-title">10:00</div>支付服務商從 200 ms 變慢到 <b>20 s</b>。', caption: '我們的程式碼沒有任何改動' },
+      { nodes: { api: { cls: 'bad', badge: '8/8 忙' } }, side: '<div class="side-title">10:01</div>每個工作執行緒都停在一次支付呼叫上。<code>GET /events</code> 也在排隊。' },
+      { nodes: { lb: 'bad' }, packets: [{ from: 'u', to: 'lb', label: '重試 ×2', cls: 'bad' }], side: '<div class="side-title">10:02</div>健康檢查失敗。使用者點選重試,流量翻倍。' },
+      { nodes: { u: 'bad' }, side: '<div class="side-title">10:20</div>沒有請求 ID,沒有延遲圖表,沒有告警。<b>你是從社交媒體上得知的。</b>', caption: '系統宕機了,而沒人說得清是什麼時候開始的' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- nines
+  (() => {
+    const slos = [0.99, 0.999, 0.9999, 0.99999];
+    const frames = [{ rows: [{ label: 'SLO', cells: ['預算', '每 30 天', '每年', '每 100 萬請求'].map((v) => ({ v, cls: 'ghost', w: 1 })) }], caption: '允許的停機時間 = (1 − SLO) × 視窗' }];
+    for (let k = 1; k <= slos.length; k++) {
+      const rows = [frames[0].rows[0]];
+      slos.slice(0, k).forEach((p, j) => {
+        const b = 1 - p;
+        rows.push({ label: (p * 100).toFixed(3).replace(/0+$/, '').replace(/\.$/, '') + '%', cells: [
+          { v: +(b * 100).toPrecision(2) + '%', w: 1, cls: j === k - 1 ? 'hl' : '' },
+          { v: fmtDur(b * 30 * 1440), w: 1, cls: j === k - 1 ? 'hl' : 'blue' },
+          { v: fmtDur(b * 365 * 1440), w: 1, cls: j === k - 1 ? 'hl' : 'blue' },
+          { v: Math.round(b * 1e6).toLocaleString() + ' 次失敗', w: 1, cls: j === k - 1 ? 'hl' : 'blue' },
+        ] });
+      });
+      frames.push({ rows, caption: k === slos.length ? '每多一個 9,預算就除以十。五個 9 每月只剩 26 秒,還不夠一次部署回滾。' : `${(slos[k - 1] * 100)}%:每月 ${fmtDur((1 - slos[k - 1]) * 30 * 1440)}` });
+    }
+    Viz.cells('#cells-nines', { frames, interval: 1500 });
+  })();
+
+  // ---------------------------------------------------------------- budget burn-down
+  (() => {
+    // budget % spent per day (illustrative): steady ~1.2%/day, a bad deploy on day 9, a slow leak days 17-20
+    const daily = [];
+    for (let d = 0; d < 30; d++) daily.push(d === 9 ? 26 : d >= 17 && d <= 20 ? 5 : 1.2);
+    const cum = [100]; daily.forEach((x) => cum.push(cum[cum.length - 1] - x));
+    const remaining = (d) => { const i = Math.min(29, Math.floor(d)); return cum[i] + (cum[i + 1] - cum[i]) * (d - i); };
+    Viz.plot('#plot-budget', {
+      x: [0, 30], y: [-20, 100], mode: 'sweep', sweepSteps: 30, interval: 450, height: 360,
+      xlabel: '30 天視窗中的第幾天', ylabel: '剩餘錯誤預算(%)',
+      series: [
+        { label: '剩餘預算', f: remaining, color: 0 },
+        { label: '均勻速度', f: (d) => 100 - (100 * d) / 30, color: 6, dashed: true },
+      ],
+      caption: (fr) => { const d = fr.sweep;
+        const r = remaining(d), even = 100 - (100 * d) / 30;
+        if (d >= 9 && d < 10.5) return `第 ${d.toFixed(0)} 天:一次糟糕的部署在一個下午就花掉了本月預算的 <b>26%</b>`;
+        if (r < 0) return `第 ${d.toFixed(0)} 天:預算<b>耗盡</b>。本視窗的 SLO 未達成。`;
+        if (r < even - 25) return `第 ${d.toFixed(0)} 天:剩餘 ${r.toFixed(0)}%,按均勻速度應為 ${even.toFixed(0)}%。凍結有風險的釋出;修復可靠性。`;
+        return `第 ${d.toFixed(0)} 天:剩餘 ${r.toFixed(0)}% 的預算(均勻速度:${even.toFixed(0)}%)`;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- burn-rate alert (synthetic)
+  (() => {
+    const r = rng(19);
+    const pts = [];
+    for (let m = 0; m <= 720; m += 5) {
+      let e = 0.05 + 0.03 * r();
+      if (m >= 120 && m < 135) e = 3.0;          // brief spike
+      if (m >= 360 && m < 480) e = 2.3 + 0.4 * r(); // incident
+      pts.push([m / 60, e]);
+    }
+    const hourly = pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 11), i + 1); return [p[0], w.reduce((a, b) => a + b[1], 0) / w.length]; });
+    const thr = 1.44;
+    const fire = pts.findIndex((p, i) => p[1] > thr && hourly[i][1] > thr);
+    const spikeShort = pts.findIndex((p) => p[1] > thr);
+    const fireT = pts[fire][0];
+    const hm = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+    Viz.plot('#plot-burn', {
+      x: [0, 12], y: [0, 3.5], interval: 1800, height: 360,
+      xlabel: '小時', ylabel: '錯誤比例(%)',
+      series: [
+        { label: '5 分鐘錯誤比例', points: pts, color: 2, caption: `短視窗。單獨使用時,它會在 ${hm(pts[spikeShort][0])} 因一次 15 分鐘的小波動而呼叫。` },
+        { label: '1 小時錯誤比例', points: hourly, color: 0, caption: '長視窗:那次短暫的尖峰幾乎沒讓它動' },
+        { label: '14.4× 燃燒 = 1.44%', points: [[0, thr], [12, thr]], color: 3, dashed: true, caption: `當<b>兩個</b>視窗都超過 1.44% 時呼叫。首次觸發在 <b>${hm(fireT)}</b>,即事故開始後 ${Math.round((fireT - 6) * 60)} 分鐘。那次小波動從未觸發呼叫。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- serial availability
+  (() => {
+    const deps = [['api', 'P2 API', 0.9995], ['db', 'Postgres', 0.9995], ['pay', '支付', 0.999]];
+    const frames = [];
+    let prod = 1;
+    const tbl = (rows, total) => Viz.util.sideTable(['部分', '可用性'], rows.concat([['= 整條路徑', `${(total * 100).toFixed(3)}%`]]));
+    const rows = [];
+    frames.push({ nodes: { api: { hidden: true }, api2: { hidden: true }, db: { hidden: true }, pay: { hidden: true } }, side: '<div class="side-title">每個請求都需要……</div>', caption: '一個預訂請求需要這些全部都正常工作' });
+    deps.forEach(([id, label, a]) => {
+      prod *= a; rows.push([label, (a * 100).toFixed(2) + '%']);
+      frames.push({ nodes: { [id]: { hidden: false, cls: 'current', badge: (a * 100).toFixed(2) + '%' } }, side: tbl(rows.slice(), prod), caption: `× ${a} → ${(prod * 100).toFixed(3)}%。每個硬依賴只會降低可用性。` });
+      frames.push({ nodes: { [id]: { cls: 'ok' } }, side: tbl(rows.slice(), prod) });
+    });
+    frames.pop();
+    frames.push({ nodes: { pay: { cls: 'ok' } }, side: tbl(rows.slice(), prod) + `<p style="font-size:14px">≈ 每月 ${fmtDur((1 - prod) * 30 * 1440)} 的故障</p>`, caption: `最好情況 ≈ ${(prod * 100).toFixed(1)}%:比任何單個部分都差` });
+    const two = 1 - 0.01 * 0.01;
+    frames.push({ reset: true, nodes: { api: { cls: 'ok', badge: '99%' }, api2: { hidden: false, cls: 'ok', badge: '99%' }, db: { hidden: true }, pay: { hidden: true } }, edges: { 'lb-api2': '' }, side: `<div class="side-title">冗餘</div>兩個 99% 的副本,<b>相互獨立</b>:<br>1 − 0.01² = <b>${(two * 100).toFixed(2)}%</b>`, caption: '並行的副本有幫助,前提是它們的故障相互獨立' });
+    frames.push({ nodes: { api: 'bad', api2: 'bad' }, side: '<div class="side-title">相關故障</div>同一次糟糕的部署、同一個機架、同一份配置:兩者一起失敗,上面的算術就成了虛構。', caption: '相關故障比單個元件的可靠性更重要' });
+    Viz.graph('#graph-serial', {
+      width: 960, height: 340, directed: true, interval: 1400, side: true, frames,
+      nodes: [
+        { id: 'lb', x: 90, y: 195, shape: 'rect', w: 120, h: 52, label: '請求' },
+        { id: 'api', x: 320, y: 130, shape: 'rect', w: 140, h: 56, label: 'P2 API' },
+        { id: 'api2', x: 320, y: 260, shape: 'rect', w: 140, h: 56, label: 'P2 API #2', hidden: true },
+        { id: 'db', x: 570, y: 130, shape: 'db', w: 130, h: 70, label: 'Postgres' },
+        { id: 'pay', x: 810, y: 130, shape: 'rect', w: 140, h: 56, label: '支付' },
+      ],
+      edges: [{ from: 'lb', to: 'api' }, { from: 'lb', to: 'api2' }, { from: 'api', to: 'db' }, { from: 'db', to: 'pay' }],
+    });
+  })();
+
+  Viz.plot('#plot-tail', {
+    x: [1, 100], y: [0, 1], mode: 'sweep', sweepSteps: 33, interval: 350, height: 340,
+    xlabel: '每個頁面的後端呼叫數(n)', ylabel: 'P(至少有一次慢呼叫)',
+    series: [{ label: '1 − 0.98ⁿ', f: (n) => 1 - Math.pow(0.98, n), color: 3 }, { label: '1 − 0.99ⁿ', f: (n) => 1 - Math.pow(0.99, n), color: 2 }],
+    caption: (fr) => { const n = fr.sweep; return `n = ${Math.round(n)}:${(100 * (1 - Math.pow(0.98, Math.round(n)))).toFixed(0)}% 的頁面會等待至少一次比該呼叫 p98 更慢的呼叫`; },
+  });
+
+  // ---------------------------------------------------------------- cascading failure
+  (() => {
+    const busy = (n, extra) => ({ badge: `執行緒 ${n}/8`, ...(extra || {}) });
+    Viz.graph('#graph-cascade', {
+      width: 960, height: 400, directed: true, interval: 1700, side: true,
+      nodes: [
+        { id: 'users', x: 80, y: 200, shape: 'rect', w: 110, h: 56, label: '使用者' },
+        { id: 'lb', x: 270, y: 200, shape: 'rect', w: 120, h: 56, label: '負載均衡' },
+        { id: 'a1', x: 520, y: 110, shape: 'rect', w: 140, h: 56, label: 'API-1' },
+        { id: 'a2', x: 520, y: 300, shape: 'rect', w: 140, h: 56, label: 'API-2' },
+        { id: 'pay', x: 830, y: 200, shape: 'rect', w: 150, h: 56, label: '支付', sub: '每次呼叫 20 s' },
+      ],
+      edges: [{ from: 'users', to: 'lb' }, { from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'a1', to: 'pay' }, { from: 'a2', to: 'pay' }],
+      frames: [
+        { nodes: { a1: busy(1), a2: busy(1), pay: 'amber' }, packets: [{ from: 'a1', to: 'pay', label: '扣款', cls: 'amber', stay: true }], side: '<div class="side-title">t = 0 s</div>支付變慢到 20 s。每次呼叫佔住一個工作執行緒。', caption: '一個變慢的依賴' },
+        { nodes: { a1: busy(4), a2: busy(4) }, packets: [{ from: 'a1', to: 'pay', label: '+3', cls: 'amber', stay: true }, { from: 'a2', to: 'pay', label: '+3', cls: 'amber', stay: true }], side: '<div class="side-title">t = 2 s</div>結賬請求不斷到來。沒有超時,所以什麼都回不來。' },
+        { nodes: { a1: busy(8, { cls: 'bad' }), a2: busy(8, { cls: 'bad' }) }, packets: [{ from: 'lb', to: 'a1', label: 'GET /events', cls: 'bad', lost: true }], side: '<div class="side-title">t = 4 s</div>全部 16 個執行緒都在等支付。從不碰支付的 <code>GET /events</code> 現在也超時了。', caption: '<b>執行緒耗盡:</b>變慢的依賴耗盡了共享資源' },
+        { nodes: { a1: { cls: 'down', badge: '不健康' } }, edges: { 'lb-a1': 'faint' }, packets: [{ from: 'lb', to: 'a2', label: '全部流量', cls: 'bad' }], side: '<div class="side-title">t = 10 s</div>API-1 未通過健康檢查。負載均衡器把一切都發給 API-2……' },
+        { nodes: { a2: { cls: 'down', badge: '不健康' }, lb: 'bad' }, edges: { 'lb-a2': 'faint' }, packets: [{ from: 'users', to: 'lb', label: '重試風暴', cls: 'bad' }], side: '<div class="side-title">t = 15 s</div>……它垮得更快。使用者重試。一個變慢的依賴變成了<b>全面宕機</b>。', caption: '級聯:變慢 → 耗盡 → 不健康 → 負載轉移 → 過載 → 重試' },
+        { reset: true, nodes: { a1: busy(3, { cls: 'ok' }), a2: busy(3, { cls: 'ok' }), pay: { cls: 'amber', sub: '仍然很慢' } }, edges: { 'a1-pay': 'dashed', 'a2-pay': 'dashed' }, packets: [{ from: 'a1', to: 'pay', label: '超時 2 s', cls: 'bad', lost: true }, { from: 'lb', to: 'a2', label: 'GET /events ✓', cls: 'ok' }], side: '<div class="side-title">用上這些模式</div>2 s 超時 · 支付的有界池上限為 3 · 熔斷器 · 只對結賬返回 503。', caption: '結賬降級;其他一切繼續工作' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-timeout', {
+    title: 'zsh · /tmp/slides-19 (127.0.0.1:9100 上的 slow.py)', interval: 1900,
+    steps: [
+      { comment: '伺服器每個請求睡 30 s', cmd: 'python3 slow.py &', out: '' },
+      { comment: '不帶超時的 urlopen(url)', cmd: 'python3 client_notimeout.py', out: "b'ok' after 30.01s", cls: 'err', caption: '沒有超時:伺服器卡多久,呼叫方就卡多久' },
+      { comment: 'urlopen(url, timeout=2.0)', cmd: 'python3 client.py 2.0', out: 'TimeoutError: timed out  after 2.01s', cls: 'ok', caption: '有超時:一次快速、可處理的失敗' },
+      { cmd: 'kill %1', out: '' },
+    ],
+  });
+
+  Viz.sequence('#seq-budget', {
+    rowHeight: 40,
+    actors: [{ id: 'c', label: '客戶端', cls: 'blue' }, { id: 'api', label: 'POST /confirm', cls: 'purple' }, { id: 'db', label: 'Postgres', cls: 'green' }, { id: 'pay', label: '支付', cls: 'amber' }],
+    intro: '端點承諾:p99 低於 1,000 ms',
+    steps: [
+      { from: 'c', to: 'api', label: '確認佔用 42', time: '0 ms', cls: 'blue' },
+      { from: 'api', to: 'db', label: 'SELECT hold (超時 100 ms)', caption: '資料庫 p99.9 是 40 ms,所以 100 ms 很寬裕' },
+      { from: 'db', to: 'api', label: '行', dashed: true, time: '35 ms' },
+      { from: 'api', to: 'pay', label: '扣款(超時 700 ms,不重試)', cls: 'amber', caption: '支付的 p99.9 是 600 ms。預算裡沒有給第二次嘗試留餘地。' },
+      { from: 'pay', to: 'api', label: '超時', lost: true, time: '735 ms' },
+      { from: 'api', to: 'c', label: '503 payment_unavailable, Retry-After: 5', dashed: true, cls: 'red', time: '740 ms', caption: '在承諾之內給出清晰、快速的失敗,而冪等鍵讓之後的重試變得安全' },
+    ],
+  });
+
+  Viz.terminal('#term-retry', {
+    title: 'python3 retry_demo.py', interval: 1500,
+    steps: [
+      { cmd: 'python3 retry_demo.py', outHtml: 'attempt 1: <span class="r">503 from provider (call 1)</span>; sleeping <span class="y">24 ms</span> <span class="d">(bound 100 ms)</span>' },
+      { outHtml: 'attempt 2: <span class="r">503 from provider (call 2)</span>; sleeping <span class="y">21 ms</span> <span class="d">(bound 200 ms)</span>', caption: '上界翻倍;實際的休眠時間是低於它的隨機值' },
+      { outHtml: "attempt 3: <span class=\"g\">ok -> 'paid'</span>  total 0.052s", caption: '兩次瞬時失敗在 52 ms 內被吸收。400 則會立即丟擲。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- thundering herd simulation
+  (() => {
+    const N = 500, CAP = 40, BIN = 50, T = 3000, MAXA = 8, BASE = 100, CEIL = 1600;
+    function simulate(jitter, seed) {
+      const r = rng(seed);
+      let pending = []; for (let i = 0; i < N; i++) pending.push({ t: 0, a: 0 });
+      const counts = new Array(T / BIN).fill(0);
+      let done = 0, drainedAt = null;
+      for (let b = 0; b < T / BIN; b++) {
+        const lo = b * BIN, hi = lo + BIN;
+        const now = pending.filter((p) => p.t >= lo && p.t < hi);
+        pending = pending.filter((p) => !(p.t >= lo && p.t < hi));
+        counts[b] = now.length;
+        now.forEach((p, k) => {
+          if (k < CAP) { done++; return; }
+          if (p.a + 1 >= MAXA) return;
+          const bound = Math.min(CEIL, BASE * 2 ** p.a);
+          const d = jitter ? r() * bound : bound;
+          pending.push({ t: p.t + d, a: p.a + 1 });
+        });
+        if (drainedAt == null && done === N) drainedAt = hi;
+      }
+      return { pts: counts.map((c, b) => [b * BIN, c]), done, drainedAt };
+    }
+    const sync = simulate(false, 1), jit = simulate(true, 7);
+    Viz.plot('#plot-herd', {
+      x: [0, T], y: [0, 520], interval: 2200, height: 360,
+      xlabel: '時間(ms)', ylabel: '每 50 ms 到達的請求數',
+      series: [
+        { label: '退避,無抖動', points: sync.pts, color: 3, caption: `無抖動:所有人在 100、300、700、1500 ms……步調一致地重試。每一波只有 ${CAP} 個通過;3 s 內服務了 ${sync.done}/${N}。` },
+        { label: '退避 + 全抖動', points: jit.pts, color: 1, caption: `全抖動把重試分散開。服務了 ${jit.done}/${N}${jit.drainedAt ? `;積壓在 ${jit.drainedAt} ms 前清空` : ''}。` },
+        { label: '伺服器容量', points: [[0, CAP], [T, CAP]], color: 6, dashed: true, caption: '同步的客戶端以容量的數倍持續猛攻。帶抖動的則大多保持在容量之下。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- retry amplification
+  (() => {
+    const layers = ['瀏覽器', '閘道器', '服務', '客戶端庫'];
+    const frames = [];
+    for (let k = 0; k <= layers.length; k++) {
+      frames.push({ rows: layers.map((l, j) => ({ label: l, cells: [{ v: j < k ? '×3' : '', cls: j < k ? 'hl' : 'empty', w: 1 }, { v: j < k ? (3 ** (j + 1)).toString() + ' 次呼叫' : '', cls: j < k ? (j === layers.length - 1 ? 'bad' : 'blue') : 'empty', w: 2 }] })), caption: k === 0 ? '每一層都“好心地”最多重試 3 次' : k === layers.length ? '使用者點一下 → 向一個已經吃力的資料庫發出 <b>81</b> 次呼叫。只在一個層做重試,通常是最靠近故障的那一層。' : `${layers[k - 1]}重試:下游共 ${3 ** k} 次呼叫` });
+    }
+    Viz.cells('#cells-amp', { frames, interval: 1400 });
+  })();
+
+  // ---------------------------------------------------------------- circuit breaker (real logic)
+  (() => {
+    // dependency health per tick: ok until 4, failing 4..13, recovered from 14
+    const depOk = (t) => t < 4 || t >= 14;
+    const THRESH = 3, COOL = 3;
+    let state = 'closed', fails = 0, openedAt = 0;
+    const log = [], frames = [];
+    for (let t = 0; t < 18; t++) {
+      let ev, cls;
+      if (state === 'open' && t - openedAt >= COOL) state = 'half';
+      if (state === 'open') { ev = '快速失敗(未傳送)'; cls = 'fast'; }
+      else {
+        const ok = depOk(t);
+        if (ok) { ev = state === 'half' ? '探測 ✓ → 閉合' : '呼叫 ✓'; cls = 'ok'; fails = 0; state = 'closed'; }
+        else {
+          fails++;
+          if (state === 'half') { ev = '探測 ✗ → 斷開'; state = 'open'; openedAt = t; }
+          else if (fails >= THRESH) { ev = `呼叫 ✗ (${fails}) → 斷開`; state = 'open'; openedAt = t; }
+          else ev = `呼叫 ✗ (${fails})`;
+          cls = 'bad';
+        }
+      }
+      log.push({ t, ev, cls });
+      frames.push({ state, fails, log: log.slice(-9), sent: log.filter((x) => x.cls !== 'fast').length, total: log.length, dep: depOk(t), caption: `節拍 ${t}:${ev}${depOk(t) ? '' : '(依賴已宕機)'}` });
+    }
+    const pos = { closed: [150, 250], open: [420, 80], half: [420, 330] };
+    Viz.custom('#cb', {
+      frames, interval: 900, className: 'svgviz',
+      init(stage) {
+        const wrap = Viz.util.h('div', { class: 'cols w60' });
+        const svg = S('svg', { viewBox: '0 0 600 420' });
+        const defs = S('defs'); const m = S('marker', { id: 'cbar', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }); m.append(S('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#64748b' })); defs.append(m); svg.append(defs);
+        const arc = (d, label, lx, ly) => { svg.append(S('path', { d, fill: 'none', stroke: '#94a3b8', 'stroke-width': 2.5, 'marker-end': 'url(#cbar)' })); const t = S('text', { x: lx, y: ly, 'font-size': 15, fill: '#475569', 'font-weight': 600, 'text-anchor': 'middle' }); t.textContent = label; svg.append(t); };
+        arc('M 200 210 Q 250 110 355 85', `${THRESH} 次失敗`, 230, 130);
+        arc('M 440 145 Q 470 205 440 265', `${COOL} 個節拍後`, 530, 210);
+        arc('M 360 330 Q 250 330 205 290', '探測成功', 255, 355);
+        arc('M 400 265 Q 370 205 400 145', '探測失敗', 330, 210);
+        this.nodes = {};
+        for (const [k, [x, y]] of Object.entries(pos)) {
+          const g = S('g'); const c = S('circle', { cx: x, cy: y, r: 62, fill: '#fff', stroke: '#64748b', 'stroke-width': 3 });
+          const t = S('text', { x, y: y + 6, 'text-anchor': 'middle', 'font-size': 20, 'font-weight': 800, fill: '#1e293b' }); t.textContent = k === 'half' ? '半開' : k === 'open' ? '斷開' : '閉合';
+          g.append(c, t); svg.append(g); this.nodes[k] = c;
+        }
+        this.meta = S('text', { x: 20, y: 400, 'font-size': 16, fill: '#475569' }); svg.append(this.meta);
+        this.logEl = Viz.util.h('div', { class: 'cb-log' });
+        wrap.append(svg, this.logEl); stage.append(wrap);
+      },
+      render(f) {
+        const colors = { closed: ['#d1fae5', '#059669'], open: ['#fee2e2', '#dc2626'], half: ['#fef3c7', '#d97706'] };
+        for (const [k, c] of Object.entries(this.nodes)) { const on = k === f.state; c.setAttribute('fill', on ? colors[k][0] : '#fff'); c.setAttribute('stroke', on ? colors[k][1] : '#cbd5e1'); c.setAttribute('stroke-width', on ? 5 : 2); }
+        this.meta.textContent = `連續失敗:${f.fails}   ·   發給依賴的呼叫:${f.sent} / ${f.total}`;
+        this.logEl.innerHTML = '<div class="side-title">呼叫日誌</div>' + f.log.map((x) => `<div style="color:${x.cls === 'ok' ? 'var(--ok)' : x.cls === 'bad' ? 'var(--bad)' : 'var(--muted)'}">t${String(x.t).padStart(2, '0')}  ${esc(x.ev)}</div>`).join('');
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- bulkheads
+  (() => {
+    const row = (label, cells, note) => ({ label, cells, note });
+    const T = (v, cls) => ({ v, cls, w: 1 });
+    const frames = [
+      { rows: [row('共享池', Array.from({ length: 8 }, () => T('空閒', 'ghost')), '8 個工作執行緒')], caption: '所有端點共用一個 8 執行緒的共享池' },
+      { rows: [row('共享池', [T('支付', 'bad'), T('支付', 'bad'), T('支付', 'bad'), T('活動', 'ok'), T('支付', 'bad'), T('佔座', 'ok'), T('空閒', 'ghost'), T('空閒', 'ghost')], '支付正在變慢')], caption: '支付變慢;它的呼叫堆積起來' },
+      { rows: [row('共享池', Array.from({ length: 8 }, () => T('支付', 'bad')), '活動和佔座在排隊:宕機')], caption: '沒有艙壁:支付佔住了每個執行緒' },
+      { rows: [row('支付池', [T('支付', 'bad'), T('支付', 'bad'), T('支付', 'bad')], '上限為 3;滿了 → 快速返回 503'), row('其他一切', [T('活動', 'ok'), T('佔座', 'ok'), T('活動', 'ok'), T('空閒', 'ghost'), T('空閒', 'ghost')], '仍在服務')], caption: '<b>艙壁:</b>每個依賴一個單獨的、有界的池。當支付池滿了,結賬會得到快速的 503,而其他一切不受影響。' },
+    ];
+    Viz.cells('#cells-bulk', { frames, interval: 1800 });
+  })();
+
+  Viz.terminal('#term-queue', {
+    title: 'python3 queue_demo.py', interval: 900,
+    steps: [
+      { cmd: 'python3 queue_demo.py', out: 'accepted req-0  (depth 1)\naccepted req-1  (depth 2)\naccepted req-2  (depth 3)', cls: 'ok' },
+      { outHtml: '<span class="r">rejected req-3: queue.Full -> respond 503 + Retry-After\nrejected req-4: queue.Full -> respond 503 + Retry-After</span>', caption: '<code>Queue(maxsize=3)</code> + <code>put_nowait</code>:滿了就是一次快速、明確的拒絕' },
+    ],
+  });
+
+  Viz.graph('#graph-health', {
+    width: 960, height: 360, directed: true, interval: 1700, side: true,
+    nodes: [
+      { id: 'lb', x: 90, y: 180, shape: 'rect', w: 130, h: 56, label: '負載均衡' },
+      { id: 'a1', x: 420, y: 80, shape: 'rect', w: 120, h: 52, label: 'API-1' },
+      { id: 'a2', x: 420, y: 180, shape: 'rect', w: 120, h: 52, label: 'API-2' },
+      { id: 'a3', x: 420, y: 280, shape: 'rect', w: 120, h: 52, label: 'API-3' },
+      { id: 'db', x: 780, y: 110, shape: 'db', w: 130, h: 70, label: 'Postgres', sub: '關鍵' },
+      { id: 'rec', x: 780, y: 270, shape: 'rect', w: 150, h: 52, label: '推薦', sub: '可選' },
+    ],
+    edges: [{ from: 'lb', to: 'a1' }, { from: 'lb', to: 'a2' }, { from: 'lb', to: 'a3' }, { from: 'a2', to: 'db' }, { from: 'a2', to: 'rec' }],
+    frames: [
+      { packets: [{ from: 'lb', to: 'a2', label: '/livez', cls: 'ok' }], side: '<div class="side-title">存活性</div>“程序在執行嗎?”否 → <b>重啟</b>它。開銷小;不檢查任何外部東西。' },
+      { packets: [{ from: 'lb', to: 'a2', label: '/readyz', cls: 'blue' }, { from: 'a2', to: 'db', label: 'ping', cls: 'blue', delay: 1 }], side: '<div class="side-title">就緒性</div>“我現在能提供服務嗎?”否 → <b>停止路由</b>給我。只檢查關鍵依賴。' },
+      { nodes: { rec: 'down' }, packets: [{ from: 'a2', to: 'rec', label: 'ping', cls: 'bad', lost: true }], side: '<div class="side-title">陷阱</div>一個“全面”的就緒檢查還會 ping 可選的推薦服務,而它剛剛出了點小狀況……', caption: 'AI 生成的健康檢查通常是“深度”的:什麼都檢查' },
+      { nodes: { a1: 'down', a2: 'down', a3: 'down', lb: 'bad' }, edges: { 'lb-a1': 'faint', 'lb-a2': 'faint', 'lb-a3': 'faint' }, side: '<div class="side-title">結果</div>每個副本同時報告未就緒。整個叢集因為一個本可以隱藏的功能而退出輪轉。', caption: '就緒性:只看關鍵依賴。可選依賴應優雅降級。' },
+    ],
+  });
+
+  Viz.terminal('#term-cause', {
+    title: 'python3 cause_demo.py', interval: 1600,
+    steps: [
+      { cmd: 'python3 cause_demo.py', out: 'Traceback (most recent call last):\n  File "cause_demo.py", line 6, in confirm\n    charge()\n  File "cause_demo.py", line 3, in charge\n    raise TimeoutError("payment provider read timed out after 3.0s")\nTimeoutError: payment provider read timed out after 3.0s', cls: 'err', caption: '最初的失敗' },
+      { outHtml: '\n<span class="y">The above exception was the direct cause of the following exception:</span>\n\nTraceback (most recent call last):\n  File "cause_demo.py", line 9, in &lt;module&gt;\n    confirm()\n  File "cause_demo.py", line 8, in confirm\n    raise BookingError("could not confirm hold 42") from e\n<span class="r">BookingError: could not confirm hold 42</span>', caption: '<code>raise … from e</code>:給呼叫方一個領域錯誤,給除錯的人真正的原因' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- logs
+  (() => {
+    const structured = '{"ts": "2026-12-10T09:14:03.512Z", "level": "ERROR", "msg": "booking_failed", "request_id": "req-7f3a9c", "route": "/v1/holds/{id}/confirm", "event_id": 42, "seats": 2, "reason": "payment_timeout", "duration_ms": 3012}';
+    const pretty = structured.replace(/"(\w+)": ("[^"]*"|\d+)/g, '<span class="k">"$1"</span>: <span class="v">$2</span>');
+    Viz.frames('#frames-logs', {
+      interval: 2400,
+      frames: [
+        { html: '<h4>非結構化</h4><div class="loglines">print("booking failed")\n<span class="bad">booking failed</span>\n<span class="bad">booking failed</span>\n<span class="dim">……哪個預訂?哪個使用者?耗時多久?為什麼?</span></div>', caption: '只能用 grep 搜尋,沒有可供關聯的上下文' },
+        { html: '<h4>非結構化</h4><div class="loglines"><span class="bad">booking failed</span></div><h4 style="margin-top:12px">結構化(JSON),真實輸出</h4><div class="loglines">' + pretty + '</div>', caption: '每個欄位都可以查詢。<b>request_id</b> 讓你跨每個服務找到這個請求的所有日誌行。' },
+        { html: '<h4>結構化(JSON),真實輸出</h4><div class="loglines">' + pretty + '</div><ul class="smaller checks" style="margin-top:10px"><li>有意識地使用級別:DEBUG、INFO、WARNING、ERROR</li><li>路由<b>模板</b>,而不是原始路徑</li></ul><ul class="smaller crosses"><li>絕不記錄:密碼、令牌、Authorization 頭、完整的請求體、卡號</li></ul>', caption: '該包含什麼,以及絕不該記錄什麼(模組 18)' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-jq', {
+    title: 'zsh · /tmp/slides-19', interval: 1800,
+    steps: [
+      { comment: '所有錯誤:誰、什麼狀態、多久', cmd: "jq -c 'select(.level==\"ERROR\") | {request_id, status, duration_ms}' app.log", out: '{"request_id":"req-7f3a9c","status":503,"duration_ms":3012}\n{"request_id":"req-7f3b10","status":503,"duration_ms":3008}', cls: 'ok', caption: '兩次失敗都耗時約 3 s:是超時,不是崩潰' },
+      { comment: '某個路由的錯誤數', cmd: "jq -s 'map(select(.route==\"/v1/holds/{id}/confirm\")) | {n: length, errors: map(select(.status>=500))|length}' -c app.log", out: '{"n":5,"errors":2}', cls: 'ok', caption: '從日誌得到的臨時 SLI。(在生產環境中你會為此使用指標。)' },
+      { comment: '非結構化日誌的等價做法', cmd: 'grep -c ERROR app.log', out: '2', caption: '這幾乎就是 grep 能告訴你的全部' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- latency histogram (synthetic, computed)
+  (() => {
+    const r = rng(2026);
+    const xs = [];
+    for (let i = 0; i < 2000; i++) {
+      const u = r();
+      let v;
+      if (u < 0.92) v = 45 * Math.exp(0.35 * normal(r));
+      else if (u < 0.99) v = 200 * Math.exp(0.3 * normal(r));
+      else v = 700 + 2300 * r();
+      xs.push(Math.round(v));
+    }
+    const sorted = xs.slice().sort((a, b) => a - b);
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const P = { p50: pct(sorted, 50), p95: pct(sorted, 95), p99: pct(sorted, 99) };
+    const BW = 10, MAXX = 500;
+    const bins = new Array(MAXX / BW).fill(0); let over = 0;
+    xs.forEach((v) => (v >= MAXX ? over++ : bins[Math.floor(v / BW)]++));
+    const ymax = Math.max(...bins);
+    const W = 960, H = 380, L = 60, R = 120, TOP = 20, B = 50;
+    const tx = (v) => L + (Math.min(v, MAXX) / MAXX) * (W - L - R);
+    const ty = (c) => TOP + (H - TOP - B) * (1 - c / ymax);
+    const marks = [
+      { key: 'mean', v: mean, color: '#7c3aed', cap: `平均值 = <b>${mean.toFixed(0)} ms</b>。幾乎沒有請求落在它附近:尾部把它拖向了右邊。` },
+      { key: 'p50', v: P.p50, color: '#059669', cap: `p50(中位數)= <b>${P.p50} ms</b>:一半的請求更快` },
+      { key: 'p95', v: P.p95, color: '#d97706', cap: `p95 = <b>${P.p95} ms</b>:每 20 個請求中有 1 個比這更慢` },
+      { key: 'p99', v: P.p99, color: '#dc2626', cap: `p99 = <b>${P.p99} ms</b>:2,000 個請求中有 ${over} 個(${(over / 20).toFixed(1)}%)耗時超過 ${MAXX} ms,最長達 ${sorted[sorted.length - 1]} ms。那條尾部就是某個人的結賬。` },
+    ];
+    const frames = [{ show: 0, caption: `2,000 個請求延遲(合成的、帶種子的),按 ${BW} ms 分桶` }].concat(marks.map((m, k) => ({ show: k + 1, caption: m.cap })));
+    Viz.custom('#hist', {
+      frames, interval: 1800, className: 'svgviz',
+      init(stage) {
+        const svg = S('svg', { viewBox: `0 0 ${W} ${H}` });
+        bins.forEach((c, k) => svg.append(S('rect', { x: tx(k * BW) + 0.5, y: ty(c), width: (W - L - R) / bins.length - 1, height: H - B - ty(c), fill: '#93c5fd' })));
+        const ob = S('rect', { x: W - R + 20, y: ty(over), width: 50, height: H - B - ty(over), fill: '#fca5a5' }); svg.append(ob);
+        const ot = S('text', { x: W - R + 45, y: H - B + 20, 'text-anchor': 'middle', 'font-size': 14, fill: '#475569' }); ot.textContent = `≥${MAXX}`; svg.append(ot);
+        const oc = S('text', { x: W - R + 45, y: ty(over) - 6, 'text-anchor': 'middle', 'font-size': 14, fill: '#dc2626', 'font-weight': 700 }); oc.textContent = over; svg.append(oc);
+        svg.append(S('line', { x1: L, y1: H - B, x2: W - R, y2: H - B, stroke: '#94a3b8', 'stroke-width': 2 }));
+        for (let v = 0; v <= MAXX; v += 100) { const t = S('text', { x: tx(v), y: H - B + 20, 'text-anchor': 'middle', 'font-size': 14, fill: '#475569' }); t.textContent = v; svg.append(t); }
+        const xl = S('text', { x: (L + W - R) / 2, y: H - 8, 'text-anchor': 'middle', 'font-size': 16, 'font-weight': 700, fill: '#1e293b' }); xl.textContent = '延遲(ms)'; svg.append(xl);
+        this.marks = marks.map((m, k) => {
+          const g = S('g', { opacity: 0 });
+          g.append(S('line', { x1: tx(m.v), y1: TOP, x2: tx(m.v), y2: H - B, stroke: m.color, 'stroke-width': 3, 'stroke-dasharray': m.key === 'mean' ? '6 4' : '' }));
+          const t = S('text', { x: tx(m.v) + 6, y: TOP + 16 + k * 22, 'font-size': 16, 'font-weight': 800, fill: m.color }); t.textContent = `${m.key} ${Math.round(m.v)}`; g.append(t);
+          svg.append(g); return g;
+        });
+        stage.append(svg);
+      },
+      render(f) { this.marks.forEach((g, k) => g.setAttribute('opacity', k < f.show ? 1 : 0)); },
+    });
+
+    // ---------------------------------------------------------------- can't average percentiles
+    const ra = rng(5), rb = rng(6);
+    const A = [], Bv = [];
+    for (let i = 0; i < 9000; i++) A.push(Math.round(40 * Math.exp(0.3 * normal(ra))));
+    for (let i = 0; i < 1000; i++) Bv.push(Math.round(900 * Math.exp(0.3 * normal(rb))));
+    const sa = A.slice().sort((a, b) => a - b), sb = Bv.slice().sort((a, b) => a - b), sm = A.concat(Bv).sort((a, b) => a - b);
+    const pa = pct(sa, 99), pb = pct(sb, 99), pm = pct(sm, 99), avg = Math.round((pa + pb) / 2);
+    const p90m = pct(sm, 90);
+    const base = [
+      { label: '伺服器 A', cells: [{ v: '9,000 個請求', w: 1, cls: 'ghost' }, { v: `p99 ${pa} ms`, w: 1, cls: 'ok' }] },
+      { label: '伺服器 B', cells: [{ v: '1,000 個請求', w: 1, cls: 'ghost' }, { v: `p99 ${pb} ms`, w: 1, cls: 'bad' }] },
+    ];
+    Viz.cells('#cells-merge', {
+      interval: 2000,
+      frames: [
+        { rows: base, caption: '一臺繁忙而健康的伺服器和一臺安靜而緩慢的伺服器(合成的,在 JS 中計算)' },
+        { rows: base.concat([{ label: 'p99 的平均', cells: [{ v: '(A + B) / 2', w: 1, cls: 'ghost' }, { v: `${avg} ms`, w: 1, cls: 'hl' }] }]), caption: `對百分位數求平均得到 ${avg} ms,這個數字與任何請求都沒有關係` },
+        { rows: base.concat([{ label: 'p99 的平均', cells: [{ v: '(A + B) / 2', w: 1, cls: 'ghost' }, { v: `${avg} ms`, w: 1, cls: 'dim' }] }, { label: '合併後', cells: [{ v: '把桶相加', w: 1, cls: 'ghost' }, { v: `p99 ${pm} ms`, w: 1, cls: 'blue' }] }]), caption: `先合併直方圖,再取百分位數:整個叢集的 p99 = <b>${pm} ms</b>。這就是為什麼指標儲存的是桶計數,而不是百分位數。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cardinality
+  (() => {
+    const paths = ['/v1/events/1', '/v1/events/2', '/v1/events/3', '/v1/events/4', '/v1/events/…'];
+    Viz.cells('#cells-card', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: '原始路徑', cells: paths.map((p) => ({ v: p, cls: 'bad', w: 1 })), note: '每個一條序列' }], caption: '用原始路徑給 <code>route</code> 打標籤,每個活動 ID 都會成為自己的時間序列' },
+        { rows: [{ label: '原始路徑', cells: paths.map((p) => ({ v: p, cls: 'bad', w: 1 })), note: '' }, { label: '序列', cells: [{ v: '50,000 個活動 × 5 種方法 × 8 種狀態 × 20 臺主機 = 40,000,000 條序列', cls: 'bad', w: 5 }] }], caption: '每個標籤都會相乘。再加上 <code>user_id</code>,指標系統就垮了。' },
+        { rows: [{ label: '模板', cells: [{ v: '/v1/events/{id}', cls: 'ok', w: 5 }] }, { label: '序列', cells: [{ v: '1 個路由 × 5 種方法 × 8 種狀態 × 20 臺主機 = 800 條序列', cls: 'ok', w: 5 }] }], caption: '按<b>路由模板</b>打標籤。逐請求的細節屬於日誌和鏈路追蹤。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- trace waterfall
+  (() => {
+    const spans = [
+      { name: 'POST /v1/holds/{id}/confirm', svc: 'api', s: 0, d: 3050, depth: 0 },
+      { name: 'auth.verify_token', svc: 'api', s: 4, d: 18, depth: 1 },
+      { name: 'db SELECT holds', svc: 'postgres', s: 26, d: 21, depth: 1 },
+      { name: 'payments.charge', svc: 'payments', s: 52, d: 2968, depth: 1, hot: true },
+      { name: 'attempt 1 (timeout)', svc: 'payments', s: 52, d: 2003, depth: 2, bad: true },
+      { name: 'attempt 2', svc: 'payments', s: 2081, d: 939, depth: 2 },
+      { name: 'db INSERT bookings', svc: 'postgres', s: 3024, d: 16, depth: 1 },
+      { name: 'queue email.send', svc: 'api', s: 3042, d: 5, depth: 1 },
+    ];
+    const total = 3050, W = 960, L = 330, R = 20, RH = 40, TOP = 34;
+    const colors = { api: '#2563eb', postgres: '#059669', payments: '#d97706' };
+    const frames = spans.map((sp, k) => ({ show: k + 1, caption: k === 0 ? 'trace_id 4bf92f35…(通過 <code>traceparent</code> 頭傳播)' : `${sp.name}:${sp.d} ms` }));
+    frames.push({ show: spans.length, hot: true, caption: '3,050 ms 中有 <b>2,968 ms</b> 花在支付上,其中 2,003 ms 是一次超時的嘗試。現在你知道該修哪個超時了。' });
+    Viz.custom('#waterfall', {
+      frames, interval: 1000, className: 'svgviz',
+      init(stage) {
+        const H = TOP + spans.length * RH + 10;
+        const svg = S('svg', { viewBox: `0 0 ${W} ${H}` });
+        const tx = (ms) => L + (ms / total) * (W - L - R);
+        for (let ms = 0; ms <= 3000; ms += 500) {
+          svg.append(S('line', { x1: tx(ms), y1: 20, x2: tx(ms), y2: H, stroke: '#eef1f5' }));
+          const t = S('text', { x: tx(ms), y: 16, 'text-anchor': 'middle', 'font-size': 13, fill: '#64748b' }); t.textContent = ms + ' ms'; svg.append(t);
+        }
+        this.rows = spans.map((sp, k) => {
+          const y = TOP + k * RH;
+          const g = S('g', { opacity: 0 });
+          const nm = S('text', { x: 10 + sp.depth * 18, y: y + 22, 'font-size': 15, 'font-weight': 600, fill: '#1e293b', class: 'mono' }); nm.textContent = sp.name; g.append(nm);
+          const bar = S('rect', { x: tx(sp.s), y: y + 6, width: Math.max(3, tx(sp.s + sp.d) - tx(sp.s)), height: 24, rx: 4, fill: sp.bad ? '#dc2626' : colors[sp.svc], opacity: 0.85 });
+          g.append(bar);
+          const dl = S('text', { x: Math.min(tx(sp.s + sp.d) + 6, W - 60), y: y + 23, 'font-size': 13, fill: '#475569', 'font-weight': 700 }); dl.textContent = sp.d + ' ms';
+          if (sp.d < 2000) g.append(dl);
+          else { dl.setAttribute('x', tx(sp.s) + 8); dl.setAttribute('fill', '#fff'); g.append(dl); }
+          svg.append(g); return { g, bar, sp };
+        });
+        stage.append(svg);
+      },
+      render(f) {
+        this.rows.forEach((r, k) => {
+          r.g.setAttribute('opacity', k < f.show ? 1 : 0);
+          r.bar.setAttribute('stroke', f.hot && r.sp.hot ? '#1e293b' : 'none');
+          r.bar.setAttribute('stroke-width', 3);
+          r.g.style.opacity = f.hot && !(r.sp.hot || r.sp.depth === 2 || r.sp.depth === 0) ? 0.35 : '';
+        });
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- alerts
+  (() => {
+    const alerts = [
+      ['api-3 記憶體超過 90%', 'cause', '放進儀表盤。只有當它導致錯誤或延遲時才呼叫。'],
+      ['結賬成功率在 5 分鐘和 1 小時內都 < 99%', 'symptom', '呼叫:使用者買不了票'],
+      ['Pod 重啟了一次', 'cause', '放進儀表盤。重啟正是編排器的用途。'],
+      ['TLS 證書 10 天后過期', 'ticket', '工單:真實且可執行,但不緊急'],
+      ['/events p99 > 800 ms 持續 15 分鐘', 'symptom', '呼叫(或按嚴重程度開工單),並帶執行手冊'],
+    ];
+    const kind = { cause: '原因', symptom: '症狀', ticket: '工單' };
+    const frames = [{ rows: [], caption: '對每條告警:有使用者受傷嗎?值班人員現在能做點什麼嗎?' }];
+    for (let k = 1; k <= alerts.length; k++) {
+      frames.push({ rows: alerts.slice(0, k).map((a, j) => ({ label: kind[a[1]], cells: [{ v: a[0], w: 3, cls: a[1] === 'symptom' ? 'ok' : a[1] === 'ticket' ? 'blue' : 'bad' }, { v: a[2], w: 3, cls: j === k - 1 ? 'hl' : '' }] })), caption: alerts[k - 1][1] === 'cause' ? '這是原因,不是症狀。沒有傷害到任何人的高 CPU 或記憶體不是緊急情況。' : alerts[k - 1][1] === 'ticket' ? '並非每個真實的問題都要呼叫' : '使用者可見的症狀:這會呼叫' });
+    }
+    Viz.cells('#cells-alerts', { frames, interval: 1700, className: 'alerts' });
+  })();
+
+  // ---------------------------------------------------------------- incident timeline
+  (() => {
+    const ev = [
+      ['09:00', '部署 v2.31(新的支付客戶端配置)', 'change'],
+      ['09:04', '結賬錯誤攀升到 3%', 'impact'],
+      ['09:11', '燃燒速率呼叫觸發', 'detect'],
+      ['09:14', '值班人員確認;開設 #inc 頻道', 'respond'],
+      ['09:18', '宣佈事故指揮官;釋出狀態', 'respond'],
+      ['09:24', '錯誤尖峰與部署吻合 → 回滾', 'mitigate'],
+      ['09:31', '錯誤回到基線', 'mitigate'],
+      ['10:40', '根因:讀取超時被設為 30 ms,而不是 30 s', 'diagnose'],
+    ];
+    const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m - 540; };
+    const col = { change: '#7c3aed', impact: '#dc2626', detect: '#d97706', respond: '#2563eb', mitigate: '#059669', diagnose: '#64748b' };
+    const frames = ev.map((e, k) => ({ show: k + 1, caption: `${e[0]}:${e[1]}` }));
+    frames.push({ show: ev.length, spans: true, caption: '檢測時間:變更後 11 分鐘。緩解時間:呼叫後 20 分鐘。使用者在 09:31 就不再受影響,比任何人知道根因早一個小時。' });
+    Viz.custom('#timeline', {
+      frames, interval: 1500, className: 'svgviz',
+      init(stage) {
+        const W = 960, H = 400, L = 60, R = 40, Y = 70;
+        const svg = S('svg', { viewBox: `0 0 ${W} ${H}` });
+        // compressed axis: 0-35 min linear over 70% width, then a break to 100 min
+        const tx = (m) => m <= 35 ? L + (m / 35) * (W - L - R) * 0.78 : L + (W - L - R) * 0.78 + ((m - 35) / 65) * (W - L - R) * 0.22;
+        svg.append(S('line', { x1: L, y1: Y, x2: W - R, y2: Y, stroke: '#94a3b8', 'stroke-width': 3 }));
+        const br = S('text', { x: tx(35) + 4, y: Y + 6, 'font-size': 20, fill: '#94a3b8' }); br.textContent = '≈'; svg.append(br);
+        this.spans = S('g', { opacity: 0 });
+        const span = (a, b, y, label, c) => { this.spans.append(S('rect', { x: tx(a), y, width: tx(b) - tx(a), height: 22, rx: 5, fill: c, opacity: 0.2, stroke: c })); const t = S('text', { x: (tx(a) + tx(b)) / 2, y: y + 16, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: c }); t.textContent = label; this.spans.append(t); };
+        span(0, 11, 18, '檢測:11 分鐘', '#d97706');
+        span(11, 31, 18, '緩解:20 分鐘', '#059669');
+        span(31, 100, 18, '診斷(使用者無恙)', '#64748b');
+        svg.append(this.spans);
+        this.items = ev.map((e, k) => {
+          const x = tx(mins(e[0])), y = 110 + k * 34;
+          const g = S('g', { opacity: 0 });
+          g.append(S('line', { x1: x, y1: Y, x2: x, y2: y - 6, stroke: col[e[2]], 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+          g.append(S('circle', { cx: x, cy: Y, r: 7, fill: col[e[2]] }));
+          const anchorRight = x > W * 0.55;
+          const t = S('text', { x: anchorRight ? x - 8 : x + 8, y, 'font-size': 15, 'font-weight': 600, fill: col[e[2]], 'text-anchor': anchorRight ? 'end' : 'start' });
+          t.textContent = `${e[0]}  ${e[1]}`; g.append(t);
+          svg.append(g); return g;
+        });
+        stage.append(svg);
+      },
+      render(f) { this.items.forEach((g, k) => g.setAttribute('opacity', k < f.show ? 1 : 0)); this.spans.setAttribute('opacity', f.spans ? 1 : 0); },
+    });
+  })();
+
+  // ---------------------------------------------------------------- action items rewrite
+  (() => {
+    const items = [
+      ['Sam 應該仔細檢查配置', '配置模式(schema)在 CI 中校驗超時的單位和範圍;v2.31 的 30 ms 會通不過', 'Priya · 12 月 20 日'],
+      ['部署時要更小心', '金絲雀釋出到 5% 的流量,錯誤率越線時自動回滾(模組 20)', 'Lee · 1 月 15 日'],
+      ['更好地監控支付', '新增支付客戶端超時和錯誤率面板;從呼叫中連結到執行手冊', 'Sam · 12 月 18 日'],
+    ];
+    const frames = [{ rows: items.map((it) => ({ label: '之前', cells: [{ v: it[0], cls: 'bad', w: 1 }] })), caption: '歸咎和含糊的意願。這些都無法阻止這次事故。' }];
+    for (let k = 1; k <= items.length; k++) {
+      frames.push({ rows: items.map((it, j) => j < k ? { label: '之後', cells: [{ v: it[1], cls: j === k - 1 ? 'ok' : 'blue', w: 3 }, { v: it[2], cls: 'ghost', w: 1 }] } : { label: '之前', cells: [{ v: it[0], cls: 'bad', w: 4 }] }), caption: '一項具體的系統變更,有負責人和截止日期' });
+    }
+    Viz.cells('#cells-actions', { frames, interval: 1800, className: 'actions' });
+  })();
+});
+</script>
+</body>
+</html>

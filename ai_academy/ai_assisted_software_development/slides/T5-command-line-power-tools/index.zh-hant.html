@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>T5 · 命令列高效工具</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* pipeline component (deck-local) */
+  .pl-row { display: flex; gap: 0; align-items: stretch; flex-wrap: nowrap; margin-bottom: 10px; }
+  .pl-stage { font-family: var(--mono); font-size: 14px; background: var(--surface); border: 2px solid var(--line); border-radius: 8px; padding: 6px 8px; white-space: nowrap; transition: background 200ms, border-color 200ms, opacity 200ms; opacity: .45; }
+  .pl-stage.done { opacity: .8; }
+  .pl-stage.on { opacity: 1; border-color: var(--accent); background: var(--accent-soft); }
+  .pl-pipe { width: 34px; position: relative; flex: none; }
+  .pl-pipe::before { content: "|"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 800 22px var(--mono); color: var(--faint); }
+  .pl-pipe.flow::after { content: ""; position: absolute; top: 50%; left: 0; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--accent); animation: pl-flow 600ms linear infinite; }
+  @keyframes pl-flow { from { left: 0; } to { left: 26px; } }
+  .pl-out { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 14px; font: 15px/1.45 var(--mono); min-height: 190px; animation: viz-fade 250ms ease-out; }
+  .pl-out .ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pl-out .more { color: #64748b; font-style: italic; }
+  .pl-meta { font: 700 13px var(--font); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; display: flex; justify-content: space-between; }
+  .pl-meta b { color: var(--accent); }
+  /* jq stepper */
+  .jq-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 16px; align-items: start; }
+  .jq-filter { font: 700 20px var(--mono); background: var(--purple-soft); color: var(--purple); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+  .jq-why { font-size: 17px; color: var(--ink); line-height: 1.4; }
+  .jq-out { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 14px; font: 15px/1.45 var(--mono); white-space: pre; overflow: hidden; min-height: 220px; max-height: 330px; animation: viz-fade 250ms ease-out; }
+  /* dangerous command dissection */
+  .dz-cmd { font: 700 26px var(--mono); padding: 14px 18px; background: #0f172a; color: #f8fafc; border-radius: 10px; margin-bottom: 14px; }
+  .dz-cmd .bad { color: #fca5a5; text-decoration: underline wavy #ef4444; text-underline-offset: 6px; }
+  .dz-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; font-size: 18px; }
+  .dz-box { border-radius: 10px; padding: 10px 14px; }
+  .dz-box.r { background: var(--bad-soft); } .dz-box.g { background: var(--ok-soft); }
+  .dz-box h4 { margin: 0 0 4px; font-size: 14px; }
+  .dz-box code { font-size: 16px; }
+  #cells-ignore .cell-v { font-size: 17px; }
+  #frames-danger .viz-frame { animation-duration: 250ms; }
+  .reveal .cardhead { font-weight: 700; margin: 0 0 4px; }
+  .keys-table td:first-child { font-family: var(--mono); white-space: nowrap; }
+</style>
+</head>
+<body data-footer="工具箱 T5 · 命令列高效工具">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">工具箱系列 · T5 · 第一學期第 8 周</div>
+  <h1>命令列高效工具</h1>
+  <p class="subtitle">幾秒鐘回答真實的問題,並讀懂 AI 遞給你的每一條管道。</p>
+  <p class="meta">AI 輔助軟體開發 · 90 分鐘工作坊</p>
+  <aside class="notes">本幻燈片中的每一份輸出,都是在由實驗指令碼(種子 2026)生成的 12,000 行合成日誌上執行命令捕獲的,或是在繫結到 127.0.0.1 的本地伺服器上捕獲的。SSH 和網路時序圖是示意性的。</aside>
+</section>
+
+<section>
+  <h2>凌晨 2 點,出問題了</h2>
+  <div class="cols w60 middle">
+    <div>
+      <p>值班工程師不會開啟電子表格。他們輸入:</p>
+      <pre><code class="language-bash" data-trim>
+rg '"status":503' app.log.jsonl | jq -r .service | sort | uniq -c
+      </code></pre>
+      <pre><code class="language-text" data-trim>
+ 247 api-2
+      </code></pre>
+      <p class="fragment">兩秒鐘之後,他們就知道<b>是哪臺伺服器</b>出了問題。</p>
+    </div>
+    <div class="callout ai">智慧體整天都在提出 shell 命令,而你要批准它們。<b>你讀不懂的管道,就是你無法檢查的管道。</b>本次工作坊講的就是自己閱讀和編寫它們。</div>
+  </div>
+  <aside class="notes">給新手的定義:<b>終端</b>是文本視窗,<b>shell</b>(bash/zsh)是其中執行你所輸入內容的程式。<b>管道(pipeline)</b>用 <code>|</code> 把命令串起來,把每個命令的輸出(stdout)送入下一個命令的輸入(stdin)。這裡:在日誌中搜索 503(rg),從每一行 JSON 中提取服務名(jq),排序,統計重複次數(uniq -c)。<b>程序</b>是一個正在執行的程式;它會報告一個<b>退出碼</b>(0 = 成功)。<b>JSON</b> 是由命名欄位組成的文本格式;<b>JSON Lines</b> 每行一個物件。</aside>
+</section>
+
+<section>
+  <h2>今天的內容</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>快速獲取幫助</li>
+      <li>搜尋:<code>rg</code> 和 <code>find</code></li>
+      <li>文本管道:<code>sort</code>、<code>uniq</code>、<code>awk</code>、<code>sed</code>、<code>xargs</code></li>
+      <li>用 <code>jq</code> 處理 JSON</li>
+      <li>用 <code>curl</code> 處理 HTTP</li>
+      <li>遠端機器:<code>ssh</code>、<code>rsync</code>、<code>tmux</code></li>
+      <li>任務執行器:<code>make</code></li>
+      <li>安全的 shell 指令碼,以及對危險命令的剖析</li>
+    </ol>
+    <div>
+      <h4>學習目標</h4>
+      <ul class="checks smaller">
+        <li><b>預測</b>管道的每一級</li>
+        <li>精確地<b>搜尋</b>程式碼和日誌</li>
+        <li>在終端中<b>查詢</b> JSON 並呼叫 API</li>
+        <li>在遠端機器上<b>安全地工作</b></li>
+        <li><b>編寫</b>會大聲失敗而不是悄悄失敗的指令碼</li>
+        <li>在執行之前<b>評審</b> AI 生成的命令</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>我們要使用的資料</h2>
+  <p class="smaller">來自實驗的一份合成應用日誌:12,000 行 JSON,每行一個請求。</p>
+  <pre><code class="language-json" data-trim>
+{"ts":"2026-03-14T09:00:00.543Z","level":"INFO","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":200,"latency_ms":40,"user":"u0663","request_id":"req-6b8e7aa6e9","msg":"ok"}
+  </code></pre>
+  <div class="cols c3 smaller">
+    <div class="card"><h4>3 個服務</h4><code>api-1</code>、<code>api-2</code>、<code>api-3</code>,位於負載均衡器之後</div>
+    <div class="card"><h4>7 條路由</h4>P2 售票 API:活動、座位、佔座、確認、登入</div>
+    <div class="card"><h4>發生了點什麼</h4>在這三個小時的某處有一次事故。我們會把它找出來。</div>
+  </div>
+  <aside class="notes">python3 make_logs.py 會生成它。相同的種子,相同的檔案,所以每個人得到的答案都一樣。</aside>
+</section>
+
+<!-- ============================================================ HELP -->
+<section class="section-slide">
+  <h2>1 · 快速獲取幫助</h2>
+  <p>文件其實已經在你的機器上了</p>
+</section>
+
+<section>
+  <h2>問"這是幹什麼的?"的四種方式</h2>
+  <div class="cols w40">
+    <table class="smaller">
+      <tr><th>命令</th><th>最適合</th></tr>
+      <tr><td><code>cmd --help</code></td><td>快速檢視標誌列表</td></tr>
+      <tr><td><code>man cmd</code></td><td>完整手冊;<code>/word</code> 搜尋,<code>q</code> 退出</td></tr>
+      <tr><td><code>tldr cmd</code></td><td>五個常見示例</td></tr>
+      <tr><td><code>type cmd</code></td><td>是內建命令、別名,還是程式?</td></tr>
+    </table>
+    <div id="term-help"></div>
+  </div>
+  <aside class="notes">真實的 jq 和 rg 幫助輸出。要點:當 AI 解釋某個標誌時,就在這裡核對。模型會編造標誌,並混淆 GNU 和 BSD 的變體。</aside>
+</section>
+
+<!-- ============================================================ SEARCH -->
+<section class="section-slide">
+  <h2>2 · 搜尋</h2>
+  <p>用 <code>rg</code> 搜內容,用 <code>find</code> 找檔案</p>
+</section>
+
+<section>
+  <h2>ripgrep:搜尋檔案內容</h2>
+  <div class="cols w40">
+    <table class="smaller">
+      <tr><th>標誌</th><th>含義</th></tr>
+      <tr><td><code>-n</code></td><td>行號</td></tr>
+      <tr><td><code>-C2</code></td><td>2 行上下文</td></tr>
+      <tr><td><code>-t py</code></td><td>只搜 Python 檔案</td></tr>
+      <tr><td><code>-l</code></td><td>只列檔名</td></tr>
+      <tr><td><code>-g '!tests/*'</code></td><td>萬用字元過濾</td></tr>
+      <tr><td><code>-F</code></td><td>固定字串,不是正則</td></tr>
+      <tr><td><code>-c</code></td><td>按檔案計數</td></tr>
+      <tr><td><code>-uu</code></td><td>包含被忽略的和隱藏的</td></tr>
+    </table>
+    <div id="term-rg"></div>
+  </div>
+</section>
+
+<section>
+  <h2>忽略檔案會改變你的答案</h2>
+  <p class="smaller">預設情況下,<code>rg</code> 會跳過 <code>.gitignore</code> 所列的內容、隱藏目錄和二進位制檔案。通常這正是你想要的。有時它會藏起你正在找的東西。</p>
+  <div id="cells-ignore"></div>
+  <div class="callout warn smaller"><b>智慧體陷阱:</b>沒有路徑且 stdin 不是終端時(CI、智慧體的 shell),<code>rg pattern</code> 可能永遠等待輸入。始終傳入路徑:<code>rg pattern .</code></div>
+</section>
+
+<section>
+  <h2><code>find</code>:按名稱、型別、大小、年齡搜尋</h2>
+  <div class="cols">
+    <pre><code class="language-bash" data-trim>
+find . -name '*.py' -not -path './node_modules/*'
+find . -type f -size +10M           # big files
+find logs -name '*.log' -mtime +7   # older than 7 days
+find . -name '*.pyc'                # preview first…
+find . -name '*.pyc' -delete        # …then delete
+    </code></pre>
+    <div>
+      <div class="callout smaller"><code>rg</code> 回答"哪些檔案<b>包含</b> X?"。<code>find</code> 回答"哪些檔案<b>是</b> X?"(按名稱、大小、年齡、型別)。</div>
+      <div class="callout warn smaller"><code>-delete</code> 無法撤銷,而且作用於你當前所在的位置。先<b>不帶</b>它執行命令,檢查 <code>pwd</code>,讀一遍列表,再加上 <code>-delete</code>。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ PIPELINES -->
+<section class="section-slide">
+  <h2>3 · 文本管道</h2>
+  <p>小工具,用 <code>|</code> 連線</p>
+  <aside class="notes">定義:<b>stdout</b> 是命令寫出結果的地方,<b>stdin</b> 是它讀取輸入的地方;管道把一個命令的 stdout 連到下一個命令的 stdin。<b>regex</b>(正規表示式)是用於文本的模式語言,例如 <code>5\d\d</code> = 5 後面跟兩個數字。像 <code>-n</code> 這樣的<b>標誌(flag)</b>會改變命令的行為。</aside>
+</section>
+
+<section>
+  <h2>觀察資料如何流過管道</h2>
+  <p class="smaller">問題:<b>哪些路由產生的伺服器錯誤最多?</b>下面的每一份輸出都是真實的。</p>
+  <div id="pipe-5xx"></div>
+  <aside class="notes">逐級演示。在每一級,問問教室裡的人:下一級會輸出什麼?關鍵的洞察在第 3 → 4 級:uniq 只統計相鄰的行,所以必須先 sort。</aside>
+</section>
+
+<section>
+  <h2>為什麼 <code>uniq -c</code> 之前要先 <code>sort</code>?</h2>
+  <p class="smaller"><code>uniq</code> 只會合併<b>相鄰的</b>重複行。同樣的三行,先排序與不先排序的對比:</p>
+  <div id="cells-uniq"></div>
+  <div class="callout ai smaller">在真實日誌上,不帶 <code>sort</code> 的 <code>uniq -c</code> 會列印 <b>244 行</b>,大多是 "1 …",而不是 7 個總數。它不會報錯,所以看起來像個答案。</div>
+</section>
+
+<section>
+  <h2>陷阱:子串匹配</h2>
+  <div id="term-503"></div>
+  <aside class="notes">真實輸出。295 對 247。多出來的 48 行包含使用者 u0503,以及像 1503 和 2503 這樣的延遲。匹配欄位,而不是數字。</aside>
+</section>
+
+<section>
+  <h2>陷阱:文本排序 vs 數值排序</h2>
+  <div class="cols w60 middle">
+    <div id="term-sortn"></div>
+    <div class="smaller">
+      <p>普通的 <code>sort</code> 比較的是<b>字元</b>:<code>"992"</code> &gt; <code>"7231"</code>,因為 <code>9</code> &gt; <code>7</code>。</p>
+      <p><code>sort -n</code> 比較的是<b>數值</b>。</p>
+      <p class="muted">另外:<code>-k2,2</code> 按第二個欄位排序,<code>-t,</code> 設定分隔符,<code>-u</code> 去重。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>核心文本工具</h2>
+  <table class="smaller">
+    <tr><th>工具</th><th>作用</th><th>經典錯誤</th></tr>
+    <tr><td><code>sort</code></td><td>對行排序(<code>-n</code>、<code>-r</code>、<code>-k</code>、<code>-u</code>)</td><td>對數字忘了 <code>-n</code></td></tr>
+    <tr><td><code>uniq -c</code></td><td>統計相鄰的重複行</td><td>前面沒有 <code>sort</code></td></tr>
+    <tr><td><code>cut -d, -f2</code></td><td>提取一個欄位</td><td>內含逗號的帶引號 CSV</td></tr>
+    <tr><td><code>wc -l</code></td><td>統計行數</td><td>沒有換行符結尾的最後一行</td></tr>
+    <tr><td><code>head</code>、<code>tail</code>、<code>tail -f</code></td><td>開頭、結尾、持續跟隨</td><td>指令碼中的 <code>tail -f</code> 永遠不會退出</td></tr>
+    <tr><td><code>awk</code></td><td>對各欄位逐行執行的程式</td><td>欄位分隔符錯誤(<code>-F</code>)</td></tr>
+    <tr><td><code>sed 's/a/b/g'</code></td><td>替換文本</td><td><code>-i</code> 原地編輯,macOS 上語法不同</td></tr>
+    <tr><td><code>xargs</code></td><td>行 → 實參</td><td>帶空格的檔名(使用 <code>-0</code>)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>awk:為每一行執行的小程式</h2>
+  <p class="smaller"><code>awk '{s[$1]+=$2; n[$1]++} END {…}'</code>:把第 2 個欄位累加到每個服務的總數中,統計行數,最後列印平均值。</p>
+  <div id="cells-awk"></div>
+</section>
+
+<section>
+  <h2>在全部 12,000 行上執行 awk</h2>
+  <pre><code class="language-bash" data-trim>
+jq -r '"\(.service) \(.latency_ms)"' app.log.jsonl \
+  | awk '{s[$1]+=$2; n[$1]++} END {for (k in s) printf "%s avg=%.0fms n=%d\n", k, s[k]/n[k], n[k]}' | sort
+  </code></pre>
+  <pre><code class="language-text" data-trim data-line-numbers="2">
+api-1 avg=75ms n=3986
+api-2 avg=348ms n=4081
+api-3 avg=76ms n=3933
+  </code></pre>
+  <p class="smaller">相同的流量,相同的程式碼,但 <code>api-2</code> 的平均延遲<b>慢了 4.6 倍</b>。百分位數能揭示更多:</p>
+  <pre><code class="language-text" data-trim>
+$ jq -r 'select(.path=="/v1/holds/{id}/confirm") | .latency_ms' app.log.jsonl | sort -n \
+    | awk '{a[NR]=$1} END {print "n="NR, "p50="a[int(NR*0.5)], "p95="a[int(NR*0.95)], "p99="a[int(NR*0.99)]}'
+n=1162 p50=144 p95=864 p99=3348
+  </code></pre>
+</section>
+
+<section>
+  <h2>是什麼時候開始的?按時間分桶</h2>
+  <p class="smaller"><code>jq -r 'select(.status>=500) | .ts[11:15]' app.log.jsonl | uniq -c</code>:每 10 分鐘的 5xx 響應數,來自真實日誌。</p>
+  <div id="plot-5xx"></div>
+  <aside class="notes">ts[11:15] 取出 HH:M,即分鐘的第一位數字,因此按 10 分鐘一桶來分組。這裡不用 sort 也能讓 uniq -c 正常工作,因為日誌本來就是按時間順序的。錯誤數從每桶約 4 個,在 11:20 跳到 117 個,到 11:50 恢復。</aside>
+</section>
+
+<section>
+  <h2><code>sed</code> 和 <code>xargs</code></h2>
+  <div class="cols">
+    <div>
+      <h4>sed:先預覽,再編輯</h4>
+      <pre><code class="language-text" data-trim>
+$ sed -n 's/hold_seats/place_hold/gp' src/tix/holds.py tests/test_holds.py
+def place_hold(event_id, seats):
+from tix.holds import place_hold
+    assert place_hold(1, ["A1"])
+      </code></pre>
+      <p class="smaller"><code>-n …p</code> 只打印被改動的行。只有當它們看起來沒問題時,才使用 <code>sed -i</code>(Linux)或 <code>sed -i ''</code>(macOS)。對於程式碼中的重新命名,優先使用編輯器的重新命名重構(T4)。</p>
+    </div>
+    <div>
+      <h4>xargs:讓行變成實參</h4>
+      <pre><code class="language-text" data-trim>
+$ rg -l TODO -t py | xargs wc -l
+       2 src/tix/confirm.py
+       3 src/tix/holds.py
+       5 tests/test_holds.py
+      10 total
+      </code></pre>
+      <p class="smaller">帶空格的檔名會讓普通的 <code>xargs</code> 出錯。使用 <code>rg -0 … | xargs -0</code> 或 <code>find -print0 | xargs -0</code>。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ JQ -->
+<section class="section-slide">
+  <h2>4 · 用 <code>jq</code> 處理 JSON</h2>
+  <p>一門查詢語言,服務於人人都說的格式</p>
+</section>
+
+<section>
+  <h2>jq,一次一個過濾器</h2>
+  <p class="smaller">輸入:日誌的前四行。每一步的輸出都是真實的。</p>
+  <div id="jq-steps"></div>
+</section>
+
+<section>
+  <h2>jq 用於整個檔案和 API</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-text" data-trim>
+$ jq -s -c 'group_by(.service)
+    | map({service: .[0].service, n: length}) | .[]' app.log.jsonl
+{"service":"api-1","n":3986}
+{"service":"api-2","n":4081}
+{"service":"api-3","n":3933}
+      </code></pre>
+      <pre><code class="language-text" data-trim>
+$ curl -s http://127.0.0.1:8055/v1/events \
+    | jq -r '.[] | select(.seats_left > 0) | .name'
+Spring Concert
+      </code></pre>
+    </div>
+    <div>
+      <div class="callout warn smaller"><b>缺失的欄位是 <code>null</code>,不是錯誤。</b>
+        <pre><code class="language-text" data-trim>
+$ printf '{"a":1}\n{"b":2}\n' | jq '.a'
+1
+null
+$ printf '{"a":1}\n{"b":2}\n' | jq 'select(.a > 0)'
+{ "a": 1 }
+        </code></pre>
+        第二條記錄悄悄消失了。AI 的過濾器在樣本上可能看起來正確,而在真實資料上少計。
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ CURL -->
+<section class="section-slide">
+  <h2>5 · 用 <code>curl</code> 處理 HTTP</h2>
+  <p>看清楚線路上到底傳輸了什麼</p>
+</section>
+
+<section>
+  <h2><code>curl -v</code> 的剖析</h2>
+  <p class="smaller">針對 <code>127.0.0.1:8055</code> 上一個本地小型 API 的真實輸出。以 <code>&gt;</code> 開頭的行是<b>傳送</b>的;<code>&lt;</code> 是<b>接收</b>的;<code>*</code> 是 curl 在對你說話。</p>
+  <aside class="notes">定義:<b>HTTP</b> 是程式與<b>伺服器</b>(等待請求的程式)之間請求和回覆的標準文本格式。<b>API</b> 是伺服器接受的請求列表。<b>127.0.0.1</b> 表示這臺計算機本身;<b>8055</b> 是埠,即其上的哪個程式。<b>頭(headers)</b>是後設資料行(例如內容型別)。狀態碼:200 OK、404 未找到、429 請求過多、503 服務不可用。GET 讀取;POST 傳送資料。</aside>
+  <div id="seq-curl"></div>
+</section>
+
+<section>
+  <h2>curl 實戰</h2>
+  <div id="term-curl"></div>
+  <aside class="notes">全部真實。退出碼 28 是 curl 的"操作超時";22 是"使用 -f 時返回了 HTTP 錯誤"。不帶 -f 時,404 的退出碼是 0,所以指令碼會以為成功了。</aside>
+</section>
+
+<section>
+  <h2>每個指令碼都需要的兩個標誌</h2>
+  <div class="cols">
+    <div class="card"><p class="cardhead"><code>-f</code>(遇到 HTTP 錯誤即失敗)</p>沒有它,curl 在遇到 404 或 500 時退出碼為 <b>0</b>,並把錯誤頁面寫入你的檔案。<code>curl -s URL &gt; data.json &amp;&amp; process data.json</code> 隨後會在離原因很遠的地方崩潰。</div>
+    <div class="card"><p class="cardhead"><code>--max-time N</code></p>沒有它,curl 面對卡住的伺服器可能會等上好幾分鐘。每一個網路呼叫都需要超時,無論是在腳本里還是在程式碼裡(模組 19)。</div>
+  </div>
+  <div class="callout warn smaller">絕不要在命令列上鍵入真實的令牌,也不要把它們貼上到 AI 聊天中:它們會留在 shell 歷史記錄和日誌裡。使用 <code>-H "Authorization: Bearer $TOKEN"</code>,並從一個未提交的檔案中載入 <code>TOKEN</code>。</div>
+</section>
+
+<!-- ============================================================ REMOTE -->
+<section class="section-slide">
+  <h2>6 · 遠端機器</h2>
+  <p><code>ssh</code>、金鑰、<code>rsync</code>、<code>tmux</code></p>
+  <aside class="notes">定義:<b>遠端機器</b>是通過網路訪問的另一臺計算機;<b>SSH</b> 是在其上獲得 shell 的加密方式。<b>金鑰對</b>是一個你自己保管的私有檔案和一個交給伺服器的公開檔案,用來代替密碼。<b>rsync/scp</b> 通過 SSH 複製檔案;<b>tmux</b> 在你的連線斷開時讓會話繼續執行。</aside>
+</section>
+
+<section>
+  <h2>基於金鑰的登入:私鑰從不傳輸</h2>
+  <div id="seq-ssh"></div>
+  <aside class="notes">示意且經過簡化。真實的協議先協商一個會話金鑰,然後用對會話資料的簽名進行認證。學生必須記住的要點:私鑰永遠不會離開筆記型電腦。</aside>
+</section>
+
+<section>
+  <h2>金鑰與配置</h2>
+  <div class="cols">
+    <div id="term-keys"></div>
+    <div>
+      <pre><code class="language-text" data-trim>
+# ~/.ssh/config
+Host lab
+    HostName 10.0.0.12
+    User student
+    IdentityFile ~/.ssh/id_ed25519
+      </code></pre>
+      <p class="smaller">然後就可以用 <code>ssh lab</code>、<code>scp report.txt lab:~/</code>、<code>rsync -avn src/ lab:app/src/</code>。</p>
+      <div class="callout warn smaller">私鑰檔案(<code>-rw-------</code>)絕不能放進聊天、AI 工具、工單或倉庫。如果它洩露了,就生成一個新金鑰,並在所有地方刪除舊的公鑰。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><code>rsync</code>:先預覽,再複製</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>命令</th><th>在伺服器上的結果</th></tr>
+      <tr><td><code>rsync -av src lab:app/</code></td><td><code>app/src/…</code>(複製該資料夾)</td></tr>
+      <tr><td><code>rsync -av src/ lab:app/</code></td><td><code>app/…</code>(複製其<b>內容</b>)</td></tr>
+      <tr><td><code>rsync -avn …</code></td><td>試執行:列出將會改變的內容</td></tr>
+      <tr><td><code>rsync -av --delete …</code></td><td>同時刪除伺服器上源中沒有的檔案</td></tr>
+    </table>
+    <div class="callout warn smaller"><b>源路徑</b>末尾有沒有斜槓,會改變被複制的內容。斜槓用錯或目錄用錯的 <code>--delete</code> 會刪除真實資料。始終先用 <code>-n</code> 執行。</div>
+  </div>
+</section>
+
+<section>
+  <h2>tmux:斷開連線後依然存活的會話</h2>
+  <div id="graph-tmux"></div>
+</section>
+
+<section>
+  <h2>你真正會用到的 tmux 按鍵</h2>
+  <div class="cols">
+    <table class="smaller keys-table">
+      <tr><th>按鍵 / 命令</th><th>作用</th></tr>
+      <tr><td>tmux new -s work</td><td>啟動一個命名會話</td></tr>
+      <tr><td>Ctrl-b d</td><td>脫離(會話繼續執行)</td></tr>
+      <tr><td>tmux ls</td><td>列出會話</td></tr>
+      <tr><td>tmux attach -t work</td><td>重新連線</td></tr>
+      <tr><td>Ctrl-b c / n / p</td><td>新建 / 下一個 / 上一個視窗</td></tr>
+      <tr><td>Ctrl-b % / "</td><td>垂直 / 水平拆分窗格</td></tr>
+    </table>
+    <div>
+      <pre><code class="language-text" data-trim>
+$ tmux new-session -d -s work -n editor
+$ tmux new-window -t work -n server
+$ tmux new-session -d -s logs
+$ tmux ls
+logs: 1 windows (created …)
+work: 2 windows (created …)
+      </code></pre>
+      <p class="smaller muted">真實輸出(時間戳已裁剪)。規則:在遠端機器上啟動長時間的遷移、負載測試和構建時,要<b>在 tmux 內</b>啟動。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ MAKE -->
+<section class="section-slide">
+  <h2>7 · 任務執行器</h2>
+  <p>把命令寫下來,一次就夠</p>
+</section>
+
+<section>
+  <h2><code>make</code>:你專案的命令選單</h2>
+  <div class="cols">
+    <pre><code class="language-makefile" data-trim>
+test:
+	python3 -c "print(\"3 passed\")"
+
+lint:
+	@echo "ruff check src/"
+
+check: lint test
+
+.PHONY: test lint check
+    </code></pre>
+    <div id="term-make"></div>
+  </div>
+  <div class="callout smaller"><code>Makefile</code> 為隊友、CI 和 AI 智慧體記錄瞭如何構建、測試和執行專案("提交前執行 <code>make check</code>")。配方行以 <b>tab</b> 開頭。<code>just</code> 是一個更友好的替代品。</div>
+</section>
+
+<!-- ============================================================ SCRIPTS -->
+<section class="section-slide">
+  <h2>8 · 安全的 shell 指令碼</h2>
+  <p>Bash 的預設行為會悄悄失敗</p>
+  <aside class="notes">定義:<b>shell 指令碼</b>是自上而下執行的命令檔案;<b>bash</b> 是 shell。<b>環境變數</b>(如 <code>$PATH</code>,即搜尋命令的資料夾)是程式所繼承的命名設定。<b>引號</b>(&quot;...&quot;)讓含空格的值保持為一個整體。檔案系統的<b>根</b>是 <code>/</code>,即容納一切的頂層資料夾。</aside>
+</section>
+
+<section>
+  <h2>嚴格模式:同一個指令碼,兩種寫法</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-bash" data-trim>
+#!/bin/bash
+BUILD_DIR=$1
+echo "removing: $BUILD_DIR/out"
+ls -d $BUILD_DIR/out      # imagine rm -rf
+      </code></pre>
+      <pre><code class="language-bash" data-trim>
+#!/bin/bash
+set -euo pipefail
+BUILD_DIR="${1:?usage: clean.sh BUILD_DIR}"
+echo "removing: $BUILD_DIR/out"
+ls -d "$BUILD_DIR/out"
+      </code></pre>
+    </div>
+    <div id="term-strict"></div>
+  </div>
+  <aside class="notes">我們用 ls 代替 rm,這樣就能安全地執行它。不帶實參執行:糟糕的版本會指向檔案系統根目錄下的 /out。好的版本會拒絕執行並給出用法提示。</aside>
+</section>
+
+<section>
+  <h2>每項保護都做了什麼</h2>
+  <div id="term-protect"></div>
+  <div class="cols smaller">
+    <div class="card"><p class="cardhead"><code>set -e</code> · <code>-u</code> · <code>-o pipefail</code></p>遇到第一個錯誤就退出 · 未設定的變數算作錯誤 · 管道中任何一處失敗都會讓整條管道失敗</div>
+    <div class="card"><h4>給每個變數加引號,執行 ShellCheck</h4>用 <code>"$f"</code>,而不是 <code>$f</code>。ShellCheck 會自動標出所有這些問題。超過約 50 行就改用 Python。</div>
+  </div>
+</section>
+
+<section>
+  <h2>危險命令剖析</h2>
+  <div id="frames-danger"></div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何在命令列上出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>示例</th><th>檢測 / 預防</th></tr>
+    <tr><td>子串匹配</td><td><code>grep 503</code> 會匹配使用者 <code>u0503</code>(295 對 247)</td><td>匹配欄位,或使用 <code>jq</code></td></tr>
+    <tr><td><code>uniq</code> 前不 <code>sort</code></td><td>244 行連續段,而不是 7 個總數</td><td>始終 <code>sort | uniq -c</code></td></tr>
+    <tr><td>對數字做字典序排序</td><td><code>992</code> 排在 <code>7231</code> 之後</td><td><code>sort -n</code></td></tr>
+    <tr><td>未加引號 / 未設定的變數</td><td><code>DIR</code> 為空時的 <code>rm -rf $DIR/</code></td><td>引號、<code>set -u</code>、ShellCheck</td></tr>
+    <tr><td>靜默的 HTTP 失敗</td><td>500 時的 <code>curl URL &gt; out.json</code></td><td><code>-f</code>、<code>--max-time</code>、<code>pipefail</code></td></tr>
+    <tr><td>GNU 與 BSD 標誌</td><td>macOS 上的 <code>sed -i</code>、<code>date -d</code></td><td>在目標機器上檢查 <code>--help</code></td></tr>
+    <tr><td>編造的標誌</td><td>看似合理但並不存在的選項</td><td>絕不要相信沒有文件記載的標誌</td></tr>
+    <tr><td><code>curl | sh</code></td><td>"直接執行這個安裝程式就行"</td><td>先下載,閱讀,再執行</td></tr>
+    <tr><td>掛起的命令</td><td>在 stdin 上等待的 <code>rg pattern</code>;<code>tail -f</code></td><td>顯式路徑;自動化中不用跟隨模式</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="tight smaller">
+        <li>模式匹配的是<b>欄位</b>,而不是子串?</li>
+        <li>每個 <code>uniq</code> 前都有 <code>sort</code>?數字用了 <code>-n</code>?</li>
+        <li>變數加了引號?用了 <code>set -euo pipefail</code>?</li>
+        <li><code>curl</code> 有 <code>-f</code> 和 <code>--max-time</code>?</li>
+        <li>每次搜尋都有顯式路徑?</li>
+      </ul>
+      <ul class="tight smaller">
+        <li>破壞性命令先預覽了(<code>-n</code>,先不加 <code>-delete</code>)?</li>
+        <li>這些標誌在<b>這個</b>作業系統 / CI 映象上有效?</li>
+        <li>命令列上沒有秘密資訊?</li>
+        <li>沒有未讀就用的 <code>sudo</code>、<code>curl | sh</code> 或全域性安裝?</li>
+        <li>你能說出每一級輸出什麼嗎?</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T5.1 日誌偵探</b><br>只用管道回答關於合成日誌的 12 個問題。然後審查 AI 的單行命令,並在使用不同種子的日誌上測試它們。最後寫一份 5 句話的事故摘要。</div>
+    <div class="callout lab smaller"><b>T5.2 與 API 對話</b><br>對你的 P2 服務使用 <code>curl -v</code>,為一次請求/響應加註釋,給每個端點計時,然後修復一個 AI 寫的健康檢查指令碼(<code>-f</code>、<code>--max-time</code>、嚴格模式)。</div>
+    <div class="callout lab smaller"><b>T5.3 讓它可重複</b><br>在 P1 中新增 <code>make test / lint / run / check</code>,並編寫一個帶試執行標誌的安全 <code>reset_index.sh</code>。與 AI 的版本做 diff 對比。</div>
+  </div>
+  <p class="smaller muted">檔案:<code>toolkit/T5-command-line-power-tools/lab/</code>(<code>make_logs.py</code>、<code>questions.md</code>、<code>check_answers.py</code>)。</p>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>預測:<code>printf 'b\na\nb\n' | uniq -c</code></li>
+      <li class="fragment" data-fragment-index="1">一個指令碼執行 <code>curl -s "$URL" &gt; data.json &amp;&amp; python3 process.py data.json</code>。伺服器返回 500。會發生什麼?哪一個標誌能修復它?</li>
+      <li class="fragment" data-fragment-index="2">一個智慧體提出 <code>find / -name '*.tmp' -mtime +1 -exec rm {} \;</code>。說出三個風險。</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1) 三行:<code>1 b</code>、<code>1 a</code>、<code>1 b</code>。沒有任何相鄰的相同行,所以什麼都不會合並。(2) curl 退出碼為 0,錯誤頁面被儲存為 <code>data.json</code>,而 <code>process.py</code> 在遇到非 JSON 內容時崩潰。<code>-f</code> 讓 curl 以 22 退出,於是 <code>&amp;&amp;</code> 會停下。(3) 它搜尋整個檔案系統(<code>/</code>),不經預覽就刪除,可能需要或誘使你使用 <code>sudo</code>,可能刪掉其他程式正在使用的臨時檔案,而且 "*.tmp" 可能匹配到你在意的檔案。把範圍限定在專案內,先預覽,再刪除。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>深入掌握少數幾個工具(<code>rg</code>、<code>jq</code>、<code>sort | uniq -c</code>、<code>awk</code>、<code>curl</code>、<code>ssh</code>、<code>tmux</code>、<code>make</code>),就能在幾秒鐘內回答大多數日常問題</li>
+    <li><b>逐級閱讀管道</b>並預測每一份輸出。這就是你抓住 AI 錯誤的方法。</li>
+    <li>匹配欄位,而不是子串;先排序再 <code>uniq</code>;對數字用 <code>sort -n</code></li>
+    <li>指令碼:<code>set -euo pipefail</code>、加引號的變數、<code>curl -f --max-time</code></li>
+    <li>私鑰和令牌永遠不離開你的機器,也永遠不要放進 AI 聊天</li>
+    <li>預覽每一條破壞性命令。如果你解釋不了它,就不要執行它。</li>
+  </ul>
+</section>
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const esc = Viz.util.esc;
+
+  // ---------------------------------------------------------------- help
+  Viz.terminal('#term-help', {
+    title: 'zsh', interval: 1600,
+    steps: [
+      { cmd: 'jq --help | head -4', out: 'jq - commandline JSON processor [version 1.7.1-apple]\n\nUsage:\tjq [options] <jq filter> [file...]\n\tjq [options] --args <jq filter> [strings...]' },
+      { cmd: 'rg -h | head -3', out: 'ripgrep 14.1.1 (rev 61d7353012)\nAndrew Gallant <jamslam@gmail.com>\n\nripgrep (rg) recursively searches the current directory for lines matching' },
+      { cmd: 'type cd ls', out: 'cd is a shell builtin\nls is /bin/ls', caption: '"內建"表示由 shell 自己完成;沒有單獨的程式可找。' },
+      { comment: 'macOS 與 Linux:同一條命令,標誌不同', cmd: "sed -i 's/a/b/' notes.txt", out: 'sed: 1: "notes.txt\n": extra characters at the end of n command', cls: 'err', caption: "在 macOS 的 BSD sed 上使用了 Linux 語法。AI 模型總是把這些搞混;請在將執行它的機器上檢查 --help。" },
+    ],
+  });
+
+  // ---------------------------------------------------------------- rg
+  Viz.terminal('#term-rg', {
+    title: 'zsh · ~/proj', interval: 1500,
+    steps: [
+      { cmd: 'rg TODO', out: 'src/tix/confirm.py:    return db.confirm(hold_id)  # TODO idempotency\nsrc/tix/holds.py:    # TODO: validate seat ids\ntests/test_holds.py:    # TODO: concurrency test' },
+      { cmd: 'rg -t py -l TODO', out: 'src/tix/confirm.py\nsrc/tix/holds.py\ntests/test_holds.py' },
+      { cmd: "rg -n -C1 'TODO: concurrency'", out: 'tests/test_holds.py-3-def test_hold():\ntests/test_holds.py:4:    # TODO: concurrency test\ntests/test_holds.py-5-    assert hold_seats(1, ["A1"])', caption: ':4: 是匹配行;-3- 和 -5- 是上下文行。' },
+      { cmd: 'rg -uu -l TODO .', out: './src/tix/confirm.py\n./src/tix/holds.py\n./tests/test_holds.py\n./.git/hooks/sendemail-validate.sample\n./node_modules/lib/index.js', caption: '-uu 還會搜尋被忽略的和隱藏的檔案:是 5 個檔案,而不是 3 個。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ignore cells
+  (() => {
+    const files = [
+      { f: 'confirm.py', why: 'src/tix/' }, { f: 'holds.py', why: 'src/tix/' }, { f: 'test_holds.py', why: 'tests/' },
+      { f: 'index.js', why: 'node_modules/ · 被忽略', ign: true }, { f: 'hook.sample', why: '.git/ · 隱藏', ign: true },
+    ];
+    const row = (mode) => files.map((x) => ({ v: x.f, w: 1, sub: x.why || ' ', cls: mode === 0 ? '' : mode === 1 ? (x.ign ? 'dim' : 'ok') : 'ok' }));
+    Viz.cells('#cells-ignore', {
+      interval: 1800,
+      frames: [
+        { rows: [{ label: '檔案', cells: row(0) }], caption: '專案中有五個檔案包含 "TODO"。' },
+        { rows: [{ label: 'rg TODO', cells: row(1) }], caption: '<code>rg TODO</code> 找到 3 個:它跳過了 <code>node_modules/</code>(列在 .gitignore 中)和隱藏的 <code>.git/</code> 目錄。' },
+        { rows: [{ label: 'rg -uu', cells: row(2) }], caption: '<code>rg -uu TODO .</code> 找到全部 5 個。當你需要的東西可能位於被忽略或隱藏的地方時使用它。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- pipeline component
+  function pipeline(sel, stages, opts = {}) {
+    let rowEl, outEl;
+    const frames = [{ caption: opts.intro || '按 ▶| 一次執行管道的一級。' }].concat(stages.map((s) => ({ caption: s.caption })));
+    return Viz.custom(sel, Object.assign({ interval: 2200 }, opts, {
+      frames,
+      init(stage) {
+        rowEl = Viz.util.h('div', { class: 'pl-row' });
+        stages.forEach((s, k) => {
+          if (k) rowEl.append(Viz.util.h('div', { class: 'pl-pipe' }));
+          rowEl.append(Viz.util.h('div', { class: 'pl-stage', html: esc(s.cmd) }));
+        });
+        outEl = Viz.util.h('div');
+        stage.append(rowEl, outEl);
+      },
+      render(f, i) {
+        const kids = [...rowEl.children];
+        let k = 0;
+        kids.forEach((el) => {
+          if (el.classList.contains('pl-stage')) {
+            k++;
+            el.classList.toggle('on', k === i);
+            el.classList.toggle('done', k < i);
+          } else el.classList.toggle('flow', k === i - 1 && i > 1);
+        });
+        outEl.innerHTML = '';
+        if (i === 0) {
+          outEl.append(Viz.util.h('div', { class: 'pl-meta', html: '<span>輸入</span><span><b>12,000</b> 行</span>' }),
+            Viz.util.h('div', { class: 'pl-out', html: (opts.input || []).map((l) => `<div class="ln">${esc(l)}</div>`).join('') + '<div class="more">…… 還有 11,998 行</div>' }));
+          return;
+        }
+        const s = stages[i - 1];
+        const shown = s.out.slice(0, s.show || 7);
+        const more = s.lines - shown.length;
+        outEl.append(Viz.util.h('div', { class: 'pl-meta', html: `<span>第 ${i} 級的輸出:<b>${esc(s.cmd)}</b></span><span><b>${s.lines.toLocaleString()}</b> 行</span>` }),
+          Viz.util.h('div', { class: 'pl-out', html: shown.map((l) => `<div class="ln">${esc(l)}</div>`).join('') + (more > 0 ? `<div class="more">…… 還有 ${more.toLocaleString()} 行</div>` : '') }));
+      },
+    }));
+  }
+  pipeline('#pipe-5xx', [
+    { cmd: "rg '\"status\":5\\d\\d' app.log.jsonl", lines: 294, show: 2, out: [
+      '{"ts":"2026-03-14T09:03:35.148Z","level":"ERROR","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":500,"latency_ms":60,…}',
+      '{"ts":"2026-03-14T09:05:36.257Z","level":"ERROR","service":"api-2","method":"POST","path":"/v1/holds","status":500,"latency_ms":104,…}'],
+      caption: '第 1 級只保留 status 為 5xx 的行:12,000 行中的 294 行。' },
+    { cmd: "rg -o '\"path\":\"[^\"]*\"'", lines: 294, show: 4, out: ['"path":"/v1/events/{id}/seats"', '"path":"/v1/holds"', '"path":"/v1/events/{id}/seats"', '"path":"/v1/holds/{id}"'],
+      caption: '<code>-o</code> 只打印匹配的部分。仍是 294 行,現在每行一個路徑,按時間順序排列。' },
+    { cmd: 'sort', lines: 294, show: 4, out: ['"path":"/healthz"', '"path":"/v1/events"', '"path":"/v1/events"', '"path":"/v1/events"'],
+      caption: '排序讓相同的路徑彼此相鄰。還是那 294 行,順序變了。' },
+    { cmd: 'uniq -c', lines: 7, out: ['   1 "path":"/healthz"', '  83 "path":"/v1/events"', '  90 "path":"/v1/events/{id}/seats"', '  52 "path":"/v1/holds"', '  19 "path":"/v1/holds/{id}"', '  26 "path":"/v1/holds/{id}/confirm"', '  23 "path":"/v1/login"'],
+      caption: '<code>uniq -c</code> 把每一段相同的行合併為一行,並附上計數。294 行變成了 7 行。' },
+    { cmd: 'sort -rn', lines: 7, out: ['  90 "path":"/v1/events/{id}/seats"', '  83 "path":"/v1/events"', '  52 "path":"/v1/holds"', '  26 "path":"/v1/holds/{id}/confirm"', '  23 "path":"/v1/login"', '  19 "path":"/v1/holds/{id}"', '   1 "path":"/healthz"'],
+      caption: '<code>-n</code> 數值排序,<code>-r</code> 逆序:計數最大的在前。' },
+    { cmd: 'head -3', lines: 3, out: ['  90 "path":"/v1/events/{id}/seats"', '  83 "path":"/v1/events"', '  52 "path":"/v1/holds"'],
+      caption: '答案。六個小工具,各做一件事,每份輸出都可預測。' },
+  ], { input: [
+    '{"ts":"2026-03-14T09:00:00.543Z","level":"INFO","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":200,…}',
+    '{"ts":"2026-03-14T09:00:02.015Z","level":"INFO","service":"api-3","method":"GET","path":"/v1/events/{id}/seats","status":200,…}'] });
+
+  // ---------------------------------------------------------------- uniq vs sort|uniq
+  Viz.cells('#cells-uniq', {
+    interval: 1600,
+    frames: [
+      { rows: [{ label: '輸入', cells: ['b', 'a', 'b'] }], caption: "輸入:<code>printf 'b\\na\\nb\\n'</code>" },
+      { rows: [{ label: '輸入', cells: ['b', 'a', 'b'] }, { label: 'uniq -c', cells: [{ v: '1 b', w: 1, cls: 'bad' }, { v: '1 a', w: 1, cls: 'bad' }, { v: '1 b', w: 1, cls: 'bad' }] }], caption: '沒有兩條相同的行相鄰,所以什麼都不會合並:"b" 被報告了兩次。' },
+      { rows: [{ label: '輸入', cells: ['b', 'a', 'b'] }, { label: 'uniq -c', cells: [{ v: '1 b', w: 1, cls: 'bad' }, { v: '1 a', w: 1, cls: 'bad' }, { v: '1 b', w: 1, cls: 'bad' }] }, { label: 'sort', cells: [{ v: 'a', cls: 'blue' }, { v: 'b', cls: 'blue' }, { v: 'b', cls: 'blue' }] }], caption: '先排序:相同的行變成相鄰。' },
+      { rows: [{ label: '輸入', cells: ['b', 'a', 'b'] }, { label: 'uniq -c', cells: [{ v: '1 b', w: 1, cls: 'bad' }, { v: '1 a', w: 1, cls: 'bad' }, { v: '1 b', w: 1, cls: 'bad' }] }, { label: 'sort', cells: [{ v: 'a', cls: 'blue' }, { v: 'b', cls: 'blue' }, { v: 'b', cls: 'blue' }] }, { label: 'sort|uniq -c', cells: [{ v: '1 a', w: 1, cls: 'ok' }, { v: '2 b', w: 1, cls: 'ok' }, { v: '', cls: 'ghost', w: 1 }] }], caption: '現在得到的計數就是總數了。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- 503 pitfall
+  Viz.terminal('#term-503', {
+    title: 'zsh · lab', interval: 1700,
+    steps: [
+      { comment: '有多少個 503?最直觀的命令:', cmd: 'rg -c 503 app.log.jsonl', out: '295' },
+      { comment: '改為匹配欄位:', cmd: "rg -c '\"status\":503' app.log.jsonl", out: '247', cls: 'ok' },
+      { comment: '另外那 48 行是什麼?', cmd: "rg 503 app.log.jsonl | rg -v '\"status\":503' | head -1", outHtml: '{"ts":"2026-03-14T09:04:07.677Z",…,"status":200,"latency_ms":58,"user":"<span class="r">u0503</span>",…}', caption: '使用者 u0503、像 1503 這樣的延遲、包含 "503" 的請求 ID:全是誤匹配。沒有報錯,只是數字錯了。' },
+      { comment: '或者讓一個理解 JSON 的工具來做:', cmd: "jq 'select(.status==503)' app.log.jsonl | jq -s length", out: '247', cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- sort -n
+  Viz.terminal('#term-sortn', {
+    title: 'zsh · lab', interval: 1600,
+    steps: [
+      { comment: '最慢的三個請求?', cmd: 'jq -r .latency_ms app.log.jsonl | sort | tail -3', out: '99\n99\n992', cls: 'err', caption: '文本順序:這些並不是最大的值。' },
+      { cmd: 'jq -r .latency_ms app.log.jsonl | sort -n | tail -3', out: '6221\n6607\n7231', cls: 'ok', caption: '數值順序。最慢的請求用了 7.2 秒。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- awk accumulation
+  (() => {
+    const rows = [['api-3', 40], ['api-3', 95], ['api-1', 162], ['api-2', 2], ['api-1', 42], ['api-3', 21]];
+    const s = {}, n = {};
+    const frames = [];
+    const svcs = ['api-1', 'api-2', 'api-3'];
+    const state = (k) => [
+      { label: '輸入', cells: rows.map(([a, b], j) => ({ v: `${a} ${b}`, w: 1, cls: j === k ? 'hl' : j < k ? 'dim' : '' })) },
+      { label: 's[$1]', cells: svcs.map((x) => ({ v: s[x] != null ? s[x] : '', top: x, w: 1 })) },
+      { label: 'n[$1]', cells: svcs.map((x) => ({ v: n[x] != null ? n[x] : '', top: x, w: 1 })) },
+    ];
+    frames.push({ rows: state(-1), caption: '兩個關聯陣列一開始是空的。<code>$1</code> 是服務,<code>$2</code> 是延遲。' });
+    rows.forEach(([a, b], k) => {
+      s[a] = (s[a] || 0) + b; n[a] = (n[a] || 0) + 1;
+      frames.push({ rows: state(k), caption: `第 ${k + 1} 行:<code>$1</code>="${a}",<code>$2</code>=${b}。s["${a}"] += ${b} → ${s[a]};n["${a}"]++ → ${n[a]}` });
+    });
+    frames.push({ rows: [state(rows.length)[0], { label: 'END', cells: svcs.map((x) => ({ v: `${Math.round(s[x] / n[x])}ms`, top: x, sub: `n=${n[x]}`, cls: 'ok', w: 1 })) }], caption: 'END 塊在最後一行之後只執行一次,為每個服務列印 s[k]/n[k]。' });
+    Viz.cells('#cells-awk', { frames, interval: 1300 });
+  })();
+
+  // ---------------------------------------------------------------- 5xx plot (real buckets)
+  (() => {
+    const buckets = { '09:00': 3, '09:10': 5, '09:20': 1, '09:30': 0, '09:40': 4, '09:50': 2, '10:00': 3, '10:10': 1, '10:20': 4, '10:30': 2, '10:40': 8, '10:50': 5, '11:00': 4, '11:10': 2, '11:20': 117, '11:30': 82, '11:40': 51, '11:50': 0 };
+    const pts = Object.entries(buckets).map(([t, v]) => { const [h, m] = t.split(':').map(Number); return [(h - 9) * 60 + m, v]; });
+    const p95 = [[0, 178], [10, 185], [20, 185], [30, 184], [40, 183], [50, 184], [60, 175], [70, 190], [80, 187], [90, 176], [100, 188], [110, 199], [120, 174], [130, 170], [140, 3000], [150, 3000], [160, 3000], [170, 169]];
+    Viz.plot('#plot-5xx', {
+      x: [0, 170], y: [0, 130], xlabel: '09:00 之後的分鐘數', ylabel: '每 10 分鐘的 5xx 數', height: 330, interval: 1500,
+      series: [
+        { label: '每 10 分鐘一桶的 5xx 響應數', points: pts, color: 3, caption: '背景噪聲是每桶 0–8 個錯誤……然後 11:20 時是 117 個。事故始於 11:20 這一桶,到 11:50 消退。' },
+        { label: 'p95 延遲 ÷ 25(ms)', points: p95.map(([x, y]) => [x, y / 25]), color: 4, dashed: true, caption: 'p95 延遲(按比例縮放)在同一時間跳升:從約 180 ms 升到 3,000 ms,即資料庫超時。錯誤和延遲相互印證。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- jq steps
+  (() => {
+    const steps = [
+      { f: "jq . four.jsonl", why: '<code>.</code> 是恆等過濾器:整個值,美化列印。適合<b>閱讀</b>單條記錄。', out: '{\n  "ts": "2026-03-14T09:00:00.543Z",\n  "level": "INFO",\n  "service": "api-3",\n  "method": "GET",\n  "path": "/v1/events/{id}/seats",\n  "status": 200,\n  "latency_ms": 40,\n  "user": "u0663",\n  "request_id": "req-6b8e7aa6e9",\n  "msg": "ok"\n}' },
+      { f: "jq .status four.jsonl", why: '一個欄位路徑。jq 把過濾器分別應用到<b>每一</b>行上:四個輸入,四個輸出。', out: '200\n200\n429\n200' },
+      { f: "jq .path four.jsonl", why: '字串<b>帶著引號</b>輸出,因為輸出仍然是 JSON。', out: '"/v1/events/{id}/seats"\n"/v1/events/{id}/seats"\n"/v1/holds"\n"/healthz"' },
+      { f: "jq -r .path four.jsonl", why: '<code>-r</code>(raw,原始)去掉引號,這樣其他工具(<code>sort</code>、<code>uniq</code>)看到的就是純文本。', out: '/v1/events/{id}/seats\n/v1/events/{id}/seats\n/v1/holds\n/healthz' },
+      { f: "jq -c 'select(.status >= 400)'", why: '<code>select(cond)</code> 只在條件為真時保留輸入。<code>-c</code> 列印緊湊的一行。', out: '{"ts":"2026-03-14T09:00:02.541Z","level":"WARN",\n "service":"api-1","method":"POST","path":"/v1/holds",\n "status":429,"latency_ms":162,"user":"u0666",\n "request_id":"req-4065b00a2d","msg":"rate limited"}' },
+      { f: "jq -c '{path, status, ms: .latency_ms}'", why: '構造一個新物件。<code>{path}</code> 是 <code>{path: .path}</code> 的簡寫;你也可以重新命名欄位。', out: '{"path":"/v1/events/{id}/seats","status":200,"ms":40}\n{"path":"/v1/events/{id}/seats","status":200,"ms":95}\n{"path":"/v1/holds","status":429,"ms":162}\n{"path":"/healthz","status":200,"ms":2}' },
+      { f: "jq -s -c 'map(.latency_ms)'", why: '<code>-s</code>(slurp,彙集)先把<b>所有</b>行讀入一個數組。<code>map(f)</code> 把 f 應用到每個元素上。', out: '[40,95,162,2]' },
+      { f: "jq -s 'map(.latency_ms) | add / length'", why: '管道在 jq 內部同樣有效:把陣列求和,再除以它的長度。這四個請求的平均延遲。', out: '74.75' },
+    ];
+    let left, right;
+    Viz.custom('#jq-steps', {
+      interval: 2400,
+      frames: steps.map((s) => ({})),
+      init(stage) {
+        const g = Viz.util.h('div', { class: 'jq-grid' });
+        left = Viz.util.h('div'); right = Viz.util.h('div');
+        g.append(left, right); stage.append(g);
+      },
+      render(f, i) {
+        const s = steps[i];
+        left.innerHTML = `<div class="jq-filter">${esc(s.f)}</div><div class="jq-why">${s.why}</div>`;
+        right.innerHTML = '';
+        right.append(Viz.util.h('div', { class: 'jq-out', text: s.out }));
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- curl -v sequence
+  Viz.sequence('#seq-curl', {
+    actors: [{ id: 'c', label: 'curl', cls: 'blue' }, { id: 's', label: '127.0.0.1:8055' }],
+    rowHeight: 38,
+    intro: '$ curl -v http://127.0.0.1:8055/v1/events -o /dev/null',
+    steps: [
+      { from: 'c', to: 's', label: 'TCP 連線', caption: '<code>*   Trying 127.0.0.1:8055...</code> / <code>* Connected to 127.0.0.1 port 8055</code>' },
+      { from: 'c', to: 's', label: '> GET /v1/events HTTP/1.1', cls: 'blue', caption: '請求行:方法、路徑、協議版本。' },
+      { from: 'c', to: 's', label: '> Host / User-Agent / Accept', cls: 'blue', caption: '<code>&gt; Host: 127.0.0.1:8055</code>, <code>&gt; User-Agent: curl/8.7.1</code>, <code>&gt; Accept: */*</code>,然後用一個空行結束頭部。' },
+      { from: 's', to: 'c', label: '< HTTP/1.0 200 OK', dashed: true, cls: 'green', caption: '狀態行。這個小型 Python 伺服器使用 HTTP/1.0,所以 curl 註明 "assume close after body"。' },
+      { from: 's', to: 'c', label: '< Content-Type: application/json', dashed: true, cls: 'green', caption: '響應頭:<code>Server</code>、<code>Date</code>、<code>Content-Type</code>、<code>Content-Length: 106</code>。' },
+      { from: 's', to: 'c', label: '{ [106 bytes data]', dashed: true, cls: 'green', caption: '響應體:恰好 Content-Length 個位元組。我們用 -o 把它送到了 /dev/null。' },
+      { from: 'c', to: 'c', label: '* Closing connection', caption: '當 API 行為異常時,-v 會準確地顯示傳送和接收了什麼,而不是程式碼聲稱它傳送了什麼。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- curl terminal
+  Viz.terminal('#term-curl', {
+    title: 'zsh · 127.0.0.1:8055(本地測試伺服器)', interval: 1700,
+    steps: [
+      { cmd: 'curl -s -i http://127.0.0.1:8055/v1/events', out: 'HTTP/1.0 200 OK\nServer: BaseHTTP/0.6 Python/3.12.13\nContent-Type: application/json\nContent-Length: 106\n\n[{"id": 1, "name": "Spring Concert", "seats_left": 42}, {"id": 2, "name": "Chess Final", "seats_left": 0}]' },
+      { cmd: "curl -s -X POST http://127.0.0.1:8055/v1/holds -H 'Content-Type: application/json' -d '{\"event_id\":1,\"seats\":[\"A1\",\"A2\"]}' -w ' status=%{http_code}\\n'", out: '{"error": "missing or bad token"} status=401', cls: 'err' },
+      { cmd: "curl -s -X POST … -H \"Authorization: Bearer $TOKEN\" -d '…' -w ' status=%{http_code}\\n'", out: '{"hold_id": "h_123", "event_id": 1, "seats": ["A1", "A2"], "expires_in": 300} status=201', cls: 'ok' },
+      { cmd: "curl -s -o /dev/null -w 'connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s\\n' http://127.0.0.1:8055/v1/events", out: 'connect=0.000360s ttfb=0.000684s total=0.000759s', caption: 'ttfb = 首位元組時間(time to first byte)。在真實網路上,連線和 TLS 佔主導;在 localhost 上,一切都不到一毫秒。' },
+      { cmd: 'curl -s --max-time 2 http://127.0.0.1:8055/slow; echo "exit=$?"', out: 'exit=28', cls: 'err', caption: '/slow 需要 5 秒。--max-time 在 2 秒後放棄,退出碼為 28(超時)。' },
+      { cmd: 'curl -s http://127.0.0.1:8055/nope; echo " exit=$?"', out: '{"error": "not found"} exit=0', cls: 'err', caption: '一個 404,而 curl 的退出碼仍是 0。指令碼會以為這成功了。' },
+      { cmd: 'curl -sf http://127.0.0.1:8055/nope; echo "exit=$?"', out: 'exit=22', cls: 'ok', caption: '使用 -f:任何 HTTP 錯誤的退出碼都是 22。現在 && 和 set -e 就能正常工作了。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ssh sequence (illustrative)
+  Viz.sequence('#seq-ssh', {
+    actors: [{ id: 'l', label: '你的筆記型電腦', cls: 'blue' }, { id: 's', label: '伺服器(lab)' }],
+    rowHeight: 38,
+    intro: '示意且經過簡化。事先,你的公鑰(id_ed25519.pub)已被加入伺服器的 ~/.ssh/authorized_keys。',
+    steps: [
+      { from: 'l', to: 's', label: '連線,商定加密方式', caption: '首先,雙方建立一條加密通道。你的筆記型電腦對照 ~/.ssh/known_hosts 檢查伺服器的主機金鑰(這就是首次連線時出現的 "authenticity can\'t be established" 提示)。' },
+      { from: 'l', to: 's', label: '我是 "student",帶著這把公鑰', cls: 'blue' },
+      { from: 's', to: 's', label: '它在 authorized_keys 中嗎?', caption: '伺服器只需要你的公鑰,公鑰可以放心分享。' },
+      { note: '質詢:對這份會話資料簽名', over: ['l', 's'] },
+      { from: 'l', to: 'l', label: '用私鑰簽名(私鑰留在本地)', cls: 'purple', caption: '私鑰在本地用於生成簽名。它從不經過網路。' },
+      { from: 'l', to: 's', label: '簽名', cls: 'blue' },
+      { from: 's', to: 's', label: '用公鑰驗證 ✓' },
+      { from: 's', to: 'l', label: '歡迎:shell 會話', dashed: true, cls: 'green', caption: '任何複製了你私鑰的人也能這樣做。這就是它永遠不能放進聊天、工單或倉庫的原因。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- ssh-keygen terminal (real)
+  Viz.terminal('#term-keys', {
+    title: 'zsh · scratch dir', interval: 1800,
+    steps: [
+      { cmd: "ssh-keygen -q -t ed25519 -N '' -C 'student@laptop' -f keys/id_ed25519", out: '' },
+      { cmd: 'ls -l keys', out: '-rw-------  id_ed25519\n-rw-r--r--  id_ed25519.pub', caption: '私鑰:只有你能讀取。公鑰:任何人都能讀取,這沒問題。' },
+      { cmd: 'cut -c1-60 keys/id_ed25519.pub', out: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHN515SqKS47Uog7n41laprM', caption: '這就是你要貼上到伺服器或 Git 託管平臺上的內容。它可以放心分享。' },
+      { cmd: 'ssh-keygen -lf keys/id_ed25519.pub', out: '256 SHA256:(fingerprint) student@laptop (ED25519)', caption: '指紋可以標識一把金鑰而不洩露它。(真實輸出;指紋已被隱去,這把一次性金鑰已被刪除。)' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- tmux graph
+  Viz.graph('#graph-tmux', {
+    width: 960, height: 380, directed: true, interval: 1600,
+    groups: [{ x: 360, y: 30, w: 580, h: 320, label: '伺服器', cls: 'blue' }],
+    nodes: [
+      { id: 'laptop', x: 130, y: 190, shape: 'rect', w: 170, h: 64, label: '筆記型電腦', sub: '終端視窗' },
+      { id: 'sshd', x: 470, y: 190, shape: 'rect', w: 130, h: 56, label: 'ssh 會話' },
+      { id: 'tmux', x: 680, y: 190, shape: 'rect', w: 150, h: 64, label: 'tmux 伺服器', sub: '持有這些會話' },
+      { id: 'work', x: 850, y: 100, shape: 'rect', w: 140, h: 52, label: '會話:work', sub: '遷移 37%' },
+      { id: 'logs', x: 850, y: 280, shape: 'rect', w: 140, h: 52, label: '會話:logs', sub: 'tail -f' },
+    ],
+    edges: [{ from: 'laptop', to: 'sshd', id: 'conn' }, { from: 'sshd', to: 'tmux', id: 'att' }, { from: 'tmux', to: 'work' }, { from: 'tmux', to: 'logs' }],
+    frames: [
+      { nodes: { tmux: { hidden: true }, work: { hidden: true }, logs: { hidden: true } }, caption: '沒有 tmux 時,你啟動的程式屬於這個 ssh 會話。' },
+      { nodes: { tmux: { hidden: false }, work: { hidden: false, cls: 'current' }, logs: { hidden: false } }, caption: '<code>tmux new -s work</code>:程式現在屬於 tmux 伺服器,它獨立於你的連線。在這裡啟動 40 分鐘的遷移。', packets: [{ from: 'laptop', to: 'tmux', via: ['sshd'], label: '按鍵' }] },
+      { edges: { conn: 'bad', att: 'faint' }, nodes: { laptop: 'down', sshd: 'down' }, caption: 'Wi-Fi 斷了(或者你按 <code>Ctrl-b d</code> 脫離)。ssh 會話終止了……', packets: [{ from: 'laptop', to: 'sshd', lost: true, label: '丟失' }] },
+      { nodes: { work: { cls: 'ok', sub: '遷移 81%' } }, caption: '……但 tmux 伺服器仍在執行,你的遷移也是。' },
+      { edges: { conn: '', att: 'ok' }, nodes: { laptop: '', sshd: '', work: { cls: 'ok', sub: '遷移 100% ✓' } }, packets: [{ from: 'laptop', to: 'tmux', via: ['sshd'], label: 'tmux attach -t work', cls: 'ok' }], caption: '重新連線,執行 <code>tmux attach -t work</code>,你就回到了原來的位置。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- make terminal
+  Viz.terminal('#term-make', {
+    title: 'zsh · proj', interval: 1600,
+    steps: [
+      { cmd: 'make check', out: 'ruff check src/\npython3 -c "print(\\"3 passed\\")"\n3 passed', caption: 'check 先執行 lint,再執行 test。除非該行以 @ 開頭,否則 make 會回顯每條命令。' },
+      { cmd: 'make -n check', out: 'echo "ruff check src/"\npython3 -c "print(\\"3 passed\\")"', caption: '-n:顯示將會執行什麼,但不實際執行。在信任 AI 寫的 Makefile 之前先用它。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- strict mode terminal
+  Viz.terminal('#term-strict', {
+    title: 'zsh · scratch', interval: 1800,
+    steps: [
+      { comment: '忘了傳實參', cmd: 'bash clean_bad.sh', out: 'removing: /out\nls: /out: No such file or directory', cls: 'err', caption: '$1 為空會讓路徑變成 /out,位於檔案系統的根目錄。如果用 rm -rf 代替 ls,那就是一場災難。' },
+      { cmd: 'bash clean_good.sh', out: 'clean_good.sh: line 3: 1: usage: clean.sh BUILD_DIR', cls: 'ok', caption: '${1:?msg} 在缺少實參時停止指令碼並給出一條訊息。' },
+      { cmd: 'bash clean_good.sh build', out: 'removing: build/out\nbuild/out' },
+    ],
+  });
+
+  Viz.terminal('#term-protect', {
+    title: 'zsh · scratch', interval: 1700,
+    steps: [
+      { cmd: "bash -c 'false | true; echo \"without pipefail: $?\"'", out: 'without pipefail: 0', cls: 'err', caption: '管道只報告最後一個命令的狀態。false 的失敗是看不見的。' },
+      { cmd: "bash -c 'set -o pipefail; false | true; echo \"with pipefail: $?\"'", out: 'with pipefail: 1', cls: 'ok' },
+      { cmd: 'f="my notes.txt"; ls $f', out: 'ls: my: No such file or directory\nls: notes.txt: No such file or directory', cls: 'err', caption: '未加引號的變數會按空格拆分:一個檔名變成了兩個實參。' },
+      { cmd: 'ls "$f"', out: 'my notes.txt', cls: 'ok' },
+      { cmd: 'echo rm *.sh; echo rm "*.sh"', out: 'rm clean_bad.sh clean_good.sh\nrm *.sh', caption: 'shell 在命令執行之前就展開萬用字元。用 echo 檢視命令實際會收到什麼。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- dangerous commands
+  const danger = [
+    { cmd: 'rm -rf <span class="bad">$DIR/</span>', bad: '如果 <code>DIR</code> 未設定或為空,這就是 <code>rm -rf /</code>。不加引號時,路徑中的一個空格會刪除兩個不同的東西。', good: '<code>set -u</code>;<code>rm -rf -- "${DIR:?}/build"</code>。刪除具體的子目錄,絕不要直接使用一個裸變數。' },
+    { cmd: 'curl -fsSL https://get.example.dev <span class="bad">| sudo bash</span>', bad: '以 root 身份執行你沒讀過的程式碼。如果下載在中途被截斷,就會執行一個不完整的指令碼。', good: '下載到檔案中,閱讀它,檢查它的校驗和,然後再執行。或者使用包管理器。' },
+    { cmd: 'find <span class="bad">/</span> -name "*.log" <span class="bad">-delete</span>', bad: '搜尋整個磁碟,不經預覽就刪除,還會波及其他程式正在使用的檔案。', good: '限定範圍:<code>find ./logs -name "*.log" -mtime +7</code>,讀一遍列表,再加上 <code>-delete</code>。' },
+    { cmd: 'sed <span class="bad">-i</span> "s/user/account/g" <span class="bad">**/*.py</span>', bad: '原地重寫每個檔案且無法撤銷,還會改動 <code>username</code>、<code>user_id</code> 和註釋。', good: '先用 <code>rg -w user</code> 預覽,使用編輯器的重新命名重構,並在任何批次編輯之前先提交。' },
+    { cmd: 'chmod <span class="bad">-R 777</span> .', bad: '通過讓機器上的每個人都能寫入和執行每個檔案,來"修復"許可權錯誤。', good: '找出究竟是哪個檔案、哪個使用者需要訪問許可權。只改那一處。' },
+    { cmd: 'git push <span class="bad">--force</span>', bad: '覆蓋共享分支的歷史,刪除隊友在遠端倉庫上的提交。', good: '只在你自己的分支上使用 <code>git push --force-with-lease</code>;絕不要用在 main 上(見 T2/T3)。' },
+  ];
+  Viz.frames('#frames-danger', {
+    interval: 2600,
+    frames: danger.map((d) => ({ html: `<div class="dz-cmd">$ ${d.cmd}</div><div class="dz-row"><div class="dz-box r"><h4>可能出什麼問題</h4>${d.bad}</div><div class="dz-box g"><h4>更安全的做法</h4>${d.good}</div></div>` })),
+  });
+});
+</script>
+</body>
+</html>

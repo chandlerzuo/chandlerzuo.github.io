@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>16 · API 設計與契約</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cells-label { width: 150px; }
+  .cells-big .cell { min-height: 80px; min-width: 80px; }
+  .cells-big .cells-stage { font-size: 26px; }
+  .reveal pre.md { font-size: 0.62em; }
+  .lines-hl { font-family: var(--mono); font-size: 17px; background:#272822; color:#f8f8f2; border-radius:10px; padding:12px 16px; line-height:1.5; white-space:pre; }
+  .lines-hl .on { background: rgba(250,204,21,.28); display:inline-block; width:100%; }
+  .lines-hl .new { background: rgba(34,197,94,.25); display:inline-block; width:100%; }
+  .lines-hl .old { background: rgba(239,68,68,.25); display:inline-block; width:100%; }
+  .lines-hl .dim { opacity: .4; }
+  .lines-hl .tag { float: right; background: #facc15; color: #111; font-family: var(--font); font-weight: 800; font-size: 14px; padding: 0 8px; border-radius: 6px; margin-left: 12px; }
+  .term-tall .term-body { height: 410px; font-size: 14px !important; }
+  .term-mid .term-body { height: 300px; font-size: 14px !important; }
+  .reveal pre.sm { font-size: 0.48em; }
+  #cells-compat .cells-stage { font-size: 15px; }
+  #cells-compat .cell { min-height: 40px; }
+  #cells-compat .cells-label { width: 0; }
+</style>
+</head>
+<body data-footer="模組 16 · API 設計與契約">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">單元 4 · 軟體設計 · 模組 16</div>
+  <h1>API 設計與契約</h1>
+  <p class="subtitle">API 是一項比制定它的工程師存在得更久的承諾。</p>
+  <p class="meta">AI 輔助軟體開發 · 第 2 學期,第 4 周</p>
+  <aside class="notes">本幻燈片中的現場演示執行在一個小型的 Python 標準庫 HTTP 伺服器(api2.py)上,它在臨時目錄中繫結到 127.0.0.1:8016,演示結束後已停止。所有 curl 和 pytest 輸出都是真實的。之所以是 HTTP/1.0,是因為這是 BaseHTTPRequestHandler 的預設值。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>13</b><small>程式碼質量</small></div>
+    <div><b>14</b><small>物件導向與函式式</small></div>
+    <div><b>15</b><small>資料庫</small></div>
+    <div class="on"><b>16</b><small>API 設計</small></div>
+    <div><b>P2</b><small>票務服務</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>契約包含什麼 · 海勒姆定律</li>
+      <li>面向資源的 HTTP 設計</li>
+      <li>狀態碼與錯誤契約</li>
+      <li>冪等性與重試</li>
+      <li>分頁</li>
+      <li>版本管理與相容性</li>
+      <li>OpenAPI 與契約測試</li>
+      <li>超越 REST</li>
+    </ol>
+    <div class="callout smaller">模組 14 設計的是<b>一個</b>程序<b>內部</b>的介面。今天:程序、團隊和公司<b>之間</b>的介面,在那裡你無法重構呼叫方。</div>
+  </div>
+  <aside class="notes">本週的通俗術語:API(應用程式程式設計介面)是一個程式提供給其他程式呼叫的一組操作;客戶端(client)是發起呼叫的程式,伺服器(server)是應答的程式;端點(endpoint)是客戶端可以呼叫的一個 URL;請求體(request body)是客戶端傳送的資料,響應(response)是返回的內容;頭(header)是附加在請求或響應上的帶標籤的後設資料行;JSON 是表示結構化資料的文本格式,例如 {"qty": 2}。</aside>
+</section>
+
+<section>
+  <h2>為什麼這很重要:你不能隨意改變一項承諾</h2>
+  <div id="graph-promise"></div>
+  <aside class="notes">直白地說:別人的程式碼(移動應用、合作伙伴的系統)在呼叫你的 API。如果你重新命名了一個欄位,他們的程式碼就會壞掉,而你無法替他們修復。</aside>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>設計</b>面向資源的 HTTP API,選用合適的方法、狀態碼和 URL</li>
+    <li><b>用 OpenAPI 描述</b>契約,包括請求/響應模式和錯誤格式</li>
+    <li><b>解釋</b>冪等性,併為預訂和支付<b>設計</b>冪等鍵</li>
+    <li>為集合<b>設計</b>分頁、過濾和限流行為</li>
+    <li><b>將</b>變更<b>分類</b>為相容或破壞性;<b>選擇</b>版本管理與棄用策略</li>
+    <li><b>編寫</b>契約測試,驗證實現與其規格說明一致</li>
+    <li>針對具體用例<b>比較</b> REST、gRPC、GraphQL 和事件</li>
+  </ul>
+</section>
+
+<!-- ============================================================ CONTRACT -->
+<section class="section-slide">
+  <h2>1 · 契約包含什麼</h2>
+  <p>網路邊界上的契約式設計</p>
+</section>
+
+<section>
+  <h2>每個操作都必須規定的五件事</h2>
+  <div class="cols">
+    <table class="smaller">
+      <tr><th>部分</th><th>對於 <code>createBooking</code></th></tr>
+      <tr><td><b>輸入</b></td><td>路徑中的 <code>event_id</code>;<code>qty</code> 為 1–10,必填;<code>Idempotency-Key</code> 頭</td></tr>
+      <tr><td><b>輸出</b></td><td>201、一個 <code>Booking</code>、一個 <code>Location</code> 頭</td></tr>
+      <tr><td><b>錯誤</b></td><td>400 校驗 · 404 無此活動 · 409 售罄 · 422 鍵被複用 · 429 限流。哪些可以重試?</td></tr>
+      <tr><td><b>語義</b></td><td>預留座位 10 分鐘;每個使用者的每個鍵在 24 小時內冪等</td></tr>
+      <tr><td><b>非功能</b></td><td>p99 &lt; 300 ms;每使用者 10 請求/秒;請求體 ≤ 1 KB</td></tr>
+    </table>
+    <div class="smaller">
+      <p>與函式的文件字串(模組 14)回答的問題相同:</p>
+      <ul>
+        <li><b>前置條件</b>:呼叫方必須保證的</li>
+        <li><b>後置條件</b>:伺服器作為回報所保證的</li>
+        <li><b>不變式</b>:始終成立的(絕不超賣)</li>
+      </ul>
+      <div class="callout ai">AI 生成的端點通常能把正常路徑的輸出做好,卻遺漏錯誤、語義和限制。</div>
+    </div>
+  </div>
+  <aside class="notes">術語:模式(schema)是對資料允許形狀的描述(有哪些欄位、每個欄位是什麼型別)。文件字串(docstring)是函式頂部的說明文字。可重試(retryable)指再次嘗試同一個呼叫可能成功。p99 &lt; 300 ms 表示每 100 個請求中有 99 個在 300 毫秒內完成。限流(rate limit)指對客戶端每秒可傳送請求數的上限。</aside>
+</section>
+
+<section>
+  <h2>海勒姆定律(Hyrum's Law)</h2>
+  <p class="smaller"><i>“只要一個 API 的使用者足夠多,你的系統的所有可觀察行為都會被某個人所依賴。”</i></p>
+  <div id="graph-hyrum"></div>
+</section>
+
+<!-- ============================================================ REST -->
+<section class="section-slide">
+  <h2>2 · 面向資源的 HTTP 設計</h2>
+  <p>用名詞表示資源,用 HTTP 方法表示動詞</p>
+</section>
+
+<section>
+  <h2>把 P2 建模為資源</h2>
+  <div id="graph-resources"></div>
+  <aside class="notes">資源(resource)是 API 所涉及的事物(活動、預訂),用名詞命名並擁有自己的 URL。HTTP 方法是動詞:GET 讀取,POST 建立或觸發動作,PUT 替換,PATCH 修改一部分,DELETE 刪除(模組 12)。</aside>
+</section>
+
+<section>
+  <h2>方法:安全、冪等,或兩者皆非</h2>
+  <table class="smaller">
+    <tr><th>操作</th><th>方法與路徑</th><th>成功</th><th>安全</th><th>冪等</th></tr>
+    <tr><td>列出活動</td><td><code>GET /v1/events?limit=20</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>獲取單個活動</td><td><code>GET /v1/events/{id}</code></td><td>200</td><td class="good">✓</td><td class="good">✓</td></tr>
+    <tr><td>建立預訂</td><td><code>POST /v1/events/{id}/bookings</code></td><td>201 + <code>Location</code></td><td class="bad">✕</td><td class="bad">✕(除非帶鍵)</td></tr>
+    <tr><td>替換偏好設定</td><td><code>PUT /v1/users/{id}/preferences</code></td><td>200 / 204</td><td class="bad">✕</td><td class="good">✓</td></tr>
+    <tr><td>部分更新</td><td><code>PATCH /v1/bookings/{id}</code></td><td>200</td><td class="bad">✕</td><td>不一定</td></tr>
+    <tr><td>取消預訂</td><td><code>POST /v1/bookings/{id}/cancel</code></td><td>200</td><td class="bad">✕</td><td class="good">應當是</td></tr>
+  </table>
+  <p class="smaller"><b>安全</b>:不改變狀態。<b>冪等</b>:呼叫一次或五次,效果相同。“取消”無法對映到 CRUD,所以它是一個子資源動作。</p>
+  <aside class="notes">CRUD 指建立、讀取、更新、刪除,即四種基本資料操作。Location 頭告訴客戶端新建立事物的 URL。冪等:做兩次與做一次效果相同,就像按兩次電梯按鈕。</aside>
+</section>
+
+<section>
+  <h2>絕不要把副作用放在 GET 後面</h2>
+  <div id="seq-unsafe-get"></div>
+  <aside class="notes">連結預取器、爬蟲、聊天應用中的連結預覽機器人,以及會重試 GET 的代理,全都假定 GET 是安全的。AI 會生成“GET /bookings/{id}/cancel”,因為這樣在瀏覽器裡點選很方便。</aside>
+</section>
+
+<section>
+  <h2>請求與響應的結構</h2>
+  <div id="frames-anatomy"></div>
+  <aside class="notes">狀態碼(status code)是伺服器返回的三位數字(200 表示成功)。Content-Type 指明請求體的格式。演示中用到的 curl 是一個傳送 Web 請求並列印響應的終端命令。</aside>
+</section>
+
+<section>
+  <h2>演示:建立一個預訂</h2>
+  <div id="term-create" class="term-mid"></div>
+  <aside class="notes">這是 curl 8.x 對 127.0.0.1:8016 上的 api2.py 執行得到的真實輸出。該伺服器是為本演示編寫的約 80 行標準庫 Python 程式碼。</aside>
+</section>
+
+<!-- ============================================================ ERRORS -->
+<section class="section-slide">
+  <h2>3 · 狀態碼與錯誤契約</h2>
+  <p>客戶端的重試邏輯依賴它們</p>
+</section>
+
+<section>
+  <h2>重要的狀態碼</h2>
+  <div class="cols">
+    <table class="tiny">
+      <tr><th>狀態碼</th><th>使用場景</th></tr>
+      <tr><td>200 / 201 / 204</td><td>成功 / 已建立 / 無內容</td></tr>
+      <tr><td>400</td><td>輸入格式錯誤、校驗失敗</td></tr>
+      <tr><td>401</td><td>缺少或無效的憑據</td></tr>
+      <tr><td>403</td><td>已認證但無許可權</td></tr>
+      <tr><td>404</td><td>不存在(或呼叫方看不到它)</td></tr>
+      <tr><td>409</td><td>狀態衝突:售罄、已取消、版本不匹配</td></tr>
+      <tr><td>422</td><td>格式正確但語義無效</td></tr>
+      <tr><td>429</td><td>被限流;傳送 <code>Retry-After</code></td></tr>
+      <tr><td>500</td><td>伺服器缺陷;絕不是有意為之</td></tr>
+      <tr><td>503</td><td>暫時過載或宕機</td></tr>
+    </table>
+    <div>
+      <div class="callout ok"><b>4xx</b>:客戶端必須先改變某些東西才能重試。</div>
+      <div class="callout warn"><b>5xx</b>:伺服器出了故障;重試可能成功。</div>
+      <p class="smaller">弄錯這一點會破壞每個客戶端的重試邏輯。見下一頁。</p>
+    </div>
+  </div>
+  <aside class="notes">狀態碼分組:2xx 表示成功,4xx 表示客戶端做錯了什麼,5xx 表示伺服器出了故障。校驗(validation)指檢查輸入是否可接受。憑據(credentials)是證明你身份的東西,例如密碼或令牌。</aside>
+</section>
+
+<section>
+  <h2>錯誤的狀態碼會變成重試風暴</h2>
+  <div id="seq-storm"></div>
+  <aside class="notes">重試風暴(retry storm)是許多客戶端自動重複一個失敗的呼叫,給本就吃力的伺服器增加更多負載。</aside>
+</section>
+
+<section>
+  <h2>一份錯誤契約:RFC 9457 Problem Details</h2>
+  <div class="cols w60">
+    <div id="frames-problem"></div>
+    <ul class="smaller">
+      <li>客戶端根據穩定的 <b><code>code</code></b> 來分支處理,絕不根據人類可讀的文本</li>
+      <li>額外的機器可讀欄位(<code>remaining</code>)讓客戶端能夠恢復</li>
+      <li><code>request_id</code> 可與日誌關聯(模組 19)</li>
+      <li><b>絕不洩露內部資訊</b>:不要有堆疊跟蹤、SQL 或檔案路徑(模組 18)</li>
+      <li>每個端點上的<b>每一種</b>錯誤都使用同一種形態</li>
+    </ul>
+  </div>
+  <aside class="notes">RFC 是帶編號的公開標準文件。堆疊跟蹤(stack trace)是導致崩潰的函式呼叫的列印列表;它會向攻擊者暴露內部資訊。SQL 是與資料庫互動所用的語言。</aside>
+</section>
+
+<section>
+  <h2>演示:執行中伺服器返回的錯誤</h2>
+  <div id="term-errors" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ IDEMPOTENCY -->
+<section class="section-slide">
+  <h2>4 · 冪等性與重試</h2>
+  <p>網路以含糊的方式失敗</p>
+</section>
+
+<section>
+  <h2>含糊的失敗</h2>
+  <div id="seq-ambiguous"></div>
+  <aside class="notes">這是“兩將軍問題”的縮影(模組 12)。客戶端再聰明也無法解決它;必須由伺服器讓重試變得安全。超時(timeout):客戶端放棄等待。含糊(ambiguous)指客戶端無法判斷伺服器是否在回覆丟失之前已完成了工作。</aside>
+</section>
+
+<section>
+  <h2>沒有鍵的重試:重複預訂</h2>
+  <div id="seq-double"></div>
+</section>
+
+<section>
+  <h2>演示:超時,然後在沒有鍵的情況下重試</h2>
+  <div id="term-nokey" class="term-tall"></div>
+  <aside class="notes">X-Test-Delay 是演示伺服器中僅用於測試的故障:它在提交預訂之後、響應之前休眠,使 curl 的 1 秒超時觸發。這正是“提交後響應丟失”的情形。輸出是真實的。</aside>
+</section>
+
+<section>
+  <h2>解決辦法:冪等鍵</h2>
+  <div id="seq-idem"></div>
+  <aside class="notes">冪等鍵(idempotency key)是客戶端附加在一個邏輯操作上、並在每次重試時複用的唯一標籤(一個隨機 ID),這樣伺服器就能識別重複請求。</aside>
+</section>
+
+<section>
+  <h2>演示:同樣的超時,但帶有鍵</h2>
+  <div id="term-idem" class="term-tall"></div>
+  <aside class="notes">輸出是真實的。要坦率說明:為簡潔起見,演示伺服器把鍵儲存在記憶體字典中。這正是接下來幾頁警告要避免的捷徑:重啟即丟失,多臺伺服器之間不共享。實驗 16.2 會在 Postgres 中正確地實現它。</aside>
+</section>
+
+<section>
+  <h2>服務端:一個小型狀態機</h2>
+  <div class="cols w60">
+    <div id="graph-idem"></div>
+    <pre class="sm"><code class="language-sql" data-trim>
+CREATE TABLE idempotency_keys (
+  user_id       BIGINT NOT NULL,
+  key           TEXT   NOT NULL,
+  request_hash  TEXT   NOT NULL,
+  status        TEXT   NOT NULL,  -- in_progress | completed
+  response_code INTEGER,
+  response_body JSONB,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, key)      -- atomic claim
+);
+    </code></pre>
+  </div>
+  <aside class="notes">狀態機(state machine)始終恰好處於一個具名狀態(這裡是 in_progress 或 completed),並按固定規則在狀態之間轉換。PRIMARY KEY 表示資料庫拒絕重複的值,這使“佔用”成為原子的:要麼完全發生,要麼完全不發生。事務(transaction)把資料庫的更改分為一組,使它們要麼全部成功,要麼全部失敗。JSONB 是用於存放 JSON 的資料庫列型別。</aside>
+</section>
+
+<section>
+  <h2>五個重要的設計細節</h2>
+  <ul class="smaller">
+    <li class="fragment"><b>原子佔用</b>:主鍵插入決定誰先行(又是模組 15 的唯一約束)</li>
+    <li class="fragment"><b>同一個事務</b>:在一個數據庫事務中建立預訂並存儲響應</li>
+    <li class="fragment"><b>按使用者劃定作用域</b>:<code>(user_id, key)</code>,使一個使用者的鍵不會與另一個使用者的結果衝突或洩露其結果</li>
+    <li class="fragment"><b>請求雜湊</b>:同一個鍵 + 不同的請求體 → 422;這是客戶端缺陷,而不是重試</li>
+    <li class="fragment"><b>過期</b>:把鍵保留一段時間(例如 24 小時),然後刪除</li>
+  </ul>
+  <div class="callout ai smaller fragment">讓 AI“讓預訂具備冪等性”,你通常會得到一個記憶體字典(重啟即丟失,多臺伺服器間不共享),或者一個先檢查後插入的競態(兩個併發的重試都看到“沒有鍵”)。</div>
+  <aside class="notes">競態(race)是一種取決於兩個同時發生的操作之確切時序的缺陷(模組 11)。先檢查後插入(check-then-insert)指先查詢鍵、再作為兩個獨立步驟新增它;另一個請求可能在兩步之間插進來。記憶體字典是隻存在於 RAM 中的 Python 查詢表,所以伺服器重啟時它就消失了。</aside>
+</section>
+
+<section>
+  <h2>崩潰視窗</h2>
+  <div id="seq-crash"></div>
+</section>
+
+<section>
+  <h2>冪等性一直貫穿到底</h2>
+  <div id="graph-downstream"></div>
+</section>
+
+<!-- ============================================================ PAGINATION -->
+<section class="section-slide">
+  <h2>5 · 集合與分頁</h2>
+  <p>絕不要返回無界列表</p>
+</section>
+
+<section>
+  <h2>偏移量分頁:一次插入會使每一頁位移</h2>
+  <div id="cells-offset" class="cells-big"></div>
+  <aside class="notes">分頁(pagination)指把長列表分成小頁返回。偏移量(offset)表示跳過 N 個條目;游標(cursor)方式則表示從你看到的最後一個條目之後繼續。Base64 是把資料編碼為純文本字元的一種方式;它讓游標看起來像亂碼。</aside>
+</section>
+
+<section>
+  <h2>游標(鍵集)分頁:插入時保持穩定</h2>
+  <div id="cells-cursor" class="cells-big"></div>
+</section>
+
+<section>
+  <h2>演示:兩種風格,在兩頁之間插入資料</h2>
+  <div id="term-pages" class="term-tall"></div>
+  <aside class="notes">輸出是真實的。活動 8 開始得最早,所以排在最前。偏移量的第 2 頁現在從提前一個位置開始,並重復了活動 3。游標頁嚴格地從 (2026-01-04, id 3) 之後繼續,不受影響。</aside>
+</section>
+
+<section>
+  <h2>為什麼游標需要決勝欄位</h2>
+  <div id="cells-tie" class="cells-big"></div>
+  <aside class="notes">決勝欄位(tiebreaker)是第二個排序列(唯一的 id),當兩行在第一列的值相等時,由它決定順序。</aside>
+</section>
+
+<section>
+  <h2>偏移量 vs. 游標</h2>
+  <table class="smaller">
+    <tr><th></th><th>偏移量 <code>?limit=20&amp;offset=40</code></th><th>游標 <code>?limit=20&amp;cursor=…</code></th></tr>
+    <tr><td>跳到第 N 頁</td><td class="good">✓</td><td class="bad">✕</td></tr>
+    <tr><td>很深的頁</td><td class="bad">慢:資料庫仍要遍歷被跳過的行</td><td class="good">快:索引查詢(模組 15)</td></tr>
+    <tr><td>併發插入</td><td class="bad">重複和遺漏</td><td class="good">穩定</td></tr>
+    <tr><td>SQL</td><td><code>ORDER BY … LIMIT 20 OFFSET 40</code></td><td><code>WHERE (starts_at, id) &gt; (:s, :id) ORDER BY starts_at, id LIMIT 20</code></td></tr>
+  </table>
+  <ul class="smaller">
+    <li>讓游標保持<b>不透明</b>(base64),這樣客戶端就不能依賴它的結構(海勒姆)</li>
+    <li>規定<b>預設值和最大值</b>的 <code>limit</code>、<b>有文件說明的預設排序</b>,以及<b>允許的過濾欄位</b>(僅限已建索引的列)</li>
+  </ul>
+  <aside class="notes">索引(index)是一種查詢結構,讓資料庫無需掃描整張表就能快速找到行(模組 15)。索引查詢(index seek)是直接跳到該結構中的某個位置。</aside>
+</section>
+
+<!-- ============================================================ VERSIONING -->
+<section class="section-slide">
+  <h2>6 · 版本管理與相容性</h2>
+  <p>瞭解哪些變更會破壞客戶端</p>
+</section>
+
+<section>
+  <h2>相容還是破壞性?</h2>
+  <div id="cells-compat"></div>
+  <aside class="notes">每一項都停下來,先問問在場的人再往下。列舉那一項取決於你告訴了客戶端什麼。收緊校驗會讓人意外:以前能用的請求現在會失敗。向後相容(backward compatible)指現有客戶端無需改動繼續正常工作。破壞性(breaking)指某些現有客戶端會失敗。列舉(enum)是取值被限制在固定的允許集合內的欄位。</aside>
+</section>
+
+<section>
+  <h2>客戶端的穩健性原則</h2>
+  <div class="cols">
+    <div>
+      <ul class="smaller">
+        <li>對響應中的<b>未知欄位視而不見</b></li>
+        <li>妥善<b>處理未知的列舉值</b>(提供預設分支)</li>
+        <li>把這一期望寫入文件,這樣新增類的變更才真正相容</li>
+      </ul>
+      <div class="callout warn smaller">用嚴格反序列化(遇到未知屬性就失敗)生成的客戶端,會把每一次“相容的”欄位新增都變成一次故障。</div>
+    </div>
+    <pre class="md"><code class="language-python" data-trim>
+# 脆弱:遇到狀態 "waitlisted"(v1.4 中新增)就崩潰
+LABEL = {"held": "Held", "paid": "Paid",
+         "cancelled": "Cancelled"}
+label = LABEL[booking["status"]]
+
+# 穩健
+label = LABEL.get(booking["status"], "Updating…")
+    </code></pre>
+  </div>
+  <aside class="notes">反序列化(deserialization)指把收到的文本(JSON)轉換回程式物件。嚴格反序列化會拒絕任何它未預期的欄位。</aside>
+</section>
+
+<section>
+  <h2>版本管理策略</h2>
+  <div class="cols c3">
+    <div class="card"><h4>URL</h4><code>/v1/…</code>、<code>/v2/…</code><br>明確,易於路由和記錄日誌。公開 API 的常見選擇。</div>
+    <div class="card"><h4>請求頭 / 媒體型別</h4><code>Accept: application/vnd.example.v2+json</code><br>URL 更乾淨,但不那麼顯眼。</div>
+    <div class="card"><h4>基於日期</h4><code>API-Version: 2025-06-01</code><br>客戶端固定一個日期;伺服器為較舊的固定日期轉換響應。</div>
+  </div>
+  <p class="smaller" style="margin-top:16px">在同一個版本內:<b>只做相容的變更</b>。內部:<b>擴充套件/收縮</b>(expand/contract),與模組 15 的模式遷移相同。</p>
+  <aside class="notes">媒體型別(media type)是 Accept 等頭中的格式標籤。擴充套件/收縮:先在舊事物旁邊新增新事物,把所有使用者遷移過去,再移除舊事物。</aside>
+</section>
+
+<section>
+  <h2>棄用才是難點</h2>
+  <div id="plot-deprecate"></div>
+  <aside class="notes">棄用(deprecation)指宣佈某樣東西即將消失。Sunset 頭說明它停止工作的日期。</aside>
+</section>
+
+<!-- ============================================================ OPENAPI + TESTS -->
+<section class="section-slide">
+  <h2>7 · OpenAPI 與契約測試</h2>
+  <p>唯一的機器可讀事實來源</p>
+</section>
+
+<section>
+  <h2>OpenAPI 3.1 中的契約</h2>
+  <div id="frames-openapi"></div>
+  <aside class="notes">OpenAPI 是描述 HTTP API 的標準檔案格式(用 YAML 編寫,一種使用縮排的文本格式),工具可以據此生成文件、客戶端和測試。$ref 表示複用檔案中其他位置寫好的定義。</aside>
+</section>
+
+<section>
+  <h2>規格優先的委派</h2>
+  <div class="pipeline">
+    <div><b>1</b><small>你編寫 / 審閱規格</small></div>
+    <div><b>2</b><small>AI 檢查其中的缺口</small></div>
+    <div class="on"><b>3</b><small>AI 依照它實現</small></div>
+    <div><b>4</b><small>契約測試驗證</small></div>
+    <div><b>5</b><small>在 CI 中做規格差異比對</small></div>
+  </div>
+  <div class="cols" style="margin-top:20px">
+    <div class="callout smaller">FastAPI 這樣的框架會<b>從</b>程式碼生成規格。這很有用,但這時生成的規格<b>就是</b>你的承諾:要像對待承諾那樣審閱它。它暴露的每個欄位,你都要為之負責。</div>
+    <div class="callout ai smaller">提示詞:<i>“List ambiguities, missing error cases, and inconsistencies in this OpenAPI spec.”</i>然後逐條接受或拒絕每個建議,並說明理由(實驗 16.1)。</div>
+  </div>
+  <aside class="notes">FastAPI 是用於構建 Web API 的 Python 庫。CI(持續整合)是自動構建並測試每次更改的伺服器。規格差異比對(spec diff)比較規格的兩個版本,並列出變化之處。</aside>
+</section>
+
+<section>
+  <h2>四種契約測試</h2>
+  <div class="cols">
+    <div class="card"><h4>模式校驗</h4>每個響應都符合規格。Schemathesis 根據規格生成大量請求並報告違規,包括對怪異輸入返回的 500。</div>
+    <div class="card"><h4>行為</h4>同一個鍵兩次 → 一次預訂。遍歷所有頁 → 每個條目恰好一次。售罄 → 409 <code>SOLD_OUT</code>。</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card"><h4>消費者驅動(Pact)</h4>每個客戶端記錄它所依賴的內容;提供方的 CI 驗證這些依賴仍然成立。</div>
+    <div class="card"><h4>相容性差異比對</h4><code>oasdiff breaking old.yaml new.yaml</code> 在合併前標出破壞性變更。</div>
+  </div>
+  <aside class="notes">契約測試檢查真實的服務是否如其規格所承諾的那樣執行。Schemathesis 是一個根據規格生成大量怪異請求、並報告任何違反規格的響應的工具。Pact 是一個讓每個客戶端記錄其依賴內容的工具。</aside>
+</section>
+
+<section>
+  <h2>演示:針對伺服器的行為契約測試</h2>
+  <div class="cols w40">
+    <pre class="sm"><code class="language-python" data-trim>
+def test_same_key_twice_creates_one_booking():
+    k = {"Idempotency-Key": str(uuid.uuid4())}
+    s1, _, b1 = call("POST", BOOK, {"qty": 1}, k)
+    s2, _, b2 = call("POST", BOOK, {"qty": 1}, k)
+    assert (s1, s2) == (201, 201) and b1 == b2
+
+def test_offset_walk_with_insert():
+    seen = []
+    for off in (0, 3, 6, 9):
+        _, _, page = call("GET",
+            f"/v1/events?limit=3&amp;offset={off}")
+        seen += [e["id"] for e in page["data"]]
+        if off == 0:
+            insert_event(starts_at="2025-11-01")
+    assert len(seen) == len(set(seen))
+    </code></pre>
+    <div id="term-contract" class="term-tall"></div>
+  </div>
+  <aside class="notes">真實執行:pytest 9.2 對一臺全新的伺服器執行 7 個測試(容量為 11,以便售罄測試能夠觸發)。偏移量測試是故意失敗的:它就是那個分頁缺陷,由測試而不是客戶發現。左側的程式碼是從 test_contract.py 精簡而來(BOOK 和 insert_event 代替了實際的路徑和管理端 POST)。</aside>
+</section>
+
+<section>
+  <h2>消費者驅動的契約</h2>
+  <div id="graph-pact"></div>
+  <aside class="notes">消費者(consumer)指 API 的客戶端;提供方(provider)指提供它的服務。每個消費者寫下它所依賴的內容,提供方的測試檢查這些承諾是否仍然成立。</aside>
+</section>
+
+<!-- ============================================================ BEYOND REST -->
+<section class="section-slide">
+  <h2>8 · 超越 REST</h2>
+  <p>根據誰來呼叫、如何呼叫來選擇介面風格</p>
+</section>
+
+<section>
+  <h2>四種風格</h2>
+  <table class="tiny">
+    <tr><th>風格</th><th>形態</th><th>適用於</th><th>需要注意</th></tr>
+    <tr><td><b>REST/JSON</b></td><td>基於 HTTP 的資源</td><td>公開 API、廣泛的客戶端相容性</td><td>過度獲取與獲取不足;弱型別</td></tr>
+    <tr><td><b>gRPC</b></td><td>基於 HTTP/2 的型別化 RPC,Protobuf</td><td>內部服務間呼叫;流式傳輸;嚴格的模式</td><td>瀏覽器難以呼叫;二進位制載荷更難檢查</td></tr>
+    <tr><td><b>GraphQL</b></td><td>客戶端選擇欄位</td><td>資料需求各不相同的多種客戶端</td><td>昂貴的查詢需要限制;按欄位進行快取和授權</td></tr>
+    <tr><td><b>事件</b></td><td>非同步釋出/訂閱</td><td>解耦的反應(“購票 → 郵件”)</td><td>順序、重複、模式演進(模組 24)</td></tr>
+  </table>
+  <div class="callout smaller" style="margin-top:14px">Protobuf 有同樣的相容性規則,由工具來強制執行:<b>絕不復用欄位編號</b>;新增欄位設為可選。</div>
+  <aside class="notes">基於 JSON 的 REST 是預設的 Web 風格。gRPC 是一種呼叫另一臺機器上函式的方式,使用基於 HTTP/2(HTTP 的更快版本)的緊湊二進位制格式(Protocol Buffers,即 Protobuf)。GraphQL 讓客戶端在一次查詢中準確指明它想要的欄位。事件(events)是釋出到某個主題的訊息(釋出/訂閱);接收方非同步地做出反應,即傳送方不等待回覆。過度獲取(over-fetching)指獲得比所需更多的資料。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我們略過的內容(及原因)</h2>
+  <ul class="crosses smaller">
+    <li>REST 教條之爭(HATEOAS、Richardson 成熟度模型):很少影響設計質量</li>
+    <li>SOAP/WSDL 和 XML-RPC:遺留技術;你能認出它們就行</li>
+    <li>手寫處理器和序列化器:框架和 AI 會做這些。你負責契約及其測試。</li>
+    <li>深入構建 GraphQL 伺服器或 gRPC 工具鏈:我們只講何時選擇它們</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>檢測 / 預防</th></tr>
+    <tr><td>非冪等的建立</td><td><code>POST /bookings</code>,沒有鍵;重試會產生重複</td><td>在規格中要求鍵;測試“同一請求兩次”</td></tr>
+    <tr><td>錯誤的狀態碼</td><td>200 卻帶 <code>{"error": …}</code>;校驗失敗返回 500</td><td>為每種錯誤寫規格;契約測試檢查狀態碼</td></tr>
+    <tr><td>無界列表</td><td><code>GET /events</code> 返回全部內容</td><td>要求帶最大值的 <code>limit</code></td></tr>
+    <tr><td>不穩定的分頁</td><td>沒有決勝欄位的偏移量分頁</td><td>游標 + 決勝欄位;帶插入的逐頁遍歷測試</td></tr>
+    <tr><td>洩露內部資訊</td><td>直接序列化 ORM 模型(<code>password_hash</code>);堆疊跟蹤</td><td>把響應模式分開;<code>additionalProperties: false</code></td></tr>
+    <tr><td>批次賦值</td><td><code>PATCH</code> 接受 <code>role</code> 或 <code>price</code></td><td>對可更新欄位使用允許列表(模組 18)</td></tr>
+    <tr><td>悄悄的破壞性變更</td><td>一次“清理”把 <code>starts_at</code> 重新命名為 <code>start_time</code></td><td>在 CI 中做規格差異比對</td></tr>
+    <tr><td>不一致的約定</td><td>這裡用 camelCase,那裡用 snake_case;錯誤形態混雜</td><td>把風格指南放入上下文;對規格做 lint(Spectral)</td></tr>
+    <tr><td>不安全的 GET</td><td><code>GET /bookings/{id}/cancel</code></td><td>審閱每個 GET 是否有副作用</td></tr>
+  </table>
+  <aside class="notes">批次賦值(mass assignment):客戶端傳送額外的欄位(如 role),伺服器不加甄別地儲存了它們。ORM:把資料庫行對映為程式碼物件的庫。序列化(serializing)指把物件轉換為 JSON。lint 指自動風格檢查;Spectral 是針對 API 規格的 linter。camelCase 和 snake_case 是兩種命名風格(startsAt 與 starts_at)。</aside>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="callout review">
+    <div class="cols">
+      <ul class="checks tiny">
+        <li>每個操作的輸入、輸出和錯誤都已規定(OpenAPI)</li>
+        <li>方法與語義匹配:GET 沒有副作用;PUT/DELETE 冪等</li>
+        <li>狀態碼區分客戶端錯誤和伺服器錯誤</li>
+        <li>一種機器可讀的錯誤格式,不含內部細節</li>
+        <li>建立和支付帶鍵;下游呼叫也帶鍵</li>
+      </ul>
+      <ul class="checks tiny">
+        <li>集合已分頁,有最大頁大小,排序穩定且有文件說明</li>
+        <li>嚴格的請求校驗;可更新欄位使用允許列表</li>
+        <li>響應模式與資料庫模型解耦</li>
+        <li>向後相容嗎?如果不是:版本 + 棄用計劃</li>
+        <li>契約測試在 CI 中執行</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>16.1 先寫規格</b><br>編寫 P2 的 OpenAPI 3.1 規格,讓模型審閱它,讓智慧體實現它,然後對 <code>127.0.0.1:8000</code> 執行 Schemathesis。修復每一處違規。</div>
+    <div class="callout lab smaller"><b>16.2 冪等的預訂</b><br>先寫測試:同一個鍵兩次、鍵 + 不同請求體、兩個<b>併發</b>的同鍵請求、兩個使用者使用相同的鍵。然後是提交後崩潰的故障。</div>
+    <div class="callout lab smaller"><b>16.3 是否為破壞性變更?</b><br>先自己對 12 項變更分類,然後讓模型分類,再用 <code>oasdiff breaking</code>。為其中一項破壞性變更編寫遷移計劃。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>AI 寫的端點對“售罄”返回 <code>500</code> 和 <code>{"error": "sold out"}</code>。客戶端會出什麼問題?</li>
+      <li class="fragment" data-fragment-index="1">一個移動客戶端在 <code>POST /bookings</code> 上超時,並且每次嘗試都用一個<b>新的</b>冪等鍵重試。這樣安全嗎?</li>
+      <li class="fragment" data-fragment-index="2">你新增了一個 <code>waitlisted</code> 預訂狀態。相容嗎?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="3">
+    <p><b>答案:</b>(1)5xx 告訴客戶端伺服器出了故障、重試可能有幫助,所以行為規範的客戶端會對一個永久性的情況進行重試:浪費負載,也讓使用者困惑。它還會在儀表盤中掩蓋真正的伺服器錯誤。應使用 409 和 <code>SOLD_OUT</code> 碼。(2)不安全。鍵必須標識<b>邏輯操作</b>,只生成一次並在每次重試時複用;每次嘗試都換一個新鍵等於沒有鍵。(3)只有當客戶端被告知要容忍未知的列舉值、並且確實做到時才相容。否則採用窮盡匹配的客戶端會崩潰。海勒姆定律:用真實的客戶端來測試。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>API 是一項<b>比它的作者存在得更久的承諾</b>:規定輸入、輸出、錯誤、語義</li>
+    <li>狀態碼和錯誤格式屬於契約;<b>重試邏輯依賴它們</b></li>
+    <li>網路是含糊的:非冪等操作使用<b>冪等鍵</b>,一直貫穿到底</li>
+    <li>為每個集合分頁,使用<b>穩定的排序和決勝欄位</b>;優先使用游標</li>
+    <li>瞭解哪些變更會破壞客戶端;以相容方式演進,<b>有計劃地棄用</b></li>
+    <li><b>先寫規格</b>,AI 實現,契約測試驗證</li>
+  </ul>
+</section>
+
+<section>
+  <h2>延伸閱讀</h2>
+  <ul class="smaller">
+    <li>JJ Geewax, <i>API Design Patterns</i> (2021)</li>
+    <li>Google,API Improvement Proposals(google.aip.dev)</li>
+    <li>OpenAPI Specification 3.1,以及 RFC 9457: Problem Details for HTTP APIs</li>
+    <li>Stripe Engineering,“Designing robust and predictable APIs with idempotency”</li>
+    <li>Hyrum's Law(hyrumslaw.com);<i>Software Engineering at Google</i>(2020),第 1 章</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const { esc, sideList, sideTable } = Viz.util;
+  const codeBlock = (lines) => `<div class="lines-hl">${lines.map(([t, c, tag]) => `<span class="${c || ''}">${esc(t) || ' '}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}</span>`).join('\n')}</div>`;
+
+  // ---------------------------------------------------------------- promise graph
+  Viz.graph('#graph-promise', {
+    height: 380, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'api', x: 380, y: 190, shape: 'rect', w: 210, h: 80, label: '票務 API', sub: 'GET /v1/events', cls: 'blue' },
+      { id: 'web', x: 100, y: 60, shape: 'rect', w: 160, h: 50, label: 'Web 應用', sub: '每小時部署' },
+      { id: 'ios', x: 100, y: 190, shape: 'rect', w: 160, h: 50, label: 'iOS 應用 2.1', sub: '已有 2 年' },
+      { id: 'and', x: 100, y: 320, shape: 'rect', w: 160, h: 50, label: 'Android 3.0', sub: '應用商店稽核' },
+      { id: 'partner', x: 660, y: 90, shape: 'rect', w: 170, h: 50, label: '合作伙伴網站', sub: '另一家公司' },
+      { id: 'script', x: 660, y: 300, shape: 'rect', w: 170, h: 50, label: '場館的指令碼', sub: '你並不知道' },
+    ],
+    edges: [{ from: 'web', to: 'api', id: 'w' }, { from: 'ios', to: 'api', id: 'i' }, { from: 'and', to: 'api', id: 'a' }, { from: 'partner', to: 'api', id: 'p' }, { from: 'script', to: 'api', id: 's' }],
+    frames: [
+      { caption: '五個呼叫方。你只能控制其中一個的部署時間表。', side: sideList('呼叫方', ['Web', 'iOS 2.1', 'Android 3.0', '合作伙伴', '指令碼']) },
+      { nodes: { api: { cls: 'amber', sub: 'starts_at → start_time' } }, caption: '一個 AI 的“清理”PR 為了一致性重新命名了一個響應欄位。測試通過了:它們在同一個 PR 中被更新了。', side: sideList('變更', ['重新命名 starts_at']) },
+      { nodes: { web: 'ok', ios: 'bad', and: 'bad', partner: 'bad', script: 'bad' }, edges: { w: 'ok', i: 'bad', a: 'bad', p: 'bad', s: 'bad' }, caption: 'Web 應用在同一次部署中被更新。其他所有人讀取 <code>starts_at</code>,什麼也拿不到,並顯示“Invalid date”。', side: sideList('已損壞', ['iOS 2.1', 'Android 3.0', '合作伙伴', '指令碼']) },
+      { caption: '移動應用可以多年安裝著不更新。一個欄位名可以比選擇它的工程師存在得更久。', side: sideList('教訓', ['只做新增式變更', '在同一個版本內']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- Hyrum
+  Viz.graph('#graph-hyrum', {
+    height: 340, interval: 1500, directed: true, side: true,
+    nodes: [
+      { id: 'doc', x: 140, y: 70, shape: 'rect', w: 230, h: 56, label: '已寫入文件', sub: '欄位、型別、狀態碼', cls: 'blue' },
+      { id: 'undoc', x: 140, y: 230, shape: 'rect', w: 230, h: 90, label: '可觀察', sub: '排序順序 · 頁大小 · 耗時', cls: 'amber' },
+      { id: 'c1', x: 560, y: 60, shape: 'rect', w: 230, h: 46, label: '把第一項當作“下一個”' },
+      { id: 'c2', x: 560, y: 160, shape: 'rect', w: 230, h: 46, label: '解析錯誤訊息文本' },
+      { id: 'c3', x: 560, y: 260, shape: 'rect', w: 230, h: 46, label: '假定每頁 20 條' },
+    ],
+    edges: [{ from: 'c1', to: 'undoc', id: 'e1' }, { from: 'c2', to: 'undoc', id: 'e2' }, { from: 'c3', to: 'undoc', id: 'e3' }],
+    frames: [
+      { caption: '規格只涵蓋客戶端所能觀察到的一部分', side: sideList('已寫入文件', ['欄位', '型別', '狀態碼']) },
+      { edges: { e1: 'active', e2: 'active', e3: 'active' }, caption: '客戶端會基於它們能看到的一切來構建:預設順序(沒有 ORDER BY 即任意順序)、錯誤措辭、頁大小', side: sideList('被依賴的', ['排序順序', '訊息文本', '頁大小']) },
+      { nodes: { undoc: { cls: 'bad', sub: '新索引 → 新的行順序' }, c1: 'bad' }, edges: { e1: 'bad' }, caption: '資料庫索引的變更改變了未規定的順序。“下一個活動”小元件現在顯示的是一個隨機活動。', side: sideList('已損壞', ['“下一個活動”小元件']) },
+      { nodes: { undoc: { cls: 'ok', sub: '已寫入文件:ORDER BY starts_at, id' }, c1: 'ok' }, edges: { e1: 'ok' }, caption: '防禦:有意識地規定(為預設排序寫文件),並儘量少地暴露(不透明的游標、穩定的狀態碼)', side: sideList('修復', ['規定預設值', '少暴露']) },
+    ],
+  });
+
+  // ---------------------------------------------------------------- resources
+  (() => {
+    const N = (id, x, y, label, sub, cls) => ({ id, x, y, shape: 'pill', w: Math.max(150, label.length * 9.5), h: 44, label, sub, cls });
+    Viz.graph('#graph-resources', {
+      height: 400, interval: 1500, directed: true, side: true,
+      nodes: [
+        N('root', 340, 30, '/v1', ' ', 'blue'),
+        N('ev', 150, 120, '/events', '集合'), N('evid', 150, 220, '/events/{id}', '單個活動'), N('evb', 150, 330, '/events/{id}/bookings', '子集合'),
+        N('bk', 540, 120, '/bookings', ''), N('bkid', 540, 220, '/bookings/{id}', '單個預訂'), N('cancel', 540, 330, '/bookings/{id}/cancel', '動作', 'purple'),
+      ],
+      edges: [{ from: 'root', to: 'ev' }, { from: 'ev', to: 'evid' }, { from: 'evid', to: 'evb' }, { from: 'root', to: 'bk' }, { from: 'bk', to: 'bkid' }, { from: 'bkid', to: 'cancel' }],
+      frames: [
+        { nodes: { bk: { hidden: true }, bkid: { hidden: true }, cancel: { hidden: true }, evb: { hidden: true } }, caption: '用名詞,不用動詞:/events 和 /events/{id}', side: sideTable(['方法', '路徑'], [['GET', '/v1/events'], ['GET', '/v1/events/{id}']]) },
+        { nodes: { evb: { hidden: false, cls: 'ok' } }, caption: '預訂是<i>為</i>某個活動建立的:向子集合 POST', side: sideTable(['方法', '路徑'], [['POST', '…/events/{id}/bookings']]) },
+        { nodes: { bk: { hidden: false }, bkid: { hidden: false, cls: 'ok' } }, caption: '一旦建立,預訂就有了自己的規範 URL:Location 頭指向這裡', side: sideTable(['方法', '路徑'], [['GET', '/v1/bookings/{id}'], ['PATCH', '/v1/bookings/{id}']]) },
+        { nodes: { cancel: { hidden: false } }, caption: '取消有不符合 CRUD 的副作用(退款、釋放座位):子資源動作比硬扭曲 PATCH 更清晰', side: sideTable(['方法', '路徑'], [['POST', '…/{id}/cancel']]) },
+        { nodes: { root: { cls: 'amber', sub: '版本在路徑中' } }, caption: '評審中要標出的異味:/getEvents、/createBooking、/bookings/delete?id=7', side: sideList('避免', ['路徑中出現動詞', '有副作用的 GET']) },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- unsafe GET sequence
+  Viz.sequence('#seq-unsafe-get', {
+    actors: [{ id: 'u', label: '使用者', cls: 'blue' }, { id: 'bot', label: '聊天連結預覽', cls: 'amber' }, { id: 's', label: 'API' }],
+    rowHeight: 40, interval: 1300,
+    intro: 'AI 生成了 GET /bookings/101/cancel,這樣郵件裡就可以有一個“取消”連結',
+    steps: [
+      { from: 'u', to: 'u', label: '把預訂連結貼上到群聊中', caption: '使用者分享了一個指向其預訂的連結' },
+      { from: 'bot', to: 's', label: 'GET /bookings/101/cancel', cls: 'amber', caption: '聊天應用會獲取每個連結來生成預覽。GET 本應是安全的。' },
+      { from: 's', to: 'bot', label: '200 已取消,已退款', dashed: true, cls: 'red' },
+      { note: '沒有人點選任何東西。預訂卻沒了。', over: ['u', 's'], cls: 'bad' },
+      { from: 'u', to: 's', label: 'POST /bookings/101/cancel  (來自確認頁)', cls: 'green', caption: '修復:連結開啟一個確認頁;取消本身是一個 POST' },
+      { note: '爬蟲、預取器和會重試的代理都假定 GET 是安全的', over: ['u', 's'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- anatomy frames
+  const REQ = [
+    ['POST /v1/events/7/bookings HTTP/1.1'], ['Host: api.example.com'], ['Authorization: Bearer eyJhbGciOi…'], ['Content-Type: application/json'], ['Idempotency-Key: 3f6c1e1a-9a4b-4f0e-9d41-2b7e5c0a1d22'], [''], ['{"qty": 2}'],
+  ];
+  const RESP = [
+    ['HTTP/1.1 201 Created'], ['Location: /v1/bookings/101'], ['Content-Type: application/json'], [''], ['{"id": 101, "event_id": 7, "qty": 2, "status": "held"}'],
+  ];
+  const mark = (lines, on, tag) => lines.map(([t], k) => [t, on.includes(k) ? 'on' : 'dim', on[0] === k ? tag : '']);
+  Viz.frames('#frames-anatomy', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(mark(REQ, [0], '方法 + 路徑')), caption: '<b>方法</b>(動詞)和<b>路徑</b>(資源,包含 API 版本)' },
+      { html: codeBlock(mark(REQ, [2], '誰')), caption: '<b>認證</b>:誰在呼叫(模組 18)。缺失或無效 → 401。' },
+      { html: codeBlock(mark(REQ, [3, 6], '請求體')), caption: '<b>請求體</b>及其<b>媒體型別</b>:輸入,按模式校驗' },
+      { html: codeBlock(mark(REQ, [4], '重試安全')), caption: '<b>Idempotency-Key</b>:每個邏輯操作一個鍵,每次重試都複用' },
+      { html: codeBlock(mark(RESP, [0], '狀態')), caption: '響應:<b>狀態碼</b>是每個客戶端首先據以分支的東西' },
+      { html: codeBlock(mark(RESP, [1], '它在哪裡')), caption: '201 Created + <b>Location</b>:新資源的 URL' },
+      { html: codeBlock(mark(RESP, [4], '響應模式')), caption: '響應體:是一個<b>響應模式</b>,而不是資料庫行。沒有密碼雜湊,沒有內部欄位。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- create terminal (real)
+  Viz.terminal('#term-create', {
+    title: 'zsh · /tmp/slides-16 · server on 127.0.0.1:8016', prompt: '$', interval: 1700,
+    steps: [{ cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Content-Type: application/json' -d '{\"qty\": 2}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nServer: BaseHTTP/0.6 Python/3.12.13\nDate: Thu, 10 Dec 2026 19:08:16 GMT\nContent-Type: application/json\n<span class="y">Location: /v1/bookings/101</span>\nContent-Length: 54\n\n{"id": 101, "event_id": 7, "qty": 2, "status": "held"}', caption: '真實輸出:201、一個 Location 頭,以及恰好有四個欄位的響應模式' }],
+  });
+
+  // ---------------------------------------------------------------- retry storm sequence
+  Viz.sequence('#seq-storm', {
+    actors: [{ id: 'c', label: '客戶端', cls: 'blue' }, { id: 's', label: 'API' }],
+    rowHeight: 36, interval: 1100, width: 760,
+    intro: '客戶端遵守規則:對 5xx 帶退避地重試,絕不重試 4xx',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}' },
+      { from: 's', to: 'c', label: '500 {"error": "sold out"}', dashed: true, cls: 'red', caption: 'AI 寫的處理器對“售罄”丟擲了異常,所以框架返回 500' },
+      { from: 'c', to: 's', label: '1 秒後重試', cls: 'amber', time: 't=1s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { from: 'c', to: 's', label: '2 秒後重試', cls: 'amber', time: 't=3s' },
+      { from: 's', to: 'c', label: '500', dashed: true, cls: 'red' },
+      { note: '× 每個客戶端 × 每個售罄的活動;儀表盤顯示“伺服器錯誤”飆升', over: ['c', 's'], cls: 'bad', caption: '一個永久性的情況被當作暫時性的來重試:浪費負載、讓使用者困惑,還有一次誤報' },
+      { from: 'c', to: 's', label: 'POST /bookings {qty: 4}', cls: 'green' },
+      { from: 's', to: 'c', label: '409 Conflict · code SOLD_OUT · remaining 0', dashed: true, cls: 'green', caption: '正確:409 告訴客戶端需要改變些什麼。它會停止並顯示“已售罄”。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- problem frames
+  const PROB = [
+    ['HTTP/1.1 409 Conflict'], ['Content-Type: application/problem+json'], [''], ['{'],
+    ['  "type": "https://api.example.com/errors/sold-out",'], ['  "title": "Not enough seats available",'], ['  "status": 409,'],
+    ['  "detail": "Requested 4 seats; 2 remain.",'], ['  "code": "SOLD_OUT",'], ['  "remaining": 2,'], ['  "request_id": "req_8f3a…"'], ['}'],
+  ];
+  Viz.frames('#frames-problem', {
+    interval: 2000,
+    frames: [
+      { html: codeBlock(PROB.map(([t]) => [t])), caption: '每種錯誤都使用同一種形態,出自 RFC 9457' },
+      { html: codeBlock(mark(PROB, [1], '媒體型別')), caption: '<code>application/problem+json</code> 告訴客戶端應預期什麼形態' },
+      { html: codeBlock(mark(PROB, [4, 5, 6], '標準')), caption: '標準成員:標識問題型別的 URI、簡短的標題、狀態' },
+      { html: codeBlock(mark(PROB, [7], '給人看')), caption: '<code>detail</code>:給人和日誌看的。措辭可能隨時改變。' },
+      { html: codeBlock(mark(PROB, [8, 9], '給程式碼用')), caption: '給機器用的擴充套件:穩定的 <code>code</code> 和恢復資料' },
+      { html: codeBlock(mark(PROB, [10], '給支援團隊')), caption: '<code>request_id</code>:使用者引用它,支援人員據此找到鏈路追蹤' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- errors terminal (real)
+  Viz.terminal('#term-errors', {
+    title: 'zsh · /tmp/slides-16 · headers trimmed', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 4}'", outHtml: '<span class="r">HTTP/1.0 409 Conflict</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/sold-out", "title": "Not enough seats available", "status": 409, <span class="y">"code": "SOLD_OUT"</span>, "detail": "Requested 4 seats; 0 remain.", "remaining": 0}', caption: '售罄:409 加穩定的 code' },
+      { cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": \"two\"}'", outHtml: '<span class="r">HTTP/1.0 400 Bad Request</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/validation-failed", "title": "qty must be an integer from 1 to 10", "status": 400, <span class="y">"code": "VALIDATION_FAILED"</span>}', caption: '校驗:400,而不是 500。與其他每種錯誤的形態相同。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency sequences
+  const CS = [{ id: 'c', label: '客戶端', cls: 'blue' }, { id: 's', label: 'API 伺服器' }, { id: 'db', label: '資料庫' }];
+  Viz.sequence('#seq-ambiguous', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: 'POST /bookings,然後連線斷開。發生的是下面哪一種?',
+    steps: [
+      { from: 'c', to: 's', label: 'POST /bookings', lost: true, caption: '情形 A:請求從未到達。沒有預訂。' },
+      { note: '情形 A:什麼也沒發生 → 客戶端應當重試', over: ['c', 'db'] },
+      { from: 'c', to: 's', label: 'POST /bookings', cls: 'blue', caption: '情形 B:請求到達了……' },
+      { from: 's', to: 'db', label: 'INSERT booking; COMMIT' },
+      { from: 's', to: 'c', label: '201 Created', lost: true, dashed: true, caption: '……預訂已提交,而響應丟失了' },
+      { note: '情形 B:已預訂 → 客戶端絕不能再次預訂', over: ['c', 'db'], cls: 'bad' },
+      { note: '從客戶端的角度看,A 和 B 一模一樣:都是超時', over: ['c', 'db'], cls: 'bad', caption: '客戶端無法分辨。重試可能造成重複預訂;不重試可能丟失預訂。' },
+    ],
+  });
+  Viz.sequence('#seq-double', {
+    actors: CS, rowHeight: 40, interval: 1300,
+    intro: '情形 B,而客戶端重試了(遇到超時本該如此)',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1}', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT booking 103; COMMIT' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '……客戶端在 1 秒後超時……', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1}  (重試)', cls: 'amber', caption: '對伺服器來說,重試只是又一個預訂請求' },
+      { from: 's', to: 'db', label: 'INSERT booking 104; COMMIT', cls: 'red' },
+      { from: 's', to: 'c', label: '201 {id: 104}', dashed: true },
+      { note: '一次點選,兩次預訂,兩次扣款', over: ['c', 'db'], cls: 'bad' },
+    ],
+  });
+  Viz.terminal('#term-nokey', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '僅用於測試的故障:伺服器在提交後、響應前休眠 2 秒', cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>', caption: '客戶端看到的是超時' },
+      { comment: '重試,沒有鍵', cmd: "curl -s -X POST http://127.0.0.1:8016/v1/events/7/bookings -d '{\"qty\": 1}'", out: '{"id": 104, "event_id": 7, "qty": 1, "status": "held"}', caption: '重試“成功”了,得到 id 104……' },
+      { cmd: 'curl -s http://127.0.0.1:8016/v1/bookings', outHtml: '{"data": [{"id": 101, …, "qty": 2}, {"id": 102, …, "qty": 1}, <span class="r">{"id": 103, "event_id": 7, "qty": 1, "status": "held"}, {"id": 104, "event_id": 7, "qty": 1, "status": "held"}</span>]}', caption: '……但“超時”的那個請求已經以 103 提交了。一次使用者操作,兩個預訂。真實輸出。' },
+    ],
+  });
+  Viz.sequence('#seq-idem', {
+    actors: CS, rowHeight: 38, interval: 1300,
+    intro: '客戶端為每個邏輯操作生成一個鍵,並在每次重試時複用它',
+    steps: [
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…', cls: 'blue' },
+      { from: 's', to: 'db', label: 'INSERT key (in_progress) + booking 102; COMMIT', caption: '鍵以原子方式被佔用,與預訂處於同一個事務中' },
+      { from: 's', to: 'db', label: '為鍵 3f6c… 儲存響應' },
+      { from: 's', to: 'c', label: '201', lost: true, dashed: true },
+      { note: '……客戶端超時……', over: ['c', 's'] },
+      { from: 'c', to: 's', label: 'POST {qty: 1} · Idempotency-Key: 3f6c…  (重試)', cls: 'amber' },
+      { from: 's', to: 'db', label: '鍵已存在,請求雜湊相同', cls: 'green', caption: '伺服器識別出了這個操作' },
+      { from: 's', to: 'c', label: '201 {id: 102} · Idempotent-Replayed: true', dashed: true, cls: 'green', caption: '它返回已儲存的響應。沒有第二次預訂。' },
+      { note: '現在重試是安全的:恰好一次預訂,而且客戶端得到原來的答案', over: ['c', 'db'], cls: 'ok' },
+    ],
+  });
+  Viz.terminal('#term-idem', {
+    title: 'zsh · /tmp/slides-16 · headers trimmed', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: "curl -sS --max-time 1 -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -H 'X-Test-Delay: 2' -d '{\"qty\": 1}'", outHtml: '<span class="r">curl: (28) Operation timed out after 1005 milliseconds with 0 bytes received</span>' },
+      { comment: '用相同的鍵重試', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 1}'", outHtml: '<span class="g">HTTP/1.0 201 Created</span>\nContent-Type: application/json\n<span class="g">Idempotent-Replayed: true</span>\n\n{"id": 102, "event_id": 7, "qty": 1, "status": "held"}', caption: '超時期間已提交的那次預訂所儲存的響應' },
+      { comment: '同一個鍵,不同的請求體:客戶端缺陷', cmd: "curl -si -X POST http://127.0.0.1:8016/v1/events/7/bookings -H 'Idempotency-Key: 3f6c1e1a' -d '{\"qty\": 3}'", outHtml: '<span class="r">HTTP/1.0 422 Unprocessable Entity</span>\nContent-Type: application/problem+json\n\n{"type": "https://api.example.com/errors/idempotency-key-reused", "title": "Idempotency-Key reused with a different request", "status": 422, "code": "IDEMPOTENCY_KEY_REUSED"}', caption: '真實輸出。比較請求體的雜湊可以發現鍵被複用。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- idempotency state machine
+  Viz.graph('#graph-idem', {
+    width: 600, height: 400, interval: 1400, directed: true,
+    nodes: [
+      { id: 'req', x: 300, y: 30, shape: 'pill', w: 220, h: 40, label: '請求 (user, key, hash)' },
+      { id: 'ins', x: 300, y: 120, shape: 'rect', w: 260, h: 50, label: 'INSERT … in_progress', cls: 'blue' },
+      { id: 'do', x: 110, y: 230, shape: 'rect', w: 190, h: 56, label: '預訂 + 儲存響應', sub: '同一個事務' },
+      { id: 'ex', x: 470, y: 230, shape: 'rect', w: 190, h: 50, label: '鍵已存在' },
+      { id: 'r201', x: 110, y: 360, shape: 'pill', w: 120, h: 40, label: '201', cls: 'ok' },
+      { id: 'replay', x: 300, y: 360, shape: 'pill', w: 140, h: 40, label: '重放 201', cls: 'ok' },
+      { id: 'r422', x: 440, y: 360, shape: 'pill', w: 90, h: 40, label: '422', cls: 'bad' },
+      { id: 'r409', x: 550, y: 360, shape: 'pill', w: 90, h: 40, label: '409', cls: 'amber' },
+    ],
+    edges: [
+      { from: 'req', to: 'ins' }, { from: 'ins', to: 'do', id: 'ok', label: '已插入' }, { from: 'ins', to: 'ex', id: 'dup', label: '主鍵衝突' },
+      { from: 'do', to: 'r201', id: 'a' }, { from: 'ex', to: 'replay', id: 'b', label: '已完成,雜湊相同' }, { from: 'ex', to: 'r422', id: 'c' }, { from: 'ex', to: 'r409', id: 'd' },
+    ],
+    frames: [
+      { caption: '每個請求首先嚐試佔用它的鍵' },
+      { edges: { ok: 'ok', a: 'ok' }, nodes: { do: 'current' }, caption: '新鍵:做這項工作並存儲響應,保持原子性' },
+      { edges: { ok: '', a: '', dup: 'active', b: 'ok' }, nodes: { do: '', ex: 'current' }, caption: '已完成,請求雜湊相同 → 返回已儲存的響應' },
+      { edges: { b: '', c: 'bad' }, caption: '已完成,雜湊不同 → 422:客戶端把一個鍵複用於另一個不同的操作' },
+      { edges: { c: '', d: 'active' }, caption: '仍在進行中(併發的重複請求)→ 409:稍後重試' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- crash window
+  Viz.sequence('#seq-crash', {
+    actors: [{ id: 's', label: 'API 伺服器', cls: 'blue' }, { id: 'db', label: '資料庫' }],
+    rowHeight: 38, interval: 1300, width: 760,
+    intro: 'AI 的一種實現:預訂和已儲存的響應放在兩個獨立的事務中',
+    steps: [
+      { from: 's', to: 'db', label: '事務 1:INSERT key (in_progress); COMMIT' },
+      { from: 's', to: 'db', label: '事務 2:INSERT booking 103; COMMIT' },
+      { note: '💥 程序在此崩潰(部署、OOM 終止)', over: ['s', 'db'], cls: 'bad', caption: '在兩次提交之間' },
+      { from: 's', to: 'db', label: '事務 3:儲存響應,標記為已完成', lost: true },
+      { note: '鍵卡在“in_progress”且沒有響應;預訂 103 已存在', over: ['s', 'db'], cls: 'bad', caption: '現在重試會永遠得到 409,或者,如果過期的鍵被清除,就會產生第二次預訂' },
+      { from: 's', to: 'db', label: '修復:一個事務:佔用鍵 + 預訂 + 響應;COMMIT', cls: 'green', caption: '把這三次寫入放進同一個事務:它們要麼一起提交,要麼都不提交(模組 15 的原子性)' },
+      { note: '在任何地方崩潰 → 要麼什麼都沒發生(可安全重試),要麼一切都已完成(重放)', over: ['s', 'db'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- downstream
+  Viz.graph('#graph-downstream', {
+    height: 360, interval: 1500, directed: true,
+    nodes: [
+      { id: 'c', x: 100, y: 180, shape: 'rect', w: 150, h: 56, label: '客戶端', sub: '鍵 K' },
+      { id: 's', x: 430, y: 180, shape: 'rect', w: 200, h: 70, label: '票務 API', sub: '對 K 冪等', cls: 'blue' },
+      { id: 'p', x: 800, y: 180, shape: 'rect', w: 200, h: 70, label: '支付提供商', sub: ' ' },
+    ],
+    edges: [{ from: 'c', to: 's', id: 'cs' }, { from: 's', to: 'p', id: 'sp' }],
+    frames: [
+      { packets: [{ from: 'c', to: 's', label: 'K' }], caption: '你的 API 用 K 對客戶端的重試去重' },
+      { packets: [{ from: 's', to: 'p', label: '扣款', lost: true }], nodes: { p: { sub: '是否已扣款?未知' } }, caption: '但你對支付提供商的呼叫也可能超時:同樣的含糊,下沉了一跳' },
+      { packets: [{ from: 's', to: 'p', label: '扣款(重試)', cls: 'bad' }], nodes: { p: { cls: 'bad', sub: '被扣款兩次' } }, caption: '在那裡不帶鍵地重試,會讓銀行卡被扣兩次款,即使你自己的 API 是冪等的' },
+      { reset: true, packets: [{ from: 's', to: 'p', label: '鍵 = hash(K, "charge")', cls: 'ok' }], nodes: { s: 'blue', p: { cls: 'ok', sub: '按派生的鍵去重' } }, caption: '向每個下游呼叫傳遞一個由你自己的鍵派生的鍵,這樣你的重試同樣是安全的' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- offset pagination
+  (() => {
+    const before = [1, 2, 3, 4, 5, 6, 7];
+    const after = [8, 1, 2, 3, 4, 5, 6, 7];
+    const row = (list, lo, hi, label, extra) => ({ label, cells: list.map((id, k) => ({ v: 'E' + id, top: '#' + k, cls: k >= lo && k < hi ? 'blue' : id === 8 ? 'purple' : '', sub: extra && extra[id] })) });
+    Viz.cells('#cells-offset', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, 0, 3, '活動')], html: '<code>GET /v1/events?limit=3&amp;offset=0</code> → E1, E2, E3', caption: '第 1 頁:位置 0–2,按 starts_at 排序' },
+        { rows: [row(after, -1, -1, '活動', { 8: '新增,最早' })], html: '與此同時:活動 E8 被建立,開始日期最早', caption: '在客戶端當前位置之前的一次插入,會讓之後的每一行右移一位' },
+        { rows: [row(after, 3, 6, '活動', { 3: '又來了!' })], html: '<code>GET /v1/events?limit=3&amp;offset=3</code> → <b>E3</b>, E4, E5', caption: '第 2 頁是“位置 3–5”,現在它又以 E3 開頭。客戶端把 E3 顯示了兩次。(而刪除則會讓它漏掉一個。)' },
+        { rows: [row(after, 3, 6, '活動', { 3: '又來了!', 8: '從未見到' })], caption: '而 E8 永遠不會顯示給這個客戶端。偏移量在很深時也很慢:資料庫仍要遍歷被跳過的行。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- cursor pagination
+  (() => {
+    const after = [[8, '01-01'], [1, '01-02'], [2, '01-03'], [3, '01-04'], [4, '01-05'], [5, '01-06'], [6, '01-07'], [7, '01-08']];
+    const before = after.slice(1);
+    const row = (list, pick, label) => ({ label, cells: list.map(([id, d]) => ({ v: 'E' + id, sub: d, cls: pick(id) ? 'ok' : id === 8 ? 'purple' : '' })) });
+    Viz.cells('#cells-cursor', {
+      interval: 2000,
+      frames: [
+        { rows: [row(before, (id) => id <= 3, '活動')], html: '<code>GET /v1/events?limit=3</code> → E1–E3 + <code>next_cursor</code> = <code>{"s": "2026-01-04", "id": 3}</code> 的 base64', caption: '游標記錄的是最後一個條目的排序鍵,而不是位置' },
+        { rows: [row(after, (id) => id <= 3 && id !== 8, '活動')], html: 'E8 被插入,是所有活動中最早的', caption: '位置會位移;排序鍵不會' },
+        { rows: [row(after, (id) => id >= 4 && id <= 6, '活動')], html: '<code>WHERE (starts_at, id) &gt; (\'2026-01-04\', 3) ORDER BY starts_at, id LIMIT 3</code> → E4, E5, E6', caption: '第 2 頁嚴格地從 E3 之後繼續。沒有重複,沒有遺漏,並且在任何深度都是索引查詢。' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- pagination terminal (real)
+  Viz.terminal('#term-pages', {
+    title: 'zsh · /tmp/slides-16', prompt: '$', interval: 1700,
+    steps: [
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=0'", out: '{"data": [{"id": 1, …, "starts_at": "2026-01-02"}, {"id": 2, …}, {"id": 3, …, "starts_at": "2026-01-04"}]}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3'", out: '{"data": [{"id": 1, …}, {"id": 2, …}, {"id": 3, …}], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=="}' },
+      { comment: '另一個客戶端建立了一個更早的活動', cmd: "curl -s -X POST http://127.0.0.1:8016/admin/events -d '{\"id\": 8, \"name\": \"Event 8\", \"starts_at\": \"2026-01-01\"}'", out: '{"id": 8, "name": "Event 8", "starts_at": "2026-01-01"}' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&offset=3'", outHtml: '{"data": [<span class="r">{"id": 3, "name": "Event 3", "starts_at": "2026-01-04"}</span>, {"id": 4, …}, {"id": 5, …}]}', caption: '偏移量的第 2 頁重複了活動 3' },
+      { cmd: "curl -s 'http://127.0.0.1:8016/v1/events?limit=3&cursor=eyJzIjogIjIwMjYtMDEtMDQiLCAiaWQiOiAzfQ=='", outHtml: '{"data": [<span class="g">{"id": 4, …}, {"id": 5, …}, {"id": 6, "name": "Event 6", "starts_at": "2026-01-07"}</span>], "next_cursor": "eyJzIjogIjIwMjYtMDEtMDciLCAiaWQiOiA2fQ=="}', caption: '游標的第 2 頁正確地繼續。真實輸出(較長的 JSON 用 … 省略)。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- tiebreaker
+  (() => {
+    const rows = [['E1', '19:00'], ['E2', '20:00'], ['E3', '20:00'], ['E4', '20:00'], ['E5', '21:00'], ['E6', '21:30']];
+    const r = (cls, label) => ({ label, cells: rows.map(([id, t], k) => ({ v: id, sub: t, cls: cls[k] || '' })) });
+    Viz.cells('#cells-tie', {
+      interval: 2100,
+      frames: [
+        { rows: [r({}, '已排序')], caption: '三個活動都在 20:00 開始。僅按 starts_at 排序:它們的相對順序是任意的。' },
+        { rows: [r({ 0: 'ok', 1: 'ok' }, '第 1 頁')], html: '<code>ORDER BY starts_at LIMIT 2</code> → E1, E2; cursor = <code>20:00</code>', caption: '第 1 頁在平局的中間結束' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'bad', 3: 'bad', 4: 'ok', 5: 'ok' }, '第 2 頁')], html: '<code>WHERE starts_at &gt; \'20:00\'</code> → E5, E6', caption: '✕ 用 <code>&gt;</code>,E3 和 E4 被跳過。用 <code>&gt;=</code>,E2 會重複。無論哪種,都是錯的。' },
+        { rows: [r({ 0: 'dim', 1: 'dim', 2: 'ok', 3: 'ok' }, '第 2 頁')], html: '<code>WHERE (starts_at, id) &gt; (\'20:00\', 2) ORDER BY starts_at, id</code> → E3, E4', caption: '✓ 唯一的決勝欄位(id)使順序成為全序,因此“在這個條目之後”有了明確的定義' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- compatibility cells
+  (() => {
+    const changes = [
+      ['新增可選的請求欄位', 1], ['新增響應欄位', 1], ['新增新的端點', 1], ['放寬校驗(最大 qty 10 → 20)', 1],
+      ['新增列舉值(狀態 "waitlisted")', 2], ['重新命名 starts_at → start_time', 0], ['把可選欄位改為必填', 0], ['把 404 改為 403', 0],
+      ['收緊校驗(最大 qty 10 → 6)', 0], ['改變預設排序順序', 0], ['把預設頁大小 20 改為 50', 0], ['改變欄位的型別(id:int → string)', 0],
+    ];
+    const lab = ['✕ 破壞性', '✓ 相容', '? 僅當客戶端容忍未知值時'];
+    const cls = ['bad', 'ok', 'hl'];
+    const frames = [{ rows: changes.map(([c]) => ({ label: '', cells: [{ v: c, w: 5 }, { v: '?', cls: 'ghost', w: 3 }] })), caption: '十二項擬議變更。在繼續之前先對每一項分類。' }];
+    const groups = [[0, 1, 2, 3], [4], [5, 6, 7], [8, 9, 10, 11]];
+    const caps = ['新增式變更是相容的:舊客戶端會忽略它們不認識的內容', '列舉:只有當你告知客戶端要處理未知值、並且它們確實做到時才相容', '刪除、重新命名、改為必填、改變編碼:按舊契約編寫的客戶端會出問題', '令人意外的幾項:收緊校驗和改變預設值也會破壞現有客戶端'];
+    const shown = new Set();
+    groups.forEach((g, k) => {
+      g.forEach((i) => shown.add(i));
+      frames.push({ rows: changes.map(([c, v], i) => ({ label: '', cells: [{ v: c, w: 5, cls: shown.has(i) ? cls[v] : '' }, { v: shown.has(i) ? lab[v] : '?', cls: shown.has(i) ? cls[v] : 'ghost', w: 3 }] })), caption: caps[k] });
+    });
+    Viz.cells('#cells-compat', { frames, interval: 2200 });
+  })();
+
+  // ---------------------------------------------------------------- deprecation plot
+  Viz.plot('#plot-deprecate', {
+    x: [0, 52], y: [0, 100], mode: 'reveal', interval: 1600,
+    xlabel: 'v2 釋出後的週數', ylabel: 'v1 上的流量佔比 %(示意)',
+    series: [
+      { label: '宣佈 + Deprecation 頭', f: (w) => 100 * Math.exp(-w / 30), color: 6, dashed: true, caption: '宣佈,並新增 Deprecation 和 Sunset 頭。流量緩慢下降:有些客戶端從不閱讀公告。' },
+      { label: '統計誰仍在呼叫,並聯系他們', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6)), color: 0, caption: '按客戶端統計 v1 呼叫的指標,然後直接聯絡。大部分流量正是在這裡真正遷移的。' },
+      { label: 'Sunset:在約 0% 時移除 v1', f: (w) => (w < 16 ? 100 * Math.exp(-w / 30) : w < 40 ? 100 * Math.exp(-16 / 30) * Math.exp(-(w - 16) / 6) : 0), color: 1, caption: '只有當剩餘的流量已知且可接受時才移除。這些是示意曲線,不是資料。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- OpenAPI frames
+  const OA = [
+    ['paths:'], ['  /v1/events/{event_id}/bookings:'], ['    post:'], ['      operationId: createBooking'],
+    ['      parameters:'], ['        - {name: event_id, in: path, required: true, schema: {type: integer}}'],
+    ['        - {name: Idempotency-Key, in: header, required: true,'], ['           schema: {type: string, maxLength: 64}}'],
+    ['      requestBody:'], ['        content: {application/json: {schema:'], ['          {type: object, required: [qty], additionalProperties: false,'], ['           properties: {qty: {type: integer, minimum: 1, maximum: 10}}}}}'],
+    ['      responses:'], ['        "201": {description: Booking created (seats held), …Booking}'], ['        "409": {description: Sold out, or key in progress, …Problem}'], ['        "422": {description: Idempotency key reused with a different request}'], ['        "429": {description: Rate limited}'],
+  ];
+  Viz.frames('#frames-openapi', {
+    interval: 2200,
+    frames: [
+      { html: codeBlock(OA.map(([t]) => [t])), caption: '我們一直用 curl 呼叫的同一個操作,以機器可讀契約的形式呈現' },
+      { html: codeBlock(mark(OA, [6, 7], '必填')), caption: '契約<b>要求</b>必須有冪等鍵,而不是留給客戶端自覺' },
+      { html: codeBlock(mark(OA, [10, 11], '嚴格輸入')), caption: '<code>additionalProperties: false</code> 和取值範圍:未知欄位(如 <code>price</code>)會被拒絕,而不是被悄悄儲存' },
+      { html: codeBlock(mark(OA, [13, 14, 15, 16], '每種結果')), caption: '每一種響應都被列出,包括錯誤。生成的客戶端、文件和契約測試都由此構建。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- contract tests (real)
+  Viz.terminal('#term-contract', {
+    title: 'zsh · /tmp/slides-16 · server on 127.0.0.1:8016', prompt: '$', interval: 1800,
+    steps: [{ cmd: 'python3 -m pytest -q test_contract.py', outHtml: '<span class="g">.....</span><span class="r">F</span><span class="g">.</span>                                   [100%]\n=================== FAILURES ===================\n_________ test_offset_walk_with_insert _________\n&gt;   assert len(seen) == len(set(seen)), f"duplicates in {seen}"\n<span class="r">E   AssertionError: duplicates in [99, 1, 2, 2, 3, 4, 5, 6, 7]</span>\n<span class="r">E   assert 9 == 8</span>\n\ntest_contract.py:51: AssertionError\n=========== short test summary info ============\nFAILED test_contract.py::test_offset_walk_with_insert\n<span class="r">1 failed</span>, <span class="g">6 passed</span> in 0.04s', caption: '真實執行。冪等性、錯誤碼、游標遍歷和響應欄位都通過了。偏移量遍歷失敗了:這就是上一節的缺陷,被測試發現了。' }],
+  });
+
+  // ---------------------------------------------------------------- Pact
+  Viz.graph('#graph-pact', {
+    height: 360, interval: 1600, directed: true,
+    nodes: [
+      { id: 'ios', x: 110, y: 80, shape: 'rect', w: 170, h: 50, label: 'iOS 應用測試' },
+      { id: 'web', x: 110, y: 280, shape: 'rect', w: 170, h: 50, label: 'Web 應用測試' },
+      { id: 'broker', x: 450, y: 180, shape: 'db', w: 200, h: 90, label: '契約代理(broker)', sub: '每個客戶端用到什麼' },
+      { id: 'ci', x: 800, y: 180, shape: 'rect', w: 210, h: 70, label: '提供方 CI', sub: '票務 API' },
+    ],
+    edges: [{ from: 'ios', to: 'broker', id: 'ib' }, { from: 'web', to: 'broker', id: 'wb' }, { from: 'broker', to: 'ci', id: 'bc' }],
+    frames: [
+      { packets: [{ from: 'ios', to: 'broker', label: '用到 starts_at、code' }, { from: 'web', to: 'broker', label: '用到 next_cursor', delay: 0.4 }], caption: '每個客戶端的測試套件記錄它發出的請求以及所依賴的響應欄位' },
+      { packets: [{ from: 'broker', to: 'ci', label: '所有消費者契約' }], nodes: { ci: 'current' }, caption: '提供方的 CI 把每個消費者的預期在新構建上重放一遍' },
+      { nodes: { ci: { cls: 'bad', sub: 'iOS 契約失敗' }, ios: 'bad' }, edges: { ib: 'bad' }, caption: '重新命名 starts_at 的 PR 會在 CI 中失敗,並在部署前指出它會破壞哪個客戶端(模組 21)' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

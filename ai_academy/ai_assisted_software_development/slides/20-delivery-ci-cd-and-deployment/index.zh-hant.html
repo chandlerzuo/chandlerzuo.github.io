@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>20 · 交付:CI/CD 與部署</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .svgviz svg { width: 100%; height: auto; display: block; }
+  .svgviz text { font-family: var(--font); }
+  .svgviz .mono { font-family: var(--mono); }
+  .layers { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; align-items: start; }
+  .df { font-family: var(--mono); font-size: 16px; background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 0; }
+  .df div { padding: 2px 14px; border-left: 5px solid transparent; white-space: pre; }
+  .df .on { background: rgba(250, 204, 21, 0.18); border-left-color: #facc15; }
+  .df .cm { color: #64748b; }
+  .lstack { display: flex; flex-direction: column-reverse; gap: 5px; }
+  .layer { border: 2px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; background: #fff; transition: background 200ms, border-color 200ms; }
+  .layer b { font-family: var(--mono); font-size: 14px; }
+  .layer .st { font-size: 13px; font-weight: 800; padding: 1px 8px; border-radius: 10px; }
+  .layer.cached { background: var(--ok-soft); border-color: var(--ok); } .layer.cached .st { background: var(--ok); color: #fff; }
+  .layer.rebuilt { background: var(--amber-soft); border-color: var(--amber); } .layer.rebuilt .st { background: var(--amber); color: #fff; }
+  .layer.secret { background: var(--bad-soft); border-color: var(--bad); } .layer.secret .st { background: var(--bad); color: #fff; }
+  .layer.pending { opacity: 0.25; }
+  .layer-total { font-size: 16px; margin-top: 8px; font-weight: 700; }
+  .yaml-c .trace-code { font-size: 16px; }
+  .gha { font-family: var(--mono); }
+  .flagcells .cell { min-width: 40px; }
+  .flagcells .cells-note { width: 230px; font-size: 17px; font-weight: 700; }
+  .dora .cell { font-family: var(--font); }
+</style>
+</head>
+<body data-footer="模組 20 · 交付:CI/CD 與部署">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">第 5 單元 · 生產工程 · 模組 20</div>
+  <h1>交付:CI/CD 與部署</h1>
+  <p class="subtitle">大多數故障始於一次變更。讓每次變更都小、經過驗證、漸進且可逆。</p>
+  <p class="meta">AI 輔助軟體開發 · 第 2 學期,第 8 周</p>
+  <aside class="notes">智慧體一分鐘就能寫出 500 行的變更。僅靠人工評審跟不上這種速率。今天講的是自動化關卡,以及在壞變更仍然漏過時限制損害的部署實踐。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>17</b><small>程式碼評審</small></div>
+    <div><b>18</b><small>安全</small></div>
+    <div><b>19</b><small>可靠性</small></div>
+    <div class="on"><b>20</b><small>交付</small></div>
+    <div><b>21</b><small>大規模測試</small></div>
+  </div>
+  <div class="cols" style="margin-top:22px">
+    <ol class="smaller">
+      <li>從提交到生產:CI、持續交付、持續部署、DORA</li>
+      <li>CI 流水線剖析,以及流水線安全</li>
+      <li>只構建一次,晉升同一個製品</li>
+      <li>容器</li>
+      <li>部署策略:滾動、藍/綠、金絲雀</li>
+      <li>功能開關:部署不等於釋出</li>
+      <li>回滾,以及困難之處:模式變更</li>
+      <li>配置與環境</li>
+    </ol>
+    <div class="callout smaller">動畫:<b>▶</b> 播放,<b>▶|</b> 單步。鍵盤:<code>]</code> 單步,<code>[</code> 後退,<code>\</code> 播放/暫停。<br><br>標有<b>真實</b>的終端演示是在本地 <code>/tmp</code> 中執行的。Docker 和 GitHub Actions 的執行是<b>示意</b>性的。</div>
+  </div>
+</section>
+
+<section>
+  <h2>為什麼重要</h2>
+  <div class="cols">
+    <div>
+      <p>好的交付流水線能讓團隊每天多次、自信地釋出小變更。</p>
+      <p class="fragment">糟糕的流水線,或者根本沒有,意味著龐大而危險的釋出、“在我機器上能跑”,以及要花幾小時的回滾。</p>
+    </div>
+    <div class="callout ai fragment smaller">AI 讓<b>變更速率</b>急劇上升。它還會寫出看起來正確、實則不安全或無法失敗的流水線和容器配置:<code>|| true</code>、<code>permissions: write-all</code>、<code>FROM python:latest</code>、root 容器。</div>
+  </div>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>解釋</b>持續整合、持續交付和持續部署,以及它們如何降低風險</li>
+    <li><b>設計</b> CI 流水線,並逐行<b>閱讀</b> GitHub Actions 工作流</li>
+    <li><b>解釋</b>容器與虛擬機器的區別,並從正確性、體積和安全性角度<b>評審</b> Dockerfile</li>
+    <li><b>比較</b>滾動、藍/綠和金絲雀,並<b>選擇</b>其一</li>
+    <li><b>使用</b>功能開關將部署與釋出分離,並<b>管理</b>開關債務</li>
+    <li><b>規劃</b>回滾,包括模式變更(擴充套件/收縮)</li>
+    <li><b>發現</b>洩露的金鑰、未固定版本的 action、root 容器,以及永遠不會讓構建失敗的測試</li>
+  </ul>
+</section>
+
+<!-- ============================================================ COMMIT TO PROD -->
+<section class="section-slide">
+  <h2>1 · 從提交到生產</h2>
+  <p>小而頻繁的變更更安全,而不是更危險</p>
+</section>
+
+<section>
+  <h2>通往生產的路徑</h2>
+  <div id="graph-path"></div>
+  <aside class="notes">把一個變更從頭到尾走一遍。關鍵想法:全程都是同一個製品。然後是糟糕的路徑:金絲雀指標越界,系統自動回滾,無需人來決定。</aside>
+</section>
+
+<section>
+  <h2>整合、交付、部署</h2>
+  <div class="cols c3">
+    <div class="card smaller"><h4>持續整合</h4>每個人至少每天把小變更合併到主分支(共享的程式碼主線)。每個變更都自動構建(變成可執行的)並測試。整合問題在幾分鐘內而不是幾週後暴露。</div>
+    <div class="card smaller"><h4>持續交付</h4>每個通過的變更都<i>可以</i>在任何時候通過一個按鈕釋出(部署,即安裝到使用者訪問的伺服器上)。</div>
+    <div class="card smaller"><h4>持續部署</h4>每個通過的變更都<i>會</i>自動釋出。沒有人工步驟。</div>
+  </div>
+  <aside class="notes">通俗地說:流水線是從提交到生產的自動化裝配線;構建把原始碼變成可執行的東西;部署就是把它安裝到真實使用者訪問的伺服器上。</aside>
+</section>
+
+<section>
+  <h2>為什麼要小批次:數一數嫌疑物件</h2>
+  <div id="plot-batch"></div>
+  <aside class="notes">示意模型,由 JS 計算:假設每個變更獨立地有 3% 的機率破壞某些東西。包含 n 個變更的釋出以 1 − 0.97ⁿ 的機率失敗,失敗時你有 n 個嫌疑物件要二分排查,並且 n 個變更會一起被回滾,包括那些好的。</aside>
+</section>
+
+<section>
+  <h2>DORA 的四項關鍵指標</h2>
+  <div id="cells-dora"></div>
+  <aside class="notes">兩個合成的團隊,由幻燈片 JS 中生成的部署日誌計算得出。DORA 研究(《Accelerate》,2018)發現,高績效團隊部署得更頻繁,而且變更失敗率更低。速度與穩定性是並存的,因為小變更容易驗證、容易撤銷。通俗地說:回滾指回到上一個版本;補救指一次糟糕的部署之後所需的修復或回滾;前置時間指一個變更從提交到在生產環境執行所需的時間。</aside>
+</section>
+
+<!-- ============================================================ CI PIPELINE -->
+<section class="section-slide">
+  <h2>2 · CI 流水線剖析</h2>
+  <p>廉價、快速的檢查先失敗</p>
+</section>
+
+<section>
+  <h2>各個階段,紅色階段會讓整條線停下</h2>
+  <div id="graph-ci"></div>
+  <aside class="notes">順序很重要:lint 幾秒就會失敗,所以它先於 3 分鐘的整合測試套件執行。任何階段失敗後,其後的階段都不會執行,也不會部署任何東西。第 2 幀展示的是下一頁真實輸出中的失敗執行。</aside>
+</section>
+
+<section>
+  <h2>可以在本地執行的流水線(真實)</h2>
+  <div class="cols w60">
+    <div id="term-ci"></div>
+    <div class="smaller">
+      <p><code>ci.sh</code> 是一個 11 行的 bash 指令碼,充當 CI 系統的替身:<code>set -euo pipefail</code>,然後 lint → test → build → scan → deploy。</p>
+      <p>第 1 次執行:綠。第 2 次執行:把 <code>now &gt;= hold_until</code> 改成 <code>&gt;</code>,這是邊界測試能發現的差一錯誤。</p>
+      <p class="fragment">第 3 次執行:<code>config.py</code> 中有一個假金鑰。掃描器在編譯後的 <code>.pyc</code> 中也發現了它:金鑰會擴散到構建制品中。</p>
+    </div>
+  </div>
+  <aside class="notes">全部是真實輸出,在 /tmp/slides-20/ci2 中執行。注意構建階段會打印製品的 SHA-256;這個雜湊就是製品之後被晉升時的身份。給初學者的通俗解釋:bash 是終端的指令碼語言;set -euo pipefail 讓指令碼在第一個錯誤處停止。雜湊(SHA-256)是根據檔案位元組計算出的指紋,所以相同的檔案有相同的雜湊。.pyc 檔案是 Python 原始檔的編譯形式。差一錯誤是邊界錯誤,例如本該用 >= 的地方用了 >。</aside>
+</section>
+
+<section>
+  <h2>無法失敗的檢查</h2>
+  <div class="cols w60">
+    <div id="term-cheat"></div>
+    <div class="smaller">
+      <p>對智慧體說“CI 失敗了,讓它通過”,常見的回答是加上 <code>|| true</code>、<code>continue-on-error: true</code> 或跳過標記。</p>
+      <div class="callout bad">測試仍然失敗。流水線卻是綠的。一個有問題的製品被構建並晉升了。</div>
+      <p class="fragment">規則:絕不接受未加說明就削弱檢查的 CI 變更。像評審程式碼一樣評審 CI 的差異。</p>
+    </div>
+  </div>
+  <aside class="notes">真實輸出。ci_cheat.sh 就是 ci.sh 只改了一處:在 pytest 管道後面加了 “|| true”。僅這一處改動就讓測試階段流於形式。</aside>
+</section>
+
+<section>
+  <h2>一個最小的 GitHub Actions 工作流,帶註釋</h2>
+  <div id="trace-yaml" class="yaml-c"></div>
+  <aside class="notes">逐行講解。學生應當能讀懂工作流的每一行。&lt;full-commit-sha&gt; 佔位符表示 40 個字元的提交雜湊,而不是標籤。邊講邊定義:YAML 是一種純文本配置格式,用縮排表示巢狀;on: 指定何時執行;runs-on: 選擇機器;uses: 引入別人寫好的可複用步驟(一個 action);run: 是一條 shell 命令;permissions 限制工作流令牌能做什麼。SHA 是某一個確切提交的唯一標識。</aside>
+</section>
+
+<section>
+  <h2>一次執行的樣子 <span class="tag amber">示意</span></h2>
+  <div id="term-gha"></div>
+  <aside class="notes">示意:製作這份幻燈片時我們沒有推送到 GitHub,這裡也沒有安裝 actionlint。重要的是日誌的形態:每個步驟、它的耗時,以及一個通過分支保護阻止合併的紅色 X。在實驗 20.1 中你會得到真實的東西,或者用 act 在本地執行。</aside>
+</section>
+
+<section>
+  <h2>值得信賴的流水線應具備的特性</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li><b>合併的必要條件:</b>分支保護(倉庫設定);CI + 一個批准</li>
+      <li><b>封閉</b>(自成一體):固定工具版本、使用鎖檔案(<code>uv sync --frozen</code>、<code>npm ci</code>)</li>
+      <li><b>快速:</b>PR 檢查在約 10 分鐘以內;快取依賴;慢的套件放後面</li>
+    </ul>
+    <ul class="checks smaller">
+      <li><b>可信:</b>不穩定的測試(模組 21)會教人無視紅色</li>
+      <li><b>該失敗時會失敗:</b>證明每項檢查都能變紅</li>
+      <li><b>有超時:</b>卡住的作業不該跑 6 小時</li>
+    </ul>
+  </div>
+  <div class="callout smaller">實驗 20.1 第 4 步:在臨時分支上分別引入一個失敗的測試、一個 lint 錯誤、一個假金鑰和一個有漏洞的依賴。每一項都必須讓構建變紅。</div>
+  <aside class="notes">通俗地說:固定(pinned)指鎖定到某個確切版本;鎖檔案記錄每個依賴(庫)的確切版本;分支保護是一項倉庫設定,在檢查通過之前阻止合併;臨時分支是之後可以刪除的程式碼側副本。</aside>
+</section>
+
+<section>
+  <h2>流水線安全:CI 握著鑰匙</h2>
+  <div id="graph-cisec"></div>
+  <aside class="notes">CI 系統持有部署金鑰、雲訪問許可權和釋出令牌。逐步講解四種入侵途徑:第三方 action 上被移動的標籤(tj-actions/changed-files,2025 年 3 月)、許可權過寬的令牌、能看到金鑰的 fork PR,以及長期有效的雲金鑰。每一種都有對應的防禦。通俗地說:金鑰(secret)是密碼或鑰匙;fork 是別人對某個倉庫的副本,fork 拉取請求來自你的團隊之外,絕不能看到你的金鑰;令牌(token)是向服務證明身份的憑據;標籤是提交上可移動的標記,這就是固定到 SHA 更安全的原因。</aside>
+</section>
+
+<!-- ============================================================ BUILD ONCE -->
+<section class="section-slide">
+  <h2>3 · 只構建一次,晉升同一個製品</h2>
+  <p>環境之間的差異屬於配置,而不是構建</p>
+</section>
+
+<section>
+  <h2>一個製品,多個環境</h2>
+  <div id="graph-promote"></div>
+  <aside class="notes">徽章中的 SHA 是我們綠色 CI 執行中 dist/tixd.pyz 的真實雜湊。為生產環境重新構建會產生一個與你測試過的不同的製品(不同的時間戳,也許還有不同的依賴版本)。十二要素應用:配置放在環境中。通俗地說:製品是你要部署的構建產物檔案;晉升它意味著把同一個檔案移到下一個環境;環境是系統的獨立副本(預釋出、生產)。</aside>
+</section>
+
+<section>
+  <h2>釋出:標籤精確命名所釋出的內容(真實)</h2>
+  <div id="term-tags"></div>
+  <aside class="notes">在 /tmp/slides-20/tixd 中的真實 git 會話,使用帶註釋的標籤。git describe 顯示 HEAD 離上一次釋出走了多遠。回滾意味著重新部署由 v1.4.0 構建的製品,而不是手工還原。通俗地說:git 是版本控制工具(在 git 工具箱模組中講授);帶註釋的標籤是有名字、有說明的快照,例如 v1.4.0;HEAD 是你當前所在的提交。</aside>
+</section>
+
+<!-- ============================================================ CONTAINERS -->
+<section class="section-slide">
+  <h2>4 · 容器</h2>
+  <p>應用連同其環境,作為一個隔離的程序</p>
+</section>
+
+<section>
+  <h2>虛擬機器與容器</h2>
+  <div id="frames-vm"></div>
+  <aside class="notes">容器使用模組 10 中的 Linux 特性:名稱空間提供對程序、網路和檔案系統的隔離檢視;cgroups 強制執行資源限制。由於核心是共享的,隔離性比虛擬機器弱。</aside>
+</section>
+
+<section>
+  <h2>一個合理的 Dockerfile</h2>
+  <div class="cols w60">
+    <pre><code class="language-dockerfile" data-trim data-line-numbers="1-4|5|7-8|9-11|12">
+FROM python:3.12-slim AS build
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv &amp;&amp; uv sync --frozen --no-dev
+COPY src ./src
+
+FROM python:3.12-slim
+COPY --from=build /app /app
+RUN useradd --create-home appuser
+USER appuser
+ENV PATH="/app/.venv/bin:$PATH"
+CMD ["uvicorn", "ticketing.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    </code></pre>
+    <ul class="smaller tight">
+      <li><b>固定</b>基礎映象(更好:固定它的摘要)</li>
+      <li><b>先依賴後原始碼</b>,這樣修改程式碼不會丟失快取</li>
+      <li><b>多階段:</b>構建工具不進入最終映象</li>
+      <li><b>非 root</b> 使用者</li>
+      <li><i>容器內</i>的 <code>0.0.0.0</code> 沒問題;是否暴露取決於釋出時:<code>-p 127.0.0.1:8000:8000</code></li>
+      <li><code>.dockerignore</code>: <code>.git</code>, <code>.env</code>, <code>.venv</code></li>
+    </ul>
+  </div>
+  <aside class="notes">大聲解釋每個 Dockerfile 關鍵字:FROM 選擇起始映象;WORKDIR 設定工作目錄;COPY 把檔案複製進去;RUN 在構建期間執行命令;USER 設定應用以哪個賬戶執行(root 是擁有一切許可權的管理員賬戶);ENV 設定環境變數;CMD 是啟動命令。0.0.0.0 表示監聽所有網路地址。映象摘要(digest)是精確標識一個映象的指紋。</aside>
+</section>
+
+<section>
+  <h2>層與構建快取 <span class="tag amber">示意</span></h2>
+  <div id="layers"></div>
+  <aside class="notes">示意:製作這份幻燈片的機器上沒有安裝 Docker,所以大小和耗時是有代表性的,不是實測。不過邏輯是精確的:只有當一層的指令和輸入,以及它下面的每一層都沒有變化時,這一層才會被複用。</aside>
+</section>
+
+<section>
+  <h2>編排:你需要掌握的概念</h2>
+  <div class="cols">
+    <div class="card smaller"><h4>期望狀態</h4>你宣告“映象 <code>tixd@sha256:99f0…</code> 的 3 個副本”。編排器持續地使現實與之吻合。</div>
+    <div class="card smaller"><h4>探針</h4>系統對每個容器執行的健康檢查。存活(liveness)與就緒(readiness)探針(模組 19)決定重啟和路由。</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="card smaller"><h4>請求與限制</h4>為每個容器預留的 CPU 和記憶體。超出記憶體限制:被 OOM 殺死。</div>
+    <div class="card smaller"><h4>滾動更新</h4>內建支援:每次替換幾個副本,以就緒為門檻。見下一節。</div>
+  </div>
+  <p class="smaller muted">Kubernetes、Amazon ECS 等。平臺團隊負責執行叢集;你需要能讀懂清單。</p>
+  <aside class="notes">通俗地說:編排是跨許多機器執行容器的軟體;副本是一個相同的執行中複製;清單(manifest)是宣告應該執行什麼的檔案;被 OOM 殺死指作業系統終止超出記憶體限制的程式(記憶體不足,out of memory)。</aside>
+</section>
+
+<!-- ============================================================ DEPLOY STRATEGIES -->
+<section class="section-slide">
+  <h2>5 · 部署策略</h2>
+  <p>流量如何從舊版本轉移到新版本</p>
+</section>
+
+<section>
+  <h2>滾動</h2>
+  <div id="dep-rolling"></div>
+  <aside class="notes">每次替換幾個例項。無停機,無需額外容量。但新舊版本同時處理流量,這就是模式變更必須向後相容的原因(第 7 節)。回滾又是一次滾動部署。</aside>
+</section>
+
+<section>
+  <h2>藍/綠</h2>
+  <div id="dep-bg"></div>
+  <aside class="notes">在藍環境旁邊執行一套完整的綠環境,測試它,然後一次性切換路由器。即時回滾:切回去即可。部署期間需要雙倍容量,並且每個使用者在同一時刻用上新版本。通俗地說:路由器把每個進來的請求發給若干伺服器之一;藍是當前環境,綠是新環境。</aside>
+</section>
+
+<section>
+  <h2>金絲雀,帶自動回滾</h2>
+  <div id="dep-canary"></div>
+  <aside class="notes">按 1% → 5% → 25% → 100% 逐步轉移,每一步都把金絲雀的錯誤率與基線比較。這次執行用的是一個有問題的構建:在 5% 時比較結果超出餘量,流量自動回到 v1。沒有模組 19 的指標,金絲雀只是一次更慢的部署。</aside>
+</section>
+
+<section>
+  <h2>金絲雀分析(模擬)</h2>
+  <div id="plot-canary"></div>
+  <aside class="notes">JS 中帶種子的模擬:基線 v1 錯誤率 0.3%,有缺陷的 v2 為 2.5%,每分鐘 10,000 個請求。控制器每分鐘比較錯誤率。它需要先積累最少數量的金絲雀請求才做決定,因為 100 個請求裡出現 2 個錯誤只是噪聲。回滾時間和看到錯誤的使用者數都由模擬計算得出。</aside>
+</section>
+
+<section>
+  <h2>選擇策略</h2>
+  <table class="smaller">
+    <tr><th>策略</th><th>優點</th><th>缺點</th></tr>
+    <tr><td><b>重建</b></td><td>簡單</td><td>停機</td></tr>
+    <tr><td><b>滾動</b></td><td>無停機;無需額外容量</td><td>版本混合;回滾慢</td></tr>
+    <tr><td><b>藍/綠</b></td><td>即時切換和回滾</td><td>雙倍容量;所有人同時切換</td></tr>
+    <tr><td><b>金絲雀</b></td><td>爆炸半徑小;真實流量發現真實缺陷</td><td>需要良好的指標和自動化;更慢</td></tr>
+  </table>
+  <div class="callout smaller">每一步的<b>烘焙時間</b>能發現緩慢出現的問題:記憶體洩漏、每日批處理作業、快取過期。此外:一次一個區域或可用區;高峰期不部署;告警觸發時阻止部署。</div>
+  <aside class="notes">通俗地說:重建指停止舊的、啟動新的,所以使用者會遇到停機;爆炸半徑是一個壞變更能傷害多少使用者;可用區是一個獨立的資料中心,區域(region)是由它們組成的叢集。</aside>
+</section>
+
+<!-- ============================================================ FLAGS -->
+<section class="section-slide">
+  <h2>6 · 功能開關</h2>
+  <p>部署不等於釋出</p>
+</section>
+
+<section>
+  <h2>開關是一個執行時開關</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+if flags.is_enabled("seat_map_v2", user_id=user.id):
+    return render_seat_map_v2(event)
+return render_seat_map(event)
+      </code></pre>
+      <ul class="checks smaller">
+        <li>把未完成的程式碼以<b>關閉</b>狀態合併並部署;主幹開發(所有人都在主分支上工作,沒有長期側分支)</li>
+        <li><b>漸進式釋出:</b>內部使用者、1%、10%、某個區域</li>
+        <li><b>緊急停止開關:</b>幾秒內關閉,無需回滾</li>
+        <li><b>實驗</b>(A/B 測試:版本 A 給一些使用者,B 給另一些,然後比較)</li>
+      </ul>
+    </div>
+    <div class="card smaller"><h4>部署 ≠ 釋出</h4><p><b>部署:</b>新程式碼正在生產環境中執行。</p><p><b>釋出:</b>使用者能看到該功能。</p><p>有了開關,兩者發生在不同的時間,由不同的人決定,也以不同的方式撤銷。</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>先部署,再發布,最後清理</h2>
+  <div id="seq-flag"></div>
+  <aside class="notes">部署發生在釋出前幾天。第 5 步的緊急停止開關是配置變更,不是部署,所以只需幾秒。最後一步和第一步同樣重要:功能達到 100% 後,刪除開關和舊的程式碼路徑。</aside>
+</section>
+
+<section>
+  <h2>正確的百分比釋出(真實)</h2>
+  <div class="cols w60">
+    <div id="term-flags"></div>
+    <div class="smaller">
+      <pre><code class="language-python" data-trim>
+def bucket(flag, user_id):
+    h = sha256(f"{flag}:{user_id}".encode())
+    return int(h.hexdigest()[:8], 16) % 100
+
+def is_enabled(flag, user_id, percent):
+    return bucket(flag, user_id) &lt; percent
+      </code></pre>
+      <p><b>穩定:</b>同一個使用者每次請求得到同樣的答案。<b>單調:</b>從 10% 提高到 50% 只會增加使用者。</p>
+      <p class="muted">AI 常常寫成 <code>random.random() &lt; 0.1</code>:使用者每次載入頁面都會在不同版本之間來回閃爍。</p>
+    </div>
+  </div>
+  <aside class="notes">通俗地說:sha256 是把文本變成一個看似固定的數的雜湊函式;對 100 取模(% 運算子)得到 0 到 99 的桶;這裡的單調指提高百分比只會增加使用者,絕不會減少。</aside>
+</section>
+
+<section>
+  <h2>開關的代價</h2>
+  <div id="cells-flags"></div>
+  <aside class="notes">開關是配置變更,而配置變更會導致故障。把切換當作部署對待:漸進、受監控、可審計。每個開關都有負責人和過期日期,並在全量釋出後刪除。</aside>
+</section>
+
+<!-- ============================================================ ROLLBACK & SCHEMA -->
+<section class="section-slide">
+  <h2>7 · 回滾,以及困難之處</h2>
+  <p>程式碼可以回滾。資料通常不能。</p>
+</section>
+
+<section>
+  <h2>先回滾,謹慎地向前修復</h2>
+  <div class="cols">
+    <div class="card"><h4>回滾</h4><p class="smaller">重新部署上一個製品。通常是最快的緩解手段,而且經過測試:一小時前它就在生產環境中。</p></div>
+    <div class="card"><h4>向前修復</h4><p class="smaller">部署一個修復。有時是必要的,但在壓力下、藉助智慧體、凌晨 3 點寫程式碼,正是一次事故變成兩次的原因。</p></div>
+  </div>
+  <div class="callout warn smaller">在滾動或金絲雀部署期間,<b>新舊程式碼同時針對同一個資料庫執行。</b>而回滾會把舊程式碼放回到已被新程式碼改過的模式上。</div>
+</section>
+
+<section>
+  <h2>擴充套件 / 收縮(並行變更)</h2>
+  <div id="ec-timeline"></div>
+  <aside class="notes">把 bookings.qty 重新命名為 seat_count,這是與實驗不同的例子。四次部署,每一次都可獨立回滾。收縮步驟只在沒有任何東西再讀取 qty 之後才進行,往往是一週以後。通俗地說:模式(schema)是資料庫的結構(表和列);可為空(nullable)指列可以留空;回填(backfill)指為已經存在的行填上新列。</aside>
+</section>
+
+<section>
+  <h2>在 SQLite 中驗證(真實)</h2>
+  <div id="term-sqlite"></div>
+  <aside class="notes">真實的 sqlite3 3.51 輸出。樸素的重新命名會讓釋出中途仍在執行的舊程式碼出錯。使用擴充套件/收縮,舊程式碼在每一步都能繼續工作,直到最後一步,那時已沒有任何東西再使用舊列。通俗地說:SQLite 是執行在程式內部的小型資料庫;像 ALTER TABLE ... RENAME 這樣的 SQL 語句會改變模式。</aside>
+</section>
+
+<!-- ============================================================ CONFIG -->
+<section class="section-slide">
+  <h2>8 · 配置與環境</h2>
+</section>
+
+<section>
+  <h2>環境與配置</h2>
+  <div class="pipeline">
+    <div><b>本地</b><small>你的筆記本</small></div>
+    <div><b>CI</b><small>乾淨、封閉</small></div>
+    <div><b>預釋出</b><small>類生產副本</small></div>
+    <div class="on"><b>生產</b><small>真實使用者</small></div>
+  </div>
+  <div class="cols" style="margin-top:18px">
+    <ul class="smaller">
+      <li>預釋出環境應在可承受的範圍內儘量接近生產。它永遠不會完全相同,這就是金絲雀存在的原因。</li>
+      <li>配置放在環境或配置服務中。<b>啟動時驗證;快速失敗</b>,遇到缺失或無效的值就立即失敗。</li>
+    </ul>
+    <div class="card smaller"><h4>基礎設施即程式碼</h4>Terraform、AWS CDK、CloudFormation、Kubernetes 清單:像程式碼一樣評審。AI 能輕易生成它們,但常帶有許可權過寬和公開暴露的儲存(模組 18)。</div>
+  </div>
+  <aside class="notes">通俗地說:環境變數是作業系統在程式啟動時交給它的具名設定;快速失敗指遇到錯誤配置時立即崩潰並給出清晰的資訊,而不是勉強帶病執行;基礎設施即程式碼指伺服器、網路和許可權是在經過評審的文本檔案中定義的,而不是手工點出來的。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我們略過的內容(及原因)</h2>
+  <ul class="smaller">
+    <li><b>在眾多 CI 產品中搭建流水線。</b>GitHub Actions、GitLab CI、Jenkins、內部系統:概念相同。我們學習把其中一個讀懂並評審好。</li>
+    <li><b>Kubernetes 管理。</b>平臺團隊負責執行叢集;你需要了解部署、探針和限制。</li>
+    <li><b>構建系統內部機制</b>(Bazel、Make 依賴圖)。以後有用。</li>
+    <li><b>盒裝軟體的釋出管理</b>(版本分支、長期支援)。大多數應屆生從事的是持續部署的服務。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>AI 在交付上如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>表現</th><th>發現 / 預防</th></tr>
+    <tr><td>無法失敗的檢查</td><td><code>pytest || true</code>;<code>continue-on-error: true</code>;被跳過的測試</td><td>評審 CI 差異;證明每項檢查都能變紅</td></tr>
+    <tr><td>配置中的金鑰</td><td>YAML 中的令牌;<code>ENV API_KEY=…</code>;<code>echo $SECRET</code></td><td>金鑰掃描器;金鑰庫;檢查映象層</td></tr>
+    <tr><td>許可權過寬</td><td><code>permissions: write-all</code>;CI 中的管理員雲金鑰</td><td>最小許可權;為每項許可權說明理由</td></tr>
+    <tr><td>未固定的依賴</td><td><code>@main</code>、<code>FROM python:latest</code>、不使用鎖檔案的安裝</td><td>SHA 固定、版本固定、鎖檔案</td></tr>
+    <tr><td>root 與臃腫映象</td><td>沒有 <code>USER</code>;單階段;<code>.git</code> 被複制進去</td><td>Dockerfile 檢查清單;映象掃描</td></tr>
+    <tr><td>破壞性遷移</td><td>在與程式碼同一次部署中重新命名/刪除</td><td>要求使用擴充套件/收縮</td></tr>
+    <tr><td>沒有回滾計劃</td><td>破壞性遷移;沒有退路</td><td>對每個變更都問“我們怎麼撤銷它?”</td></tr>
+    <tr><td>暴露的埠</td><td>在所有介面上 <code>-p 5432:5432</code></td><td>繫結 <code>127.0.0.1</code>;絕不暴露資料儲存</td></tr>
+    <tr><td>臆造的 CI 語法</td><td>不存在的鍵或輸入,被悄悄忽略</td><td><code>actionlint</code>;在日誌中確認該步驟確實運行了</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審一個 AI 的“修復”</h2>
+  <div class="cols w60">
+    <pre><code class="language-diff" data-trim>
+ jobs:
+   test:
+     runs-on: ubuntu-latest
++    permissions: write-all
+     steps:
+-      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
++      - uses: actions/checkout@v4
+       - run: uv sync --frozen
+-      - run: uv run pytest -q
++      - run: uv run pytest -q -k "not test_hold_expiry"
++        continue-on-error: true
++      - run: env | sort    # debug
+    </code></pre>
+    <div class="smaller">
+      <p>PR 描述寫道:<i>“修復了不穩定的 CI。”</i></p>
+      <ul class="crosses fragment tight">
+        <li><code>write-all</code>:令牌現在可以推送、釋出和修改設定</li>
+        <li>SHA 固定被替換成了可移動的標籤</li>
+        <li>一個測試被排除了,而且該步驟本來就無法失敗</li>
+        <li><code>env | sort</code> 把暴露給該步驟的每個金鑰都列印進日誌</li>
+        <li>這裡沒有任何東西修復了不穩定性。請索要失敗測試的日誌。</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">差異的通俗解釋:以 + 開頭的行是新增的,以 - 開頭的是刪除的;-k "not test_hold_expiry" 跳過一個測試;env | sort 列印所有環境變數,會把金鑰洩露到日誌中;write-all 賦予工作流令牌推送、釋出和修改設定的權力。</aside>
+</section>
+
+<section>
+  <h2>評審檢查清單</h2>
+  <div class="cols c3">
+    <div class="callout review tiny"><b>流水線</b>
+      <ul class="checks tight"><li>每項檢查都能讓構建失敗</li><li>最小的 <code>permissions</code>;金鑰來自金鑰庫,絕不列印</li><li>action 固定到 SHA;工具和基礎映象已固定</li><li>從鎖檔案安裝</li><li>有超時;PR 檢查快速</li><li>通過分支保護使 CI 成為必要條件</li></ul></div>
+    <div class="callout review tiny"><b>容器</b>
+      <ul class="checks tight"><li>多階段;最小化、固定版本的基礎映象</li><li>非 root 使用者</li><li>映象及其歷史中沒有金鑰</li><li><code>.dockerignore</code> 排除 <code>.git</code>、<code>.env</code></li><li>埠只在預期的地方釋出;資料儲存絕不公開</li></ul></div>
+    <div class="callout review tiny"><b>部署</b>
+      <ul class="checks tight"><li>同一個製品被晉升到所有環境</li><li>漸進式釋出,帶自動化比較和回滾</li><li>模式和 API 變更向後相容</li><li>經過測試的回滾路徑</li><li>有風險的功能放在開關後面,並有負責人和移除日期</li></ul></div>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>20.1 值得信賴的流水線</b><br>寫出需求,讓智慧體編寫工作流,評審它,執行 <code>actionlint</code>。證明四種失敗情形都會讓它變紅。然後讓智慧體“讓 CI 通過”,看它是否作弊。</div>
+    <div class="callout lab smaller"><b>20.2 將 P2 容器化</b><br>智慧體的第一版 Dockerfile 與按你的規格修復後的版本:比較大小和使用者,檢查 <code>docker history</code> 中是否有金鑰,只把埠釋出到 <code>127.0.0.1</code>。</div>
+    <div class="callout lab smaller"><b>20.3 金絲雀、開關、回滾</b><br>兩個版本放在 127.0.0.1 上的本地代理後面;v2 使 5% 的預訂失敗。編寫比較指令碼,發現問題,回滾。然後把開關用作緊急停止開關。★ 一份擴充套件/收縮計劃。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>為什麼生產部署應使用在 CI 中構建的映象,而不是從同一個提交重新構建?</li>
+      <li class="fragment" data-fragment-index="1">1% 的金絲雀在 80 個請求中出現 1 個錯誤;基線是 0.3%。現在就回滾嗎?</li>
+      <li class="fragment" data-fragment-index="2">一個 Dockerfile 有 <code>RUN echo $TOKEN &gt; /tmp/t &amp;&amp; …</code>,隨後是 <code>RUN rm /tmp/t</code>。令牌消失了嗎?</li>
+      <li class="fragment" data-fragment-index="3">你的 PR 在一次部署中重新命名一列並更新程式碼。什麼會壞,什麼時候壞?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 重新構建的結果可能不同(新的基礎映象、新的傳遞依賴、不同的時間戳),所以你會發佈一個從未測試過的東西。只構建一次,按摘要晉升。(2) 還不用:在 0.3% 下,80 個請求大約應出現 0.24 個錯誤,所以 1 個只是很弱的證據。繼續收集(或設定最小樣本量),除非錯誤很嚴重。(3) 沒有:它仍在更早的那一層裡,任何拿到映象的人都能提取出來。使用構建金鑰或執行時注入。(4) 釋出中途,舊例項查詢舊列並失敗,而回滾會把舊程式碼放到新模式上。使用擴充套件/收縮。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>大多數故障始於一次變更:讓變更<b>小、經過驗證、漸進、可逆</b>。</li>
+    <li>CI 只有在<b>被強制要求、快速、可復現且能失敗</b>時才有用。</li>
+    <li>流水線持有強大的憑據:<b>固定、限定範圍、保護</b>。</li>
+    <li><b>只構建一次</b>,晉升同一個製品;差異放在配置中。</li>
+    <li>容器:<b>小巧、非 root、不含金鑰</b>。</li>
+    <li>金絲雀加指標限制爆炸半徑;<b>開關把部署與釋出分開</b>。</li>
+    <li>資料是回滾中最困難的部分:<b>擴充套件/收縮</b>。</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const S = Viz.util.s, H = Viz.util.h, esc = Viz.util.esc;
+  const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const binom = (r, n, p) => { let k = 0; for (let i = 0; i < n; i++) if (r() < p) k++; return k; };
+
+  // ---------------------------------------------------------------- path to production
+  Viz.graph('#graph-path', {
+    width: 960, height: 400, directed: true, interval: 1500,
+    nodes: [
+      { id: 'pr', x: 70, y: 110, shape: 'rect', w: 110, h: 52, label: 'PR' },
+      { id: 'ci', x: 230, y: 110, shape: 'rect', w: 140, h: 60, label: 'CI', sub: 'lint·test·scan' },
+      { id: 'rev', x: 400, y: 110, shape: 'rect', w: 130, h: 52, label: '評審' },
+      { id: 'art', x: 570, y: 110, shape: 'rect', w: 140, h: 60, label: '製品', sub: '只構建一次' },
+      { id: 'stg', x: 750, y: 110, shape: 'rect', w: 130, h: 52, label: '預釋出' },
+      { id: 'can', x: 750, y: 270, shape: 'rect', w: 140, h: 60, label: '金絲雀', sub: '1% → 25%' },
+      { id: 'full', x: 520, y: 270, shape: 'rect', w: 150, h: 52, label: '全量釋出' },
+      { id: 'rb', x: 520, y: 360, shape: 'pill', w: 200, h: 44, label: '自動回滾' },
+    ],
+    edges: [
+      { from: 'pr', to: 'ci' }, { from: 'ci', to: 'rev' }, { from: 'rev', to: 'art' },
+      { from: 'art', to: 'stg' }, { from: 'stg', to: 'can' }, { from: 'can', to: 'full', label: '健康' }, { from: 'can', to: 'rb', label: '異常', id: 'bad' },
+    ],
+    frames: [
+      { nodes: { pr: 'current' }, packets: [{ from: 'pr', to: 'ci', label: '提交 a1b2c3', cls: 'blue' }], caption: '一個小變更打開了一個拉取請求' },
+      { nodes: { pr: 'ok', ci: 'current' }, packets: [{ from: 'ci', to: 'rev', label: '綠', cls: 'ok' }], caption: 'CI 構建、檢查、測試並掃描。紅色階段會在這裡停下。' },
+      { nodes: { ci: 'ok', rev: 'current' }, packets: [{ from: 'rev', to: 'art', label: '合併', cls: 'ok' }], caption: '人工評審差異(模組 17),然後合併' },
+      { nodes: { rev: 'ok', art: { cls: 'current', badge: 'sha256:99f0…' } }, packets: [{ from: 'art', to: 'stg', label: '相同位元組', cls: 'purple' }], caption: '<b>只構建一次</b>製品,以其雜湊命名' },
+      { nodes: { art: 'ok', stg: 'ok', can: 'current' }, packets: [{ from: 'stg', to: 'can', label: '1%', cls: 'purple' }], caption: '在預釋出環境做自動化檢查,然後在一小部分真實流量上跑金絲雀' },
+      { nodes: { can: 'ok', full: 'ok' }, edges: { 'can-full': 'ok' }, packets: [{ from: 'can', to: 'full', label: '100%', cls: 'ok' }], caption: '每一步指標都健康:全量釋出' },
+      { reset: true, nodes: { pr: 'ok', ci: 'ok', rev: 'ok', art: 'ok', stg: 'ok', can: 'bad', rb: 'amber' }, edges: { bad: 'bad' }, packets: [{ from: 'can', to: 'rb', label: '錯誤為基線的 8 倍', cls: 'bad' }], caption: '另一條路徑:金絲雀指標越界,系統<b>無需等待人工</b>就自動回滾' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- batch size
+  Viz.plot('#plot-batch', {
+    x: [1, 300], y: [0, 1], logX: true, mode: 'sweep', sweepSteps: 30, interval: 400, height: 360,
+    xlabel: '每次釋出的變更數(對數刻度)', ylabel: 'P(釋出出問題)',
+    series: [{ label: '1 − 0.97ⁿ', f: (n) => 1 - Math.pow(0.97, n), color: 3 }],
+    caption: (fr) => { const n = Math.round(fr.sweep); const p = 1 - Math.pow(0.97, n); return `每次釋出 <b>${n}</b> 個變更:${(p * 100).toFixed(0)}% 的機率出問題;一旦出問題,就有 <b>${n}</b> 個嫌疑物件,回滾會撤銷${n > 1 ? `全部 ${n} 個` : '僅這一個'}`; },
+  });
+
+  // ---------------------------------------------------------------- DORA (synthetic, computed)
+  (() => {
+    function team(seed, deploysPer28, batch, failP, restoreH) {
+      const r = rng(seed), deps = [];
+      for (let k = 0; k < deploysPer28; k++) {
+        const t = (k + 0.5) * (28 * 24 / deploysPer28);
+        const lead = batch === 1 ? 2 + r() * 6 : (r() * 28 * 24) / 2 + 24;
+        const failed = r() < failP;
+        deps.push({ t, lead, failed, restore: failed ? restoreH * (0.5 + r()) : 0 });
+      }
+      const leads = deps.map((d) => d.lead).sort((a, b) => a - b);
+      const f = deps.filter((d) => d.failed);
+      return { df: deploysPer28 / 4, lead: leads[Math.floor(leads.length / 2)], cfr: f.length / deps.length, mttr: f.length ? f.reduce((a, d) => a + d.restore, 0) / f.length : 0 };
+    }
+    const A = team(11, 60, 1, 0.06, 0.6), B = team(12, 1, 300, 1.0, 9);
+    const fh = (h) => h >= 48 ? (h / 24).toFixed(0) + ' 天' : h >= 1 ? h.toFixed(1) + ' 小時' : Math.round(h * 60) + ' 分鐘';
+    const metrics = [
+      ['部署頻率', `${A.df.toFixed(0)} / 周`, `${(B.df * 4).toFixed(0)} / 月`],
+      ['前置時間(中位數)', fh(A.lead), fh(B.lead)],
+      ['變更失敗率', `${(A.cfr * 100).toFixed(0)}%`, `${(B.cfr * 100).toFixed(0)}%`],
+      ['恢復時間', fh(A.mttr), fh(B.mttr)],
+    ];
+    const head = { label: '', cells: [{ v: '團隊 A:小變更、每天', cls: 'ghost', w: 1 }, { v: '團隊 B:每月釋出', cls: 'ghost', w: 1 }] };
+    const frames = [{ rows: [head], caption: '兩個合成團隊在 28 天內的表現,由生成的部署日誌計算得出' }];
+    for (let k = 1; k <= metrics.length; k++) frames.push({ rows: [head].concat(metrics.slice(0, k).map((m, j) => ({ label: m[0], cells: [{ v: m[1], cls: j === k - 1 ? 'ok' : 'blue', w: 1 }, { v: m[2], cls: j === k - 1 ? 'bad' : '', w: 1 }] }))), caption: ['釋出的頻繁程度', '提交 → 在生產環境執行', '需要補救的部署所佔的比例。一次包含 300 個變更的大發布幾乎總會有一個壞的。', '小變更很快就能找到並撤銷'][k - 1] });
+    Viz.cells('#cells-dora', { frames, interval: 1700, className: 'dora' });
+  })();
+
+  // ---------------------------------------------------------------- CI stages
+  (() => {
+    const st = ['lint', 'test', 'build', 'scan', 'deploy'];
+    const nodes = st.map((s, k) => ({ id: s, x: 100 + k * 190, y: 150, shape: 'pill', w: 140, h: 56, label: s }));
+    nodes.push({ id: 'pr', x: 100, y: 300, shape: 'rect', w: 150, h: 52, label: 'PR #214', sub: '差一錯誤' });
+    const edges = st.slice(1).map((s, k) => ({ from: st[k], to: s }));
+    edges.push({ from: 'pr', to: 'lint', id: 'pr-lint' });
+    const timing = ['4 秒', '38 秒', '1 分 10 秒', '25 秒', '2 分'];
+    const frames = [{ nodes: Object.fromEntries(st.map((s) => [s, { cls: '', badge: '' }])), caption: '按成本從低到高排序:lint 幾秒完成,慢的套件放後面' }];
+    st.forEach((s, k) => frames.push({ nodes: { [s]: { cls: 'ok', badge: timing[k] } }, edges: k ? { [`${st[k - 1]}-${s}`]: 'ok' } : {}, packets: k ? [{ from: st[k - 1], to: s, cls: 'ok' }] : [], caption: k === st.length - 1 ? '綠色執行:每個階段都通過了,所以製品可以部署' : `${s} 通過(${timing[k]})` }));
+    frames.push({ reset: true, nodes: { lint: 'current' }, packets: [{ from: 'pr', to: 'lint', label: '推送', cls: 'blue' }], caption: '一次帶有差一錯誤的新推送' });
+    frames.push({ nodes: { lint: { cls: 'ok', badge: '4 s' }, test: 'current' }, edges: { 'lint-test': 'ok' }, caption: 'Lint 通過' });
+    frames.push({ nodes: { test: { cls: 'bad', badge: '1 個失敗' }, build: 'down', scan: 'down', deploy: 'down' }, edges: { 'test-build': 'faint', 'build-scan': 'faint', 'scan-deploy': 'faint' }, packets: [{ from: 'test', to: 'build', lost: true, cls: 'bad' }], caption: '<b>紅色階段會讓整條線停下。</b>其後的階段都不執行;什麼都不釋出;PR 無法合併。' });
+    Viz.graph('#graph-ci', { width: 960, height: 360, directed: true, interval: 1100, nodes, edges, frames });
+  })();
+
+  Viz.terminal('#term-ci', {
+    title: 'zsh · /tmp/slides-20/ci2(真實)', interval: 1700,
+    steps: [
+      { comment: '第 1 次執行:乾淨的工作區', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   2 passed in 0.00s\n> build  ok: dist/tixd.pyz sha256:99f0f43d5628\n> scan   ok: no secrets\n> deploy ok: (would promote dist/tixd.pyz to staging)\n<span class="g">exit=0</span>', caption: '綠:每個階段都運行了' },
+      { comment: '第 2 次執行:now >= hold_until  →  now > hold_until', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   <span class="r">1 failed, 1 passed in 0.01s</span>\n<span class="r">exit=1</span>', caption: '在 test 變紅。build、scan 和 deploy 從未執行。' },
+      { comment: '第 3 次執行:src/tixd/config.py 中有一個假金鑰', cmd: './ci.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   2 passed in 0.00s\n> build  ok: dist/tixd.pyz sha256:9d3660834c27\n> scan   <span class="r">src/tixd/config.py:1:STRIPE_KEY = "sk_test_FAKE_4eC39HqLyjWDarjtT1zdp7dc"</span>\n<span class="r">Binary file src/tixd/__pycache__/config.cpython-312.pyc matches</span>\nFAIL: secret found\n<span class="r">exit=1</span>', caption: '金鑰掃描使構建失敗,並且在編譯後的位元組碼中也發現了該金鑰' },
+    ],
+  });
+
+  Viz.terminal('#term-cheat', {
+    title: 'zsh · /tmp/slides-20/ci2(真實)', interval: 1800,
+    steps: [
+      { comment: '這個“修復”:僅一處改動', cmd: 'grep -n "|| true" ci_cheat.sh', out: '7:stage test;   python3 -m pytest -q -p no:cacheprovider tests | tail -1 || true' },
+      { comment: '與第 2 次執行相同的有問題的程式碼', cmd: './ci_cheat.sh; echo "exit=$?"', outHtml: '> lint   ok: syntax\n> test   <span class="r">1 failed, 1 passed in 0.01s</span>\n> build  ok: dist/tixd.pyz sha256:6eaf3ecf610e\n> scan   ok: no secrets\n> deploy ok: (would promote dist/tixd.pyz to staging)\n<span class="g">exit=0</span>', caption: '一個失敗的測試、一條綠色的流水線,以及一個正在前往預釋出環境的壞製品' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- annotated YAML
+  Viz.trace('#trace-yaml', {
+    lang: 'yaml', interval: 1600,
+    code: `name: ci
+on: { pull_request: {}, push: { branches: [main] } }
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@<full-commit-sha>
+      - uses: astral-sh/setup-uv@<full-commit-sha>
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run mypy src
+      - run: uv run pytest -q
+      - run: uv run pip-audit`,
+    frames: [
+      { line: 2, vars: { 觸發: '每個 PR,以及推送到 main' }, caption: '工作流何時執行' },
+      { line: [3, 4], vars: { 令牌: '只讀倉庫訪問' }, caption: '對自動生成的 <code>GITHUB_TOKEN</code> 採用最小許可權。AI 常常寫成 <code>write-all</code>。' },
+      { line: 7, vars: { 執行器: '每個作業一臺全新的虛擬機器' }, caption: '每次都是一臺乾淨的機器:上一次執行不會留下任何東西' },
+      { line: 8, vars: { 超時: '15 分鐘(預設 6 小時)' }, caption: '卡住的測試不該燒掉 6 小時的執行器時間' },
+      { line: [10, 11], vars: { 固定: '40 字元的提交 SHA' }, caption: '第三方程式碼使用你的令牌執行。像 <code>@v4</code> 這樣的標籤可以被移動;SHA 不能。' },
+      { line: 12, vars: { 依賴: '嚴格按鎖檔案' }, caption: '<code>--frozen</code>:鎖檔案過期就失敗,絕不在 CI 中解析新版本' },
+      { line: [13, 14], vars: { 靜態檢查: 'lint + 型別,幾秒' }, caption: '廉價的檢查先做' },
+      { line: 15, vars: { 測試: '非零退出碼使作業失敗' }, caption: '沒有 <code>|| true</code>,沒有 <code>continue-on-error</code>' },
+      { line: 16, vars: { 審計: '依賴中已知的 CVE' }, caption: '依賴漏洞掃描(模組 18)' },
+    ],
+  });
+
+  Viz.terminal('#term-gha', {
+    title: 'GitHub Actions · ci / test (#482) · 示意', interval: 1300, prompt: '',
+    steps: [
+      { outHtml: '<span class="g">✓</span> Set up job                         <span class="d">2s</span>\n<span class="g">✓</span> Run actions/checkout@8e8c483…        <span class="d">1s</span>\n<span class="g">✓</span> Run astral-sh/setup-uv@e92bafb…       <span class="d">3s</span>\n<span class="g">✓</span> Run uv sync --frozen                 <span class="d">9s</span>\n<span class="g">✓</span> Run uv run ruff check .              <span class="d">1s</span>\n<span class="g">✓</span> Run uv run mypy src                  <span class="d">14s</span>', caption: '每個步驟及其耗時' },
+      { outHtml: '<span class="r">✗</span> Run uv run pytest -q                 <span class="d">21s</span>\n  <span class="r">FAILED tests/test_holds.py::test_expired_at_boundary</span>\n  <span class="r">Error: Process completed with exit code 1.</span>\n<span class="d">–</span> Run uv run pip-audit                 <span class="d">skipped</span>', caption: '一個失敗的步驟會把作業標記為失敗;後面的步驟被跳過' },
+      { outHtml: '\n<span class="r">✗ Some checks were not successful</span>\n<span class="y">Merging is blocked</span>: required status check "ci / test" failed', caption: '分支保護把紅色的 CI 變成被阻止的合併' },
+    ],
+  });
+
+  Viz.graph('#graph-cisec', {
+    width: 960, height: 380, directed: true, interval: 1800, side: true,
+    nodes: [
+      { id: 'fork', x: 100, y: 70, shape: 'rect', w: 150, h: 52, label: 'Fork PR', sub: '不可信' },
+      { id: 'act', x: 100, y: 200, shape: 'rect', w: 150, h: 52, label: '第三方 action', sub: '@v4 標籤' },
+      { id: 'job', x: 400, y: 200, shape: 'rect', w: 150, h: 64, label: 'CI 作業', sub: 'GITHUB_TOKEN' },
+      { id: 'sec', x: 400, y: 330, shape: 'rect', w: 150, h: 52, label: '金鑰', sub: '部署、釋出' },
+      { id: 'repo', x: 680, y: 90, shape: 'rect', w: 140, h: 52, label: '倉庫' },
+      { id: 'cloud', x: 680, y: 290, shape: 'rect', w: 140, h: 52, label: '雲' },
+    ],
+    edges: [{ from: 'fork', to: 'job' }, { from: 'act', to: 'job' }, { from: 'sec', to: 'job', id: 'sj' }, { from: 'job', to: 'repo' }, { from: 'job', to: 'cloud' }],
+    frames: [
+      { side: '<div class="side-title">戰利品</div>CI 作業可以推送程式碼、釋出包並部署。這使它成為攻擊目標。', caption: 'CI 作業能觸及什麼' },
+      { nodes: { act: 'bad' }, packets: [{ from: 'act', to: 'job', label: '標籤被移動', cls: 'bad' }], side: '<div class="side-title">被移動的標籤</div>2025 年 3 月:<code>tj-actions/changed-files</code> 的標籤被重新指向把金鑰轉儲到日誌中的程式碼。<b>防禦:</b>固定到完整的提交 SHA。' },
+      { nodes: { act: 'ok', job: 'bad' }, edges: { 'job-repo': 'bad' }, side: '<div class="side-title">許可權過寬的令牌</div><code>permissions: write-all</code> 讓任何被攻破的步驟都能推送到 main。<b>防禦:</b><code>contents: read</code>,只新增所需的許可權。' },
+      { nodes: { job: '', fork: 'bad' }, edges: { 'job-repo': '' }, packets: [{ from: 'fork', to: 'job', label: '不可信程式碼', cls: 'bad' }], side: '<div class="side-title">Fork PR</div>絕不要向執行不可信 PR 程式碼的工作流暴露金鑰(當心 <code>pull_request_target</code>)。' },
+      { nodes: { fork: 'ok', sec: 'amber' }, edges: { 'job-cloud': 'hl' }, side: '<div class="side-title">長期有效的金鑰</div>優先通過 <b>OIDC 聯合</b>使用短期憑據,而不是存為機密的雲金鑰。絕不回顯金鑰。', caption: '固定、限定範圍、保護' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- promote
+  Viz.graph('#graph-promote', {
+    width: 960, height: 360, directed: true, interval: 1600, side: true,
+    nodes: [
+      { id: 'ci', x: 120, y: 180, shape: 'rect', w: 150, h: 60, label: 'CI 構建', sub: '一次' },
+      { id: 'reg', x: 400, y: 180, shape: 'db', w: 140, h: 74, label: '映象倉庫' },
+      { id: 'stg', x: 700, y: 80, shape: 'rect', w: 160, h: 56, label: '預釋出' },
+      { id: 'prod', x: 700, y: 280, shape: 'rect', w: 160, h: 56, label: 'Production' },
+    ],
+    edges: [{ from: 'ci', to: 'reg' }, { from: 'reg', to: 'stg' }, { from: 'reg', to: 'prod' }],
+    frames: [
+      { nodes: { ci: { cls: 'current', badge: 'sha256:99f0f43d5628' } }, packets: [{ from: 'ci', to: 'reg', label: '推送', cls: 'purple' }], side: '<div class="side-title">構建</div>用提交 SHA 打標籤;用內容雜湊標識。' },
+      { nodes: { stg: { cls: 'ok', badge: '99f0f43d5628' } }, packets: [{ from: 'reg', to: 'stg', label: '相同位元組', cls: 'purple' }], side: '<div class="side-title">預釋出</div><code>DATABASE_URL=…staging</code><br><code>LOG_LEVEL=debug</code>' },
+      { nodes: { prod: { cls: 'ok', badge: '99f0f43d5628' } }, packets: [{ from: 'reg', to: 'prod', label: '相同位元組', cls: 'purple' }], side: '<div class="side-title">生產</div><code>DATABASE_URL=…prod</code><br><code>LOG_LEVEL=info</code><br>只有配置不同。', caption: '你測試的就是你釋出的' },
+      { nodes: { prod: { cls: 'bad', badge: '重新構建:4c1e…' } }, side: '<div class="side-title">反模式</div>為生產重新構建:新的基礎映象、更新的傳遞依賴、不同的位元組。你釋出的是沒人測試過的東西。', caption: '絕不要為每個環境重新構建' },
+    ],
+  });
+
+  Viz.terminal('#term-tags', {
+    title: 'zsh · /tmp/slides-20/tixd(真實)', interval: 1500,
+    steps: [
+      { cmd: 'git tag -n1', out: 'v1.4.0          tixd 1.4.0\nv1.5.0          tixd 1.5.0' },
+      { comment: '這個版本里有什麼?', cmd: 'git log --oneline v1.4.0..v1.5.0', out: '1be61a9 release 1.5.0\nb8b425c Fix off-by-one in hold_until comparison\n9c1884d Add hold expiry sweeper', caption: '釋出說明來自歷史記錄,而不是記憶' },
+      { cmd: 'git diff --stat v1.4.0 v1.5.0', out: ' holds.py   | 2 ++\n version.py | 2 +-\n 2 files changed, 3 insertions(+), 1 deletion(-)' },
+      { comment: '標籤指向的提交', cmd: 'git rev-parse --short "v1.5.0^{commit}"', out: '1be61a9' },
+      { comment: '再多一個提交之後', cmd: 'git describe --tags', outHtml: 'v1.5.0-<span class="y">1</span>-g<span class="b">dc1d11f</span>', caption: '比 v1.5.0 多 1 個提交,位於 dc1d11f:從這裡構建的不是一個正式釋出' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- VM vs container
+  (() => {
+    const box = (label, color, extra = '') => `<div style="border:2px solid ${color};border-radius:8px;padding:6px 8px;text-align:center;font-weight:700;font-size:16px;background:#fff;${extra}">${label}</div>`;
+    const col = (items) => `<div style="display:flex;flex-direction:column;gap:5px;flex:1">${items.join('')}</div>`;
+    const vm = `<div style="display:flex;gap:10px">${[1, 2, 3].map((k) => col([box('應用 ' + k, '#2563eb'), box('庫', '#64748b'), box('客戶機 OS 核心', '#dc2626', 'background:#fef2f2')])).join('')}</div>${box('虛擬機器監控器', '#64748b', 'margin-top:6px')}${box('宿主 OS / 硬體', '#1e293b', 'margin-top:6px')}`;
+    const ct = `<div style="display:flex;gap:10px">${[1, 2, 3].map((k) => col([box('應用 ' + k, '#2563eb'), box('庫', '#64748b')])).join('')}</div>${box('容器執行時 · 名稱空間 + cgroups', '#059669', 'margin-top:6px;background:#ecfdf5')}${box('共享的宿主核心', '#dc2626', 'margin-top:6px;background:#fef2f2')}${box('硬體', '#1e293b', 'margin-top:6px')}`;
+    const table = '<table class="tiny" style="margin-top:8px"><tr><th></th><th>虛擬機器</th><th>容器</th></tr><tr><td>隔離</td><td>獨立核心(強)</td><td>共享核心(較弱)</td></tr><tr><td>啟動</td><td>幾十秒以上</td><td>通常 &lt; 1 秒</td></tr><tr><td>體積</td><td>以 GB 計</td><td>幾 MB 到幾百 MB</td></tr></table>';
+    Viz.frames('#frames-vm', {
+      interval: 2400,
+      frames: [
+        { html: `<div class="cols"><div><h4>虛擬機器</h4>${vm}</div><div></div></div>`, caption: '每臺虛擬機器都帶著一整個客戶機作業系統和它自己的核心' },
+        { html: `<div class="cols"><div><h4>虛擬機器</h4>${vm}</div><div><h4>容器</h4>${ct}</div></div>`, caption: '容器是共享同一個核心的隔離程序' },
+        { html: `<div class="cols"><div><h4>虛擬機器</h4>${vm}</div><div><h4>容器</h4>${ct}</div></div>${table}`, caption: '虛擬機器用於強多租戶隔離;容器用於打包和執行服務' },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- docker layers (illustrative)
+  (() => {
+    const good = [
+      ['FROM python:3.12-slim', '基礎映象', 45],
+      ['WORKDIR /app', '後設資料', 0],
+      ['COPY pyproject.toml uv.lock ./', '依賴清單', 0.1],
+      ['RUN uv sync --frozen --no-dev', '依賴', 85],
+      ['COPY src ./src', '你的程式碼', 0.4],
+    ];
+    const bad = [
+      ['FROM python:3.12-slim', '基礎映象', 45],
+      ['WORKDIR /app', '後設資料', 0],
+      ['COPY . .', '所有內容,包括 .git', 32],
+      ['RUN uv sync --frozen --no-dev', '依賴', 85],
+    ];
+    const secret = [
+      ['FROM python:3.12-slim', '基礎映象', 45],
+      ['COPY .npmrc /root/.npmrc', '含有令牌', 0.001],
+      ['RUN npm ci', '依賴', 60],
+      ['RUN rm /root/.npmrc', '刪除該檔案……', 0],
+    ];
+    const mk = (df, states, cap, title) => ({ df, states, caption: cap, title });
+    const frames = [
+      mk(good, ['cached', 'cached', 'cached', 'cached', 'cached'], '順序良好,修改程式碼後的第一次重建:只重建最後一層', '修改 src/,重新構建'),
+      mk(good, ['cached', 'cached', 'cached', 'cached', 'rebuilt'], '依賴來自快取。重建 ≈ 1 秒。', '修改 src/,重新構建'),
+      mk(good, ['cached', 'cached', 'rebuilt', 'rebuilt', 'rebuilt'], '修改 uv.lock:清單層及其上的所有層都要重建。這是正確的。', '修改 uv.lock,重新構建'),
+      mk(bad, ['cached', 'cached', 'rebuilt', 'rebuilt'], '先 <code>COPY . .</code>:任何檔案變化都會使依賴層失效。每次重建都要重新安裝所有東西。', '修改 src/,重新構建(順序不佳)'),
+      mk(secret, ['cached', 'secret', 'cached', 'cached'], '在後面的層中刪除檔案並不會把它從前面的層裡移除。任何拿到映象的人都能提取出令牌。使用構建金鑰或在執行時注入。', '層中的金鑰'),
+    ];
+    Viz.custom('#layers', {
+      frames, interval: 2200,
+      init(stage) { this.root = H('div', { class: 'layers' }); stage.append(this.root); },
+      render(f) {
+        const total = f.df.reduce((a, l) => a + l[2], 0);
+        const rebuiltSec = f.df.reduce((a, l, k) => a + (f.states[k] === 'rebuilt' ? (l[2] > 50 ? 40 : 1) : 0), 0);
+        this.root.innerHTML = `<div><h4>${esc(f.title)}</h4><div class="df">${f.df.map((l, k) => `<div class="${f.states[k] !== 'cached' ? 'on' : ''}">${esc(l[0])}</div>`).join('')}</div></div>
+          <div><h4>映象層(最下面 = 第一層)</h4><div class="lstack">${f.df.map((l, k) => `<div class="layer ${f.states[k]}"><span><b>${k + 1}</b> ${esc(l[1])}</span><span>${l[2] >= 1 ? Math.round(l[2]) + ' MB' : l[2] > 0 ? '<1 MB' : '0 B'} <span class="st">${f.states[k] === 'secret' ? '金鑰' : ({ cached: '快取命中', rebuilt: '重新構建' })[f.states[k]]}</span></span></div>`).join('')}</div>
+          <div class="layer-total">≈ ${Math.round(total)} MB · 重建 ≈ ${rebuiltSec || 0} 秒</div></div>`;
+      },
+    });
+  })();
+
+  // ---------------------------------------------------------------- deployment strategies (shared renderer)
+  function deployViz(sel, frames) {
+    Viz.custom(sel, {
+      frames, interval: 1500, className: 'svgviz',
+      init(stage) {
+        const svg = S('svg', { viewBox: '0 0 960 380' });
+        this.svg = svg; stage.append(svg);
+      },
+      render(f) {
+        const svg = this.svg; svg.innerHTML = '';
+        const col = { v1: ['#dbeafe', '#2563eb'], v2: ['#ede9fe', '#7c3aed'], bad: ['#fee2e2', '#dc2626'], off: ['#f1f5f9', '#cbd5e1'], new: ['#ede9fe', '#a78bfa'] };
+        // router
+        svg.append(S('rect', { x: 30, y: 150, width: 150, height: 70, rx: 12, fill: '#fff', stroke: '#64748b', 'stroke-width': 2.5 }));
+        const rt = S('text', { x: 105, y: 182, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 700, fill: '#1e293b' }); rt.textContent = '負載均衡器'; svg.append(rt);
+        const users = S('text', { x: 105, y: 206, 'text-anchor': 'middle', 'font-size': 14, fill: '#64748b' }); users.textContent = '所有使用者'; svg.append(users);
+        const n = f.servers.length;
+        f.servers.forEach((sv, k) => {
+          const y = 30 + k * (320 / n) + (320 / n - 54) / 2;
+          const x = sv.group === 'green' ? 620 : 420;
+          const [fill, stroke] = col[sv.v] || col.v1;
+          const share = sv.share || 0;
+          svg.append(S('line', { x1: 180, y1: 185, x2: x, y2: y + 27, stroke: share ? stroke : '#e2e8f0', 'stroke-width': share ? 2 + Math.min(10, share / 8) : 1.5, 'stroke-dasharray': share ? '' : '5 5' }));
+          svg.append(S('rect', { x, y, width: 150, height: 54, rx: 9, fill, stroke, 'stroke-width': 2.5 }));
+          const t = S('text', { x: x + 75, y: y + 24, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#1e293b' }); t.textContent = sv.label || (sv.v === 'bad' ? 'v2(有缺陷)' : sv.v); svg.append(t);
+          const s2 = S('text', { x: x + 75, y: y + 44, 'text-anchor': 'middle', 'font-size': 14, fill: stroke, 'font-weight': 700 }); s2.textContent = share ? share + '% 流量' : '無流量'; svg.append(s2);
+        });
+        if (f.groups) f.groups.forEach((g) => { const t = S('text', { x: g.x, y: 22, 'font-size': 15, 'font-weight': 800, fill: g.c }); t.textContent = g.label; svg.append(t); });
+        if (f.panel) {
+          svg.append(S('rect', { x: 800, y: 40, width: 150, height: 300, rx: 10, fill: '#f8fafc', stroke: '#e2e8f0' }));
+          f.panel.forEach((line, k) => { const t = S('text', { x: 812, y: 70 + k * 26, 'font-size': 15, 'font-weight': line.b ? 800 : 500, fill: line.c || '#334155' }); t.textContent = line.t; svg.append(t); });
+        }
+      },
+    });
+  }
+  (() => {
+    const fr = [];
+    for (let k = 0; k <= 4; k++) {
+      const servers = [0, 1, 2, 3].map((j) => ({ v: j < k ? 'v2' : 'v1', share: 25 }));
+      fr.push({ servers, caption: k === 0 ? 'v1 的四個例項' : k === 4 ? '完成:無停機,無需額外容量。回滾又是一次滾動部署。' : `替換例項 ${k},等待就緒,繼續。有一段時間,<b>v1 和 v2 同時處理流量</b>。`, panel: [{ t: '滾動', b: true }, { t: `${k}/4 在 v2` }, { t: `${4 - k}/4 在 v1` }] });
+    }
+    deployViz('#dep-rolling', fr);
+  })();
+  (() => {
+    const blue = (share) => [0, 1].map(() => ({ v: 'v1', share, group: 'blue', label: '藍 v1' }));
+    const green = (share, on = true) => [0, 1].map(() => ({ v: on ? 'v2' : 'off', share, group: 'green', label: on ? '綠 v2' : '(空)' }));
+    const groups = [{ x: 420, label: '藍', c: '#2563eb' }, { x: 620, label: '綠', c: '#7c3aed' }];
+    deployViz('#dep-bg', [
+      { servers: blue(50).concat(green(0, false)), groups, caption: '藍環境處理全部流量', panel: [{ t: '藍/綠', b: true }, { t: '容量:1×' }] },
+      { servers: blue(50).concat(green(0)), groups, caption: '搭起一套執行 v2 的完整綠環境。在沒有使用者流量的情況下對它做冒煙測試。', panel: [{ t: '藍/綠', b: true }, { t: '容量:2×', c: '#d97706', b: true }] },
+      { servers: blue(0).concat(green(50)), groups, caption: '切換路由器:<b>所有</b>使用者一次性轉到 v2', panel: [{ t: '藍/綠', b: true }, { t: '容量:2×', c: '#d97706' }, { t: '切換:即時' }] },
+      { servers: blue(50).concat(green(0)), groups, caption: '有問題?切回去。只要藍環境還在執行(且模式相容),就能即時回滾。', panel: [{ t: '藍/綠', b: true }, { t: '回滾:即時', c: '#059669', b: true }] },
+    ]);
+  })();
+  (() => {
+    const steps = [[0, null], [1, 0.4], [5, 2.6]];
+    const fr = [];
+    const mk = (pct, v2, panel, cap) => ({ servers: [{ v: 'v1', share: 100 - pct, label: '基線 v1' }, { v: v2, share: pct, label: v2 === 'bad' ? '金絲雀 v2 ✗' : '金絲雀 v2' }], panel, caption: cap });
+    fr.push(mk(0, 'v2', [{ t: '金絲雀', b: true }, { t: '基線錯誤率 0.3%' }], 'v2 已部署到一個金絲雀例項,還沒有流量'));
+    fr.push(mk(1, 'v2', [{ t: '金絲雀', b: true }, { t: '基線 0.3%' }, { t: '金絲雀 0.4%' }, { t: '餘量 +0.5 個點' }, { t: '正常,烘焙 10 分鐘', c: '#059669', b: true }], '1% 的流量。金絲雀 0.4% 對基線 0.3%:在餘量之內。'));
+    fr.push(mk(5, 'v2', [{ t: '金絲雀', b: true }, { t: '基線 0.3%' }, { t: '金絲雀 2.6%', c: '#dc2626', b: true }, { t: '餘量 +0.5 個點' }, { t: '越界', c: '#dc2626', b: true }], '在 5% 時:金絲雀 2.6% 對 0.3%。請求數足以確定。越界。'));
+    fr.push(mk(0, 'bad', [{ t: '金絲雀', b: true }, { t: '自動回滾', c: '#dc2626', b: true }, { t: '流量 → v1' }, { t: '部署被阻止' }, { t: '呼叫負責人' }], '<b>自動回滾</b>:流量回到 v1,後續部署被阻止,並呼叫負責人'));
+    deployViz('#dep-canary', fr);
+  })();
+
+  // ---------------------------------------------------------------- canary analysis simulation
+  (() => {
+    const r = rng(2020), RPM = 10000, BASE = 0.003, BAD = 0.025, MARGIN = 0.005, MIN_N = 1500;
+    const sched = [[0, 1], [10, 5], [20, 25], [30, 100]];
+    const share = (m) => sched.filter((s) => s[0] <= m).pop()[1];
+    const base = [], can = [];
+    let rolledAt = null, users = 0, cumN = 0, cumE = 0;
+    for (let m = 0; m < 40; m++) {
+      const p = rolledAt == null ? share(m) : 0;
+      const nC = Math.round(RPM * p / 100), nB = RPM - nC;
+      const eB = binom(r, nB, BASE), eC = binom(r, nC, BAD);
+      base.push([m, (100 * eB) / nB]);
+      if (rolledAt == null) {
+        can.push([m, nC ? (100 * eC) / nC : 0]);
+        users += eC; cumN += nC; cumE += eC;
+        // decide at each step boundary window: cumulative since this step began
+        if (cumN >= MIN_N && cumE / cumN > eB / nB + MARGIN) rolledAt = m + 1;
+        if (sched.some((s) => s[0] === m + 1)) { cumN = 0; cumE = 0; }
+      }
+    }
+    const rb = rolledAt;
+    Viz.plot('#plot-canary', {
+      x: [0, 40], y: [0, 4], interval: 2000, height: 360,
+      xlabel: '部署後的分鐘數', ylabel: '錯誤率(%)',
+      series: [
+        { label: '基線 v1', points: base, color: 0, caption: '基線 v1 在 0.3% 左右徘徊' },
+        { label: '金絲雀 v2', points: can, color: 3, caption: `在 1%(100 請求/分鐘)時金絲雀很嘈雜,未達到 ${MIN_N} 個請求的最小值時,控制器不做決定` },
+        { label: '餘量', points: base.map(([m, v]) => [m, v + MARGIN * 100]), color: 6, dashed: true, caption: `在第 <b>${rb}</b> 分鐘、${share(rb - 1)}% 流量時回滾。約有 <b>${users}</b> 個請求遇到錯誤,而同樣時間內全量部署會有約 ${Math.round(RPM * BAD * (rb))} 個。` },
+      ],
+    });
+  })();
+
+  // ---------------------------------------------------------------- flags
+  Viz.sequence('#seq-flag', {
+    rowHeight: 42,
+    actors: [{ id: 'dev', label: '團隊', cls: 'blue' }, { id: 'prod', label: '生產環境', cls: 'green' }, { id: 'flag', label: '開關服務', cls: 'purple' }],
+    steps: [
+      { from: 'dev', to: 'prod', label: '部署 v2.40(seat_map_v2:關)', caption: '<b>部署:</b>程式碼已上線,功能還沒有' },
+      { from: 'dev', to: 'flag', label: '對員工開啟', cls: 'purple' },
+      { from: 'dev', to: 'flag', label: '10% 的使用者', cls: 'purple', caption: '<b>漸進式釋出</b>,同時觀察指標' },
+      { from: 'flag', to: 'prod', label: '開啟開關的使用者錯誤增多', cls: 'red', dashed: true },
+      { from: 'dev', to: 'flag', label: '關閉(緊急停止開關)', cls: 'red', caption: '幾秒鐘,無需回滾,無需重新部署' },
+      { from: 'dev', to: 'prod', label: '之後:刪除開關和舊路徑', cls: 'green', caption: '開關是臨時的。全量釋出後移除。' },
+    ],
+  });
+
+  Viz.terminal('#term-flags', {
+    title: 'python3 flags.py(真實)', interval: 1500,
+    steps: [
+      { cmd: 'python3 flags.py', out: 'u-1011 bucket 59 -> on at 10%? False\nu-1012 bucket 3 -> on at 10%? True\nu-1013 bucket 53 -> on at 10%? False\nu-1016 bucket 0 -> on at 10%? True', caption: '對這個開關,每個使用者落在固定的 0–99 號桶中' },
+      { outHtml: '  1% rollout: 980 of 100,000 users on\n 10% rollout: 10,025 of 100,000 users on\n 50% rollout: 50,007 of 100,000 users on', caption: '雜湊把使用者均勻地分散開' },
+      { outHtml: '<span class="g">everyone on at 10% still on at 50%: True</span>', caption: '單調:逐步放量時沒有人會失去該功能' },
+    ],
+  });
+
+  (() => {
+    const frames = [];
+    for (let n = 1; n <= 10; n++) {
+      frames.push({ rows: [{ label: `${n} 個開關`, cells: Array.from({ length: Math.min(2 ** n, 16) }, (_, k) => ({ v: k === 15 && 2 ** n > 16 ? '…' : '⚑', cls: k === 15 && 2 ** n > 16 ? 'ghost' : 'blue', w: 1 })), note: `${(2 ** n).toLocaleString()} 種配置` }], caption: n < 10 ? '每個布林開關都會使可能的配置數翻倍' : '10 個開關:<b>1,024</b> 種配置。你不可能全部測試,所以同時保留的開關要少。' });
+    }
+    frames.push({ rows: [{ label: '政策', cells: [{ v: '負責人', cls: 'ok', w: 1 }, { v: '過期日期', cls: 'ok', w: 1 }, { v: '100% 後移除', cls: 'ok', w: 2 }, { v: '切換 = 部署:漸進、受監控、可審計', cls: 'hl', w: 3 }] }], caption: '<b>開關債務:</b>陳舊的開關會變成令人困惑的死分支。切換開關是配置變更,而配置變更會導致故障。' });
+    Viz.cells('#cells-flags', { frames, interval: 700, className: 'flagcells' });
+  })();
+
+  // ---------------------------------------------------------------- expand/contract timeline
+  (() => {
+    const steps = [
+      { name: '起點', schema: ['qty'], code: '讀 qty · 寫 qty', rb: '' },
+      { name: '1 擴充套件', schema: ['qty', 'seat_count NULL'], code: '讀 qty · 寫兩列', rb: '回滾:舊程式碼會忽略新列' },
+      { name: '2 遷移', schema: ['qty', 'seat_count'], code: '回填現有的行', rb: '回滾:還沒有任何東西讀取 seat_count' },
+      { name: '3 切換', schema: ['qty', 'seat_count'], code: '讀 seat_count · 寫兩列', rb: '回滾:qty 仍然保持最新' },
+      { name: '4 收縮', schema: ['seat_count'], code: '只用 seat_count · 然後 DROP qty', rb: '只有在沒有任何東西使用 qty 之後,在之後的部署中進行' },
+    ];
+    const frames = steps.map((s, k) => ({ k, caption: k === 0 ? '零停機地把 <code>bookings.qty</code> 重新命名為 <code>seat_count</code>' : `<b>${s.name}。</b>${s.rb}` }));
+    Viz.custom('#ec-timeline', {
+      frames, interval: 2000, className: 'svgviz',
+      init(stage) { this.svg = S('svg', { viewBox: '0 0 960 360' }); stage.append(this.svg); },
+      render(f) {
+        const svg = this.svg; svg.innerHTML = '';
+        const W = 180, G = 10;
+        steps.forEach((s, k) => {
+          const x = 10 + k * (W + G), on = k <= f.k, cur = k === f.k;
+          const g = S('g', { opacity: on ? 1 : 0.18 });
+          g.append(S('rect', { x, y: 10, width: W, height: 40, rx: 8, fill: cur ? '#fde68a' : '#f1f5f9', stroke: cur ? '#d97706' : '#cbd5e1', 'stroke-width': 2 }));
+          const t = S('text', { x: x + W / 2, y: 36, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 800, fill: '#1e293b' }); t.textContent = s.name; g.append(t);
+          const lab = S('text', { x: x + 8, y: 76, 'font-size': 13, 'font-weight': 700, fill: '#64748b' }); lab.textContent = '模式'; g.append(lab);
+          s.schema.forEach((c, j) => {
+            const old = c === 'qty', y = 86 + j * 40;
+            g.append(S('rect', { x: x + 8, y, width: W - 16, height: 32, rx: 6, fill: old ? '#dbeafe' : '#ede9fe', stroke: old ? '#2563eb' : '#7c3aed', 'stroke-width': 2 }));
+            const ct = S('text', { x: x + W / 2, y: y + 21, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1e293b', class: 'mono' }); ct.textContent = c; g.append(ct);
+          });
+          const lab2 = S('text', { x: x + 8, y: 186, 'font-size': 13, 'font-weight': 700, fill: '#64748b' }); lab2.textContent = '程式碼'; g.append(lab2);
+          s.code.split(' · ').forEach((line, j) => { const ct = S('text', { x: x + 8, y: 208 + j * 20, 'font-size': 14, fill: '#334155' }); ct.textContent = line; g.append(ct); });
+          const safe = k === 0 ? '' : k < 4 ? '↩ 可逆' : '⚠ 不可回頭';
+          const st = S('text', { x: x + 8, y: 270, 'font-size': 14, 'font-weight': 800, fill: k < 4 ? '#059669' : '#d97706' }); st.textContent = safe; g.append(st);
+          if (k > 0) { const old = S('text', { x: x + 8, y: 294, 'font-size': 13, fill: '#64748b' }); old.textContent = k < 4 ? '舊程式碼仍能工作' : '舊程式碼會出錯'; g.append(old); }
+          svg.append(g);
+        });
+        const cap = S('text', { x: 480, y: 340, 'text-anchor': 'middle', 'font-size': 15, fill: '#64748b' }); cap.textContent = '每一步都是一次獨立的部署。在收縮之前,新舊程式碼在每一步都共存。'; svg.append(cap);
+      },
+    });
+  })();
+
+  Viz.terminal('#term-sqlite', {
+    title: 'sqlite3 · /tmp/slides-20(真實)', interval: 1600,
+    steps: [
+      { comment: '樸素做法:在同一次部署中重新命名;舊程式碼(仍在執行)發起查詢', cmd: 'sqlite3 naive.db "ALTER TABLE bookings RENAME COLUMN qty TO seat_count;"', out: '' },
+      { cmd: 'sqlite3 naive.db "SELECT SUM(qty) FROM bookings WHERE event_id=42;"', out: 'Error: in prepare, no such column: qty\n  SELECT SUM(qty) FROM bookings WHERE event_id=42;\n             ^--- error here', cls: 'err', caption: '釋出中途的每個舊例項現在都會失敗。任何回滾也一樣。' },
+      { comment: '1 擴充套件,然後執行舊程式碼', cmd: 'sqlite3 ec.db "ALTER TABLE bookings ADD COLUMN seat_count INT;"; sqlite3 ec.db "SELECT SUM(qty) FROM bookings WHERE event_id=42;"', out: '6', cls: 'ok', caption: '舊程式碼不受新增的可為空列影響' },
+      { comment: '新程式碼寫入兩列;然後 2 回填', cmd: 'sqlite3 ec.db "UPDATE bookings SET seat_count=qty WHERE seat_count IS NULL; SELECT changes();"', out: '2' },
+      { comment: '3 切換讀取', cmd: 'sqlite3 ec.db "SELECT SUM(seat_count) FROM bookings WHERE event_id=42;"', out: '7', cls: 'ok' },
+      { comment: '4 收縮,在之後的部署中', cmd: 'sqlite3 ec.db "ALTER TABLE bookings DROP COLUMN qty; SELECT id,seat_count FROM bookings;"', out: '1|2\n2|4\n3|1', cls: 'ok', caption: '完成。除最後一步外,每一步都可以安全回滾;最後一步等到沒有任何東西再使用 qty 才進行。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

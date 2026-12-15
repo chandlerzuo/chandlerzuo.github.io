@@ -1,0 +1,1290 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>11 · 併發</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  .cell.amber { background: var(--amber-soft); border-color: var(--amber); }
+  .cells-wrap { flex: 0 1 auto; }
+  .cells-note { margin-left: 8px; }
+  #cells-par .cell, #cells-loop .cell, #cells-gil .cell, #cells-grain .cell { min-width: 46px; min-height: 44px; font-size: 16px; }
+  #cells-enum .cell { min-width: 64px; min-height: 46px; font-size: 16px; }
+  #cells-enum .cell { white-space: nowrap; }
+  #cells-min2 .cell { min-width: 56px; min-height: 46px; font-size: 16px; }
+  #cells-hist .cell { min-width: 90px; }
+  .term-body { height: 320px !important; }
+  .tall-term .term-body { height: 390px !important; }
+</style>
+</head>
+<body data-footer="模組 11 · 併發">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">單元 3 · 計算機系統 · 模組 11</div>
+  <h1>併發</h1>
+  <p class="subtitle">交錯、競態、鎖、死鎖,以及作為裁判的資料庫</p>
+  <p class="meta">AI 輔助軟體開發 · 第 1 學期,第 12 周</p>
+  <aside class="notes">本模組是專案 2 的直接基礎,專案 2 是一個絕不能重複預訂的票務服務。併發缺陷是 AI 生成缺陷中最危險的一類,因為它們能通過測試,而且逐行看起來都是正確的。</aside>
+</section>
+
+<section>
+  <h2>我們在哪裡</h2>
+  <div class="pipeline">
+    <div><b>09</b><small>程式執行</small></div>
+    <div><b>10</b><small>作業系統</small></div>
+    <div class="on"><b>11</b><small>併發</small></div>
+    <div><b>12</b><small>網路</small></div>
+  </div>
+  <div class="cols" style="margin-top:24px">
+    <ol class="smaller">
+      <li>併發與並行</li>
+      <li>交錯:心智模型</li>
+      <li>競態條件的模式</li>
+      <li>原子性與鎖</li>
+      <li>死鎖、活鎖、飢餓</li>
+      <li>更安全的模式:不要共享可變狀態</li>
+      <li>Python:GIL、執行緒、程序、asyncio</li>
+      <li>跨程序和跨機器的競態</li>
+      <li>測試競態</li>
+    </ol>
+    <div class="callout smaller">終端演示顯示的是在 14 核 Mac 上用 Python 3.12 執行本模組實驗指令碼和小型配套指令碼得到的<b>真實輸出</b>。交錯圖是通過<b>模擬</b>這些步驟<b>生成</b>的,而不是手繪的。</div>
+  </div>
+</section>
+
+<section>
+  <h2>為什麼重要:最後一張票</h2>
+  <div id="seq-ticket"></div>
+  <aside class="notes">兩個請求在任何一方寫入之前都檢查了可用性。兩者都成功了。處理器的每一行都是正確的;缺陷出在兩次執行如何交錯。給初學者的術語:請求 = 要求程式做某件事的訊息;處理器(handler)= 處理請求的函式;併發 = 在重疊的時間內同時有多件事在進行;競態(race)= 結果取決於確切的時序。</aside>
+</section>
+
+<section>
+  <h2>為什麼併發缺陷是最危險的 AI 缺陷</h2>
+  <div class="cols c3">
+    <div class="card fragment"><h4>1. 它們能通過測試</h4>競態可能在 10,000 次執行中才出現一次。單元測試對每條路徑只單獨執行一次。</div>
+    <div class="card fragment"><h4>2. 每一行看起來都對</h4>缺陷不在任何一行裡。它在於<i>不同</i>執行的各行如何交錯。</div>
+    <div class="card fragment"><h4>3. AI 寫的是順序程式碼</h4>“預訂座位”→ <i>檢查是否可用 → 標記為已預訂</i>。只要兩個請求同時執行,這就是教科書式的競態,而每臺 Web 伺服器都是這樣執行的。</div>
+  </div>
+  <aside class="notes">給初學者的術語:Web 伺服器 = 通過網路回應瀏覽器和其他程式請求的程式;單元測試 = 對一小段程式碼的自動檢查(模組 05);交錯(interleave)= 多個執行的步驟以某種順序混合在一起。</aside>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks smaller">
+    <li><b>區分</b>併發與並行;執行緒、程序、非同步任務</li>
+    <li>通過對交錯的推理<b>識別</b>競態(丟失更新、先檢查後執行、讀-改-寫)</li>
+    <li><b>解釋</b>原子性,並正確使用鎖</li>
+    <li><b>解釋</b>死鎖的四個條件;用鎖順序和超時預防死鎖</li>
+    <li><b>應用</b>不可變性、限定和有界佇列</li>
+    <li><b>選擇</b>執行緒、程序或 <code>asyncio</code>,並清楚 GIL 能做什麼、不能做什麼</li>
+    <li>用資料庫原子性<b>修復</b>跨程序競態</li>
+    <li><b>設計</b>能可靠暴露競態的測試</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1 -->
+<section class="section-slide">
+  <h2>1 · 併發與並行</h2>
+  <p>同時應對許多事情,與同時做許多事情</p>
+</section>
+
+<section>
+  <h2>同樣的三個任務,一個核心對兩個核心</h2>
+  <div id="cells-par"></div>
+  <aside class="notes">併發關乎結構:多個任務在同一時間段內處於進行中。並行關乎速度:任務在同一時刻執行。在一個核心上處理 1,000 個開啟連線的 Web 伺服器是併發的,但不是並行的。兩者都可能產生競態,因為問題出在交錯,而不是同時發生。給初學者的術語:核心 = CPU 的一個獨立處理單元;任務 = 一個工作單元;併發 = 結構(許多工在進行中),並行 = 速度(許多工在同一時刻執行)。</aside>
+</section>
+
+<section>
+  <h2>程序、執行緒和非同步任務</h2>
+  <div class="cols w60">
+    <div id="graph-units"></div>
+    <table class="tiny">
+      <tr><th>單元</th><th>記憶體</th><th>切換開銷</th><th>典型用途</th></tr>
+      <tr><td><b>程序</b></td><td>獨立(相互隔離)</td><td>最高</td><td>隔離;Python 中真正的並行;Web worker</td></tr>
+      <tr><td><b>執行緒</b></td><td>程序內共享</td><td>中等</td><td>併發 I/O;在大多數語言中用於並行 CPU 工作</td></tr>
+      <tr><td><b>非同步任務</b></td><td>共享;協作式,一個執行緒</td><td>最低</td><td>數千個併發網路操作</td></tr>
+    </table>
+  </div>
+  <p class="smaller"><b>共享記憶體讓執行緒既有用又危險。</b></p>
+  <aside class="notes">給初學者的術語:程序 = 擁有私有記憶體的正在執行的程式(模組 10);執行緒 = 共享其所屬程序記憶體的執行線;非同步任務 = 可以暫停並讓其他任務在單個執行緒上執行的函式;切換開銷 = 在它們之間切換的額外代價;“Web worker”= Web 伺服器程序的多個副本。</aside>
+</section>
+
+<!-- ============================================================ 2 -->
+<section class="section-slide">
+  <h2>2 · 交錯</h2>
+  <p>“如果另一個執行緒<i>恰好在這裡</i>執行會怎樣?”</p>
+</section>
+
+<section>
+  <h2><code>count += 1</code> 不是一個步驟</h2>
+  <div class="cols w60">
+    <div id="term-dis"></div>
+    <div class="smaller">
+      <p>Python 把它編譯成<b>獨立的位元組碼</b>:載入、相加、儲存。CPU 用暫存器做同樣的事。</p>
+      <ol class="tight">
+        <li><b>讀取</b> count → 一個臨時變數</li>
+        <li>給臨時變數<b>加</b> 1</li>
+        <li>把臨時變數<b>寫回</b> count</li>
+      </ol>
+      <p>排程器可以在<b>任意兩個步驟之間</b>切換執行緒。</p>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:位元組碼 = Python 執行的緊湊指令(模組 09);暫存器 = CPU 內部很小的暫存槽;排程器 = 作業系統中決定哪個執行緒執行的部分,可以在任意時刻暫停某個執行緒。</aside>
+</section>
+
+<section>
+  <h2>丟失更新</h2>
+  <div id="seq-lost"></div>
+  <aside class="notes">兩個執行緒在任何一方寫入之前都讀到了 0。各自算出 1 並寫入 1。兩次自增,最終值卻是 1。沒有任何崩潰;資料就是錯了。給初學者的術語:“丟失更新”= 兩個寫入者相互覆蓋,導致一次修改消失;執行緒 A 和 B 是兩個執行緒;“read count (0)”表示該執行緒複製了當前值。</aside>
+</section>
+
+<section>
+  <h2>兩次自增的全部 20 種交錯</h2>
+  <div id="cells-enum"></div>
+  <aside class="notes">生成而來:程式碼枚舉了把 A 的三個步驟與 B 的三個步驟合併的每一種方式(C(6,3) = 20),模擬每一種,並統計最終的 count。只有兩種序列順序給出正確答案。請指出“相加”是區域性操作,所以關鍵在於一個執行緒的寫入是否先於另一個執行緒的讀取。給初學者的術語:交錯 = 兩個執行緒的步驟被混合的某一種特定順序;C(6,3) = 20 是從 6 個位置中選出哪 3 個屬於執行緒 A 的方法數;“序列”= 一個執行緒完全在另一個之前執行。</aside>
+</section>
+
+<section>
+  <h2>練習 1★:最低能到多少?</h2>
+  <p class="smaller">兩個執行緒各自對共享的 <code>x = 0</code> 執行 <code>x = x + 1</code> <i>n</i> 次。最大值是 2<i>n</i>。對任意 <i>n</i>,最小值都是 <b>2</b>。下面是這個排程,以 <i>n</i> = 3 模擬:</p>
+  <div id="cells-min2"></div>
+  <aside class="notes">訣竅:A 讀到 0 然後停住。B 完成 n−1 次完整的自增。A 寫入 1,抹掉 B 的全部工作。B 讀到這個 1 然後停住。A 完成它剩餘的 n−1 次自增。B 寫入 1+1 = 2,抹掉 A 之後的全部工作。最後一幀上的直方圖來自對 12 個步驟(讀和寫;加法已併入寫)的全部 924 種交錯的列舉。</aside>
+</section>
+
+<section>
+  <h2>你無法靠測試穿越所有交錯</h2>
+  <div class="cols w60">
+    <div id="plot-interleave"></div>
+    <div class="smaller">
+      <p>兩個執行緒各有 <i>k</i> 個步驟,共有 $\binom{2k}{k}$ 種交錯方式:</p>
+      <table class="tiny">
+        <tr><th><i>k</i></th><td>1</td><td>2</td><td>3</td><td>5</td><td>10</td></tr>
+        <tr><th>交錯數</th><td>2</td><td>6</td><td>20</td><td>252</td><td>184,756</td></tr>
+      </table>
+      <p>三個執行緒:$\frac{(3k)!}{(k!)^3}$。真實的處理器有數千個步驟。</p>
+      <p>把程式碼執行幾次只能取樣到少數幾種交錯,通常還是同樣那些“友好”的。這就是我們要<b>推理</b>,並使用讓壞的交錯<b>更容易出現</b>的工具的原因。</p>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:k = 每個執行緒的步驟數;該公式計算步驟的排列順序數;“處理器”= 為一個請求服務的函式。</aside>
+</section>
+
+<section>
+  <h2>演示:藏起來的競態</h2>
+  <div id="term-counter" class="tall-term"></div>
+  <aside class="notes">在 CPython 3.12 上用 sys.setswitchinterval(1e-6) 的真實執行。迴圈中的 count += 1 碰巧每次都給出了正確答案:在 3.12 中,執行緒只在某些點切換,例如函式呼叫和迴圈回跳處。在讀和寫之間加上一次函式呼叫,一半的自增就消失了。缺陷一直都在。自由執行緒的 Python 3.13+ 會讓第一個版本同樣失敗。給初學者的術語:CPython = 標準的 Python;sys.setswitchinterval 控制執行緒可以多頻繁地被切換;回跳(back-edge)= 跳回迴圈起點;自由執行緒(free-threaded)= 沒有 GIL 的 Python 構建版本(第 36 頁幻燈片)。</aside>
+</section>
+
+<!-- ============================================================ 3 -->
+<section class="section-slide">
+  <h2>3 · 競態條件的模式</h2>
+  <p>取決於時序的正確性</p>
+</section>
+
+<section>
+  <h2>三種模式涵蓋了大多數真實缺陷</h2>
+  <div class="cols c3">
+    <div class="card"><h4>讀-改-寫</h4>
+      <code class="tiny">counter += 1</code><br><code class="tiny">balance = balance - amt</code><br><code class="tiny">cache[k] = cache.get(k, 0) + 1</code><br><br><span class="smaller">丟失更新。</span></div>
+    <div class="card"><h4>先檢查後執行</h4>
+      <code class="tiny">if seat.available: book()</code><br><code class="tiny">if not exists(p): create(p)</code><br><code class="tiny">if user not taken: insert</code><br><br><span class="smaller">等你執行時,檢查結果已經過時。</span></div>
+    <div class="card"><h4>先發布後初始化</h4>
+      <span class="smaller">另一個執行緒在物件完全設定好之前就看到了它:一個只構建了一半的配置,或一個在值存入之前就被標記為就緒的快取條目。</span></div>
+  </div>
+  <aside class="notes">給初學者的術語:讀-改-寫 = 讀取一個值,計算出新值,再寫回去;先檢查後執行 = 先測試一個條件,然後把它當作仍然成立來行動;快取 = 為了快速複用而儲存的結果;初始化 = 在使用前把物件設定好。</aside>
+</section>
+
+<section>
+  <h2>先檢查後執行:兩次取款</h2>
+  <div id="seq-withdraw"></div>
+</section>
+
+<section>
+  <h2>演示:<code>lab/bank_race.py</code></h2>
+  <div class="cols w60">
+    <div id="term-bank" class="tall-term"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+def withdraw(account, amount):
+    if account.balance >= amount:   # 檢查
+        time.sleep(RACE_WINDOW)     # 其他程式碼在這裡執行
+        account.balance -= amount   # 執行
+        return True
+    return False
+</code></pre>
+      <p>50 個執行緒(由 <code>Barrier</code> 一起啟動),每個取 $10,賬戶有 $100。正確結果:恰好 10 次成功,餘額為 0。</p>
+    </div>
+  </div>
+  <aside class="notes">真實執行。在 1 毫秒的視窗下,50 個執行緒在任何人扣款之前都通過了檢查:每次餘額都是 −400。當 RACE_WINDOW = 0 時,缺陷變成時有時無(五次執行中有一次看起來正常),這更糟:它能通過 CI,卻在生產環境失敗。給初學者的術語:Barrier = 讓執行緒等待直到全部到達的工具,這樣它們就能一起啟動;time.sleep = 暫停執行緒;RACE_WINDOW = 用來放大缺陷的人為延遲;CI = 持續整合,自動化測試系統(模組 20);生產環境(production)= 線上系統。</aside>
+</section>
+
+<section>
+  <h2>TOCTOU:檢查時刻到使用時刻</h2>
+  <div class="cols">
+    <div id="seq-toctou"></div>
+    <div class="smaller">
+<pre><code class="language-python" data-trim>
+# 競態:兩個程序可能都看到“不存在”
+if not os.path.exists("report.lock"):
+    open("report.lock", "w").write(my_pid)
+
+# 原子:作業系統在一步內完成檢查和建立
+open("report.lock", "x")   # O_CREAT | O_EXCL
+</code></pre>
+      <div id="term-excl"></div>
+      <p class="tiny muted">安全領域有同樣的形態:檢查路徑的許可權,然後攻擊者在你開啟它之前換入一個符號連結。</p>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:TOCTOU = 檢查時刻到使用時刻(time of check to time of use);PID = 程序 ID;符號連結 = 指向另一個檔案的檔案;許可權 = 誰可以讀或寫某個檔案(模組 10);open(..., 'x') 僅當檔案不存在時才建立它,且只用一個原子步驟。</aside>
+</section>
+
+<!-- ============================================================ 4 -->
+<section class="section-slide">
+  <h2>4 · 原子性與鎖</h2>
+  <p>讓一段步驟序列不可能被觀察到做到一半的狀態</p>
+</section>
+
+<section>
+  <h2>互斥鎖讓臨界區序列化</h2>
+  <div id="seq-mutex"></div>
+  <aside class="notes">同一時刻只有一個執行緒能持有鎖。B 的 acquire 會阻塞,直到 A 釋放。因此 B 讀到的是 1,而不是 0。代價:B 等待了。鎖以吞吐量換取正確性。給初學者的術語:互斥鎖(mutex)= 互斥(mutual exclusion)的縮寫,鎖的另一個名字;acquire = 獲取鎖(如果有人持有就等待);release = 歸還鎖;臨界區 = 受保護的程式碼;序列化(serialize)= 迫使步驟一個接一個地發生。</aside>
+</section>
+
+<section>
+  <h2>使用鎖的四條規則</h2>
+  <div class="cols">
+    <div>
+<pre><code class="language-python" data-trim>
+lock = threading.Lock()
+
+def withdraw(account, amount):
+    with lock:                    # 檢查和執行都在鎖內
+        if account.balance >= amount:
+            account.balance -= amount
+            return True
+        return False              # 即使發生異常也會釋放
+</code></pre>
+      <div id="term-bankfix"></div>
+    </div>
+    <ol class="smaller">
+      <li><b>每一次訪問</b>,包括讀取,都持有<b>同一把</b>鎖。一條未受保護的路徑就會破壞一切。</li>
+      <li><b>檢查和執行在同一個臨界區內。</b>分開加鎖沒有用。</li>
+      <li><b>保持臨界區簡短。</b>只要能避免,就不要在持有鎖時進行網路呼叫或 sleep。</li>
+      <li><b>使用 <code>with lock:</code></b>,這樣發生異常時鎖也會被釋放。</li>
+    </ol>
+  </div>
+  <aside class="notes">給初學者的術語:with lock: = 在縮排的程式碼塊內持有鎖,並在之後釋放,即使發生錯誤也是如此;threading.Lock 是 Python 的鎖;異常 = 執行期間丟擲的錯誤。</aside>
+</section>
+
+<section>
+  <h2>找出缺陷</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+lock = threading.Lock()
+
+def withdraw(acct, amt):
+    with lock:
+        ok = acct.balance >= amt
+    if ok:
+        with lock:
+            acct.balance -= amt
+    return ok
+</code></pre>
+    <div class="smaller">
+      <p class="fragment">每一次訪問都持有鎖……但<b>檢查和執行位於不同的臨界區</b>。</p>
+      <p class="fragment">在兩者之間,另一個執行緒可以拿到鎖,通過同樣的檢查,並取款。它仍然是先檢查後執行,只是現在多了額外開銷。</p>
+      <p class="fragment callout ai">這是 AI 常見的“修復”:模型在每一行觸及共享狀態的程式碼周圍加鎖,而競態依然存在。</p>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:“臨界區”= 受保護的程式碼塊;缺陷在於鎖在檢查和執行之間被釋放了。</aside>
+</section>
+
+<section>
+  <h2>鎖的粒度:一把大鎖與許多小鎖</h2>
+  <div id="cells-grain"></div>
+  <aside class="notes">生成的時間線。三筆轉賬:T1(a→b)、T2(c→d)、T3(b→c),每筆需要 2 個時間單位的工作。使用全域性鎖時,一切被序列化:共 6 個單位。使用每賬戶一把鎖時,T1 和 T2 並行執行;T3 需要 b 和 c,所以要等待。細粒度鎖的代價:你現在同時持有兩把鎖,這會引來死鎖(下一節)。給初學者的術語:粒度 = 每把鎖覆蓋的範圍;全域性鎖 = 一把鎖管所有;每賬戶鎖 = 每個賬戶一把鎖;時間線 = 顯示誰在何時工作的圖表;並行 = 在同一時刻。</aside>
+</section>
+
+<!-- ============================================================ 5 -->
+<section class="section-slide">
+  <h2>5 · 死鎖、活鎖、飢餓</h2>
+  <p>當每個執行緒都在等待另一個執行緒時</p>
+</section>
+
+<section>
+  <h2>方向相反的轉賬:等待環</h2>
+  <div class="cols w40">
+<pre><code class="language-python" data-trim>
+def transfer(src, dst, amount):
+    with src.lock:
+        with dst.lock:
+            src.balance -= amount
+            dst.balance += amount
+
+# Thread 1: transfer(x, y, 1)
+# Thread 2: transfer(y, x, 1)
+</code></pre>
+    <div id="graph-deadlock"></div>
+  </div>
+  <aside class="notes">給初學者的術語:等待環 = A 等待 B 而 B 又在等待 A;src/dst = 源賬戶和目標賬戶;死鎖 = 誰都無法繼續。</aside>
+</section>
+
+<section>
+  <h2>演示:<code>lab/deadlock.py</code>,然後是鎖順序</h2>
+  <div id="term-deadlock" class="tall-term"></div>
+  <aside class="notes">真實執行。有缺陷的版本會掛起;指令碼的看門狗對每個執行緒以 5 秒超時執行 join,所以大約 10 秒後報告。在真實服務中沒有任何東西會報告:請求只是掛起,執行緒不斷堆積。修復後的版本按 id 對兩個賬戶排序,並始終先鎖 id 較小的那個;20 次執行全部完成,總餘額保持不變。給初學者的術語:看門狗(watchdog)= 檢測程式卡住的計時器;join(timeout) = 最多等待那麼長時間讓執行緒結束;按 id 排序使每個執行緒採用相同的加鎖順序。</aside>
+</section>
+
+<section>
+  <h2>四個 Coffman 條件:打破任意一個</h2>
+  <table class="smaller">
+    <tr><th>條件</th><th>含義</th><th>如何打破</th></tr>
+    <tr><td>互斥</td><td>資源被獨佔持有</td><td>無鎖或不可變資料(很少可行)</td></tr>
+    <tr><td>持有並等待</td><td>持有一個資源的同時等待另一個</td><td>一次性獲取全部;<code>acquire(timeout=1)</code>、釋放、退避、重試</td></tr>
+    <tr><td>不可搶佔</td><td>資源不能被奪走</td><td>超時;資料庫會中止一個被選中的事務</td></tr>
+    <tr><td>迴圈等待</td><td>一個執行緒環,每個執行緒都在等待下一個</td><td><b>鎖順序</b>:始終按全域性順序獲取(例如按 id)</td></tr>
+  </table>
+  <p class="smaller fragment">資料庫會替你檢測死鎖:Postgres 會以 <code>deadlock detected</code> 中止其中一個事務。你的程式碼必須準備好<b>重試</b>它。</p>
+  <aside class="notes">給初學者的術語:Coffman 條件 = 死鎖要求同時成立的四件事;搶佔(preemption)= 強行奪走資源;事務 = 一組要麼一起成功要麼一起失敗的資料庫語句;Postgres = 一種流行的資料庫;無鎖(lock-free)= 避免使用鎖的設計。</aside>
+</section>
+
+<section>
+  <h2>鎖順序打破了環</h2>
+  <div id="seq-order"></div>
+<pre><code class="language-python" data-trim>
+first, second = sorted([src, dst], key=lambda acct: acct.id)
+</code></pre>
+  <aside class="notes">給初學者的術語:sorted(..., key=lambda ...) 按 id 對兩個賬戶排序;lambda = 一個沒有名字的極小函式。</aside>
+</section>
+
+<section>
+  <h2>活鎖與飢餓</h2>
+  <div class="cols">
+    <div class="card"><h4>活鎖</h4>執行緒不斷對彼此做出反應卻沒有任何進展,就像走廊裡兩個人一再朝同一個方向讓路。常見於樸素的“釋放後立即重試”。<br><br><b>修復:</b>隨機化退避(抖動)。</div>
+    <div class="card"><h4>飢餓</h4>某個執行緒始終得不到資源,因為其他執行緒一直獲勝:低優先順序的作業排在源源不斷的高優先順序作業後面,或者讀者優先的鎖遇到不斷出現的讀者。<br><br><b>修復:</b>公平鎖或佇列,有界的優先順序。</div>
+  </div>
+  <aside class="notes">給初學者的術語:退避(backoff)= 重試前先等待;抖動(jitter)= 隨機的額外等待,避免重試者再次碰撞;公平鎖 = 按到達順序服務等待者。</aside>
+</section>
+
+<!-- ============================================================ 6 -->
+<section class="section-slide">
+  <h2>6 · 更安全的模式</h2>
+  <p>最好的鎖就是你不需要的那把</p>
+</section>
+
+<section>
+  <h2>不要共享可變狀態</h2>
+  <div class="cols c3">
+    <div class="card"><h4>不可變性</h4>永不改變的資料可以自由共享。<code>@dataclass(frozen=True)</code>、元組。“更新”= 構建一個新物件。</div>
+    <div class="card"><h4>限定</h4>每一份狀態恰好歸一個執行緒或任務所有。其他執行緒去請求所有者。</div>
+    <div class="card"><h4>訊息傳遞</h4>執行緒通過執行緒安全的<b>佇列</b>傳送工作,而不是共享物件。“通過通訊來共享記憶體。”</div>
+  </div>
+  <aside class="notes">給初學者的術語:可變(mutable)= 建立後可以被修改;不可變(immutable)= 不可以;@dataclass(frozen=True) = 欄位不能改變的 Python 類;元組 = 固定的列表;限定(confinement)= 狀態歸一個執行緒所有;佇列 = 先進先出的等待佇列,可以安全地線上程之間共享。</aside>
+</section>
+
+<section>
+  <h2>使用有界佇列的生產者 / 消費者</h2>
+  <div id="graph-pc"></div>
+  <aside class="notes">有界佇列提供背壓:快速的生產者在佇列滿時會阻塞,而不是耗盡記憶體。有多個消費者時,每個消費者傳送一個哨兵值(None)。給初學者的術語:生產者 = 建立工作項;消費者 = 處理它們;有界 = 有最大長度;背壓(backpressure)= 滿的佇列迫使快的一方放慢;哨兵值(sentinel)= 表示“沒有更多工作”的標記值(None)。</aside>
+</section>
+
+<section>
+  <h2>演示:背壓</h2>
+  <div class="cols w60">
+    <div id="term-pc" class="tall-term"></div>
+<pre><code class="language-python" data-trim>
+jobs = queue.Queue(maxsize=3)
+
+def producer():
+    for i in range(1, 7):
+        jobs.put(i)        # 佇列滿時阻塞
+    jobs.put(None)         # sentinel
+
+def consumer():
+    while (item := jobs.get()) is not None:
+        time.sleep(0.5)    # 慢速工作
+</code></pre>
+  </div>
+  <aside class="notes">給初學者的術語:jobs.put 新增一個專案,如果佇列已滿則阻塞;jobs.get 取出一個;:= 運算子在一個表示式中完成賦值並測試。</aside>
+</section>
+
+<!-- ============================================================ 7 -->
+<section class="section-slide">
+  <h2>7 · Python:GIL、執行緒、程序、asyncio</h2>
+  <p>為工作負載選擇合適的工具</p>
+</section>
+
+<section>
+  <h2>全域性直譯器鎖</h2>
+  <div id="cells-gil"></div>
+  <aside class="notes">生成的時間線。CPython 同一時刻只允許一個執行緒執行 Python 位元組碼。CPU 密集型執行緒輪流持有 GIL,所以沒有加速。I/O 密集型執行緒在等待時釋放 GIL,所以它們的等待可以重疊。而且 GIL 並不會讓你的程式碼執行緒安全:切換仍然會發生在位元組碼之間。給初學者的術語:GIL = 全域性直譯器鎖,CPython 內部的一把鎖,使同一時刻只有一個執行緒執行 Python 位元組碼;CPU 密集型 = 受計算速度限制;I/O 密集型 = 大部分時間在等待網路或磁碟;執行緒安全 = 可供多個執行緒同時安全使用。</aside>
+</section>
+
+<section>
+  <h2>演示:執行緒與程序,實測對比</h2>
+  <div class="cols w60">
+    <div id="term-gil"></div>
+    <ul class="smaller">
+      <li><b>CPU 密集型純 Python:</b>執行緒 ≈ 順序執行。程序:快 3.2 倍(4 個 worker,減去啟動開銷)。</li>
+      <li><b>I/O 密集型:</b>執行緒約快 4 倍,因為在 sleep 或等待網路時會釋放 GIL。</li>
+      <li>NumPy 和許多 C 擴充套件會釋放 GIL,所以執行緒在那裡可以起作用。</li>
+      <li>Python 3.13+ 有實驗性的<b>自由執行緒</b>構建版本。那些“一直都能正常工作”的程式碼裡的競態可能開始出現。</li>
+    </ul>
+  </div>
+  <aside class="notes">給初學者的術語:純 Python = 不呼叫 C 庫的程式碼;ProcessPool = 一組工作程序;NumPy = 快速的數值庫;C 擴充套件 = 用 C 編寫的模組;加速比 = 快了多少倍。</aside>
+</section>
+
+<section>
+  <h2>執行緒、程序與非同步</h2>
+  <table class="tiny">
+    <tr><th></th><th>執行緒</th><th>程序</th><th>asyncio 任務</th></tr>
+    <tr><td><b>誰來切換?</b></td><td>作業系統,在任意時刻(搶佔式)</td><td>作業系統</td><td>你自己,在每個 <code>await</code> 處(協作式)</td></tr>
+    <tr><td><b>共享記憶體?</b></td><td>是,全部共享</td><td>否:用 pickle 傳遞資料</td><td>是,在一個執行緒上</td></tr>
+    <tr><td><b>競態發生在哪裡</b></td><td>任意兩個位元組碼之間</td><td>共享檔案、資料庫、外部狀態上</td><td>跨 <code>await</code> 點</td></tr>
+    <tr><td><b>Python 中的 CPU 並行</b></td><td>否(GIL)</td><td>是</td><td>否</td></tr>
+    <tr><td><b>每個單元的開銷</b></td><td>約 MB 級的棧;數千個沒問題</td><td>數十 MB;數十個沒問題</td><td>約 KB;數十萬個沒問題</td></tr>
+    <tr><td><b>主要風險</b></td><td>資料競爭、死鎖</td><td>啟動開銷、記憶體</td><td>一次阻塞呼叫就會凍結一切</td></tr>
+    <tr><td><b>適用於</b></td><td>少量阻塞 I/O 呼叫;同步庫</td><td>CPU 密集型工作;隔離</td><td>許多併發網路呼叫</td></tr>
+  </table>
+  <aside class="notes">給初學者的術語:搶佔式 = 作業系統可以在任意時刻暫停你;協作式 = 你自願暫停;await = 表示“我在等待;讓別人先執行”的標記;pickle = Python 把物件轉換成位元組以便傳送給另一個程序的方式;棧 = 為每個執行緒保留的記憶體(模組 09);同步(sync)= 非非同步。</aside>
+</section>
+
+<section>
+  <h2>事件迴圈:一個執行緒,多個任務</h2>
+  <div id="cells-loop"></div>
+  <aside class="notes">通過模擬一個很小的事件迴圈生成。每個任務執行一個單位,等待 I/O 幾個單位,然後再次執行。任務在等待時,迴圈會執行任何已就緒的任務。最後一幀把總時間與依次執行三個請求的時間作對比。迴圈只在 await 處切換,所以兩次 await 之間的程式碼在執行時不會被打斷。給初學者的術語:事件迴圈 = asyncio 內部挑選下一個就緒任務的排程器;await = 暫停直到所等待的東西就緒;I/O = 輸入/輸出,即等待網路或磁碟。</aside>
+</section>
+
+<section>
+  <h2>演示:永遠不要阻塞事件迴圈</h2>
+  <div class="cols w60">
+    <div id="term-aio"></div>
+<pre><code class="language-python" data-trim>
+async def good(i):
+    await asyncio.sleep(1)     # 把控制權交給事件迴圈
+
+async def bad(i):
+    time.sleep(1)              # 阻塞事件迴圈
+
+await asyncio.gather(*(f(i) for i in range(10)))
+</code></pre>
+  </div>
+  <p class="smaller"><code>async def</code> 內的阻塞呼叫:<code>time.sleep</code>、<code>requests.get</code>、同步的資料庫驅動、繁重的 CPU 迴圈。其中任何一個都會凍結該 worker 上的<b>每一個</b>請求。修復:使用非同步庫(<code>httpx.AsyncClient</code>),或 <code>await asyncio.to_thread(fn)</code>。</p>
+  <aside class="notes">給初學者的術語:asyncio.gather 把多個協程一起執行;time.sleep 會阻塞整個執行緒,asyncio.sleep 只暫停那個任務;requests = 同步的 HTTP 庫;HTTP 客戶端 = 發起網路請求的程式碼(模組 12);to_thread 在單獨的執行緒上執行阻塞函式。</aside>
+</section>
+
+<section>
+  <h2>演示:非同步競態發生在 <code>await</code> 之間</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+seats = {"A1": "available"}
+
+async def book(user):
+    if seats["A1"] == "available":       # 檢查
+        await db_roundtrip()             # 其他程式碼在這裡執行
+        seats["A1"] = f"booked by {user}"   # 執行
+        return f"{user}: success"
+    return f"{user}: sold out"
+
+await asyncio.gather(book("alice"), book("bob"))
+</code></pre>
+    <div id="term-await"></div>
+  </div>
+  <p class="smaller">沒有執行緒,沒有 GIL 的把戲:一個單執行緒程式也重複預訂了。每個 <code>await</code> 都是其他任務得以執行的地方。</p>
+  <aside class="notes">給初學者的術語:協程 = 非同步函式;db_roundtrip = 對資料庫的一次請求和應答;sold out = 檢查失敗(已售罄)。</aside>
+</section>
+
+<section>
+  <h2>選擇併發工具</h2>
+  <table class="smaller">
+    <tr><th>工作負載</th><th>Python 的選擇</th></tr>
+    <tr><td>許多併發網路呼叫(2,000 次下載)</td><td><code>asyncio</code>,如果庫是同步的則用執行緒池</td></tr>
+    <tr><td>少量並行的阻塞 I/O 呼叫</td><td><code>ThreadPoolExecutor</code></td></tr>
+    <tr><td>CPU 密集型純 Python(校驗和、解析)</td><td><code>ProcessPoolExecutor</code> / 多程序</td></tr>
+    <tr><td>Web 伺服器</td><td>多個 worker <b>程序</b>,每個程序內使用執行緒或事件迴圈</td></tr>
+  </table>
+  <div class="callout warn smaller">最後一行對專案 2 最重要:你的服務以<b>多個程序</b>執行,通常還在<b>多臺機器</b>上。</div>
+  <aside class="notes">給初學者的術語:ThreadPoolExecutor = 可複用的一組工作執行緒;ProcessPoolExecutor = 可複用的一組工作程序;校驗和(checksum)= 根據資料計算出來、用於檢測變化的數字。</aside>
+</section>
+
+<!-- ============================================================ 8 -->
+<section class="section-slide">
+  <h2>8 · 跨程序和跨機器的競態</h2>
+  <p>Web 服務中最重要的那些</p>
+</section>
+
+<section>
+  <h2>你的記憶體鎖只保護一個程序</h2>
+  <div id="graph-multi"></div>
+  <aside class="notes">給初學者的術語:記憶體鎖 = 只存在於某一個程序記憶體中的鎖,所以其他程序看不到它;機器 = 一臺獨立的伺服器計算機。</aside>
+</section>
+
+<section>
+  <h2>演示:8 個程序,1 個座位,3 種策略</h2>
+  <div id="term-sql" class="tall-term"></div>
+  <aside class="notes">針對 SQLite 的真實執行:8 個程序由 multiprocessing 的 Barrier 一起啟動,並帶有 10 毫秒的放大視窗。樸素的 ORM 風格處理器:一個座位得到 8 次“成功”。加上 threading.Lock 毫無改變,因為每個程序都有自己的鎖。一條條件 UPDATE:每次執行恰好 1 次成功。給初學者的術語:SQLite = 基於檔案的小型資料庫;multiprocessing = Python 中用於多程序的模組;ORM = 讓你把資料庫行當作 Python 物件來處理的庫;UPDATE = 修改行的 SQL 語句。</aside>
+</section>
+
+<section>
+  <h2>修復:讓檢查和執行合併為一條語句</h2>
+  <div class="cols w60">
+    <div id="seq-cond"></div>
+<pre><code class="language-sql" data-trim>
+UPDATE seats
+SET status = 'booked', booked_by = :user
+WHERE id = :seat_id AND status = 'available';
+-- rowcount 為 1:你搶到了。為 0:別人搶到了。
+</code></pre>
+  </div>
+  <aside class="notes">給初學者的術語:SQL = 資料庫能理解的語言;UPDATE 修改行;SET 指明要改什麼;WHERE 選出哪些行;rowcount = 被修改的行數。</aside>
+</section>
+
+<section>
+  <h2>用於原子性的資料庫工具</h2>
+  <table class="tiny">
+    <tr><th>工具</th><th>SQL</th><th>適用場景</th></tr>
+    <tr><td><b>條件更新</b></td><td><code>UPDATE … WHERE id = ? AND status = 'available'</code></td><td>認領單獨一行(座位、作業、優惠券)</td></tr>
+    <tr><td><b>唯一性約束</b></td><td><code>CREATE UNIQUE INDEX … ON bookings(event_id, seat_id)</code></td><td>“至多一個”規則;失敗者的 INSERT 會失敗</td></tr>
+    <tr><td><b>原子自增</b></td><td><code>UPDATE counters SET n = n + 1 WHERE id = ?</code></td><td>計數器、庫存量。絕不要在應用程式碼中先讀後寫。</td></tr>
+    <tr><td><b>事務中的行鎖</b></td><td><code>SELECT … FOR UPDATE</code> 然後 UPDATE、COMMIT</td><td>對一行的多步邏輯(SQLite 不支援)</td></tr>
+    <tr><td><b>樂觀併發</b></td><td><code>UPDATE … WHERE id = ? AND version = ?</code></td><td>競爭少;可能發生衝突的編輯</td></tr>
+    <tr><td><b>冪等鍵</b></td><td>請求鍵上的唯一索引</td><td>重試和重複點選(模組 16)</td></tr>
+  </table>
+  <p class="smaller"><b>經驗法則:</b>如果正確性取決於跨請求共享的狀態,就必須由資料庫(或其他單一權威)以原子方式來強制保證。應用層的檢查是為了給出友好的錯誤資訊。</p>
+  <aside class="notes">給初學者的術語:唯一性約束 = 拒絕重複值的資料庫規則;索引 = 資料庫維護的查詢結構;INSERT = 新增一行;SELECT ... FOR UPDATE = 讀取一行並鎖定它直到事務結束;COMMIT = 使之永久生效;樂觀併發 = 假定沒有衝突,事後用版本號檢測;冪等鍵 = 使重複的請求只算一次的 ID。</aside>
+</section>
+
+<section>
+  <h2>樂觀併發:先檢測,再重試</h2>
+  <div id="seq-optimistic"></div>
+  <aside class="notes">使用者在思考時不持有任何鎖。每個寫入者都表示“僅當自我讀取版本 7 之後沒有人修改過它”。失敗者得到 0 行,必須重新載入並重試,或者顯示衝突。適合衝突很少的情況。給初學者的術語:版本 = 每次修改都會遞增的數字;“重新載入並重試”= 讀取最新的行再試一次。</aside>
+</section>
+
+<!-- ============================================================ 9 -->
+<section class="section-slide">
+  <h2>9 · 測試競態</h2>
+  <p>通過一次什麼也證明不了</p>
+</section>
+
+<section>
+  <h2>要嘗試多少次競態才會出現?</h2>
+  <div class="cols w60">
+    <div id="plot-prob"></div>
+    <div class="smaller">
+      <p>如果每次嘗試命中競態視窗的機率為 <i>p</i>,那麼經過 <i>n</i> 次嘗試:</p>
+      $$P(\text{caught}) = 1 - (1 - p)^n$$
+      <ul class="tight">
+        <li><i>p</i> = 0.1%, <i>n</i> = 100: <b>9.5%</b></li>
+        <li><i>p</i> = 0.1%, <i>n</i> = 5,000: <b>99.3%</b></li>
+        <li><i>p</i> = 0.05%, <i>n</i> = 2,000: <b>63%</b>;要達到 99% 需要 <b>約 9,200</b> 次</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">給初學者的術語:機率 P(caught) = 競態至少出現一次的機會;p = 每次嘗試的機率;n = 嘗試次數。</aside>
+</section>
+
+<section>
+  <h2>真正能找到競態的壓力測試</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+def test_seat_books_exactly_once():
+    N = 50
+    barrier = threading.Barrier(N)        # 一起啟動
+    results = []
+
+    def attempt(i):
+        barrier.wait()
+        results.append(book_seat(1, f"user{i}"))
+
+    run_threads(attempt, N)
+    assert results.count(True) == 1       # 不變數
+    assert db.count_bookings(seat=1) == 1
+</code></pre>
+    <ul class="smaller">
+      <li><b>壓力:</b>許多執行緒或程序衝擊<b>同一個</b>資源</li>
+      <li><b>碰撞:</b>用 <code>Barrier</code> 讓它們一起啟動</li>
+      <li><b>拓寬視窗:</b>在測試構建中於檢查和執行之間注入 sleep;原本萬次一遇變成幾乎每次都出現</li>
+      <li><b>斷言不變數</b>,而不是輸出:你無法預測<i>誰</i>獲勝,但恰好有一個必須獲勝</li>
+      <li><b>正確的層級:</b>向帶多個 worker 的真實伺服器和資料庫傳送併發 HTTP 請求</li>
+      <li><b>工具:</b>ThreadSanitizer、Go 的 <code>-race</code></li>
+    </ul>
+  </div>
+  <aside class="notes">給初學者的術語:assert = 如果這個條件為假就報錯停止;run_threads = 啟動這些執行緒的輔助函式;ThreadSanitizer = 檢測未同步記憶體訪問的工具;Go 的 -race = 內置於 Go 的同樣思路;HTTP 請求 = 傳送給伺服器的訊息。</aside>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>我們略過什麼(以及原因)</h2>
+  <ul class="crosses smaller">
+    <li><b>從原子指令出發實現鎖、訊號量、條件變數。</b>你使用的是庫提供的版本。</li>
+    <li><b>無鎖資料結構、記憶體模型、屏障。</b>屬於專家領域。在評審中對“無鎖”程式碼要抱持深深的懷疑。</li>
+    <li><b>經典謎題</b>(哲學家就餐、睡覺的理髮師),除了它們所說明的死鎖條件之外。</li>
+    <li><b>GPU 程式設計和 SIMD。</b>屬於選修內容。</li>
+    <li><b>分散式共識。</b>在模組 24 中從概念上介紹。</li>
+  </ul>
+  <aside class="notes">給初學者的術語:訊號量(semaphore)= 限制有多少執行緒可以進入的計數器;條件變數 = 等待某件事發生變化的方式;記憶體模型 = 規定一個執行緒的寫入何時對其他執行緒可見的規則;SIMD = 一條指令同時作用於許多資料項;共識(consensus)= 讓多臺機器達成一致(模組 24)。</aside>
+</section>
+
+<section>
+  <h2>AI 在這方面如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>示例</th><th>檢測 / 預防</th></tr>
+    <tr><td>處理器中的先檢查後執行</td><td>通過 ORM 寫 <code>if seat.available: seat.book()</code></td><td>對同一記錄先讀後寫 → 條件更新或約束</td></tr>
+    <tr><td>用程序內鎖保護共享狀態</td><td>用 <code>threading.Lock()</code> 保護資料庫行</td><td>“有多少個程序執行這段程式碼?”</td></tr>
+    <tr><td>讀-改-寫式計數器</td><td><code>obj.count = obj.count + 1; save()</code></td><td><code>SET n = n + 1</code></td></tr>
+    <tr><td>未受保護的讀取;被拆開的臨界區</td><td>寫入加了鎖,讀取沒加;檢查和執行分別加鎖</td><td>每一次訪問都在同一把鎖下</td></tr>
+    <tr><td>不一致的鎖順序</td><td>巢狀的鎖按引數順序獲取</td><td>全域性順序</td></tr>
+    <tr><td>阻塞事件迴圈</td><td>在 <code>async def</code> 中使用 <code>requests.get</code></td><td>在非同步函式中搜索阻塞呼叫</td></tr>
+    <tr><td>無界的佇列和執行緒</td><td>每個請求一個執行緒;不帶 <code>maxsize</code> 的 <code>Queue()</code></td><td>使用執行緒池並設定上限</td></tr>
+    <tr><td>“GIL 讓它安全了”</td><td>聲稱執行緒安全的註釋</td><td>駁回這一說法</td></tr>
+    <tr><td>只有單執行緒測試</td><td>沒有併發測試</td><td>壓力測試 + 不變數</td></tr>
+  </table>
+  <aside class="notes">給初學者的術語:ORM = 物件關係對映器;模組級 = 定義在檔案頂層、被所有程式碼共享;無界 = 沒有上限。</aside>
+</section>
+
+<section>
+  <h2>評審一個 AI 寫的處理器</h2>
+  <div class="cols">
+<pre><code class="language-python" data-trim>
+counts = {}                      # 模組級
+
+@app.post("/seats/{sid}/book")
+async def book(sid: int, user: str):
+    seat = db.get(Seat, sid)
+    if seat.status != "available":
+        raise HTTPException(409)
+    seat.status = "booked"
+    seat.booked_by = user
+    db.commit()
+    counts[user] = counts.get(user, 0) + 1
+    requests.post(NOTIFY_URL, json={"seat": sid})
+    return {"ok": True}
+</code></pre>
+    <ol class="smaller">
+      <li class="fragment">跨程序的<b>先檢查後執行</b>:兩個 worker 都看到“available” → 使用條件 <code>UPDATE … WHERE status='available'</code>,並檢查 rowcount</li>
+      <li class="fragment">對共享字典的<b>讀-改-寫</b>,而且它本來就是每個程序各一份 → 改用資料庫計數器,或者去掉它</li>
+      <li class="fragment"><code>async def</code> 內的<b>阻塞呼叫</b>(<code>requests.post</code>、同步資料庫)會凍結事件迴圈</li>
+      <li class="fragment">沒有冪等性:重試的請求會為同一使用者再次預訂(模組 16)</li>
+      <li class="fragment">這些都沒有任何併發測試</li>
+    </ol>
+  </div>
+  <aside class="notes">給初學者的術語:FastAPI 是一個 Python Web 框架;@app.post 標記處理 POST 請求的函式;409 = HTTP 狀態碼“Conflict”(衝突);commit = 使資料庫的修改永久生效;HTTPException 丟擲一個錯誤響應;rowcount = 被修改的行數;冪等性 = 重複執行與執行一次效果相同。</aside>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>共享的狀態是什麼,在誰之間共享:執行緒、任務、程序、機器?</li>
+      <li>每一次先讀後寫:如果另一個執行在中間執行,會發生什麼?</li>
+      <li>檢查和執行是否在同一個臨界區中,或者是一條原子的 SQL 語句?</li>
+      <li>每一次訪問(包括讀取)是否都在同一把鎖下?</li>
+      <li>多把鎖:是否有全域性順序?是否有超時?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>持有鎖時沒有慢速 I/O?</li>
+      <li>多程序服務:正確性是否由資料庫來保證?</li>
+      <li>非同步:沒有阻塞呼叫;沒有跨 <code>await</code> 的先檢查後執行?</li>
+      <li>佇列和執行緒池是否有界?</li>
+      <li>是否有斷言不變數的併發壓力測試?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>本週實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>11.1 復現並修復競態</b><br>預測 <code>bank_race.py</code> 的結果,執行 5 次,嘗試 <code>RACE_WINDOW = 0</code>,讓模型修復它,評審該修復,並壓力測試 20 次。</div>
+    <div class="callout lab smaller"><b>11.2 死鎖</b><br>執行 <code>deadlock.py</code>,找出 Coffman 條件,在<i>不</i>說出原因的情況下讓模型修復它,進行評論,然後實現鎖順序。</div>
+    <div class="callout lab smaller"><b>11.3 重複預訂獵捕</b><br>一個由 AI 編寫的 FastAPI 座位端點,<code>--workers 4</code>,50 個併發請求。找出重複預訂;用條件 UPDATE 修復;解釋為什麼 <code>threading.Lock</code> 做不到。</div>
+  </div>
+  <aside class="notes">給初學者的術語:FastAPI = Python Web 框架;--workers 4 = 四個伺服器程序;條件 UPDATE = 帶有 WHERE 條件、使檢查和執行合為一步的 UPDATE;Aider = 命令列 AI 程式設計助手。</aside>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>兩個執行緒各自對 <code>x = 0</code> 執行 <code>x = x + 1</code> 1,000 次。最終值的最小值和最大值是多少?</li>
+      <li class="fragment" data-fragment-index="1">下列每種做法分別打破了哪個 Coffman 條件:(a) 按 id 順序加鎖 (b) <code>acquire(timeout=1)</code> + 重試 (c) 一次性獲取所有鎖?</li>
+      <li class="fragment" data-fragment-index="2">下載 2,000 個網頁,然後用純 Python 對每個計算校驗和。每個階段該用哪個工具?</li>
+      <li class="fragment" data-fragment-index="3">把它改成無競態:<code>SELECT stock …; if stock &gt; 0: UPDATE items SET stock = ?</code></li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 最大 2,000;最小 <b>2</b>(見“最低能到多少?”那頁幻燈片上的排程)。(2) (a) 迴圈等待 (b) 持有並等待 / 不可搶佔 (c) 持有並等待。(3) 下載用 <code>asyncio</code> 或執行緒池(I/O 密集型);校驗和用 <code>ProcessPoolExecutor</code>(CPU 密集型,受 GIL 限制)。(4) <code>UPDATE items SET stock = stock - 1 WHERE id = ? AND stock &gt; 0</code>;rowcount 為 1 = 已售出,為 0 = 缺貨。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>缺陷來自<b>交錯</b>:“如果另一個執行恰好在這裡執行會怎樣?”</li>
+    <li>三大類:<b>讀-改-寫</b>、<b>先檢查後執行</b>、先發布後初始化</li>
+    <li>只有當<i>每一次</i>訪問都使用<i>同一把</i>鎖,並且檢查 + 執行都在鎖內時,鎖才有效</li>
+    <li>用<b>鎖順序</b>和超時來預防死鎖</li>
+    <li>優先使用不可變性、限定和<b>有界佇列</b></li>
+    <li>GIL 並不會讓程式碼執行緒安全。<b>不要阻塞事件迴圈。</b></li>
+    <li>Web 服務的競態發生在<b>跨程序</b>之間:在<b>資料庫</b>中強制保證原子性</li>
+    <li>用<b>壓力 + 不變數 + 拓寬的視窗</b>來測試</li>
+  </ul>
+</section>
+
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  const C = (v, cls, extra) => Object.assign({ v, cls }, extra || {});
+  const pad = (arr, n) => arr.concat(Array.from({ length: Math.max(0, n - arr.length) }, () => C('', 'ghost')));
+
+  // ---------------------------------------------------------------- opening ticket race
+  Viz.sequence('#seq-ticket', {
+    actors: [{ id: 'a', label: 'Alice 的請求', cls: 'blue' }, { id: 'db', label: '資料庫', cls: 'amber' }, { id: 'b', label: 'Bob 的請求', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'db', label: 'SELECT status (seat 7)', time: '0 毫秒' },
+      { from: 'db', to: 'a', label: '可用', dashed: true, cls: 'green' },
+      { from: 'b', to: 'db', label: 'SELECT status (seat 7)', time: '3 毫秒', caption: 'Bob 的請求在 3 毫秒後到達,落在另一臺伺服器上' },
+      { from: 'db', to: 'b', label: '可用', dashed: true, cls: 'green', caption: 'Alice 還沒有寫入,所以 Bob 也看到“可用”' },
+      { from: 'a', to: 'db', label: 'UPDATE status = booked', time: '6 毫秒' },
+      { from: 'b', to: 'db', label: 'UPDATE status = booked', time: '9 毫秒', cls: 'red' },
+      { from: 'db', to: 'a', label: '200 成功!', dashed: true, cls: 'green' },
+      { from: 'db', to: 'b', label: '200 成功!', dashed: true, cls: 'red' },
+      { note: '一個座位,賣出了兩張票。Bob 的寫入悄悄覆蓋了 Alice 的。', over: ['a', 'b'], cls: 'bad', caption: '先檢查後執行。我們將在第 8 節用一條 SQL 語句來修復它。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- concurrency vs parallelism (generated)
+  (() => {
+    const work = { A: 3, B: 2, C: 3 }, T = 8;
+    const col = { A: 'blue', B: 'purple', C: 'amber' };
+    // one core: round-robin 1 unit each
+    const one = [];
+    const left = Object.assign({}, work);
+    const q = ['A', 'B', 'C'];
+    while (one.length < T && q.length) { const p = q.shift(); one.push(p); if (--left[p] > 0) q.push(p); }
+    // two cores: core0 takes A then B tail, core1 C...; greedy list scheduling, 1 unit slices
+    const two = [[], []];
+    const l2 = Object.assign({}, work); const q2 = ['A', 'B', 'C'];
+    for (let t = 0; t < T && q2.length; t++) {
+      const picked = q2.splice(0, 2);
+      picked.forEach((p, k) => { two[k][t] = p; if (--l2[p] > 0) q2.push(p); });
+    }
+    const row = (label, arr, upto) => ({ label, cells: pad(arr.slice(0, upto).map((p) => p ? C(p, col[p]) : C('–', 'dim')), T) });
+    const frames = [];
+    for (let t = 1; t <= one.length; t++) frames.push({ rows: [{ label: '時間', cells: pad(Array.from({ length: t }, (_, k) => C(k, 'ghost')), T) }, row('1 個核心', one, t)], caption: t === 1 ? '單核上的併發:任務 A、B、C 輪流執行。三者同時都處於“進行中”。' : `t=${t - 1}:核心執行 ${one[t - 1]}` });
+    const twoLen = Math.max(two[0].length, two[1].length);
+    for (let t = 1; t <= twoLen; t++) frames.push({ rows: [{ label: '時間', cells: pad(Array.from({ length: one.length }, (_, k) => C(k, 'ghost')), T) }, row('1 個核心', one, one.length), row('核心 0', Array.from(two[0]), t), row('核心 1', Array.from(two[1]), t)], caption: t === 1 ? '雙核上的並行:兩個任務在同一時刻執行' : `t=${t - 1}` });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `同樣的工作:一個核心需要 ${one.length} 個單位,兩個核心需要 ${twoLen} 個。無論哪種方式,任務都會交錯,所以兩種方式都可能出現競態。` }));
+    Viz.cells('#cells-par', { frames, interval: 700 });
+  })();
+
+  Viz.graph('#graph-units', {
+    width: 620, height: 360, directed: false, interval: 1500,
+    groups: [
+      { x: 10, y: 10, w: 290, h: 340, label: '程序 1', cls: 'blue' },
+      { x: 320, y: 10, w: 290, h: 340, label: '程序 2', cls: 'solid' },
+    ],
+    nodes: [
+      { id: 'm1', x: 155, y: 300, shape: 'db', w: 200, h: 56, label: '記憶體(堆)' },
+      { id: 't1', x: 75, y: 120, shape: 'rect', w: 100, h: 46, label: '執行緒 1' },
+      { id: 't2', x: 225, y: 120, shape: 'rect', w: 100, h: 46, label: '執行緒 2' },
+      { id: 'm2', x: 465, y: 300, shape: 'db', w: 200, h: 56, label: '記憶體(堆)' },
+      { id: 'loop', x: 465, y: 80, shape: 'rect', w: 200, h: 46, label: '事件迴圈', sub: '一個執行緒' },
+      { id: 'k1', x: 395, y: 185, shape: 'pill', w: 80, h: 36, label: '任務' },
+      { id: 'k2', x: 465, y: 185, shape: 'pill', w: 80, h: 36, label: '任務' },
+      { id: 'k3', x: 535, y: 185, shape: 'pill', w: 80, h: 36, label: '任務' },
+    ],
+    edges: [{ from: 't1', to: 'm1' }, { from: 't2', to: 'm1' }, { from: 'loop', to: 'k2' }, { from: 'k2', to: 'm2' }],
+    frames: [
+      { nodes: { loop: { hidden: true }, k1: { hidden: true }, k2: { hidden: true }, k3: { hidden: true }, t1: { hidden: true }, t2: { hidden: true } }, caption: '兩個程序:各自獨立的地址空間。任何一方都無法觸碰對方的記憶體。' },
+      { nodes: { t1: { hidden: false, cls: 'blue' }, t2: { hidden: false, cls: 'blue' }, m1: 'amber' }, edges: { 't1-m1': 'hl', 't2-m1': 'hl' }, caption: '一個程序中的執行緒共享它的記憶體。通訊很快,同時也是競態的來源。' },
+      { nodes: { loop: { hidden: false, cls: 'purple' }, k1: { hidden: false }, k2: { hidden: false }, k3: { hidden: false } }, caption: '非同步任務共享一個執行緒。迴圈只在 await 處切換任務,所以競態只會發生在 await 之間。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- interleavings
+  Viz.terminal('#term-dis', {
+    title: 'python3.12', prompt: '>>>', interval: 1700,
+    steps: [
+      { cmd: 'def inc():\n...     global count\n...     count += 1\n>>> dis.dis(inc)', out: '  3           0 RESUME                   0\n\n  5           2 LOAD_GLOBAL              0 (count)\n             12 LOAD_CONST               1 (1)\n             14 BINARY_OP               13 (+=)\n             18 STORE_GLOBAL             0 (count)\n             20 RETURN_CONST             0 (None)', caption: 'LOAD(讀)、BINARY_OP(加)、STORE(寫):三個獨立的步驟' },
+    ],
+  });
+
+  Viz.sequence('#seq-lost', {
+    actors: [{ id: 'a', label: '執行緒 A', cls: 'blue' }, { id: 'm', label: 'count(共享)', cls: 'amber' }, { id: 'b', label: '執行緒 B', cls: 'purple' }],
+    intro: 'count = 0。兩個執行緒都執行 count += 1。',
+    steps: [
+      { from: 'm', to: 'a', label: '讀取 → 0', dashed: true, cls: 'blue', caption: 'A 把 0 讀入它的臨時變數' },
+      { from: 'a', to: 'a', label: 'tmp = 0 + 1' },
+      { note: '← 排程器在這裡切換到 B', over: ['a', 'b'] },
+      { from: 'm', to: 'b', label: '讀取 → 0', dashed: true, cls: 'purple', caption: 'B 也讀到 0:A 還沒有寫入' },
+      { from: 'b', to: 'b', label: 'tmp = 0 + 1' },
+      { from: 'b', to: 'm', label: '寫入 1', cls: 'purple', caption: 'B 寫入 1' },
+      { from: 'a', to: 'm', label: '寫入 1', cls: 'blue', caption: 'A 恢復執行並寫入它已過時的結果:1' },
+      { note: '兩次自增。count = 1。一次更新丟失了。', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  // Enumerate all C(6,3)=20 interleavings of [read, add, write] x 2 threads
+  (() => {
+    const steps = ['R', '+', 'W'];
+    const orders = [];
+    const rec = (seq, a, b) => {
+      if (a === 3 && b === 3) { orders.push(seq.slice()); return; }
+      if (a < 3) { seq.push(['A', a]); rec(seq, a + 1, b); seq.pop(); }
+      if (b < 3) { seq.push(['B', b]); rec(seq, a, b + 1); seq.pop(); }
+    };
+    rec([], 0, 0);
+    const tally = { 1: 0, 2: 0 };
+    const frames = [];
+    const rowsShown = [];
+    orders.forEach((ord, idx) => {
+      let count = 0; const tmp = { A: 0, B: 0 };
+      for (const [t, k] of ord) { if (k === 0) tmp[t] = count; else if (k === 1) tmp[t] += 1; else count = tmp[t]; }
+      tally[count]++;
+      const cells = ord.map(([t, k]) => C(`${t}:${steps[k]}`, t === 'A' ? 'blue' : 'purple'));
+      cells.push(C(`= ${count}`, count === 2 ? 'ok' : 'bad'));
+      rowsShown.push({ label: `#${idx + 1}`, cells });
+      const visible = rowsShown.slice(-5);
+      frames.push({
+        rows: visible.concat([{ label: '統計', cells: [C(`最終 2:${tally[2]}`, 'ok', { w: 2 }), C(`最終 1:${tally[1]}`, 'bad', { w: 2 })], note: `已檢查 ${idx + 1} / ${orders.length}` }]),
+        caption: count === 2 ? `交錯 #${idx + 1}:一個執行緒在另一個讀取之前已完成。結果正確。` : `交錯 #${idx + 1}:兩者都在對方寫入之前讀取。發生丟失更新。`,
+        hold: idx < 3 || idx > 17 ? 2 : 1,
+      });
+    });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `在 ${orders.length} 種交錯中,只有 ${tally[2]} 種(完全序列的那些)給出 2。其餘 ${tally[1]} 種會丟失一次更新。` }));
+    Viz.cells('#cells-enum', { frames, interval: 650 });
+  })();
+
+  // The minimum-2 schedule, simulated, plus histogram over all interleavings for n = 3
+  (() => {
+    const n = 3;
+    // schedule of [thread, op] where op 'R' reads into reg, 'W' writes reg + 1
+    const sched = [['A', 'R']];
+    for (let i = 0; i < n - 1; i++) sched.push(['B', 'R'], ['B', 'W']);
+    sched.push(['A', 'W'], ['B', 'R']);
+    for (let i = 0; i < n - 1; i++) sched.push(['A', 'R'], ['A', 'W']);
+    sched.push(['B', 'W']);
+    const explain = {
+      0: 'A 讀到 x = 0,並在寫入之前被暫停',
+      1: 'B 執行 n − 1 = 2 次完整的自增……',
+      5: 'A 醒來並寫入 0 + 1 = 1,抹掉了 B 的全部工作',
+      6: 'B 讀到這個 1,並在最後一次寫入之前被暫停',
+      7: 'A 執行它剩餘的 n − 1 = 2 次自增……',
+      11: 'B 醒來並寫入 1 + 1 = 2,抹掉了 A 的全部工作',
+    };
+    let x = 0; const reg = { A: null, B: null }; const done = { A: 0, B: 0 };
+    const log = [];
+    const frames = [{ rows: [{ label: 'x', cells: [C(0, 'hl')] }, { label: 'A 暫存器', cells: [C('–', 'dim')] }, { label: 'B 暫存器', cells: [C('–', 'dim')] }], caption: `x = 0。每個執行緒執行 n = ${n} 次迭代:把 x 讀入暫存器,然後寫入 暫存器 + 1。` }];
+    sched.forEach(([t, op], i) => {
+      if (op === 'R') reg[t] = x; else { x = reg[t] + 1; done[t]++; }
+      log.push(C(`${t}:${op}`, t === 'A' ? 'blue' : 'purple'));
+      frames.push({
+        rows: [
+          { label: 'x', cells: [C(x, op === 'W' ? 'hl' : '')], note: `A 已完成 ${done.A}/${n},B 已完成 ${done.B}/${n}` },
+          { label: 'A 暫存器', cells: [C(reg.A === null ? '–' : reg.A, t === 'A' ? 'blue' : '')] },
+          { label: 'B 暫存器', cells: [C(reg.B === null ? '–' : reg.B, t === 'B' ? 'purple' : '')] },
+          { label: '步驟', cells: log.slice() },
+        ],
+        caption: explain[i] || `${t} ${op === 'R' ? '讀到 x = ' + reg[t] : '寫入 ' + x}`,
+      });
+    });
+    // histogram over every interleaving of 2n reads/writes per thread
+    const hist = {};
+    const L = 2 * n;
+    const recur = (a, b, xv, ra, rb) => {
+      if (a === L && b === L) { hist[xv] = (hist[xv] || 0) + 1; return; }
+      if (a < L) { if (a % 2 === 0) recur(a + 1, b, xv, xv, rb); else recur(a + 1, b, ra + 1, ra, rb); }
+      if (b < L) { if (b % 2 === 0) recur(a, b + 1, xv, ra, xv); else recur(a, b + 1, rb + 1, ra, rb); }
+    };
+    recur(0, 0, 0, 0, 0);
+    const total = Object.values(hist).reduce((s, v) => s + v, 0);
+    const last = frames[frames.length - 1];
+    frames.push({ rows: last.rows.concat([{ label: '所有執行', cells: Object.keys(hist).sort((p, q) => p - q).map((k) => C(hist[k], +k === 2 * n ? 'ok' : +k === 2 ? 'bad' : 'hl', { top: `x=${k}` })), note: `${total} 種交錯` }]), caption: `經過 ${2 * n} 次自增後最終 x = 2。列舉全部 ${total} 種交錯:x 的取值範圍是 2 到 ${2 * n};只有 ${hist[2 * n]} 種給出正確答案。` });
+    Viz.cells('#cells-min2', { frames, interval: 900 });
+  })();
+
+  (() => {
+    const fact = (k) => { let r = 1; for (let i = 2; i <= k; i++) r *= i; return r; };
+    Viz.plot('#plot-interleave', {
+      x: [1, 10], y: [1, 1e13], logY: true, height: 340, interval: 1600,
+      xlabel: '每個執行緒的步驟數(k)', ylabel: '可能的交錯數',
+      series: [
+        { label: '2 個執行緒:C(2k, k)', points: Array.from({ length: 10 }, (_, i) => [i + 1, fact(2 * (i + 1)) / fact(i + 1) ** 2]), color: 0, caption: '兩個執行緒:k = 10 時有 184,756 種順序' },
+        { label: '3 個執行緒:(3k)! / (k!)³', points: Array.from({ length: 10 }, (_, i) => [i + 1, fact(3 * (i + 1)) / fact(i + 1) ** 3]), color: 3, caption: '三個執行緒在 k = 10 時:約 5.6 萬億' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-counter', {
+    title: 'zsh · CPython 3.12, sys.setswitchinterval(1e-6), 4 threads × 100,000', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '迴圈中的 count += 1', cmd: 'for i in 1 2 3; do python3 counter.py; done', out: 'expected 400000, got 400000\nexpected 400000, got 400000\nexpected 400000, got 400000', cls: 'ok', caption: '“能用”。在 CPython 3.12 中,執行緒只在某些位元組碼處切換,而這個迴圈恰好避開了它們。' },
+      { comment: 'count = plus_one(count):讀和寫之間有一次呼叫', cmd: 'for i in 1 2 3; do python3 counter2.py; done', out: 'expected 400000, got 182501\nexpected 400000, got 184868\nexpected 400000, got 170585', cls: 'err', caption: '讀和寫之間的一次函式呼叫給了排程器一個切換點。超過一半的自增消失了。' },
+      { comment: '同樣的程式碼,但給讀-改-寫加了鎖', cmd: 'for i in 1 2 3; do python3 counter_lock.py; done', out: 'expected 400000, got 400000\nexpected 400000, got 400000\nexpected 400000, got 400000', cls: 'ok', caption: '有了鎖,它是靠設計保證正確,而不是靠運氣' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- withdraw race
+  Viz.sequence('#seq-withdraw', {
+    actors: [{ id: 'a', label: 'Thread A', cls: 'blue' }, { id: 'acct', label: '餘額', cls: 'amber' }, { id: 'b', label: 'Thread B', cls: 'purple' }],
+    intro: 'balance = $10。每個執行緒取款 $10。',
+    steps: [
+      { from: 'a', to: 'acct', label: 'balance >= 10?' },
+      { from: 'acct', to: 'a', label: '是(10)', dashed: true, cls: 'green' },
+      { from: 'b', to: 'acct', label: 'balance >= 10?', caption: 'B 在 A 執行之前就檢查了' },
+      { from: 'acct', to: 'b', label: '是(10)', dashed: true, cls: 'green' },
+      { from: 'a', to: 'acct', label: 'balance -= 10 → 0', cls: 'blue' },
+      { from: 'b', to: 'acct', label: 'balance -= 10 → −10', cls: 'red', caption: 'B 依據過時的檢查結果執行' },
+      { note: '兩者都返回 True。銀行從一個 $10 的賬戶裡付出了 $20。', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#term-bank', {
+    title: 'zsh · lab/bank_race.py', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'RACE_WINDOW = 0.001', cmd: 'for i in 1 2 3 4 5; do python3 bank_race.py; done', out: 'successful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED\nsuccessful withdrawals: 50  final balance: -400  invariant VIOLATED', cls: 'err', caption: '在 1 毫秒的視窗下,每個執行緒都在任何人扣款之前通過了檢查' },
+      { comment: 'RACE_WINDOW = 0:“缺陷消失了?”', cmd: 'for i in 1 2 3 4 5; do python3 bank_race_w0.py; done', out: 'successful withdrawals: 12  final balance: -20  invariant VIOLATED\nsuccessful withdrawals: 13  final balance: -30  invariant VIOLATED\nsuccessful withdrawals: 10  final balance: 0  invariant HOLDS\nsuccessful withdrawals: 11  final balance: -10  invariant VIOLATED\nsuccessful withdrawals: 11  final balance: -10  invariant VIOLATED', cls: 'err', caption: '更少見了,但沒有消失。第 3 次執行通過了:只執行一次的測試可能是綠色的。' },
+    ],
+  });
+
+  Viz.sequence('#seq-toctou', {
+    width: 560, rowHeight: 36,
+    actors: [{ id: 'a', label: '程序 A', cls: 'blue' }, { id: 'fs', label: '檔案系統', cls: 'amber' }, { id: 'b', label: '程序 B', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'fs', label: 'exists(lock)?' },
+      { from: 'fs', to: 'a', label: '否', dashed: true },
+      { from: 'b', to: 'fs', label: 'exists(lock)?' },
+      { from: 'fs', to: 'b', label: '否', dashed: true },
+      { from: 'a', to: 'fs', label: '建立鎖檔案', cls: 'blue' },
+      { from: 'b', to: 'fs', label: '建立鎖檔案(覆蓋)', cls: 'red' },
+      { note: '兩者都認為自己擁有這把鎖', over: ['a', 'b'], cls: 'bad' },
+    ],
+  });
+
+  Viz.terminal('#term-excl', {
+    title: 'python3.12', prompt: '>>>', interval: 1600,
+    steps: [
+      { cmd: "open('report.lock', 'x').write('pid 1')", out: '5', cls: 'ok' },
+      { cmd: "open('report.lock', 'x')", out: "FileExistsError: [Errno 17] File exists: 'report.lock'", cls: 'err', caption: '失敗者得到的是一個錯誤,而不是靜默覆蓋' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- locks
+  Viz.sequence('#seq-mutex', {
+    actors: [{ id: 'a', label: 'Thread A', cls: 'blue' }, { id: 'l', label: '鎖', cls: 'green' }, { id: 'm', label: 'count', cls: 'amber' }, { id: 'b', label: 'Thread B', cls: 'purple' }],
+    intro: 'count = 0。兩個執行緒都執行:with lock: count += 1',
+    steps: [
+      { from: 'a', to: 'l', label: '獲取', cls: 'blue' },
+      { from: 'l', to: 'a', label: '已授予', dashed: true, cls: 'green' },
+      { from: 'b', to: 'l', label: '獲取', cls: 'purple', caption: 'B 嘗試獲取……' },
+      { note: 'B 阻塞:鎖被持有著', over: ['l', 'b'] },
+      { from: 'm', to: 'a', label: '讀取 0', dashed: true },
+      { from: 'a', to: 'm', label: '寫入 1', cls: 'blue' },
+      { from: 'a', to: 'l', label: '釋放', cls: 'blue' },
+      { from: 'l', to: 'b', label: '已授予', dashed: true, cls: 'green', caption: '直到現在 B 才拿到鎖' },
+      { from: 'm', to: 'b', label: '讀取 1', dashed: true, caption: 'B 看到了 A 的寫入' },
+      { from: 'b', to: 'm', label: '寫入 2', cls: 'purple' },
+      { from: 'b', to: 'l', label: '釋放', cls: 'purple', caption: 'count = 2。每次都正確。' },
+    ],
+  });
+
+  Viz.terminal('#term-bankfix', {
+    title: 'zsh · bank_fixed.py, RACE_WINDOW = 0.001', prompt: '$', interval: 1600,
+    steps: [
+      { cmd: 'for i in $(seq 20); do python3 bank_fixed.py; done | sort | uniq -c', out: '  20 successful withdrawals: 10  final balance: 0  invariant HOLDS', cls: 'ok', caption: '20 次執行全部正確,視窗仍然保持放大' },
+    ],
+  });
+
+  // lock granularity, generated
+  (() => {
+    const tx = [{ id: 'T1', acc: ['a', 'b'], cls: 'blue' }, { id: 'T2', acc: ['c', 'd'], cls: 'purple' }, { id: 'T3', acc: ['b', 'c'], cls: 'amber' }];
+    const DUR = 2;
+    const simulate = (global) => {
+      const timeline = { T1: [], T2: [], T3: [] };
+      const left = { T1: DUR, T2: DUR, T3: DUR };
+      for (let t = 0; t < 8; t++) {
+        const held = new Set(); let globalHeld = false;
+        // keep running transactions first (they already hold locks)
+        const order = tx.slice().sort((p, q) => (left[q.id] < DUR) - (left[p.id] < DUR));
+        const running = new Set();
+        for (const x of order) {
+          if (!left[x.id]) continue;
+          const ok = global ? !globalHeld : x.acc.every((a) => !held.has(a));
+          if (ok) { running.add(x.id); if (global) globalHeld = true; x.acc.forEach((a) => held.add(a)); }
+        }
+        for (const x of tx) {
+          if (!left[x.id] && timeline[x.id].length && timeline[x.id][timeline[x.id].length - 1] !== 'wait' && timeline[x.id].includes('run') && !running.has(x.id)) timeline[x.id].push('done');
+          else if (running.has(x.id)) { timeline[x.id].push('run'); left[x.id]--; }
+          else if (left[x.id]) timeline[x.id].push('wait');
+          else timeline[x.id].push('done');
+        }
+        if (!left.T1 && !left.T2 && !left.T3) break;
+      }
+      return timeline;
+    };
+    const g = simulate(true), f = simulate(false);
+    const cellOf = (st, x) => st === 'run' ? C(x.id, x.cls) : st === 'wait' ? C('等待', 'dim') : C('✓', 'ghost');
+    const rowsFor = (tl, upto, pref) => tx.map((x) => ({ label: `${pref} ${x.id}`, cells: pad(tl[x.id].slice(0, upto).map((st) => cellOf(st, x)), 7), note: upto === 1 ? `鎖定 ${x.acc.join(', ')}` : '' }));
+    const len = (tl) => Math.max(...Object.values(tl).map((a) => a.lastIndexOf('run') + 1));
+    const frames = [];
+    for (let t = 1; t <= len(g); t++) frames.push({ rows: rowsFor(g, t, '全域性'), caption: t === 1 ? '一把全域性鎖:T1(a→b)、T2(c→d)、T3(b→c)各需要 2 個單位' : `t=${t - 1}` });
+    const gl = rowsFor(g, len(g), '全域性');
+    for (let t = 1; t <= len(f); t++) frames.push({ rows: gl.concat(rowsFor(f, t, '每賬戶')), caption: t === 1 ? '每賬戶一把鎖:T1 和 T2 涉及不同的賬戶,所以它們並行執行' : `t=${t - 1}` + (f.T3[t - 1] === 'wait' ? ':T3 需要 b(被 T1 持有),所以它在等待' : '') });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `全域性鎖:${len(g)} 個單位。每賬戶鎖:${len(f)} 個單位。代價:每筆轉賬現在同時持有兩把鎖……` }));
+    Viz.cells('#cells-grain', { frames, interval: 900 });
+  })();
+
+  // ---------------------------------------------------------------- deadlock
+  Viz.graph('#graph-deadlock', {
+    width: 560, height: 380, directed: true, interval: 1500,
+    nodes: [
+      { id: 't1', x: 110, y: 80, shape: 'circle', label: 'T1' },
+      { id: 't2', x: 450, y: 300, shape: 'circle', label: 'T2' },
+      { id: 'lx', x: 110, y: 300, shape: 'rect', w: 130, h: 50, label: 'x.lock' },
+      { id: 'ly', x: 450, y: 80, shape: 'rect', w: 130, h: 50, label: 'y.lock' },
+    ],
+    edges: [
+      { from: 'lx', to: 't1', id: 'hx', label: '被持有於' },
+      { from: 't1', to: 'ly', id: 'w1', label: '等待' },
+      { from: 'ly', to: 't2', id: 'hy', label: '被持有於' },
+      { from: 't2', to: 'lx', id: 'w2', label: '等待' },
+    ],
+    frames: [
+      { nodes: { t1: 'blue', t2: 'purple' }, edges: { hx: { hidden: true }, w1: { hidden: true }, hy: { hidden: true }, w2: { hidden: true } }, caption: '等待圖:誰持有什麼,誰在等待什麼' },
+      { edges: { hx: { hidden: false, cls: 'blue' } }, caption: 'T1:transfer(x, y) 獲取 x.lock' },
+      { edges: { hy: { hidden: false, cls: 'blue' } }, caption: 'T2:transfer(y, x) 幾乎同時獲取 y.lock' },
+      { edges: { w1: { hidden: false, cls: 'active' } }, nodes: { t1: 'current' }, caption: 'T1 現在需要 y.lock。它被 T2 持有,所以 T1 等待。' },
+      { edges: { w2: { hidden: false, cls: 'active' } }, nodes: { t2: 'current' }, caption: 'T2 需要 x.lock。它被 T1 持有,所以 T2 等待。' },
+      { edges: { hx: 'bad', w1: 'bad', hy: 'bad', w2: 'bad' }, nodes: { t1: 'bad', t2: 'bad' }, caption: '形成了一個環:<b>死鎖</b>。兩個執行緒都永遠無法繼續。沒有錯誤,不佔用 CPU,只有沉默。' },
+    ],
+  });
+
+  Viz.terminal('#term-deadlock', {
+    title: 'zsh · lab/deadlock.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'time python3 deadlock.py', out: 'DEADLOCK: threads still waiting after 5 seconds\npython3 deadlock.py  0.01s user 0.01s system 0% cpu 10.042 total', cls: 'err', caption: '0% CPU:死鎖的執行緒不會空轉,它們只是永遠等待' },
+      { comment: 'fix: first, second = sorted([src, dst], key=lambda a: a.id)', cmd: 'for i in $(seq 20); do python3 deadlock_fixed.py; done | sort | uniq -c', out: '  20 done. balances a=1000 b=1000 total=2000 (invariant total == 2000: HOLDS)', cls: 'ok' },
+      { cmd: 'time python3 deadlock_fixed.py', out: 'done. balances a=1000 b=1000 total=2000 (invariant total == 2000: HOLDS)\npython3 deadlock_fixed.py  0.01s user 0.01s system 0% cpu 2.475 total', cls: 'ok', caption: '200 次轉賬 × 每次 10 毫秒 sleep,按共同的加鎖順序序列化 ≈ 2.4 秒' },
+    ],
+  });
+
+  Viz.sequence('#seq-order', {
+    rowHeight: 34,
+    actors: [{ id: 't1', label: 'T1: x→y', cls: 'blue' }, { id: 'l1', label: '鎖 #1(x)', cls: 'green' }, { id: 'l2', label: '鎖 #2(y)', cls: 'green' }, { id: 't2', label: 'T2: y→x', cls: 'purple' }],
+    steps: [
+      { from: 't1', to: 'l1', label: '獲取 #1', cls: 'blue' },
+      { from: 't2', to: 'l1', label: '獲取 #1(先拿最小的 id!)', cls: 'purple', caption: 'T2 也從最小的 id 開始,而不是從它的源賬戶開始' },
+      { note: 'T2 等待 #1,手裡什麼也沒持有', over: ['l1', 't2'] },
+      { from: 't1', to: 'l2', label: '獲取 #2', cls: 'blue', caption: '沒有人在等待 #1 的同時持有 #2,所以不可能形成環' },
+      { from: 't1', to: 't1', label: '轉賬' },
+      { from: 't1', to: 'l1', label: '釋放兩把鎖', dashed: true },
+      { from: 't2', to: 'l2', label: '先拿到 #1,再拿 #2', cls: 'purple' },
+      { note: '兩筆轉賬都完成了', over: ['t1', 't2'], cls: 'ok' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- producer/consumer
+  Viz.graph('#graph-pc', {
+    width: 960, height: 330, directed: true, interval: 1300,
+    nodes: [
+      { id: 'p', x: 110, y: 160, shape: 'rect', w: 160, h: 64, label: '生產者', sub: '讀取工作項' },
+      { id: 'q', x: 480, y: 160, shape: 'rect', w: 300, h: 70, label: 'Queue(maxsize=3)', sub: '[ ]' },
+      { id: 'c1', x: 840, y: 90, shape: 'rect', w: 150, h: 56, label: '消費者 1' },
+      { id: 'c2', x: 840, y: 230, shape: 'rect', w: 150, h: 56, label: '消費者 2' },
+    ],
+    edges: [{ from: 'p', to: 'q', label: 'put()' }, { from: 'q', to: 'c1', label: 'get()' }, { from: 'q', to: 'c2' }],
+    frames: [
+      { nodes: { q: { sub: '[ ]' } }, caption: '執行緒從不直接共享這些專案;佇列是唯一的共享物件,而且它是執行緒安全的' },
+      { nodes: { q: { sub: '[1, 2]' } }, packets: [{ from: 'p', to: 'q', label: '1' }, { from: 'p', to: 'q', label: '2', delay: 0.5 }], caption: '生產者放入專案' },
+      { nodes: { q: { sub: '[2]' }, c1: 'current' }, packets: [{ from: 'q', to: 'c1', label: '1' }], caption: '一個消費者取走一項。每個專案只會交給恰好一個消費者。' },
+      { nodes: { q: { sub: '[2, 3, 4]', cls: 'amber' } }, packets: [{ from: 'p', to: 'q', label: '3' }, { from: 'p', to: 'q', label: '4', delay: 0.5 }], caption: '佇列已滿(3 項)' },
+      { nodes: { p: 'bad', q: { sub: '[2, 3, 4]  FULL' } }, packets: [{ from: 'p', to: 'q', label: '5', lost: true }], caption: '下一次 put() 會<b>阻塞</b>:這就是背壓。快速的生產者被減速到消費者的節奏,而不是塞滿記憶體。' },
+      { nodes: { p: '', q: { sub: '[3, 4, 5]', cls: '' }, c2: 'current' }, packets: [{ from: 'q', to: 'c2', label: '2' }, { from: 'p', to: 'q', label: '5', delay: 0.6 }], caption: '一個消費者騰出一個位置;生產者解除阻塞' },
+      { nodes: { q: { sub: '[…, None, None]' }, c1: 'ok', c2: 'ok' }, packets: [{ from: 'q', to: 'c1', label: 'None', cls: 'ok' }, { from: 'q', to: 'c2', label: 'None', cls: 'ok' }], caption: '最後,每個消費者收到一個哨兵值(None),通知它停止' },
+    ],
+  });
+
+  Viz.terminal('#term-pc', {
+    title: 'zsh · pc.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 pc.py', out: 'put 1  (queue size 1)\nput 2  (queue size 2)\nput 3  (queue size 3)\nput 4  (queue size 3)\n        handled 1\nput 5  (queue size 3)  blocked 0.5s: queue full\n        handled 2\nput 6  (queue size 3)  blocked 0.5s: queue full\n        handled 3\n        handled 4\n        handled 5\n        handled 6', caption: '真實執行:佇列填滿之後,每次 put 都要等待約 0.5 秒,即消費者的節奏。記憶體使用保持有界。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- GIL (generated)
+  (() => {
+    const T = 12;
+    const frames = [];
+    // CPU-bound: 3 threads take turns on the GIL, 1 unit each
+    const cpu = [[], [], []];
+    for (let t = 0; t < T; t++) for (let k = 0; k < 3; k++) cpu[k].push(t % 3 === k ? 'gil' : 'wait');
+    // I/O-bound: each thread runs 1 unit (needs GIL) then waits 3 units on I/O (GIL released)
+    const io = [[], [], []];
+    const next = [0, 1, 2];
+    for (let t = 0; t < T; t++) {
+      for (let k = 0; k < 3; k++) io[k].push(next[k] === t ? 'gil' : (io[k].lastIndexOf('gil') >= 0 && t - io[k].lastIndexOf('gil') <= 3 ? 'io' : 'wait'));
+      for (let k = 0; k < 3; k++) if (next[k] === t) next[k] = t + 4;
+    }
+    const cell = (st) => st === 'gil' ? C('Py', 'ok') : st === 'io' ? C('io', 'amber') : C('·', '');
+    const rows = (arr, pref, upto) => arr.map((r, k) => ({ label: `${pref} ${k + 1}`, cells: pad(r.slice(0, upto).map(cell), T) }));
+    const countGil = (arr, upto) => arr.reduce((s, r) => s + r.slice(0, upto).filter((x) => x === 'gil').length, 0);
+    for (let t = 1; t <= T; t += 1) frames.push({ rows: rows(cpu, 'CPU 執行緒', t), caption: t === 1 ? '三個 CPU 密集型執行緒。“Py”= 持有 GIL 並執行 Python 位元組碼。' : `在 ${t} 個時間單位內完成 ${countGil(cpu, t)} 個單位的 Python 工作:同一時刻只有一個執行緒,沒有加速` });
+    for (let t = 1; t <= T; t += 1) frames.push({ rows: rows(cpu, 'CPU 執行緒', T).concat(rows(io, 'I/O 執行緒', t)), caption: t === 1 ? '三個 I/O 密集型執行緒:短暫執行,然後在釋放 GIL 的情況下等待網路' : '當一個執行緒在等待 I/O(琥珀色)時,另一個執行緒在執行。等待相互重疊,所以 I/O 密集型執行緒確實能加速。' });
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: 'GIL 把 Python 位元組碼限制為同一時刻只有一個執行緒執行。它並不會讓你的程式碼執行緒安全:切換仍然可能發生在任意兩個位元組碼之間。' }));
+    Viz.cells('#cells-gil', { frames, interval: 450 });
+  })();
+
+  Viz.terminal('#term-gil', {
+    title: 'zsh · gil.py (14-core Mac)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: '4 × 計算到 20M 的平方和;4 × sleep(0.5)', cmd: 'python3 gil.py', out: 'CPU-bound x4   sequential 2.19s  threads 2.25s  processes 0.69s\nI/O-bound x4   sequential 2.01s  threads 0.51s', caption: '執行緒:對 CPU 密集型 Python 沒有幫助(2.25 秒),對 I/O 密集型快 4 倍。程序:對 CPU 密集型快 3.2 倍。' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- event loop (generated)
+  (() => {
+    // Each task: run 1, await I/O for d units, run 1, await I/O for e units, run 1 (done)
+    const tasks = [
+      { id: 'A', plan: ['run', 3, 'run', 1, 'run'], cls: 'blue' },
+      { id: 'B', plan: ['run', 2, 'run'], cls: 'purple' },
+      { id: 'C', plan: ['run', 1, 'run', 2, 'run'], cls: 'amber' },
+    ];
+    const st = tasks.map((t) => ({ i: 0, wait: 0, done: false, hist: [] }));
+    const loopRow = [];
+    const frames = [];
+    const ready = () => st.map((s, k) => k).filter((k) => !st[k].done && st[k].wait === 0 && tasks[k].plan[st[k].i] === 'run');
+    for (let t = 0; t < 12; t++) {
+      const r = ready();
+      const pick = r.length ? r[0] : -1;
+      // rotate fairness: move picked to back by tracking order
+      st.forEach((s, k) => {
+        if (s.done) { s.hist.push('done'); return; }
+        if (k === pick) s.hist.push('run');
+        else if (s.wait > 0) s.hist.push('io');
+        else s.hist.push('ready');
+      });
+      loopRow.push(pick >= 0 ? tasks[pick].id : 'idle');
+      // advance
+      st.forEach((s, k) => { if (!s.done && s.wait > 0) { s.wait--; if (s.wait === 0) s.i++; } });
+      if (pick >= 0) {
+        const s = st[pick]; s.i++;
+        if (s.i >= tasks[pick].plan.length) s.done = true;
+        else { s.wait = tasks[pick].plan[s.i]; }
+        // move picked task to the back of the scan order
+        tasks.push(tasks.splice(pick, 1)[0]); st.push(st.splice(pick, 1)[0]);
+      }
+      const byId = {}; tasks.forEach((tk, k) => { byId[tk.id] = { tk, s: st[k] }; });
+      const cell = (h, tk) => h === 'run' ? C(tk.id, tk.cls) : h === 'io' ? C('await', 'dim') : h === 'ready' ? C('就緒', 'hl') : C('✓', 'ghost');
+      const N = 9;
+      frames.push({
+        rows: [{ label: '迴圈', cells: pad(loopRow.map((x) => x === 'idle' ? C('空閒', 'dim') : C(x, 'ok')), N) }]
+          .concat(['A', 'B', 'C'].map((id) => ({ label: `任務 ${id}`, cells: pad(byId[id].s.hist.map((h) => cell(h, byId[id].tk)), N) }))),
+        caption: pick < 0 ? `t=${t}:每個任務都在等待 I/O,所以迴圈休眠,直到有一個任務就緒` : `t=${t}:迴圈執行 ${loopRow[t]},直到它的下一個 await`,
+      });
+      if (st.every((s) => s.done)) break;
+    }
+    frames.push(Object.assign({}, frames[frames.length - 1], { caption: `三個請求在一個執行緒上用 ${loopRow.length} 個單位全部完成。如果順序執行(執行、等待、執行……),則需要 ${tasks.reduce((sum, tk) => sum + tk.plan.reduce((u, x) => u + (x === 'run' ? 1 : x), 0), 0)} 個單位。` }));
+    Viz.cells('#cells-loop', { frames, interval: 900 });
+  })();
+
+  Viz.terminal('#term-aio', {
+    title: 'zsh · aio.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 aio.py', out: '10 x good: 1.00s\n10 x bad : 10.04s\n10 x to_thread(time.sleep): 1.01s', caption: '每個任務一次阻塞呼叫,就把 10 個併發請求變成了 10 個順序請求。to_thread 把阻塞呼叫移出事件迴圈。' },
+    ],
+  });
+
+  Viz.terminal('#term-await', {
+    title: 'zsh · await_race.py', prompt: '$', interval: 1800,
+    steps: [
+      { cmd: 'python3 await_race.py', out: "['alice: success', 'bob: success']\n{'A1': 'booked by bob'}", cls: 'err', caption: '兩人都被告知“成功”;Bob 悄悄覆蓋了 Alice' },
+    ],
+  });
+
+  // ---------------------------------------------------------------- multi-process
+  Viz.graph('#graph-multi', {
+    width: 960, height: 400, directed: true, interval: 1400,
+    groups: [{ x: 300, y: 20, w: 330, h: 150, label: '伺服器 1 的程序', cls: 'blue' }, { x: 300, y: 230, w: 330, h: 150, label: '伺服器 2 的程序', cls: 'solid' }],
+    nodes: [
+      { id: 'alice', x: 90, y: 95, shape: 'pill', w: 120, h: 46, label: 'Alice' },
+      { id: 'bob', x: 90, y: 305, shape: 'pill', w: 120, h: 46, label: 'Bob' },
+      { id: 'h1', x: 390, y: 95, shape: 'rect', w: 120, h: 50, label: '處理器' },
+      { id: 'l1', x: 550, y: 95, shape: 'rect', w: 120, h: 50, label: '鎖 #1', sub: 'threading.Lock' },
+      { id: 'h2', x: 390, y: 305, shape: 'rect', w: 120, h: 50, label: '處理器' },
+      { id: 'l2', x: 550, y: 305, shape: 'rect', w: 120, h: 50, label: '鎖 #2', sub: '另一把不同的鎖!' },
+      { id: 'db', x: 840, y: 200, shape: 'db', w: 150, h: 70, label: '資料庫', sub: '座位 7' },
+    ],
+    edges: [
+      { from: 'alice', to: 'h1' }, { from: 'bob', to: 'h2' }, { from: 'h1', to: 'l1', dashed: true }, { from: 'h2', to: 'l2', dashed: true },
+      { from: 'h1', to: 'db', id: 'q1' }, { from: 'h2', to: 'db', id: 'q2' },
+    ],
+    frames: [
+      { caption: '生產環境:多個 worker 程序,通常分佈在多臺機器上,位於負載均衡器之後' },
+      { nodes: { h1: 'current', h2: 'current' }, packets: [{ from: 'alice', to: 'h1', label: '預訂 7' }, { from: 'bob', to: 'h2', label: '預訂 7' }], caption: 'Alice 和 Bob 的請求落在不同的程序上' },
+      { nodes: { l1: 'ok', l2: 'ok' }, edges: { 'h1-l1': 'ok', 'h2-l2': 'ok' }, caption: '各自獲取“那把”鎖並立即得到它。它們是兩個地址空間裡毫不相干的兩個物件。' },
+      { packets: [{ from: 'h1', to: 'db', label: 'SELECT' }, { from: 'h2', to: 'db', label: 'SELECT', delay: 0.3 }, { from: 'db', to: 'h1', label: '可用', cls: 'ok', delay: 1.2 }, { from: 'db', to: 'h2', label: '可用', cls: 'ok', delay: 1.4 }], caption: '兩者都檢查了資料庫:可用' },
+      { nodes: { db: 'bad' }, edges: { q1: 'bad', q2: 'bad' }, packets: [{ from: 'h1', to: 'db', label: 'UPDATE', cls: 'bad' }, { from: 'h2', to: 'db', label: 'UPDATE', cls: 'bad', delay: 0.3 }], caption: '兩者都預訂成功。<b>共享狀態存在於資料庫中,所以原子性必須在那裡強制保證。</b>' },
+    ],
+  });
+
+  Viz.terminal('#term-sql', {
+    title: 'zsh · seats_sql.py (SQLite, 8 processes, Barrier, 10 ms window)', prompt: '$', interval: 1800,
+    steps: [
+      { comment: 'SELECT status; 如果可用:UPDATE …(ORM 風格)', cmd: 'python3 seats_sql.py naive', out: "naive: 8 processes, 8 got a 'success'; final row: (1, 'booked', 'user1')", cls: 'err' },
+      { comment: '同樣的程式碼,外面包了一個模組級的 threading.Lock', cmd: 'python3 seats_sql.py locked', out: "locked: 8 processes, 8 got a 'success'; final row: (1, 'booked', 'user5')", cls: 'err', caption: '每個程序都有自己的鎖,所以這把鎖毫無改變' },
+      { comment: "UPDATE … WHERE id=1 AND status='available'; success = rowcount == 1", cmd: 'python3 seats_sql.py atomic', out: "atomic: 8 processes, 1 got a 'success'; final row: (1, 'booked', 'user2')", cls: 'ok' },
+      { cmd: 'python3 seats_sql.py atomic', out: "atomic: 8 processes, 1 got a 'success'; final row: (1, 'booked', 'user7')", cls: 'ok', caption: '每次執行的獲勝者不同,但總是恰好一個:要斷言不變數,而不是獲勝者' },
+    ],
+  });
+
+  Viz.sequence('#seq-cond', {
+    width: 620, rowHeight: 38,
+    actors: [{ id: 'a', label: 'Alice(伺服器 1)', cls: 'blue' }, { id: 'db', label: '資料庫', cls: 'amber' }, { id: 'b', label: 'Bob(伺服器 2)', cls: 'purple' }],
+    steps: [
+      { from: 'a', to: 'db', label: "UPDATE … AND status='available'", cls: 'blue' },
+      { from: 'b', to: 'db', label: '同樣的 UPDATE', cls: 'purple', caption: '兩者同時到達' },
+      { from: 'db', to: 'db', label: '行鎖:一次只處理一個', caption: '資料庫把對該行的寫入序列化' },
+      { from: 'db', to: 'a', label: '更新了 1 行', dashed: true, cls: 'green' },
+      { from: 'db', to: 'b', label: '0 行(已被預訂)', dashed: true, cls: 'red', caption: '對 Bob 來說,WHERE 子句已不再匹配' },
+      { note: 'Alice → 200 OK      Bob → 409 Conflict', over: ['a', 'b'], cls: 'ok', caption: '恰好一個獲勝者,由資料庫決定,無論有多少臺伺服器' },
+    ],
+  });
+
+  Viz.sequence('#seq-optimistic', {
+    actors: [{ id: 'a', label: '編輯者 A', cls: 'blue' }, { id: 'db', label: '資料庫', cls: 'amber' }, { id: 'b', label: '編輯者 B', cls: 'purple' }],
+    steps: [
+      { from: 'db', to: 'a', label: '讀取文件(版本 7)', dashed: true },
+      { from: 'db', to: 'b', label: '讀取文件(版本 7)', dashed: true },
+      { from: 'a', to: 'db', label: 'UPDATE … SET v=8 WHERE id=1 AND v=7', cls: 'blue' },
+      { from: 'db', to: 'a', label: '1 行:已儲存為 v8', dashed: true, cls: 'green' },
+      { from: 'b', to: 'db', label: 'UPDATE … SET v=8 WHERE id=1 AND v=7', cls: 'purple', caption: 'B 的更新基於一個過時的版本' },
+      { from: 'db', to: 'b', label: '0 行:版本現在是 8', dashed: true, cls: 'red' },
+      { from: 'db', to: 'b', label: '重新載入(v8)、重新應用、重試', dashed: true, cls: 'amber', caption: 'B 重新載入,合併或詢問使用者,然後重試。沒有更新丟失,也沒有持有任何鎖。' },
+    ],
+  });
+
+  Viz.plot('#plot-prob', {
+    x: [1, 20000], y: [0, 1], logX: true, height: 340, interval: 1600,
+    xlabel: '併發嘗試次數(n)', ylabel: 'P(至少觀察到一次競態)',
+    series: [
+      { label: 'p = 0.1%', f: (n) => 1 - Math.pow(0.999, n), color: 0, caption: 'p = 0.1%:100 次嘗試有 9.5% 的機率捕獲它;5,000 次則有 99.3%' },
+      { label: 'p = 0.05%', f: (n) => 1 - Math.pow(0.9995, n), color: 2, caption: 'p = 0.05%:2,000 次嘗試 → 63%。要達到 99% 需要約 9,200 次。' },
+      { label: '放大視窗:p = 50%', f: (n) => 1 - Math.pow(0.5, n), color: 1, caption: '拓寬視窗(注入 sleep),少數幾次嘗試幾乎必然能捕獲它。這就是實驗要這樣做的原因。' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

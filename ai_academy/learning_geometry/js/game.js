@@ -5,6 +5,23 @@
   'use strict';
   const KEY = 'learning-geometry-v1';
   const ROOT = /\/lessons\//.test(location.pathname) ? '../' : '';
+  // Languages: English at the course root, translations in es/, zh/ and zh-hant/ (same file names).
+  const I18N = window.GEO_I18N || null;
+  const LANG = (I18N && I18N.lang) || 'en';
+  const LANGS = [['en', 'English'], ['es', 'Español'], ['zh', '简体中文'], ['zh-hant', '繁體中文']];
+  const COURSE_ROOT = ROOT + (LANG === 'en' ? '' : '../'); // path to the course folder (learning_geometry/)
+  /** UI words, keyed by the English text; {name} placeholders are filled from vars. */
+  const t = (en, vars) => { const u = I18N && I18N.ui; let s = (u && u[en]) || en; if (vars) for (const k in vars) s = s.split('{' + k + '}').join(vars[k]); return s; };
+  // Star keys come from the English wording (or an explicit id). Translated pages reuse the English
+  // keys, recorded in order in js/keys.js, so progress is shared by every language.
+  let seq = 0;
+  const keyLog = [];
+  function autoKey(o, en) {
+    const n = seq++;
+    let k = o.id;
+    if (!k) { const K = LANG !== 'en' && window.GEO_KEYS && window.GEO_KEYS[current]; k = (K && K[n]) || en; }
+    keyLog.push(k); return k;
+  }
   const $ = (s, r = document) => r.querySelector(s);
   const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const host = (el) => (typeof el === 'string' ? document.querySelector(el) : el);
@@ -31,7 +48,7 @@
   function collect(ruleId, fromEl) {
     if (state.cards[ruleId]) return false;
     state.cards[ruleId] = Date.now(); save();
-    toast(`🃏 New card: <b>${Course.RULES[ruleId] ? Course.RULES[ruleId].name : ruleId}</b>, added to your Rulebook!`);
+    toast(t('🃏 New card: <b>{name}</b>, added to your Rulebook!', { name: Course.RULES[ruleId] ? Course.RULES[ruleId].name : ruleId }));
     if (fromEl) burst(fromEl, 40);
     document.querySelectorAll(`[data-card="${ruleId}"]`).forEach((c) => c.classList.add('collected'));
     return true;
@@ -43,20 +60,20 @@
     current = id;
     const L = Course.lesson(id), U = Course.unit(L.unit), i = Course.lessonIndex(id);
     const prev = Course.LESSONS[i - 1], next = Course.LESSONS[i + 1];
-    document.title = `${L.title} · Learning Geometry`;
+    document.title = `${L.title} · ${t('Learning Geometry')}`;
     document.body.classList.add('u-' + U.color);
     const bar = h('header', 'topbar', `
-      <a class="home" href="${ROOT}index.html" title="Map">🗺️ <span>Map</span></a>
-      <div class="where"><span class="unit-chip">Unit ${U.n} · ${U.title}</span></div>
-      <a class="rb" href="${ROOT}rulebook.html" title="My Rulebook">🃏 <span>Rulebook</span></a>
-      <span class="starcount" title="Stars in this lesson">⭐ <b>0</b></span>`);
+      <a class="home" href="${ROOT}index.html" title="${t('Map')}">🗺️ <span>${t('Map')}</span></a>
+      <div class="where"><span class="unit-chip">${t('Unit {n}', { n: U.n })} · ${U.title}</span></div>
+      <a class="rb" href="${ROOT}rulebook.html" title="${t('My Rulebook')}">🃏 <span>${t('Rulebook')}</span></a>
+      <span class="starcount" title="${t('Stars in this lesson')}">⭐ <b>0</b></span>`);
     document.body.prepend(bar);
     const main = $('main');
-    const hero = h('section', 'hero', `<div class="lesson-num">Lesson ${L.id}</div><h1>${L.emoji} ${L.title}</h1><p class="blurb">${L.blurb}</p>`);
+    const hero = h('section', 'hero', `<div class="lesson-num">${t('Lesson {id}', { id: L.id })}</div><h1>${L.emoji} ${L.title}</h1><p class="blurb">${L.blurb}</p>`);
     main.prepend(hero);
     const foot = h('nav', 'lesson-nav', `
       ${prev ? `<a class="prev" href="${prev.slug}.html">← ${prev.emoji} ${prev.title}</a>` : '<span></span>'}
-      ${next ? `<a class="next" href="${next.slug}.html">${next.emoji} ${next.title} →</a>` : `<a class="next" href="${ROOT}index.html">🗺️ Back to the map</a>`}`);
+      ${next ? `<a class="next" href="${next.slug}.html">${next.emoji} ${next.title} →</a>` : `<a class="next" href="${ROOT}index.html">🗺️ ${t('Back to the map')}</a>`}`);
     main.after(foot);
     updateStarCount();
   }
@@ -110,40 +127,40 @@
   // ------------------------------------------------------------ components
   /** A rule card. Axioms and words can be collected straight away; theorems are collected by finishing their proof. */
   function card(el, id, opts = {}) {
-    el = host(el); const r = Course.RULES[id]; if (!r) { el.textContent = 'Unknown rule ' + id; return; }
-    const kindName = { axiom: 'Axiom · a starting rule', theorem: 'Theorem · a proved rule', word: 'Word · what it means' }[r.kind];
+    el = host(el); const r = Course.RULES[id]; if (!r) { el.textContent = t('Unknown rule') + ' ' + id; return; }
+    const kindName = t({ axiom: 'Axiom · a starting rule', theorem: 'Theorem · a proved rule', word: 'Word · what it means' }[r.kind]);
     el.classList.add('rule-card', 'k-' + r.kind); el.dataset.card = id;
     if (state.cards[id]) el.classList.add('collected');
     const uses = r.uses.filter((u) => Course.RULES[u] && Course.RULES[u].kind !== 'word');
     el.innerHTML = `<div class="rc-kind">${kindName}</div><div class="rc-name">${r.name}</div><div class="rc-nick">${r.nick}</div>
       <div class="rc-statement">${r.statement}</div>
-      ${r.kind === 'theorem' && uses.length ? `<div class="rc-uses">Built from: ${uses.map(chip).join(' ')}</div>` : ''}
+      ${r.kind === 'theorem' && uses.length ? `<div class="rc-uses">${t('Built from:')} ${uses.map(chip).join(' ')}</div>` : ''}
       <div class="rc-foot"></div>`;
     const foot = $('.rc-foot', el);
     if (r.kind === 'theorem' && !opts.free) {
-      foot.innerHTML = state.cards[id] ? '<span class="got">✔ In your Rulebook</span>' : '<span class="locked">🔒 Finish the proof to collect this card</span>';
+      foot.innerHTML = state.cards[id] ? `<span class="got">${t('✔ In your Rulebook')}</span>` : `<span class="locked">${t('🔒 Finish the proof to collect this card')}</span>`;
     } else {
-      const b = h('button', 'collect', state.cards[id] ? '✔ In your Rulebook' : '✨ Add to my Rulebook');
+      const b = h('button', 'collect', state.cards[id] ? t('✔ In your Rulebook') : t('✨ Add to my Rulebook'));
       b.disabled = !!state.cards[id];
-      b.onclick = () => { collect(id, b); b.textContent = '✔ In your Rulebook'; b.disabled = true; };
+      b.onclick = () => { collect(id, b); b.textContent = t('✔ In your Rulebook'); b.disabled = true; };
       foot.appendChild(b);
     }
   }
   function refreshCards() {
     document.querySelectorAll('.rule-card[data-card]').forEach((el) => {
       const id = el.dataset.card; if (!state.cards[id]) return;
-      el.classList.add('collected'); const f = $('.rc-foot', el); if (f && Course.RULES[id].kind === 'theorem') f.innerHTML = '<span class="got">✔ In your Rulebook</span>';
+      el.classList.add('collected'); const f = $('.rc-foot', el); if (f && Course.RULES[id].kind === 'theorem') f.innerHTML = `<span class="got">${t('✔ In your Rulebook')}</span>`;
     });
   }
 
   /** A goal on a board: "Drag C until the angle is 90°". check() is tested after every drag. */
   function challenge(el, o) {
     el = host(el); el.classList.add('challenge');
-    const key = o.id || 'ch-' + (o.text || '').slice(0, 24);
+    const key = autoKey(o, 'ch-' + (o.text || '').slice(0, 24));
     slot(key);
     el.innerHTML = `<div class="ch-head"><span class="ch-icon">${o.icon || '🎯'}</span><div class="ch-text">${o.text}</div><span class="ch-star">${hasStar(key) ? '⭐' : '☆'}</span></div><div class="ch-status"></div>`;
     const st = $('.ch-status', el);
-    if (o.hint) { const hb = h('button', 'hint-btn', '💡 Hint'); hb.onclick = () => { st.innerHTML = `<span class="hint">${o.hint}</span>`; }; $('.ch-head', el).appendChild(hb); }
+    if (o.hint) { const hb = h('button', 'hint-btn', t('💡 Hint')); hb.onclick = () => { st.innerHTML = `<span class="hint">${o.hint}</span>`; }; $('.ch-head', el).appendChild(hb); }
     let done = hasStar(key);
     if (done) el.classList.add('won');
     const test = () => {
@@ -152,7 +169,7 @@
       if (o.live) st.innerHTML = o.live(ok);
       if (ok && !done) {
         done = true; el.classList.add('won'); $('.ch-star', el).textContent = '⭐';
-        st.innerHTML = `<span class="win">${o.success || 'You did it!'}</span>`;
+        st.innerHTML = `<span class="win">${o.success || t('You did it!')}</span>`;
         award(key, el); if (o.onWin) o.onWin();
       }
     };
@@ -164,7 +181,7 @@
   /** Multiple choice. answer: index (or array of indexes). */
   function quiz(el, o) {
     el = host(el); el.classList.add('quiz');
-    const key = o.id || 'q-' + (o.q || '').slice(0, 30);
+    const key = autoKey(o, 'q-' + (o.q || '').slice(0, 30));
     slot(key);
     el.innerHTML = `<div class="q-q">${o.icon || '❓'} ${o.q}</div><div class="q-opts"></div><div class="q-fb"></div>`;
     const opts = $('.q-opts', el), fb = $('.q-fb', el);
@@ -177,33 +194,33 @@
         tries++;
         if (answers.includes(i)) {
           b.classList.add('right'); el.classList.add('answered');
-          fb.innerHTML = `<span class="win">${tries === 1 ? '🎉 Correct!' : '✅ Yes, that’s it!'}</span> ${o.explain || ''}`;
+          fb.innerHTML = `<span class="win">${tries === 1 ? t('🎉 Correct!') : t('✅ Yes, that’s it!')}</span> ${o.explain || ''}`;
           award(key, b);
           if (o.onRight) o.onRight();
         } else {
           b.classList.add('wrong'); b.disabled = true; shake(b);
           const w = o.why && o.why[i];
-          fb.innerHTML = `<span class="oops">Not quite.</span> ${w || o.hint || 'Look at the diagram again and try another answer.'}`;
+          fb.innerHTML = `<span class="oops">${t('Not quite.')}</span> ${w || o.hint || t('Look at the diagram again and try another answer.')}`;
         }
       };
       opts.appendChild(b);
     });
-    if (hasStar(key)) { el.classList.add('answered', 'was-answered'); const b = opts.children[answers[0]]; if (b) b.classList.add('right'); fb.innerHTML = `<span class="win">⭐ Already solved.</span> ${o.explain || ''}`; }
+    if (hasStar(key)) { el.classList.add('answered', 'was-answered'); const b = opts.children[answers[0]]; if (b) b.classList.add('right'); fb.innerHTML = `<span class="win">${t('⭐ Already solved.')}</span> ${o.explain || ''}`; }
   }
 
   /** Type a number answer, e.g. "what is x?" */
   function numberQuiz(el, o) {
     el = host(el); el.classList.add('quiz');
-    const key = o.id || 'n-' + (o.q || '').slice(0, 30); slot(key);
-    el.innerHTML = `<div class="q-q">${o.icon || '🔢'} ${o.q}</div><div class="q-num"><input type="number" inputmode="decimal" step="any" aria-label="answer"><span class="unit">${o.unit || ''}</span><button class="q-check">Check</button></div><div class="q-fb"></div>`;
+    const key = autoKey(o, 'n-' + (o.q || '').slice(0, 30)); slot(key);
+    el.innerHTML = `<div class="q-q">${o.icon || '🔢'} ${o.q}</div><div class="q-num"><input type="number" inputmode="decimal" step="any" aria-label="${t('answer')}"><span class="unit">${o.unit || ''}</span><button class="q-check">${t('Check')}</button></div><div class="q-fb"></div>`;
     const inp = $('input', el), fb = $('.q-fb', el);
     const go = () => {
-      const v = parseFloat(inp.value); if (isNaN(v)) { fb.innerHTML = 'Type a number first.'; return; }
-      if (Math.abs(v - o.answer) <= (o.tol || 0.01)) { fb.innerHTML = `<span class="win">🎉 Correct!</span> ${o.explain || ''}`; el.classList.add('answered'); award(key, inp); if (o.onRight) o.onRight(); }
-      else { shake(inp); fb.innerHTML = `<span class="oops">Not yet.</span> ${o.hint || ''}`; }
+      const v = parseFloat(inp.value); if (isNaN(v)) { fb.innerHTML = t('Type a number first.'); return; }
+      if (Math.abs(v - o.answer) <= (o.tol || 0.01)) { fb.innerHTML = `<span class="win">${t('🎉 Correct!')}</span> ${o.explain || ''}`; el.classList.add('answered'); award(key, inp); if (o.onRight) o.onRight(); }
+      else { shake(inp); fb.innerHTML = `<span class="oops">${t('Not yet.')}</span> ${o.hint || ''}`; }
     };
     $('.q-check', el).onclick = go; inp.onkeydown = (e) => { if (e.key === 'Enter') go(); };
-    if (hasStar(key)) { inp.value = o.answer; el.classList.add('answered'); fb.innerHTML = `<span class="win">⭐ Already solved.</span> ${o.explain || ''}`; }
+    if (hasStar(key)) { inp.value = o.answer; el.classList.add('answered'); fb.innerHTML = `<span class="win">${t('⭐ Already solved.')}</span> ${o.explain || ''}`; }
   }
 
   /**
@@ -215,11 +232,11 @@
   function proof(el, o) {
     el = host(el); el.classList.add('proof', 'mode-' + (o.mode || 'fill'));
     (Game._proofs = Game._proofs || []).push({ o, el: host(el) });
-    const key = o.id || 'pf-' + (o.unlocks || o.prove || '').slice(0, 30); slot(key);
+    const key = autoKey(o, 'pf-' + (o.unlocks || o.prove || '').slice(0, 30)); slot(key);
     const b = o.board;
-    el.innerHTML = `<div class="pf-head"><div class="pf-title">${o.title || '🧩 Proof puzzle'}</div>
-      ${o.given ? `<div class="pf-given"><b>We know:</b> ${o.given}</div>` : ''}
-      ${o.prove ? `<div class="pf-prove"><b>We want to show:</b> ${o.prove}</div>` : ''}</div>
+    el.innerHTML = `<div class="pf-head"><div class="pf-title">${o.title || t('🧩 Proof puzzle')}</div>
+      ${o.given ? `<div class="pf-given"><b>${t('We know:')}</b> ${o.given}</div>` : ''}
+      ${o.prove ? `<div class="pf-prove"><b>${t('We want to show:')}</b> ${o.prove}</div>` : ''}</div>
       <ol class="pf-steps"></ol><div class="pf-ctrl"></div><div class="pf-end"></div>`;
     const list = $('.pf-steps', el), ctrl = $('.pf-ctrl', el), end = $('.pf-end', el);
     const mode = o.mode || 'fill';
@@ -234,7 +251,7 @@
     const applyStep = (i) => { const s = o.steps[i]; if (!b || !s) return; if (s.show) b.show(s.show); if (s.hide) b.hide(s.hide); if (s.do) s.do(b); b.highlight(s.hl); };
     const finish = () => {
       el.classList.add('solved');
-      end.innerHTML = `<div class="qed">✅ Proved! <span>Q.E.D. means “which was to be shown”.</span></div>`;
+      end.innerHTML = `<div class="qed">${t('✅ Proved!')} <span>${t('Q.E.D. means “which was to be shown”.')}</span></div>`;
       if (o.unlocks) { [].concat(o.unlocks).forEach((u) => collect(u, end)); refreshCards(); }
       award(key, end);
       if (o.onDone) o.onDone();
@@ -258,7 +275,7 @@
       }
       if (!choices.includes(s.why)) choices.push(s.why);
       choices = shuffleArr(choices);
-      why.innerHTML = `<div class="pick-label">Why? Pick the reason:</div><div class="picks"></div><div class="pf-fb"></div>`;
+      why.innerHTML = `<div class="pick-label">${t('Why? Pick the reason:')}</div><div class="picks"></div><div class="pf-fb"></div>`;
       const picks = $('.picks', why), fb = $('.pf-fb', why);
       choices.forEach((c) => {
         const btn = h('button', 'pick', chip(c)); btn.dataset.r = c;
@@ -269,17 +286,17 @@
             setTimeout(() => { if (i + 1 < o.steps.length) reveal(i + 1); else finish(); }, 450);
           } else {
             btn.disabled = true; btn.classList.add('wrong'); shake(btn);
-            fb.innerHTML = `💭 ${s.hint || 'Hmm, does that rule really say this? Look at the highlighted parts of the diagram.'}`;
+            fb.innerHTML = `💭 ${s.hint || t('Hmm, does that rule really say this? Look at the highlighted parts of the diagram.')}`;
           }
         };
         picks.appendChild(btn);
       });
       return false;
     }
-    const begin = h('button', 'pf-start', mode === 'fill' ? '▶ Start the puzzle' : '▶ Show the proof');
+    const begin = h('button', 'pf-start', mode === 'fill' ? t('▶ Start the puzzle') : t('▶ Show the proof'));
     ctrl.appendChild(begin);
-    const nextB = h('button', 'pf-next', 'Next step ▶'); nextB.style.display = 'none';
-    const again = h('button', 'pf-again', '↺ Start over'); again.style.display = 'none';
+    const nextB = h('button', 'pf-next', t('Next step ▶')); nextB.style.display = 'none';
+    const again = h('button', 'pf-again', t('↺ Start over')); again.style.display = 'none';
     ctrl.append(nextB, again);
     begin.onclick = () => {
       begin.style.display = 'none'; again.style.display = '';
@@ -308,7 +325,7 @@
   /** Steps through a sequence of small frames inside a box (for stories and worked examples). */
   function steps(el, frames, o = {}) {
     el = host(el); el.classList.add('stepper');
-    el.innerHTML = '<div class="st-body"></div><div class="st-ctrl"><button class="st-prev">◀</button><span class="st-n"></span><button class="st-next">Next ▶</button></div>';
+    el.innerHTML = `<div class="st-body"></div><div class="st-ctrl"><button class="st-prev">◀</button><span class="st-n"></span><button class="st-next">${t('Next ▶')}</button></div>`;
     let i = 0;
     const body = $('.st-body', el), n = $('.st-n', el), prev = $('.st-prev', el), next = $('.st-next', el);
     const show = () => {
@@ -328,10 +345,10 @@
     el = host(el); el.classList.add('finish');
     const L = Course.lesson(current);
     const cards = L.cards.map((c) => Course.RULES[c]).filter(Boolean);
-    el.innerHTML = `<h2>🏁 Level complete?</h2>
+    el.innerHTML = `<h2>🏁 ${t('Level complete?')}</h2>
       ${o.recap ? `<div class="recap">${o.recap}</div>` : ''}
       ${cards.length ? `<div class="fin-cards">${cards.map((c) => `<span class="mini-card k-${c.kind} ${state.cards[c.id] ? 'got' : ''}" data-card="${c.id}">${state.cards[c.id] ? '' : '🔒 '}${c.name}</span>`).join('')}</div>` : ''}
-      <button class="finish-btn">🎉 Finish this lesson</button><div class="fin-msg"></div>`;
+      <button class="finish-btn">🎉 ${t('Finish this lesson')}</button><div class="fin-msg"></div>`;
     $('.finish-btn', el).onclick = (e) => {
       // collect any word/axiom cards the student skipped, but not unproved theorems
       cards.forEach((c) => { if (c.kind !== 'theorem') collect(c.id); });
@@ -340,8 +357,8 @@
       el.querySelectorAll('.mini-card').forEach((m) => { if (state.cards[m.dataset.card]) { m.classList.add('got'); m.textContent = Course.RULES[m.dataset.card].name; } });
       burst(e.target, 60);
       const s = lessonStars(current);
-      $('.fin-msg', el).innerHTML = `You earned <b>${s}</b> of ${starSlots.length} ⭐ in this lesson.` +
-        (missing.length ? ` Still locked: ${missing.map((c) => c.name).join(', ')}. Finish ${missing.length > 1 ? 'those proofs' : 'that proof'} to collect ${missing.length > 1 ? 'them' : 'it'}!` : ' All cards collected! 🃏');
+      $('.fin-msg', el).innerHTML = t('You earned <b>{s}</b> of {n} ⭐ in this lesson.', { s, n: starSlots.length }) + ' ' +
+        (missing.length ? t(missing.length > 1 ? 'Still locked: {list}. Finish those proofs to collect them!' : 'Still locked: {list}. Finish that proof to collect it!', { list: missing.map((c) => c.name).join(t(', ')) }) : t('All cards collected! 🃏'));
     };
   }
 
@@ -360,7 +377,7 @@
   /** Read a code or a saved file's text. Returns a clean save, or throws an Error with a friendly message. */
   async function readSave(text) {
     text = String(text || '').trim();
-    if (text.length > 500000) throw new Error('That is far too big to be a progress save.');
+    if (text.length > 500000) throw new Error(t('That is far too big to be a progress save.'));
     let data;
     try {
       if (text.startsWith('{')) data = JSON.parse(text);
@@ -368,11 +385,11 @@
         const m = text.replace(/\s+/g, '').match(/^GEO([01])-([A-Za-z0-9_-]+)$/);
         if (!m) throw 0;
         let bytes = unb64(m[2]);
-        if (m[1] === '1') { if (!window.DecompressionStream) throw new Error('This browser is too old to read compressed codes. Try loading the file instead.'); bytes = await pipe(bytes, DecompressionStream); }
+        if (m[1] === '1') { if (!window.DecompressionStream) throw new Error(t('This browser is too old to read compressed codes. Try loading the file instead.')); bytes = await pipe(bytes, DecompressionStream); }
         data = JSON.parse(new TextDecoder().decode(bytes));
       }
-    } catch (e) { throw e instanceof Error && e.message ? e : new Error('That doesn’t look like a Learning Geometry save code. Check you copied all of it.'); }
-    if (!data || data.v !== 1 || typeof data !== 'object') throw new Error('That doesn’t look like a Learning Geometry save.');
+    } catch (e) { throw e instanceof Error && e.message ? e : new Error(t('That doesn’t look like a Learning Geometry save code. Check you copied all of it.')); }
+    if (!data || data.v !== 1 || typeof data !== 'object') throw new Error(t('That doesn’t look like a Learning Geometry save.'));
     const clean = { stars: {}, cards: {}, done: {} };
     const lessonIds = new Set(Course.LESSONS.map((l) => l.id));
     for (const k of Object.keys(data.stars || {})) { const id = k.split(':')[0]; if (lessonIds.has(id) && k.length < 200) clean.stars[k] = 1; }
@@ -401,7 +418,8 @@
 
   window.Game = {
     state, save, award, collect, hasStar, lessonStars, toast, burst, shake, chip, reasonInfo,
-    card, challenge, quiz, numberQuiz, proof, dot, steps, finish, refreshCards, ROOT,
+    card, challenge, quiz, numberQuiz, proof, dot, steps, finish, refreshCards, ROOT, LANG, t,
+    get _keys() { return keyLog.slice(); },
     resetAll() { localStorage.removeItem(KEY); location.reload(); },
     progress: { toCode, readSave, applySave, downloadSave, snapshot, summary },
     get lessonId() { return current; },
@@ -409,11 +427,26 @@
 
   // Lesson pages: build the header/footer, then auto-wire [data-card] and [data-dot] elements.
   function footer() {
-    const f = h('footer', 'site-foot', `© 2026 Chandler Zuo. All rights reserved. · <a href="${ROOT}license.html">License</a> · <a href="${ROOT}../index.html">AI Academy</a>`);
+    const home = COURSE_ROOT + '../' + (LANG === 'en' ? '' : LANG + '/') + 'index.html';
+    const f = h('footer', 'site-foot', `${t('© 2026 Chandler Zuo. All rights reserved.')} · <a href="${COURSE_ROOT}license.html">${t('License')}</a> · <a href="${home}">${t('AI Academy')}</a>`);
     document.body.appendChild(f);
   }
+  /** Links to this same page in the other languages, at the end of the top bar. */
+  function langSwitch() {
+    const bar = $('.topbar'); if (!bar) return;
+    const file = location.pathname.split('/').pop() || 'index.html';
+    const rel = (/\/lessons\//.test(location.pathname) ? 'lessons/' : '') + file;
+    const box = h('span', 'lang-sw');
+    for (const [code, name] of LANGS) {
+      if (code === LANG) continue;
+      const a = h('a', null, name); a.href = COURSE_ROOT + (code === 'en' ? '' : code + '/') + rel + location.hash;
+      a.hreflang = { en: 'en', es: 'es', zh: 'zh-Hans', 'zh-hant': 'zh-Hant' }[code]; a.lang = a.hreflang;
+      box.appendChild(a);
+    }
+    bar.appendChild(box);
+  }
   function boot() {
-    chrome(); footer();
+    chrome(); footer(); langSwitch();
     // every picture carries the copyright mark (boards add their own)
     if (window.Geo && Geo.watermark) document.querySelectorAll('svg[viewBox]:not(.geo-svg)').forEach((s) => { if (!s.closest('.topbar, .site-foot')) Geo.watermark(s); });
     document.querySelectorAll('[data-rule]').forEach((e) => card(e, e.dataset.rule, { free: e.hasAttribute('data-free') }));

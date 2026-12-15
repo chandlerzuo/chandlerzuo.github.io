@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>T4 · 編輯器、語言伺服器與偵錯程式</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../vendor/reveal/reset.css">
+<link rel="stylesheet" href="../vendor/reveal/reveal.css">
+<link rel="stylesheet" href="../vendor/reveal/plugin/highlight/monokai.css">
+<link rel="stylesheet" href="../shared/theme.zh-hant.css">
+<link rel="stylesheet" href="../shared/viz.css">
+<style>
+  /* Illustrative editor mock-ups, drawn with HTML/CSS (no screenshots). */
+  .ed { display: grid; grid-template-columns: 44px 240px 1fr; grid-template-rows: 30px 1fr 110px; height: 400px; border-radius: 10px; overflow: hidden; border: 1px solid #334155; font-family: var(--mono); font-size: 14px; color: #cbd5e1; background: #1e1e1e; position: relative; }
+  .ed .edbar { grid-column: 1 / 4; background: #323233; display: flex; align-items: center; padding: 0 12px; gap: 14px; font-size: 13px; color: #94a3b8; }
+  .ed .edbar .pal { margin: 0 auto; background: #1f2937; border: 1px solid #475569; border-radius: 6px; padding: 2px 16px; min-width: 340px; text-align: left; color: #e2e8f0; }
+  .ed .act { background: #2c2c2c; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 12px; font-size: 18px; color: #64748b; }
+  .ed .act .on { color: #e2e8f0; }
+  .ed .side { background: #252526; padding: 8px 10px; font-size: 13px; line-height: 1.7; overflow: hidden; }
+  .ed .side .h { font-size: 11px; letter-spacing: 0.08em; color: #94a3b8; margin-bottom: 4px; }
+  .ed .side .sel { background: #37373d; color: #fff; }
+  .ed .side .m { color: #e2c08d; } .ed .side .u { color: #73c991; } .ed .side .x { color: #f87171; }
+  .ed .code { padding: 8px 0; line-height: 1.6; white-space: pre; overflow: hidden; position: relative; }
+  .ed .code .ln { display: block; padding-left: 8px; }
+  .ed .code .ln i { display: inline-block; width: 28px; color: #6b7280; font-style: normal; text-align: right; margin-right: 14px; }
+  .ed .code .ln.cur { background: rgba(250, 204, 21, 0.18); }
+  .ed .code .ln.add { background: rgba(34, 197, 94, 0.18); }
+  .ed .code .ln.del { background: rgba(239, 68, 68, 0.2); }
+  .ed .k { color: #c586c0; } .ed .f { color: #dcdcaa; } .ed .s { color: #ce9178; } .ed .n { color: #b5cea8; } .ed .c { color: #6a9955; } .ed .v { color: #9cdcfe; }
+  .ed .ghost { color: #6b7280; font-style: italic; }
+  .ed .sq { text-decoration: underline wavy #f87171; text-underline-offset: 3px; }
+  .ed .edhl { background: rgba(56, 189, 248, 0.28); border-radius: 3px; }
+  .ed .edbad { background: rgba(239, 68, 68, 0.35); border-radius: 3px; }
+  .ed .panel { grid-column: 2 / 4; background: #1e1e1e; border-top: 1px solid #3f3f46; padding: 6px 12px; font-size: 13px; line-height: 1.6; overflow: hidden; }
+  .ed .panel .tabs { color: #94a3b8; font-size: 11px; letter-spacing: 0.06em; margin-bottom: 2px; }
+  .ed .panel .tabs b { color: #e2e8f0; border-bottom: 1px solid #e2e8f0; }
+  .ed .pop { position: absolute; background: #252526; border: 1px solid #454545; border-radius: 6px; padding: 6px 10px; font-size: 13px; color: #e2e8f0; box-shadow: 0 6px 20px rgba(0,0,0,0.5); line-height: 1.5; }
+  .ed .edtag { position: absolute; background: #facc15; color: #111; font-family: var(--sans); font-weight: 700; font-size: 13px; padding: 2px 8px; border-radius: 4px; }
+  .ed .edtag.red { background: #f87171; } .ed .edtag.green { background: #4ade80; }
+  .illus { font-size: 0.5em; color: var(--muted); text-align: right; margin-top: 2px; }
+  .reveal kbd { font-family: var(--mono); font-size: 0.82em; background: var(--surface); border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 5px; padding: 0 6px; }
+  .viz .term-body { height: 330px; }
+  .viz.term-tall .term-body { height: 410px; }
+  .viz.term-short .term-body { height: 240px; }
+  #cells-find .cell, #cells-tokens .cell { min-width: 0; font-size: 16px; }
+  #cells-find .cell { align-items: flex-start; padding-left: 16px; }
+  #trace-invoice .trace-stage { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  #trace-invoice .trace-code { font-size: 13.5px; }
+  #trace-invoice .trace-table, #trace-invoice .trace-side { font-size: 15px !important; }
+</style>
+</head>
+<body data-footer="工具箱 T4 · 編輯器、語言伺服器與偵錯程式">
+<div class="reveal"><div class="slides">
+
+<!-- ============================================================ OPENING -->
+<section class="title-slide">
+  <div class="kicker">工具箱系列 · T4 · 第一學期第 2 周</div>
+  <h1>編輯器、語言伺服器與偵錯程式</h1>
+  <p class="subtitle">按結構讀程式碼,而不是靠滾動。當閱讀不夠用時,暫停程式,看一看。</p>
+  <p class="meta">AI 輔助軟體開發 · 與模組 01:閱讀程式配合講授</p>
+  <aside class="notes">本幻燈片中的每個終端會話都是真實的:在實驗檔案上執行 python3 -m pdb,路徑已縮短為 /home/student/lab。零基礎提醒:原始碼 = 程式設計師編寫的文本檔案;程式是計算機遵循的指令;偵錯程式讓程式在你的控制下"慢動作"執行;終端是你輸入命令的文本視窗;編輯器(VS Code)是寫程式碼的程式,擴充套件是它的附加元件。實驗使用 Python 語言。狀態 = 所有變數的當前值。編輯器的示意圖用 HTML 和 CSS 繪製,並標註為"示意":它們展示的是佈局和思路,而不是與真實產品逐畫素一致的截圖。</aside>
+</section>
+
+<section>
+  <h2>今天的內容</h2>
+  <div class="cols">
+    <ol class="smaller">
+      <li>不靠滾動來瀏覽程式碼</li>
+      <li>語言伺服器知道什麼</li>
+      <li>重新命名符號 vs. 查詢/替換</li>
+      <li>偵錯程式:斷點、單步、呼叫棧</li>
+      <li>一萬條記錄裡的一條壞記錄</li>
+      <li>只有在狀態中才能看到的缺陷</li>
+      <li><code>pdb</code> 與事後除錯</li>
+      <li>在編輯器中評審 AI 建議</li>
+    </ol>
+    <div>
+      <div class="callout smaller">實驗檔案:<code>toolkit/T4-editor-and-debugger/lab/</code>:<code>invoice.py</code>、<code>sales_totals.py</code>、<code>crash.py</code>,以及一個 pdb 會話記錄練習。</div>
+      <div class="callout smaller">動畫:<b>▶</b> 播放,<b>▶|</b> 單步。按鍵:<code>]</code> 單步,<code>[</code> 後退,<code>\</code> 播放/暫停。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>為什麼重要</h2>
+  <div class="cols c3" style="margin-top:16px">
+    <div class="card fragment"><h4>讀的會比寫的多</h4>你接觸的大多數程式碼來自別人,或來自 AI。"這是在哪裡定義的?誰呼叫了它?它是什麼型別?"每個問題都應該只需一次按鍵。</div>
+    <div class="card fragment"><h4>有些缺陷躲著閱讀</h4>逐行看起來正確的程式碼仍可能是錯的。程式暫停時看一眼某個變數,就能看到一小時閱讀都漏掉的東西。</div>
+    <div class="card fragment"><h4>AI 無法執行它;你可以</h4>助手讀程式碼的方式和你一樣。偵錯程式給你<b>觀察到的事實</b>,供你採取行動,或交給 AI。</div>
+  </div>
+</section>
+
+<section>
+  <h2>學習目標</h2>
+  <ul class="checks">
+    <li><b>導航</b>:使用轉到定義、查詢引用、符號搜尋和專案搜尋</li>
+    <li><b>解釋</b>語言伺服器做什麼;使用診斷、懸停和重新命名符號</li>
+    <li><b>預測</b>文本查詢/替換會破壞什麼</li>
+    <li><b>除錯</b>:使用斷點、條件斷點、單步、監視、呼叫棧和控制台</li>
+    <li>在終端中<b>使用</b> <code>pdb</code>、<code>breakpoint()</code> 和事後除錯</li>
+    <li>通過 diff <b>評審</b>行內、聊天和智慧體模式的 AI 編輯</li>
+  </ul>
+</section>
+
+<!-- ============================================================ NAVIGATION -->
+<section class="section-slide">
+  <h2>1 · 不靠滾動來瀏覽程式碼</h2>
+  <p>以 VS Code 為例;每個正經的編輯器都有相同的功能</p>
+</section>
+
+<section>
+  <h2>編輯器的構成</h2>
+  <div id="frames-anatomy"></div>
+  <p class="illus">示意圖(HTML/CSS),參照 VS Code 的預設佈局。</p>
+  <aside class="notes">IDE(整合開發環境)是編輯器加上偵錯程式和終端等內建工具。面板:左側是檔案資源管理器,中間是程式碼,底部是"問題"和"終端"。"原始碼管理"面板列出自上次 git 快照以來更改過的檔案(git 在 T1 中講授)。</aside>
+</section>
+
+<section>
+  <h2>本週要學會的六個快捷鍵</h2>
+  <table>
+    <tr><th>需求</th><th>操作</th><th>macOS</th><th>Windows / Linux</th></tr>
+    <tr><td>按名字開啟任意檔案</td><td>快速開啟</td><td><kbd>Cmd</kbd>+<kbd>P</kbd></td><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td></tr>
+    <tr><td>跳到本檔案中的某個函式</td><td>轉到符號</td><td><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></td></tr>
+    <tr><td>這個是在哪裡定義的?</td><td>轉到定義</td><td><kbd>F12</kbd> / <kbd>Cmd</kbd>+點選</td><td><kbd>F12</kbd> / <kbd>Ctrl</kbd>+點選</td></tr>
+    <tr><td>誰在使用它?</td><td>查詢所有引用</td><td><kbd>Shift</kbd>+<kbd>F12</kbd></td><td><kbd>Shift</kbd>+<kbd>F12</kbd></td></tr>
+    <tr><td>跳轉後返回</td><td>導航返回</td><td><kbd>Ctrl</kbd>+<kbd>-</kbd></td><td><kbd>Alt</kbd>+<kbd>←</kbd></td></tr>
+    <tr><td>搜尋整個專案</td><td>搜尋</td><td><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td></tr>
+  </table>
+  <p class="smaller">另外:<kbd>F2</kbd> 重新命名符號 · <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> 命令面板 · <kbd>Ctrl</kbd>+<kbd>`</kbd> 終端</p>
+</section>
+
+<section>
+  <h2>通過跳轉來讀程式碼</h2>
+  <div id="frames-nav"></div>
+  <p class="illus">示意圖。</p>
+  <aside class="notes">這是模組 01 的閱讀技能加上工具支援:定義、引用、返回。鼓勵學生以後再也不要靠滾動去找定義。</aside>
+</section>
+
+<!-- ============================================================ LSP -->
+<section class="section-slide">
+  <h2>2 · 語言伺服器</h2>
+  <p>編輯器中理解程式碼的那一部分</p>
+</section>
+
+<section>
+  <h2>編輯器 ⇄ 語言伺服器(LSP)</h2>
+  <div id="seq-lsp"></div>
+  <aside class="notes">給學生的定義:語言伺服器 = 一個獨立的程式,為編輯器解析程式碼(理清其結構);協議 = 兩個程式之間約定好的訊息格式;作用域 = 名稱可見的範圍;型別 = 值的種類(數字、文本)。Python 用 Pylance 或 Pyright,TypeScript 用 tsserver,Go 用 gopls。編輯器只負責繪製;伺服器負責解析和解析名稱。因為協議是標準的,任何編輯器都能使用任何伺服器。</aside>
+</section>
+
+<section>
+  <h2>結構,而非文本</h2>
+  <p class="smaller">同樣的九行(<code>cart.py</code>),分別按文本和按語言伺服器所見的方式來看。</p>
+  <div id="cells-tokens"></div>
+  <aside class="notes">定義:grep/查詢替換匹配的是原始文本;語言伺服器處理的是結構。API = 其他程式與這段程式碼交流時使用的約定名稱和格式(例如欄位 total_cents)。字串字面量是引號中的文本;字典鍵是 {} 裡的名稱。</aside>
+</section>
+
+<section>
+  <h2>診斷在你執行任何程式碼之前就抓住幻覺</h2>
+  <div id="frames-diag"></div>
+  <p class="illus">示意圖。訊息是 Pyright/Pylance 的典型措辭。</p>
+  <aside class="notes">診斷是語言伺服器在不執行程式的情況下顯示的警告或錯誤。這裡的幻覺指 AI 編造了一個不存在的函式或方法。實參是交給函式的值。</aside>
+</section>
+
+<!-- ============================================================ RENAME -->
+<section class="section-slide">
+  <h2>3 · 重新命名符號 vs. 查詢/替換</h2>
+  <p>用搜索來<i>查詢</i>。用語言伺服器來<i>修改</i>。</p>
+</section>
+
+<section>
+  <h2>把 <code>total</code> 重新命名為 <code>order_total</code></h2>
+  <div id="cells-find"></div>
+</section>
+
+<section>
+  <h2>真實輸出:查詢/替換做了什麼</h2>
+  <div id="term-sed" class="term-tall"></div>
+  <div class="callout bad smaller">沒有崩潰,沒有報錯。但所有讀取 <code>total_cents</code> 的客戶端現在都壞了。一個"不崩潰"的測試會通過。</div>
+</section>
+
+<!-- ============================================================ DEBUGGER -->
+<section class="section-slide">
+  <h2>4 · 偵錯程式</h2>
+  <p>模組 01 的追蹤表,變成即時的</p>
+</section>
+
+<section>
+  <h2>偵錯程式控制元件</h2>
+  <table class="smaller">
+    <tr><th>控制元件</th><th>VS Code</th><th>pdb</th><th>何時使用……</th></tr>
+    <tr><td><b>斷點</b></td><td>點選行號槽 / <kbd>F9</kbd></td><td><code>b 20</code></td><td>"這裡的值是多少?"</td></tr>
+    <tr><td><b>條件斷點</b></td><td>右鍵行號槽 → 條件</td><td><code>b 22, expr</code></td><td>數千次迭代中的一次壞迭代</td></tr>
+    <tr><td><b>日誌點</b></td><td>右鍵行號槽 → 日誌訊息</td><td>(無)</td><td>不改程式碼就能追蹤</td></tr>
+    <tr><td><b>繼續</b></td><td><kbd>F5</kbd></td><td><code>c</code></td><td>執行到下一個斷點</td></tr>
+    <tr><td><b>單步跳過</b></td><td><kbd>F10</kbd></td><td><code>n</code></td><td>執行這一行,包括其中的呼叫</td></tr>
+    <tr><td><b>單步進入</b></td><td><kbd>F11</kbd></td><td><code>s</code></td><td>缺陷可能在呼叫內部</td></tr>
+    <tr><td><b>單步跳出</b></td><td><kbd>Shift</kbd>+<kbd>F11</kbd></td><td><code>r</code></td><td>執行完這個函式,回到呼叫者</td></tr>
+    <tr><td><b>呼叫棧</b></td><td>CALL STACK 面板</td><td><code>w</code>、<code>u</code>、<code>d</code></td><td>"是誰用這個值呼叫了它?"</td></tr>
+    <tr><td><b>求值</b></td><td>監視 / 除錯控制台</td><td><code>p</code>、<code>pp</code></td><td>在已暫停的幀中檢驗假設</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>一次除錯會話:<code>invoice.py</code></h2>
+  <div id="trace-invoice"></div>
+  <aside class="notes">斷點設在第 20 行。定義:斷點 = 程式暫停的那一行;呼叫棧 = 活動函式呼叫堆成的一摞,最新的在最上面(每次呼叫增加一個幀,儲存它自己的變數);監視 = 偵錯程式在每次暫停時重新求值的表示式。棧面板在底部顯示 main,在上面顯示 build_invoice。監視行 len(items) 暴露了缺陷:Bo 只訂了一件東西,卻有三個條目。</aside>
+</section>
+
+<section>
+  <h2>單步進入、跳過、跳出</h2>
+  <div id="graph-steps"></div>
+  <aside class="notes">單步跳過把一次呼叫當作一行。單步進入則進入它。單步跳出執行到當前函式結束,並在呼叫者中暫停。對你信任的程式碼用跳過,對你懷疑的程式碼用進入。函式呼叫就是執行一個函式(帶名字、可重複使用的一組指令)。</aside>
+</section>
+
+<section>
+  <h2>同樣的步驟,在 <code>cart.py</code> 上追蹤</h2>
+  <div id="trace-cart"></div>
+</section>
+
+<section>
+  <h2>真實輸出:pdb 中的 <code>s</code>、<code>n</code>、<code>r</code></h2>
+  <div id="term-step" class="term-tall"></div>
+</section>
+
+<!-- ============================================================ CONDITIONAL -->
+<section class="section-slide">
+  <h2>5 · 一萬條記錄裡的一條壞記錄</h2>
+  <p>別按一萬次"單步"</p>
+</section>
+
+<section>
+  <h2>總額偏低,卻沒有任何錯誤</h2>
+  <div class="cols w40">
+    <div>
+      <pre><code class="language-python" data-trim data-line-numbers="4">
+def total_cents(records):
+    total = 0
+    for rec in records:
+        total += rec["qty"] * rec["price_cents"]
+    return total
+      </code></pre>
+      <p class="smaller">真實輸出:<code>Total sales: $779,010.20</code>。財務預期約為 $780,300。</p>
+    </div>
+    <div>
+      <p class="smaller">在第 22 行設定普通斷點會停下 <b>10,000 次</b>。改用:</p>
+      <ul class="smaller">
+        <li><b>條件斷點</b>:<code>rec["price_cents"] &lt; 0</code></li>
+        <li><b>日誌點</b>:列印 <code>{rec['id']}</code> 而不暫停</li>
+        <li><b>命中次數</b>:在第 <i>n</i> 次命中時停下</li>
+      </ul>
+      <div class="callout smaller">每一輪都會計算該條件,只有當它為真時程式才暫停。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>條件看到了什麼</h2>
+  <div id="plot-records"></div>
+  <aside class="notes">真實資料:實驗的種子資料集中第 7300 到 7390 條記錄的金額(數量 × 單價)。掃描線表示迴圈在執行;條件恰好觸發一次,在第 7342 條記錄處。</aside>
+</section>
+
+<section>
+  <h2>真實輸出:條件斷點</h2>
+  <div id="term-cond" class="term-short"></div>
+  <div class="callout ok smaller">只停一次。記錄 107342 的單價為負:是銷售匯出檔案中的一條退款行。<code>57503864</code> 是它被加入之前的累計總額(以分為單位)。</div>
+</section>
+
+<!-- ============================================================ STATE BUG -->
+<section class="section-slide">
+  <h2>6 · 只有在狀態中才能看到的缺陷</h2>
+  <p>可變的預設實參</p>
+</section>
+
+<section>
+  <h2>先讀一讀。你能發現缺陷嗎?</h2>
+  <div class="cols w60">
+    <pre><code class="language-python" data-trim data-line-numbers="16-21|16" data-ln-start-from="11">
+def parse_line(line):
+    name, qty, price_cents = line.split(",")
+    return {"name": name.strip(), "qty": int(qty),
+            "price_cents": int(price_cents)}
+
+
+def build_invoice(customer, lines, items=[]):
+    for line in lines:
+        items.append(parse_line(line))
+    subtotal = sum(item["qty"] * item["price_cents"]
+                   for item in items)
+    tax = round(subtotal * TAX_RATE)
+    return {"customer": customer, "items": items,
+            "total_cents": subtotal + tax}
+    </code></pre>
+    <div class="smaller">
+      <p>真實輸出:</p>
+      <pre><code class="language-text" data-trim>
+Ana: total $13.61
+Bo: total $30.88
+Cy: total $69.92
+      </code></pre>
+      <p class="fragment">預期:Ana $13.61,Bo <b>$17.27</b>,Cy <b>$39.04</b>。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>真實輸出:在 <code>invoice.py</code> 上執行 <code>pdb</code></h2>
+  <div id="term-pdb1" class="term-tall"></div>
+</section>
+
+<section>
+  <h2>一個列表,被每次呼叫共享</h2>
+  <div id="graph-default"></div>
+  <aside class="notes">通俗說明:預設值是呼叫者沒有給出實參時形參所取的值;物件是記憶體中的一個值,"is" 詢問兩個名字是否指向完全相同的那一個。預設表示式在 def 執行時只求值一次。每次省略 items 的呼叫得到的都是同一個列表物件。在真實會話中,測試 items is build_invoice.__defaults__[0] 返回了 True。</aside>
+</section>
+
+<section>
+  <h2>修復,然後用測試固定下來</h2>
+  <div class="cols">
+    <div>
+      <pre><code class="language-python" data-trim>
+def build_invoice(customer, lines, items=None):
+    if items is None:
+        items = []
+    ...
+      </code></pre>
+      <pre><code class="language-python" data-trim>
+def test_second_call_does_not_see_first_calls_items():
+    build_invoice("Ana", ["pen, 3, 120"])
+    bo = build_invoice("Bo", ["stapler, 1, 1599"])
+    assert len(bo["items"]) == 1
+    assert bo["total_cents"] == 1727
+      </code></pre>
+    </div>
+    <div id="term-fix"></div>
+  </div>
+  <div class="callout smaller">Linter 會標記這種寫法(ruff 規則 <code>B006</code>,"可變的實參預設值")。保持診斷可見。</div>
+</section>
+
+<!-- ============================================================ PDB -->
+<section class="section-slide">
+  <h2>7 · <code>pdb</code> 與事後除錯</h2>
+  <p>只要有終端就有偵錯程式:伺服器、容器、CI</p>
+</section>
+
+<section>
+  <h2>一張幻燈片講完 pdb</h2>
+  <div class="cols">
+    <div>
+      <h4>如何啟動</h4>
+      <ul class="smaller">
+        <li>在任意一行加上 <code>breakpoint()</code>,然後正常執行</li>
+        <li><code>python3 -m pdb script.py</code>:從第 1 行開始暫停</li>
+        <li><code>python3 -m pdb -c continue script.py</code>:執行,並停在<b>它崩潰的地方</b></li>
+      </ul>
+      <div class="callout warn smaller">遺留在已提交程式碼中的 <code>breakpoint()</code> 會讓生產環境卡住。Linter 能抓住它(ruff <code>T100</code>)。</div>
+    </div>
+    <div>
+      <table class="smaller">
+        <tr><th>命令</th><th>含義</th></tr>
+        <tr><td><code>b 20</code> · <code>b 20, cond</code></td><td>斷點(條件斷點)</td></tr>
+        <tr><td><code>c</code></td><td>繼續</td></tr>
+        <tr><td><code>n</code> · <code>s</code> · <code>r</code></td><td>跳過 · 進入 · 跳出</td></tr>
+        <tr><td><code>p x</code> · <code>pp x</code></td><td>列印 · 美化列印</td></tr>
+        <tr><td><code>l</code> · <code>ll</code></td><td>列出原始碼</td></tr>
+        <tr><td><code>w</code> · <code>u</code> · <code>d</code></td><td>呼叫棧 · 上移 · 下移</td></tr>
+        <tr><td><code>q</code></td><td>退出</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>真實輸出:在 <code>crash.py</code> 上做事後除錯</h2>
+  <div id="term-pm" class="term-tall"></div>
+  <aside class="notes">回溯告訴你在哪裡。回溯(traceback)是 Python 在崩潰時列印的呼叫列表;異常是被丟擲的錯誤;事後除錯(post-mortem)指在崩潰之後進行檢查。pdb 是 Python 內建的偵錯程式;python3 是直譯器(讀取並執行 Python 程式碼的程式),-m pdb 和 -c continue 是標誌(選項),用來執行 pdb 並自動繼續到崩潰處。事後除錯告訴你為什麼:xs 是空的,上移一幀可以看出那是 batch 這一組。注意,程式自己的輸出 "web 98.33…" 出現在回溯之後,因為捕獲時 stdout 是通過管道輸出的。</aside>
+</section>
+
+<!-- ============================================================ AI IN EDITOR -->
+<section class="section-slide">
+  <h2>8 · 編輯器中的 AI</h2>
+  <p>三種模式;一條評審規則:diff 才是事實</p>
+</section>
+
+<section>
+  <h2>儲存時執行格式化器和 linter</h2>
+  <div class="cols middle">
+    <div>
+      <ul class="smaller">
+        <li><b>儲存時格式化</b>:ruff format 或 black(Python),Prettier(JS/TS)。程式碼風格不會再在評審中被提起。</li>
+        <li><b>輸入時 lint</b>:ruff 能抓住未使用的匯入、未定義的名稱、可變預設值(<code>B006</code>)、遺留的 <code>breakpoint()</code>(<code>T100</code>)和 <code>print</code>(<code>T201</code>)。</li>
+        <li><b>提交這些設定</b>(<code>pyproject.toml</code>、<code>.editorconfig</code>、<code>.vscode/settings.json</code>),這樣每個人以及每個智慧體都遵循相同的規則。</li>
+      </ul>
+    </div>
+    <div class="callout ai">AI 的輸出會一次性全部落入你的編輯器。診斷是免費的第一道評審:AI 剛寫下的某一行上的波浪線,值得先看一眼,再做別的事。</div>
+  </div>
+</section>
+
+<section>
+  <h2>AI 幫助的三種模式</h2>
+  <table class="smaller">
+    <tr><th>模式</th><th>作用</th><th>如何評審</th></tr>
+    <tr><td><b>行內補全</b>(幽靈文本)</td><td>建議下一行或下一段程式碼;<kbd>Tab</kbd> 接受</td><td>按 <kbd>Tab</kbd> 之前先讀完。如果只有一部分正確,逐詞接受(<kbd>Cmd/Ctrl</kbd>+<kbd>→</kbd>)。</td></tr>
+    <tr><td><b>聊天</b></td><td>在側邊面板中回答並提出程式碼</td><td>當作草稿。自己應用它;讓語言伺服器和測試來檢查。</td></tr>
+    <tr><td><b>智慧體模式</b></td><td>編輯多個檔案,執行命令</td><td>開啟<b>原始碼管理</b>,閱讀每個檔案的 diff。檢查有沒有你沒預料到的檔案。</td></tr>
+  </table>
+  <p class="smaller">本課程使用 <b>Continue</b>(開源)搭配本地 Ollama 模型;參見 <code>setup/</code>。</p>
+</section>
+
+<section>
+  <h2>評審幽靈文本</h2>
+  <div id="frames-inline"></div>
+  <p class="illus">行內建議的示意圖。</p>
+</section>
+
+<section>
+  <h2>評審智慧體模式</h2>
+  <div id="frames-agent"></div>
+  <p class="illus">智慧體編輯之後"原始碼管理"檢視的示意圖。</p>
+</section>
+
+<section>
+  <h2>預覽:遠端和容器內編輯</h2>
+  <div class="cols middle">
+    <div>
+      <p class="smaller">VS Code 可以<b>通過 SSH</b> 或<b>在容器內</b>(Dev Containers)編輯檔案。語言伺服器和偵錯程式就執行在<i>那裡</i>,緊挨著程式碼。</p>
+      <p class="smaller">你將以這種方式在可復現的環境中完成 P2 和 P3。詳情見 <b>T6</b>。</p>
+    </div>
+    <div class="pipeline" style="flex-direction:column; gap:8px">
+      <div><b>你的筆記型電腦</b><small>只有編輯器介面</small></div>
+      <div style="margin-left:0"><b>容器 / 伺服器</b><small>檔案、語言伺服器、偵錯程式、Python</small></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ WRAP-UP -->
+<section>
+  <h2>AI 如何出錯</h2>
+  <table class="tiny">
+    <tr><th>失敗</th><th>示例</th><th>檢測 / 預防</th></tr>
+    <tr><td>基於文本的重新命名</td><td>智慧體用正規表示式"重新命名":字串字面量、API 鍵和 <code>subtotal</code> 也被改了</td><td>使用 <kbd>F2</kbd>;在 diff 中檢查被改動的字串和鍵</td></tr>
+    <tr><td>不讀就接受幽靈文本</td><td><code>range(1, len(xs))</code>、錯誤的常量、不存在的方法</td><td>按 <kbd>Tab</kbd> 之前先讀;開啟診斷;執行測試</td></tr>
+    <tr><td>猜測而非觀察</td><td>被要求找出發票缺陷時,它"修復"了稅額取整,卻漏掉了共享的列表</td><td>復現、暫停、檢查;把觀察到的值提供給 AI</td></tr>
+    <tr><td>智慧體越界編輯</td><td>還會重新格式化或"整理"無關檔案,或修改編輯器設定</td><td>先閱讀原始碼管理的檔案列表</td></tr>
+    <tr><td>遺留的除錯程式碼</td><td>提交了 <code>breakpoint()</code> 或 <code>print</code></td><td>ruff <code>T100</code>/<code>T201</code>;搜尋 diff</td></tr>
+    <tr><td>編造的設定</td><td>並不存在的 launch.json 或設定鍵</td><td>設定檔案的模式懸停會標出它們;查閱文件</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>評審清單</h2>
+  <div class="cols">
+    <ul class="checks smaller">
+      <li>重新命名是通過語言伺服器還是文本完成的?檢查字串、鍵、註釋。</li>
+      <li>AI 改動過的任何一行上有波浪線嗎?</li>
+      <li>智慧體模式改動了任務以外的檔案嗎?</li>
+    </ul>
+    <ul class="checks smaller">
+      <li>diff 中有遺留的 <code>breakpoint()</code>、<code>print</code> 或除錯設定嗎?</li>
+      <li>修復之前,你<b>觀察</b>過錯誤狀態嗎?</li>
+      <li>團隊的格式化器和 linter 配置已提交嗎?</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>實驗</h2>
+  <div class="cols c3">
+    <div class="callout lab smaller"><b>T4.1 不滾動也能導航</b><br>只用導航回答問題;對比 <kbd>F2</kbd>、查詢/替換和模型的重新命名。</div>
+    <div class="callout lab smaller"><b>T4.2 發票缺陷</b><br>先問模型,再除錯。修復它,新增測試,並做對比。</div>
+    <div class="callout lab smaller"><b>T4.3 一條壞記錄</b><br>在 <code>crash.py</code> 上使用條件斷點、日誌點和事後除錯。</div>
+  </div>
+  <div class="cols" style="margin-top:12px">
+    <div class="callout lab smaller"><b>T4.4 pdb 會話記錄</b><br>一次命令被刪除的真實會話。把它們填回去,然後執行。</div>
+    <div class="callout lab smaller"><b>T4.5 評審行內建議</b><br>每次按 <kbd>Tab</kbd> 之前,寫下一個可能出錯的地方。數一數你有多少次是對的。</div>
+  </div>
+</section>
+
+<section>
+  <div class="callout q">
+    <ol class="smaller">
+      <li>你暫停在 <code>t = total(items)</code> 上。哪個操作會進入 <code>total</code>?哪個會執行它並停在下一行?</li>
+      <li class="fragment" data-fragment-index="1">一個迴圈執行 50,000 次,只在 <code>user_id == 4172</code> 時出錯。說出兩種無需單步 50,000 次就能找到它的方法。</li>
+      <li class="fragment" data-fragment-index="2"><code>sed 's/count/item_count/g'</code> 會對 <code>account</code> 和 <code>"count": n</code> 做什麼?</li>
+      <li class="fragment" data-fragment-index="3">為什麼 <code>def f(x, seen=set())</code> 很危險?你會在偵錯程式中檢查什麼來證明這一點?</li>
+    </ol>
+  </div>
+  <div class="fragment smaller" data-fragment-index="4">
+    <p><b>答案:</b>(1) 單步進入(<kbd>F11</kbd> / <code>s</code>)會進入它;單步跳過(<kbd>F10</kbd> / <code>n</code>)會執行它並停在下一行。(2) 條件斷點 <code>user_id == 4172</code>,或日誌點;如果它崩潰,則用事後除錯。(3) <code>acitem_count</code> 和 <code>"item_count": n</code>:它會改動其他單詞內部和鍵中的文本。(4) 這個集合只建立一次,並在各次呼叫之間共享。檢查 <code>seen is f.__defaults__[0]</code>,並觀察它在兩次呼叫之間不斷增長。</p>
+  </div>
+</section>
+
+<section>
+  <h2>關鍵要點</h2>
+  <ul class="checks">
+    <li>六個快捷鍵:快速開啟、轉到符號、定義、引用、返回、搜尋</li>
+    <li><b>語言伺服器</b>懂結構;<code>grep</code> 只懂文本。<b>用 <kbd>F2</kbd> 重新命名。</b></li>
+    <li>當閱讀不夠用時,<b>暫停程式,看一看</b></li>
+    <li><b>條件斷點</b>能在數千次迭代中找到一次壞迭代</li>
+    <li><code>pdb</code> 和<b>事後除錯</b>在任何有終端的地方都能用</li>
+    <li>無論編輯器中使用哪種 AI 模式,<b>diff 才是事實</b></li>
+  </ul>
+</section>
+</div></div>
+
+<script src="../vendor/reveal/reveal.js"></script>
+<script src="../vendor/reveal/plugin/highlight/highlight.js"></script>
+<script src="../vendor/reveal/plugin/notes/notes.js"></script>
+<script src="../vendor/reveal/plugin/math/math.js"></script>
+<script src="../vendor/reveal/plugin/zoom/zoom.js"></script>
+<script src="../shared/viz.zh-hant.js"></script>
+<script src="../shared/deck.js"></script>
+<script>
+Deck.ready(() => {
+  // ------------------------------------------------------------ editor mock helpers (illustrative)
+  const L = (n, html, cls = '') => `<span class="ln ${cls}"><i>${n}</i>${html}</span>`;
+  const cartLines = (hl = {}) => [
+    L(1, `<span class="k">def</span> <span class="f">${hl[1] || 'total'}</span>(<span class="v">items</span>):`, hl.cur === 1 ? 'cur' : ''),
+    L(2, `    <span class="v">subtotal</span> = <span class="f">sum</span>(i[<span class="s">"price_cents"</span>] <span class="k">for</span> i <span class="k">in</span> items)`, hl.cur === 2 ? 'cur' : ''),
+    L(3, `    <span class="k">return</span> <span class="v">subtotal</span>`),
+    L(4, ''),
+    L(5, `<span class="k">def</span> <span class="f">receipt</span>(<span class="v">items</span>):`, hl.cur === 5 ? 'cur' : ''),
+    L(6, `    t = ${hl[6] || '<span class="f">total</span>'}(items)`, hl.cur === 6 ? 'cur' : ''),
+    L(7, `    <span class="k">return</span> {<span class="s">"total_cents"</span>: t, <span class="s">"label"</span>: <span class="s">f"total: {t}"</span>}`),
+    L(8, ''),
+    L(9, `<span class="f">print</span>(receipt([{<span class="s">"price_cents"</span>: <span class="n">250</span>}, {<span class="s">"price_cents"</span>: <span class="n">100</span>}]))`),
+  ].join('');
+  const editor = ({ pal = 'cart.py — lab', side = '', code = '', panel = '', extra = '' }) => `
+    <div class="ed">
+      <div class="edbar"><span>File&nbsp; Edit&nbsp; View&nbsp; Go&nbsp; Run</span><span class="pal">${pal}</span></div>
+      <div class="act"><span class="on">▤</span><span>⌕</span><span>⑂</span><span>▷</span><span>⧉</span></div>
+      <div class="side">${side}</div>
+      <div class="code">${code}</div>
+      <div class="panel">${panel}</div>
+      ${extra}
+    </div>`;
+  const explorer = `<div class="h">EXPLORER</div><div>▾ lab</div><div class="sel">&nbsp;&nbsp;cart.py</div><div>&nbsp;&nbsp;crash.py</div><div>&nbsp;&nbsp;invoice.py</div><div>&nbsp;&nbsp;sales_totals.py</div>`;
+  const problems = (rows) => `<div class="tabs"><b>PROBLEMS</b> &nbsp; OUTPUT &nbsp; DEBUG CONSOLE &nbsp; TERMINAL</div>${rows}`;
+  const terminalTab = (rows) => `<div class="tabs">PROBLEMS &nbsp; OUTPUT &nbsp; DEBUG CONSOLE &nbsp; <b>TERMINAL</b></div>${rows}`;
+
+  Viz.frames('#frames-anatomy', {
+    interval: 2000,
+    frames: [
+      { html: editor({ side: explorer, code: cartLines(), panel: terminalTab('$ python3 cart.py<br>{\'total_cents\': 350, \'label\': \'total: 350\'}') }), caption: '整個視窗。程式碼在中間,檔案在左側,終端和問題面板在底部。' },
+      { html: editor({ side: explorer, code: cartLines(), panel: terminalTab(''), extra: '<span class="edtag" style="left:330px;top:4px">命令面板 · 快速開啟</span>' }), caption: '頂部:<b>快速開啟</b>(<kbd>Cmd/Ctrl</kbd>+<kbd>P</kbd>)按名字開啟檔案;輸入 <code>&gt;</code> 進入<b>命令面板</b>。' },
+      { html: editor({ side: explorer, code: cartLines(), panel: terminalTab(''), extra: '<span class="edtag" style="left:50px;top:40px">活動欄:資源管理器、搜尋、原始碼管理、執行與除錯</span>' }), caption: '左邊緣:在<b>資源管理器</b>、<b>搜尋</b>、<b>原始碼管理</b>(diff)和<b>執行與除錯</b>之間切換。' },
+      { html: editor({ side: explorer, code: cartLines(), panel: problems('<span style="color:#facc15">⚠</span> cart.py:沒有問題'), extra: '<span class="edtag" style="left:260px;top:300px">面板:問題 · 除錯控制台 · 終端</span>' }), caption: '底部面板:<b>問題</b>(診斷)、<b>除錯控制台</b>和整合的<b>終端</b>。' },
+    ],
+  });
+
+  Viz.frames('#frames-nav', {
+    interval: 2000,
+    frames: [
+      { html: editor({ side: explorer, code: cartLines({ cur: 6, 6: '<span class="f edhl">total</span>' }), panel: terminalTab('') }), caption: '閱讀 <code>receipt</code> 時,你看到一處對 <code>total</code> 的呼叫。它是在哪裡定義的?' },
+      { html: editor({ side: explorer, code: cartLines({ cur: 1, 1: '<span class="edhl">total</span>' }), panel: terminalTab(''), extra: '<span class="edtag" style="left:520px;top:42px">F12:轉到定義</span>' }), caption: '<kbd>F12</kbd>(或 <kbd>Cmd/Ctrl</kbd>+點選)跳轉到定義,即使它在另一個檔案中。' },
+      { html: editor({ side: '<div class="h">REFERENCES (2)</div><div class="sel">cart.py:1 def total(items)</div><div>cart.py:6 t = total(items)</div>', code: cartLines({ cur: 1, 1: '<span class="edhl">total</span>', 6: '<span class="f edhl">total</span>' }), panel: terminalTab(''), extra: '<span class="edtag" style="left:520px;top:42px">Shift+F12:查詢所有引用</span>' }), caption: '<kbd>Shift</kbd>+<kbd>F12</kbd> 列出每一處<b>真正的</b>使用:2 個結果。沒有 <code>subtotal</code>,也沒有 <code>"total_cents"</code>。' },
+      { html: editor({ side: explorer, code: cartLines({ cur: 6 }), panel: terminalTab(''), extra: '<span class="edtag" style="left:520px;top:140px">Ctrl+- / Alt+←:返回</span>' }), caption: '<b>導航返回</b>會把你帶回之前閱讀的位置。跳轉,檢視,回來。' },
+      { html: editor({ side: explorer, code: cartLines({ cur: 1 }), panel: terminalTab(''), extra: '<div class="pop" style="left:340px;top:58px"><span class="k">def</span> <span class="f">total</span>(items) -&gt; int</div>' }), caption: '<b>懸停</b>顯示語言伺服器推斷出的型別。無需執行,無需猜測。' },
+    ],
+  });
+
+  // ------------------------------------------------------------ LSP sequence
+  Viz.sequence('#seq-lsp', {
+    actors: [{ id: 'u', label: '你', cls: 'purple' }, { id: 'e', label: '編輯器' }, { id: 's', label: '語言伺服器', cls: 'green' }],
+    intro: '編輯器傳送 JSON-RPC 請求;伺服器解析你的專案並作答。',
+    rowHeight: 36,
+    steps: [
+      { from: 'e', to: 's', label: 'textDocument/didOpen (cart.py)' },
+      { from: 's', to: 'e', label: 'publishDiagnostics: [](無問題)', dashed: true, caption: '診斷會在你輸入時推送過來' },
+      { from: 'u', to: 'e', label: '在 "total" 上按 F12(第 6 行)' },
+      { from: 'e', to: 's', label: 'textDocument/definition (6:8)' },
+      { from: 's', to: 'e', label: '位置:cart.py 1:4', dashed: true, cls: 'green' },
+      { from: 'u', to: 'e', label: 'Shift+F12' },
+      { from: 'e', to: 's', label: 'textDocument/references' },
+      { from: 's', to: 'e', label: '[cart.py:1, cart.py:6]', dashed: true, cls: 'green', caption: '兩處引用,按作用域而不是按拼寫來解析' },
+      { from: 'u', to: 'e', label: 'F2 → "order_total"' },
+      { from: 'e', to: 's', label: 'textDocument/rename (newName)' },
+      { from: 's', to: 'e', label: 'WorkspaceEdit:2 處精確編輯', dashed: true, cls: 'green', caption: '伺服器返回精確的編輯;編輯器應用它們' },
+    ],
+  });
+
+  // ------------------------------------------------------------ structure vs text tokens
+  (() => {
+    const toks = [
+      ['def', ''], ['total', 'fn'], ['subtotal', 'var'], ['"price_cents"', 'str'], ['receipt', 'fn2'], ['t', 'var2'], ['total', 'call'], ['"total_cents"', 'str'], ['f"total: {t}"', 'str'],
+    ];
+    const asText = toks.map(([t]) => ({ v: t.replace(/</g, '&lt;'), cls: '' }));
+    const grepHit = toks.map(([t]) => ({ v: t, cls: /total/.test(t) ? 'hl' : 'dim' }));
+    const lsp = toks.map(([t, k]) => ({ v: t, cls: k === 'fn' || k === 'call' ? 'ok' : /total/.test(t) ? 'bad' : 'dim', sub: { fn: '函式定義', call: '呼叫 → 第 1 行', var: '區域性變數', str: '字串', fn2: '函式', var2: '區域性變數', '': '關鍵字' }[k] }));
+    Viz.cells('#cells-tokens', {
+      interval: 2000,
+      frames: [
+        { rows: [{ label: '詞元', cells: asText }], caption: '<code>cart.py</code> 中的一些名稱和字串。' },
+        { rows: [{ label: 'grep total', cells: grepHit }], caption: '文本搜尋:有 <b>五個</b> 詞元包含字母 "total"。' },
+        { rows: [{ label: 'grep total', cells: grepHit }, { label: '語言伺服器', cells: lsp }], caption: '語言伺服器知道每一個<i>是什麼</i>:只有定義和呼叫(綠色)才是函式 <code>total</code>。另外三個(紅色)只是碰巧包含這幾個字母。' },
+      ],
+    });
+  })();
+
+  // ------------------------------------------------------------ diagnostics (illustrative)
+  const aiLines = (squig) => [
+    L(1, `<span class="k">import</span> <span class="v">json</span>`, squig >= 3 ? '' : ''),
+    L(2, ''),
+    L(3, `<span class="k">def</span> <span class="f">load_prices</span>(<span class="v">path</span>):`),
+    L(4, `    <span class="k">with</span> <span class="f">open</span>(path) <span class="k">as</span> fh:`),
+    L(5, `        data = json.${squig >= 1 ? '<span class="sq">load_file</span>' : 'load_file'}(fh)`),
+    L(6, `    <span class="k">return</span> {r[<span class="s">"sku"</span>]: r[<span class="s">"price"</span>] <span class="k">for</span> r <span class="k">in</span> data}`),
+    L(7, ''),
+    L(8, `prices = load_prices(<span class="s">"prices.json"</span>, ${squig >= 2 ? '<span class="sq">strict=True</span>' : 'strict=True'})`),
+  ].join('');
+  Viz.frames('#frames-diag', {
+    interval: 2200,
+    frames: [
+      { html: editor({ pal: 'prices.py — lab', side: explorer.replace('cart.py', 'prices.py'), code: aiLines(0), panel: problems('') }), caption: 'AI 補全剛剛落地。它看起來很合理。' },
+      { html: editor({ pal: 'prices.py — lab', side: explorer.replace('cart.py', 'prices.py'), code: aiLines(1), panel: problems('<span style="color:#f87171">✕</span> "load_file" is not a known attribute of module "json" &nbsp;<span style="color:#6b7280">prices.py 5:21</span>') }), caption: '波浪線 1:<code>json.load_file</code> 不存在。這是一個<b>幻覺出來的 API</b>,在執行之前就被抓住了。' },
+      { html: editor({ pal: 'prices.py — lab', side: explorer.replace('cart.py', 'prices.py'), code: aiLines(2), panel: problems('<span style="color:#f87171">✕</span> "load_file" is not a known attribute of module "json" &nbsp;<span style="color:#6b7280">5:21</span><br><span style="color:#f87171">✕</span> No parameter named "strict" &nbsp;<span style="color:#6b7280">8:42</span>') }), caption: '波浪線 2:函式不接受的關鍵字實參。請為 Python 開啟型別檢查(basic 或 standard)。' },
+    ],
+  });
+
+  // ------------------------------------------------------------ find/replace cells
+  (() => {
+    const lines = [
+      ['1', 'def <u>total</u>(items):', 'ok', '這個函式'],
+      ['2', '    sub<u>total</u> = sum(…)', 'bad', '區域性變數 → suborder_total'],
+      ['3', '    return sub<u>total</u>', 'bad', '區域性變數'],
+      ['6', '    t = <u>total</u>(items)', 'ok', '這個呼叫'],
+      ['7', '    {"<u>total</u>_cents": t,', 'bad', 'API 欄位!客戶端會出錯'],
+      ['7', '     "label": f"<u>total</u>: {t}"}', 'bad', '使用者可見文本'],
+    ];
+    const row = (mode) => lines.map(([n, code, verdict, why]) => ({
+      label: '第 ' + n + ' 行',
+      cells: [{ v: `<code style="font-size:16px;white-space:pre">${code}</code>`, w: 1, cls: mode === 0 ? '' : mode === 1 ? 'hl' : mode === 2 ? verdict : verdict === 'ok' ? 'ok' : 'dim' }],
+      note: mode === 2 ? why : mode === 3 ? (verdict === 'ok' ? '已重新命名' : '未改動') : '',
+    }));
+    Viz.cells('#cells-find', {
+      interval: 2000,
+      frames: [
+        { rows: row(0), caption: '<code>cart.py</code> 中每一行包含字母 <code>total</code> 的程式碼。' },
+        { rows: row(1), caption: '<b>查詢/替換</b>(或 <code>sed</code>,或智慧體的正規表示式)會改動全部六行。' },
+        { rows: row(2), caption: '只有兩處是那個函式。四處錯誤改動:區域性變數、<b>API 欄位</b>和使用者可見的文本。' },
+        { rows: row(3), caption: '<b>重新命名符號</b>(<kbd>F2</kbd>)恰好只改動那兩處真正的引用,並覆蓋所有匯入它的檔案。' },
+      ],
+    });
+  })();
+
+  Viz.terminal('#term-sed', {
+    title: 'zsh: /home/student/lab', interval: 1600,
+    steps: [
+      { cmd: 'python3 cart.py', out: "{'total_cents': 350, 'label': 'total: 350'}" },
+      { cmd: 'grep -n "total" cart.py', out: '1:def total(items):\n2:    subtotal = sum(i["price_cents"] for i in items)\n3:    return subtotal\n6:    t = total(items)\n7:    return {"total_cents": t, "label": f"total: {t}"}', caption: '有五行匹配;只有第 1 行和第 6 行指向這個函式' },
+      { cmd: "sed -i '' 's/total/order_total/g' cart.py && cat cart.py", outHtml: '1  def <span class="g">order_total</span>(items):\n2      <span class="r">suborder_total</span> = sum(i["price_cents"] for i in items)\n3      return <span class="r">suborder_total</span>\n5  def receipt(items):\n6      t = <span class="g">order_total</span>(items)\n7      return {"<span class="r">order_total_cents</span>": t, "label": f"<span class="r">order_total</span>: {t}"}', caption: '為方便閱讀而加上的行號' },
+      { cmd: 'python3 cart.py', out: "{'order_total_cents': 350, 'label': 'order_total: 350'}", cls: 'err', caption: '執行正常。但輸出的約定變了。' },
+    ],
+  });
+
+  // ------------------------------------------------------------ invoice trace (values from the real pdb session)
+  const invoiceCode = `
+"""Print invoices for three customers. (docstring shortened)"""
+
+
+
+
+
+
+TAX_RATE = 0.08
+
+
+def parse_line(line):
+    name, qty, price_cents = line.split(",")
+    return {"name": name.strip(), "qty": int(qty), "price_cents": int(price_cents)}
+
+
+def build_invoice(customer, lines, items=[]):
+    for line in lines:
+        items.append(parse_line(line))
+    subtotal = sum(item["qty"] * item["price_cents"] for item in items)
+    tax = round(subtotal * TAX_RATE)  # breakpoint
+    return {"customer": customer, "items": items, "total_cents": subtotal + tax}
+
+
+def main():
+    orders = {
+        "Ana": ["notebook, 2, 450", "pen, 3, 120"],
+        "Bo": ["stapler, 1, 1599"],
+        "Cy": ["paper, 5, 699", "pen, 1, 120"],
+    }
+    for customer, lines in orders.items():
+        invoice = build_invoice(customer, lines)
+        print(f"{customer}: total \${invoice['total_cents'] / 100:.2f}")`;
+  const mainF = (c) => ({ fn: 'main()  invoice.py:31', vars: { customer: c } });
+  const bi = (c, lines, items, n, sub) => ({ fn: 'build_invoice()  invoice.py:20', vars: { customer: c, lines, items, '監視: len(items)': n, subtotal: sub } });
+  Viz.trace('#trace-invoice', {
+    code: invoiceCode, interval: 1800,
+    frames: [
+      { line: 20, stack: [], caption: '行號槽中的紅點:第 20 行上的一個<b>斷點</b>。按 <kbd>F5</kbd> 開始除錯。' },
+      { line: 31, stack: [mainF('Ana')], caption: '<code>main</code> 遍歷各個訂單,併為 Ana 呼叫 <code>build_invoice</code>。' },
+      { line: 20, stack: [mainF('Ana'), bi('Ana', '[2 行]', '[2 項]', 2, 1260)], caption: '為 Ana 暫停在第 20 行。<b>呼叫棧</b>顯示 main → build_invoice。兩行,兩個條目:正確。' },
+      { line: 20, stack: [mainF('Bo'), bi('Bo', "['stapler, 1, 1599']", '[3 項]', 3, 2859)], out: 'Ana: total $13.61', caption: '<kbd>F5</kbd> 繼續。打印出 Ana 的總額,然後我們為 Bo 暫停。Bo 只訂了<b>一個</b>訂書機,但 <code>len(items)</code> 卻是 <b>3</b>。' },
+      { line: 20, stack: [mainF('Bo'), bi('Bo', "['stapler, 1, 1599']", '[notebook, pen, stapler]', 3, 2859)], out: 'Ana: total $13.61', caption: '展開 <code>items</code>:Ana 的筆記本和鋼筆還在裡面。除錯控制台:<code>items is build_invoice.__defaults__[0]</code> → <b>True</b>。' },
+      { line: 20, stack: [mainF('Cy'), bi('Cy', '[2 行]', '[5 項]', 5, 6474)], out: 'Ana: total $13.61\nBo: total $30.88', caption: '再次繼續:Cy 的呼叫看到 <b>5</b> 個條目。這個列表在各次呼叫之間不斷增長。', error: '一個列表物件被每次呼叫共享' },
+    ],
+  });
+
+  // ------------------------------------------------------------ step into/over/out call tree
+  Viz.graph('#graph-steps', {
+    width: 960, height: 390, interval: 1700,
+    nodes: [
+      { id: 'mod', x: 140, y: 70, shape: 'rect', w: 200, h: 50, label: '<module>', sub: 'cart.py:9' },
+      { id: 'rec', x: 400, y: 170, shape: 'rect', w: 200, h: 50, label: 'receipt(items)', sub: '第 6–7 行' },
+      { id: 'tot', x: 660, y: 270, shape: 'rect', w: 200, h: 50, label: 'total(items)', sub: '第 1–3 行' },
+      { id: 'sum', x: 880, y: 360, shape: 'pill', w: 130, h: 40, label: 'sum(…)', sub: '' },
+      { id: 'prt', x: 140, y: 270, shape: 'pill', w: 130, h: 40, label: 'print(…)' },
+    ],
+    edges: [{ from: 'mod', to: 'rec', directed: true, label: '呼叫' }, { from: 'rec', to: 'tot', directed: true, label: '第 6 行' }, { from: 'tot', to: 'sum', directed: true }, { from: 'mod', to: 'prt', directed: true }],
+    frames: [
+      { nodes: { rec: { cls: 'current', badge: '▶ 暫停於第 6 行' } }, caption: '暫停在 <code>receipt</code> 的 <code>t = total(items)</code> 上。有三種選擇。' },
+      { nodes: { rec: { cls: 'visited', badge: '' }, tot: { cls: 'current', badge: '▶ 第 1 行' } }, edges: { 'rec-tot': 'active' }, caption: '<b>單步進入</b>(<kbd>F11</kbd> / <code>s</code>):進入 <code>total</code> 並在它的第一行暫停。呼叫棧增加一個幀。' },
+      { nodes: { tot: { cls: 'current', badge: '▶ 第 3 行' } }, caption: '在 <code>total</code> 內部單步跳過(<kbd>F10</kbd> / <code>n</code>):第 2 行把 <code>sum(…)</code> <b>整個</b>作為一步執行;我們暫停在第 3 行。' },
+      { nodes: { tot: { cls: 'ok', badge: '返回 350' }, rec: { cls: 'current', badge: '▶ 第 7 行' } }, edges: { 'rec-tot': 'ok' }, caption: '<b>單步跳出</b>(<kbd>Shift</kbd>+<kbd>F11</kbd> / <code>r</code>):執行完 <code>total</code>,返回 350,並回到 <code>receipt</code> 中暫停。' },
+      { reset: true, nodes: { rec: { cls: 'current', badge: '▶ paused at line 6' } }, caption: '回放。再次暫停在第 6 行……' },
+      { nodes: { rec: { cls: 'current', badge: '▶ 第 7 行' }, tot: { cls: 'ghost', badge: '已執行,未顯示' } }, caption: '……<b>單步跳過</b>(<kbd>F10</kbd> / <code>n</code>):<code>total</code> 整個執行完,我們暫停在第 7 行。對你信任的程式碼使用它。' },
+    ],
+  });
+
+  Viz.trace('#trace-cart', {
+    code: `
+def total(items):
+    subtotal = sum(i["price_cents"] for i in items)
+    return subtotal
+
+def receipt(items):
+    t = total(items)
+    return {"total_cents": t, "label": f"total: {t}"}
+
+print(receipt([{"price_cents": 250}, {"price_cents": 100}]))`,
+    interval: 1600,
+    frames: [
+      { line: 9, stack: [{ fn: '<module>', vars: {} }], caption: '開始。在第 6 行設定了斷點。' },
+      { line: 6, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 個字典]' } }], caption: '<code>c</code>:暫停在 <code>receipt</code> 的第 6 行。' },
+      { line: 1, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 個字典]' } }, { fn: 'total', vars: { items: '[2 個字典]' } }], caption: '<code>s</code>:<code>--Call--</code>,現在進入了 <code>total</code>。棧上有三個幀。' },
+      { line: 2, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 個字典]' } }, { fn: 'total', vars: { items: '[2 個字典]' } }], caption: '<code>n</code>' },
+      { line: 3, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 個字典]' } }, { fn: 'total', vars: { items: '[2 個字典]', subtotal: 350 } }], caption: '<code>n</code>:<code>subtotal</code> 出現了:350。' },
+      { line: 7, stack: [{ fn: '<module>', vars: {} }, { fn: 'receipt', vars: { items: '[2 個字典]', t: 350 } }], caption: '先 <code>r</code> 再 <code>n</code>:<code>total</code> 返回了 350,它的幀消失了,<code>receipt</code> 中的 <code>t</code> = 350。' },
+    ],
+  });
+
+  Viz.terminal('#term-step', {
+    title: 'python3 -m pdb cart.py', prompt: '(Pdb)', interval: 1300,
+    intro: '<code>&gt; /home/student/lab/cart.py(1)&lt;module&gt;()</code>',
+    steps: [
+      { cmd: 'b 6', out: 'Breakpoint 1 at /home/student/lab/cart.py:6' },
+      { cmd: 'c', out: '> /home/student/lab/cart.py(6)receipt()\n-> t = total(items)' },
+      { cmd: 's', outHtml: '<span class="y">--Call--</span>\n> /home/student/lab/cart.py(1)total()\n-> def total(items):', caption: '單步進入' },
+      { cmd: 'n', out: '> /home/student/lab/cart.py(2)total()\n-> subtotal = sum(i["price_cents"] for i in items)' },
+      { cmd: 'n', out: '> /home/student/lab/cart.py(3)total()\n-> return subtotal' },
+      { cmd: 'p subtotal', out: '350', cls: 'ok' },
+      { cmd: 'r', outHtml: '<span class="y">--Return--</span>\n> /home/student/lab/cart.py(3)total()->350\n-> return subtotal', caption: '單步跳出:執行到 return,並顯示返回值' },
+      { cmd: 'n', out: '> /home/student/lab/cart.py(7)receipt()\n-> return {"total_cents": t, "label": f"total: {t}"}' },
+      { cmd: 'p t', out: '350', cls: 'ok' },
+    ],
+  });
+
+  // ------------------------------------------------------------ per-record plot (real data, records 7300-7390)
+  const recs = [[7300, 103.47], [7301, 67.08], [7302, 26.06], [7303, 243.45], [7304, 28.51], [7305, 76.48], [7306, 22.13], [7307, 73.4], [7308, 12.42], [7309, 81.48], [7310, 44.16], [7311, 76.12], [7312, 27.78], [7313, 26.3], [7314, 7.38], [7315, 207.85], [7316, 143.76], [7317, 235.7], [7318, 88.65], [7319, 68.92], [7320, 247.85], [7321, 196.52], [7322, 93.64], [7323, 70.74], [7324, 129.24], [7325, 63.63], [7326, 138.75], [7327, 24.9], [7328, 56.68], [7329, 92.16], [7330, 62.65], [7331, 43.56], [7332, 183.36], [7333, 31.71], [7334, 103.25], [7335, 142.11], [7336, 80.2], [7337, 147.09], [7338, 39.69], [7339, 189.3], [7340, 150.88], [7341, 16.02], [7342, -1299.0], [7343, 191.12], [7344, 30.46], [7345, 56.4], [7346, 31.02], [7347, 24.6], [7348, 113.15], [7349, 42.19], [7350, 51.64], [7351, 78.44], [7352, 109.48], [7353, 134.7], [7354, 63.12], [7355, 218.0], [7356, 55.2], [7357, 138.75], [7358, 6.32], [7359, 35.37], [7360, 7.2], [7361, 179.4], [7362, 35.86], [7363, 33.36], [7364, 8.8], [7365, 47.08], [7366, 27.84], [7367, 35.04], [7368, 168.6], [7369, 132.88], [7370, 53.32], [7371, 50.94], [7372, 27.48], [7373, 49.56], [7374, 90.52], [7375, 37.68], [7376, 46.66], [7377, 73.68], [7378, 61.52], [7379, 29.81], [7380, 38.76], [7381, 115.5], [7382, 6.97], [7383, 34.15], [7384, 29.43], [7385, 4.26], [7386, 15.1], [7387, 28.76], [7388, 108.28], [7389, 48.52], [7390, 163.45]];
+  Viz.plot('#plot-records', {
+    x: [7300, 7390], y: [-1400, 300], mode: 'sweep', sweepSteps: 45, interval: 260, height: 380,
+    xlabel: '記錄序號(10,000 條中的第 7,300–7,390 條)', ylabel: '數量 × 單價($)',
+    series: [{ label: '加到總額中的金額', points: recs, color: 0 }],
+    sweepCaption: (x) => {
+      const k = Math.round(x);
+      return k < 7342 ? `迴圈到第 ${k} 條記錄:<code>rec["price_cents"] &lt; 0</code> 為 <b>False</b>,所以不暫停。` : `第 7342 條記錄:金額 <b>−$1,299.00</b>。條件為 <b>True</b>:10,000 次迭代中唯一的一次暫停。${k > 7342 ? '(其餘每條記錄都是正數。)' : ''}`;
+    },
+  });
+
+  Viz.terminal('#term-cond', {
+    title: 'python3 -m pdb sales_totals.py', prompt: '(Pdb)', interval: 1500,
+    steps: [
+      { cmd: 'b 22, rec["price_cents"] < 0', out: 'Breakpoint 1 at /home/student/lab/sales_totals.py:22' },
+      { cmd: 'c', out: '> /home/student/lab/sales_totals.py(22)total_cents()\n-> total += rec["qty"] * rec["price_cents"]', caption: '只停一次,而不是 10,000 次' },
+      { cmd: 'p rec', out: "{'id': 107342, 'qty': 1, 'price_cents': -129900}", cls: 'err' },
+      { cmd: 'p total', out: '57503864' },
+      { cmd: 'p rec["id"] - 100_000', out: '7342', cls: 'ok', caption: '列表中的下標 7342' },
+    ],
+  });
+
+  // ------------------------------------------------------------ mutable default object graph
+  Viz.graph('#graph-default', {
+    width: 960, height: 400, interval: 1800,
+    nodes: [
+      { id: 'fn', x: 150, y: 80, shape: 'rect', w: 220, h: 56, label: 'build_invoice', sub: '函式物件' },
+      { id: 'def', x: 150, y: 230, shape: 'rect', w: 220, h: 56, label: '__defaults__', sub: '( ● ,)' },
+      { id: 'lst', x: 520, y: 230, shape: 'db', w: 220, h: 80, label: 'list @0x…', sub: '[]' },
+      { id: 'ana', x: 800, y: 70, shape: 'pill', w: 200, h: 46, label: "呼叫:'Ana'", sub: 'items →' },
+      { id: 'bo', x: 800, y: 230, shape: 'pill', w: 200, h: 46, label: "呼叫:'Bo'", sub: 'items →' },
+      { id: 'cy', x: 800, y: 370, shape: 'pill', w: 200, h: 46, label: "呼叫:'Cy'", sub: 'items →' },
+    ],
+    edges: [{ from: 'fn', to: 'def', directed: true }, { from: 'def', to: 'lst', directed: true }, { from: 'ana', to: 'lst', directed: true, id: 'a' }, { from: 'bo', to: 'lst', directed: true, id: 'b' }, { from: 'cy', to: 'lst', directed: true, id: 'c' }],
+    frames: [
+      { nodes: { ana: { hidden: true }, bo: { hidden: true }, cy: { hidden: true } }, caption: '<code>def</code> 在匯入時只執行<b>一次</b>。它只對 <code>[]</code> 求值一次,並把那唯一的列表存入 <code>__defaults__</code>。' },
+      { nodes: { ana: { hidden: false, cls: 'blue' }, lst: { sub: '[notebook, pen]', cls: 'blue' } }, edges: { a: 'active' }, caption: 'Ana 的呼叫省略了 <code>items</code>,所以它得到預設列表並追加 2 個條目。總額 $13.61:正確。' },
+      { nodes: { ana: { cls: 'ghost' }, bo: { hidden: false, cls: 'bad' }, lst: { sub: '[notebook, pen, stapler]', cls: 'bad' } }, edges: { a: 'faint', b: 'bad' }, caption: 'Bo 的呼叫得到的是<b>同一個</b>列表,裡面已經有 Ana 的條目。<code>items is build_invoice.__defaults__[0]</code> → <b>True</b>。' },
+      { nodes: { bo: { cls: 'ghost' }, cy: { hidden: false, cls: 'bad' }, lst: { sub: '[5 項]' } }, edges: { b: 'faint', c: 'bad' }, caption: 'Cy 的呼叫:5 個條目。修復辦法是每次呼叫使用一個新列表:<code>items=None</code>,然後 <code>if items is None: items = []</code>。' },
+    ],
+  });
+
+  Viz.terminal('#term-pdb1', {
+    title: 'python3 -m pdb invoice.py', prompt: '(Pdb)', interval: 1400,
+    intro: '<code>&gt; /home/student/lab/invoice.py(1)&lt;module&gt;()</code>',
+    steps: [
+      { cmd: 'b 20', out: 'Breakpoint 1 at /home/student/lab/invoice.py:20' },
+      { cmd: 'c', out: '> /home/student/lab/invoice.py(20)build_invoice()\n-> tax = round(subtotal * TAX_RATE)', caption: 'Ana 的呼叫' },
+      { cmd: 'c', out: 'Ana: total $13.61\n> /home/student/lab/invoice.py(20)build_invoice()\n-> tax = round(subtotal * TAX_RATE)', caption: 'Bo 的呼叫' },
+      { cmd: 'p customer', out: "'Bo'" },
+      { cmd: 'p lines', out: "['stapler, 1, 1599']" },
+      { cmd: 'p len(items)', out: '3', cls: 'err', caption: '輸入了一行,卻有三個條目?缺陷就在這裡。' },
+      { cmd: 'pp items', out: "[{'name': 'notebook', 'price_cents': 450, 'qty': 2},\n {'name': 'pen', 'price_cents': 120, 'qty': 3},\n {'name': 'stapler', 'price_cents': 1599, 'qty': 1}]" },
+      { cmd: 'p items is build_invoice.__defaults__[0]', out: 'True', cls: 'err', caption: '證明:這就是共享的預設列表' },
+    ],
+  });
+
+  Viz.terminal('#term-fix', {
+    title: 'zsh: fixed copy', interval: 1500,
+    steps: [
+      { comment: '有缺陷的版本', cmd: 'python3 -m pytest -q', out: '>       assert len(bo["items"]) == 1\nE       AssertionError: assert 2 == 1\n1 failed in 0.01s', cls: 'err', caption: '測試復現了這個缺陷' },
+      { comment: '修復之後', cmd: 'python3 -m pytest -q', out: '1 passed in 0.00s', cls: 'ok' },
+      { cmd: 'python3 invoice.py', out: 'Ana: total $13.61\nBo: total $17.27\nCy: total $39.04', cls: 'ok' },
+    ],
+  });
+
+  Viz.terminal('#term-pm', {
+    title: 'python3 -m pdb -c continue crash.py', interval: 1500,
+    steps: [
+      { cmd: 'python3 -m pdb -c continue crash.py', outHtml: 'Traceback (most recent call last):\n  <span class="d">…… pdb 自身內部的 4 個幀 ……</span>\n  File "/home/student/lab/crash.py", line 8, in &lt;module&gt;\n    report({"web": [120, 80, 95], "batch": []})\n  File "/home/student/lab/crash.py", line 6, in report\n    print(name, average(xs))\n  File "/home/student/lab/crash.py", line 2, in average\n    return sum(xs) / len(xs)\n<span class="r">ZeroDivisionError: division by zero</span>\nweb 98.33333333333333\n<span class="y">Uncaught exception. Entering post mortem debugging</span>\nRunning \'cont\' or \'step\' will restart the program\n&gt; /home/student/lab/crash.py(2)average()\n-&gt; return sum(xs) / len(xs)', caption: '暫停在崩潰的那一行,所有變數完好保留' },
+      { prompt: '(Pdb)', cmd: 'p xs', out: '[]', cls: 'err', caption: '原因:列表是空的' },
+      { prompt: '(Pdb)', cmd: 'up', out: '> /home/student/lab/crash.py(6)report()\n-> print(name, average(xs))' },
+      { prompt: '(Pdb)', cmd: 'p name, groups', out: "('batch', {'web': [120, 80, 95], 'batch': []})", cls: 'ok', caption: '哪個輸入:"batch" 這一組' },
+    ],
+  });
+
+  // ------------------------------------------------------------ inline suggestion (illustrative)
+  const inl = (stage) => {
+    const g = (t) => `<span class="ghost">${t}</span>`;
+    const r1 = stage === 2 ? '<span class="edbad">range(1,</span>' : 'range(1,';
+    const body = stage === 0 ? [L(4, '    ', 'cur')]
+      : stage < 3 ? [L(4, '    ' + g(`for i in ${r1} len(items)):`), 'cur'), L(5, '        ' + g('total += items[i]["qty"] * items[i]["price_cents"]')), L(6, '    ' + g('return total'))]
+      : [L(4, '    <span class="k">for</span> item <span class="k">in</span> items:', 'add'), L(5, '        total += item[<span class="s">"qty"</span>] * item[<span class="s">"price_cents"</span>]', 'add'), L(6, '    <span class="k">return</span> total', 'add')];
+    return [
+      L(1, `<span class="k">def</span> <span class="f">order_total</span>(<span class="v">items</span>):`),
+      L(2, `    <span class="s">"""Sum qty × price_cents over all items."""</span>`),
+      L(3, `    total = <span class="n">0</span>`),
+    ].concat(body).join('');
+  };
+  Viz.frames('#frames-inline', {
+    interval: 2200,
+    frames: [
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(0), panel: problems('') }), caption: '你寫下簽名和文件字串:也就是規格說明。' },
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(1), panel: problems(''), extra: '<span class="edtag" style="left:640px;top:250px">按 Tab 接受</span>' }), caption: '幽靈文本出現了。它看起來合理,而 <kbd>Tab</kbd> 只差一次按鍵。' },
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(2), panel: problems(''), extra: '<span class="edtag red" style="left:640px;top:250px">跳過了 items[0]!</span>' }), caption: '先讀一讀:<code>range(1, …)</code> 跳過了第一個條目。沒有任何診斷能抓住這一點;只有閱讀或測試才能。' },
+      { html: editor({ pal: 'orders.py — lab', side: explorer.replace('cart.py', 'orders.py'), code: inl(3), panel: problems(''), extra: '<span class="edtag green" style="left:640px;top:250px">已評審</span>' }), caption: '拒絕或修改它:直接遍歷這些條目。然後用只有一個條目的列表執行一次測試。' },
+    ],
+  });
+
+  // ------------------------------------------------------------ agent mode diff review (illustrative)
+  const scm = (sel) => `<div class="h">SOURCE CONTROL · CHANGES (4)</div>
+    <div class="${sel === 0 ? 'sel' : ''}"><span class="m">M</span> pricing.py</div>
+    <div class="${sel === 1 ? 'sel' : ''}"><span class="u">U</span> test_pricing.py</div>
+    <div class="${sel === 2 ? 'sel' : ''}"><span class="m">M</span> <span class="x">.vscode/settings.json</span></div>
+    <div class="${sel === 3 ? 'sel' : ''}"><span class="m">M</span> <span class="x">README.md</span></div>`;
+  const diff = (which) => which === 0
+    ? [L(12, '<span class="c">-    return cents - cents * percent // 100</span>', 'del'), L(12, '+    <span class="k">if not</span> <span class="n">0</span> &lt;= percent &lt;= <span class="n">100</span>:', 'add'), L(13, '+        <span class="k">raise</span> ValueError(<span class="s">"percent out of range"</span>)', 'add'), L(14, '+    <span class="k">return</span> cents - cents * percent // <span class="n">100</span>', 'add')].join('')
+    : which === 2
+    ? [L(3, '<span class="c">-  "python.analysis.typeCheckingMode": "standard",</span>', 'del'), L(3, '+  "python.analysis.typeCheckingMode": "off",', 'add')].join('')
+    : [L(1, '<span class="c">-  # Shop</span>', 'del'), L(1, '+  # Shop  (整個檔案被重新換行,改動了 140 行)', 'add')].join('');
+  Viz.frames('#frames-agent', {
+    interval: 2300,
+    frames: [
+      { html: editor({ pal: '智慧體:"校驗折扣百分比"', side: scm(-1), code: '<span class="ln"><i></i><span class="c">  智慧體:完成!我添加了校驗和一個測試。</span></span>', panel: problems('') }), caption: '智慧體報告成功。<b>不要只憑這份總結就相信它。</b>開啟原始碼管理。' },
+      { html: editor({ pal: 'pricing.py (Working Tree)', side: scm(0), code: diff(0), panel: problems('') }), caption: '<code>pricing.py</code>:你要求的改動。很好。<code>test_pricing.py</code> 是新增的:也讀一讀。' },
+      { html: editor({ pal: '.vscode/settings.json (Working Tree)', side: scm(2), code: diff(2), panel: problems(''), extra: '<span class="edtag red" style="left:640px;top:100px">不屬於任務範圍</span>' }), caption: '出乎意料:它<b>關閉了型別檢查</b>,這會讓本可以標出它錯誤的診斷靜默。' },
+      { html: editor({ pal: 'README.md (Working Tree)', side: scm(3), code: diff(3), panel: problems(''), extra: '<span class="edtag red" style="left:640px;top:100px">超出範圍</span>' }), caption: '還有一個被重新格式化的 README:會掩蓋真實改動的噪音。丟棄這兩處,只保留你要求的那兩個檔案。<b>diff 才是事實。</b>' },
+    ],
+  });
+});
+</script>
+</body>
+</html>

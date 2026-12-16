@@ -6,15 +6,17 @@
  *   theorem : a rule we PROVE, using only rules that came before it (`uses`)
  * The Rulebook page draws the family tree from `uses`, so every theorem can be
  * traced back to axioms.
+ * Students never see the word "axiom": axiom cards are shown as "basic rules",
+ * presented as facts students can check by dragging and measuring.
  */
 (function () {
   const UNITS = [
     { id: 'u0', n: 0, title: 'Welcome to Geometry Land', emoji: '🗺️', color: 'teal', blurb: 'What a proof is, and why “it looks true” is not enough.' },
-    { id: 'u1', n: 1, title: 'Rulers & Protractors', emoji: '📏', color: 'blue', blurb: 'Our first axioms: measuring lengths and angles, and the X rule.' },
+    { id: 'u1', n: 1, title: 'Rulers & Protractors', emoji: '📏', color: 'blue', blurb: 'Our first rules: measuring lengths and angles, and the X rule.' },
     { id: 'u2', n: 2, title: 'Copycat Triangles', emoji: '🔺', color: 'red', blurb: 'When are two triangles exact copies? SAS, ASA, SSS and the isosceles triangle.' },
     { id: 'u3', n: 3, title: 'Parallel Worlds', emoji: '🛤️', color: 'green', blurb: 'Parallel lines, the 180° triangle rule, polygons, and triangle inequalities.' },
     { id: 'u4', n: 4, title: 'Four-Sided Families', emoji: '🔷', color: 'purple', blurb: 'Parallelograms, rectangles, rhombuses, squares, kites, and a surprising midpoint trick.' },
-    { id: 'u5', n: 5, title: 'How Much Space?', emoji: '🟩', color: 'orange', blurb: 'Area from axioms, all the way to the Pythagorean theorem.' },
+    { id: 'u5', n: 5, title: 'How Much Space?', emoji: '🟩', color: 'orange', blurb: 'Measuring area with squares, all the way to the Pythagorean theorem.' },
     { id: 'u6', n: 6, title: 'Same Shape, Different Size', emoji: '🔍', color: 'pink', blurb: 'Scaling, similar triangles, and measuring a tree with its shadow.' },
     { id: 'u7', n: 7, title: 'Going in Circles', emoji: '⭕', color: 'gold', blurb: 'Chords, inscribed angles, tangents, and the centers of a triangle.' },
     { id: 'u8', n: 8, title: 'Grand Challenges', emoji: '🏆', color: 'ink', blurb: 'Strategies for finding proofs, then boss-level problems.' },
@@ -23,20 +25,20 @@
   // id: "unit-lesson". slug is the file name in lessons/.
   const LESSONS = [
     { id: '0-1', unit: 'u0', slug: '0-1-what-is-a-proof', title: 'Looks True, But Is It?', emoji: '🤔', blurb: 'A pattern that fools everyone, and the idea of a proof.', cards: [] },
-    { id: '0-2', unit: 'u0', slug: '0-2-points-lines-and-words', title: 'Points, Lines & Words', emoji: '✏️', blurb: 'The words geometry is built from, and our very first axiom.', cards: ['word-point-line', 'word-segment-ray', 'word-angle', 'ax-line', 'thm-lines-meet-once'] },
+    { id: '0-2', unit: 'u0', slug: '0-2-points-lines-and-words', title: 'Points, Lines & Words', emoji: '✏️', blurb: 'Dots, lines and corners, and our very first rule card.', cards: ['word-point-line', 'word-segment-ray', 'word-angle', 'ax-line', 'thm-lines-meet-once'] },
 
-    { id: '1-1', unit: 'u1', slug: '1-1-the-ruler-axiom', title: 'The Ruler Axiom', emoji: '📏', blurb: 'Distances, adding segments, and the one-and-only midpoint.', cards: ['ax-ruler', 'word-midpoint', 'word-congruent-segments', 'thm-midpoint'] },
-    { id: '1-2', unit: 'u1', slug: '1-2-the-protractor-axiom', title: 'The Protractor Axiom', emoji: '📐', blurb: 'Measuring angles, adding angles, and splitting an angle in half.', cards: ['ax-protractor', 'word-angle-types', 'word-angle-bisector', 'thm-angle-bisector-exists'] },
+    { id: '1-1', unit: 'u1', slug: '1-1-the-ruler-axiom', title: 'The Ruler Rule', emoji: '📏', blurb: 'Distances, adding segments, and the one-and-only midpoint.', cards: ['ax-ruler', 'word-midpoint', 'word-congruent-segments', 'thm-midpoint'] },
+    { id: '1-2', unit: 'u1', slug: '1-2-the-protractor-axiom', title: 'The Protractor Rule', emoji: '📐', blurb: 'Measuring angles, adding angles, and splitting an angle in half.', cards: ['ax-protractor', 'word-angle-types', 'word-angle-bisector', 'thm-angle-bisector-exists'] },
     { id: '1-3', unit: 'u1', slug: '1-3-straight-lines-and-the-x-rule', title: 'Straight Lines & the X Rule', emoji: '❌', blurb: 'Angles on a straight line, vertical angles, and right angles.', cards: ['word-linear-pair', 'ax-linear-pair', 'word-vertical-angles', 'thm-vertical-angles', 'thm-around-a-point', 'word-perpendicular', 'thm-perpendicular'] },
 
     { id: '2-1', unit: 'u2', slug: '2-1-copycat-shapes', title: 'Copycat Shapes', emoji: '👯', blurb: 'What “congruent” means, and why the order of letters matters.', cards: ['word-triangle', 'word-congruent'] },
-    { id: '2-2', unit: 'u2', slug: '2-2-the-sas-axiom', title: 'The SAS Axiom', emoji: '🔒', blurb: 'Two sides and the angle between them lock a triangle. SSA does not!', cards: ['ax-sas'] },
+    { id: '2-2', unit: 'u2', slug: '2-2-the-sas-axiom', title: 'The SAS Rule', emoji: '🔒', blurb: 'Two sides and the angle between them lock a triangle. SSA does not!', cards: ['ax-sas'] },
     { id: '2-3', unit: 'u2', slug: '2-3-isosceles-triangles', title: 'Isosceles Triangles', emoji: '🏔️', blurb: 'Equal sides give equal angles: our first big proof.', cards: ['word-isosceles', 'thm-isosceles', 'thm-equilateral'] },
     { id: '2-4', unit: 'u2', slug: '2-4-the-asa-theorem', title: 'The ASA Theorem', emoji: '🪁', blurb: 'Prove ASA from SAS, then flip the isosceles theorem around.', cards: ['thm-asa', 'thm-isosceles-converse'] },
     { id: '2-5', unit: 'u2', slug: '2-5-the-sss-theorem', title: 'The SSS Theorem', emoji: '🌉', blurb: 'Three sides are enough, which is why bridges are full of triangles.', cards: ['thm-sss'] },
     { id: '2-6', unit: 'u2', slug: '2-6-the-perpendicular-bisector', title: 'The Fair-Share Line', emoji: '⚖️', blurb: 'Every point on the perpendicular bisector is equally far from both ends.', cards: ['word-perp-bisector', 'thm-perp-bisector', 'thm-perp-bisector-converse'] },
 
-    { id: '3-1', unit: 'u3', slug: '3-1-the-parallel-axiom', title: 'The Parallel Axiom', emoji: '🛤️', blurb: 'Train tracks, F-angles, Z-angles and C-angles.', cards: ['word-parallel', 'word-transversal', 'ax-parallel', 'thm-alternate-angles', 'thm-co-interior', 'thm-one-parallel'] },
+    { id: '3-1', unit: 'u3', slug: '3-1-the-parallel-axiom', title: 'The Parallel Rule', emoji: '🛤️', blurb: 'Train tracks, F-angles, Z-angles and C-angles.', cards: ['word-parallel', 'word-transversal', 'ax-parallel', 'thm-alternate-angles', 'thm-co-interior', 'thm-one-parallel'] },
     { id: '3-2', unit: 'u3', slug: '3-2-the-180-rule', title: 'The 180° Triangle Rule', emoji: '🍕', blurb: 'Every triangle’s angles add to 180°. Prove it, then use it.', cards: ['thm-triangle-sum', 'thm-exterior-angle'] },
     { id: '3-3', unit: 'u3', slug: '3-3-polygon-angles', title: 'Polygon Angles', emoji: '⬡', blurb: 'Pentagons, hexagons, and a turtle that always turns 360°.', cards: ['word-polygon', 'thm-polygon-sum', 'thm-exterior-sum'] },
     { id: '3-4', unit: 'u3', slug: '3-4-aas-and-hl', title: 'AAS, HL & Angle Bisectors', emoji: '🧭', blurb: 'Two more copycat tests, and the point that is equally far from two walls.', cards: ['thm-aas', 'thm-hl', 'thm-angle-bisector'] },
@@ -47,7 +49,7 @@
     { id: '4-3', unit: 'u4', slug: '4-3-the-quadrilateral-family', title: 'The Quadrilateral Family Tree', emoji: '🌳', blurb: 'Rectangles, rhombuses, squares, kites and trapezoids, and their diagonals.', cards: ['thm-rectangle-diagonals', 'thm-rhombus-diagonals', 'thm-kite'] },
     { id: '4-4', unit: 'u4', slug: '4-4-the-midpoint-theorem', title: 'The Midpoint Theorem', emoji: '✨', blurb: 'Join two midpoints and magic happens, even in a wobbly four-sided shape.', cards: ['thm-midsegment', 'thm-varignon'] },
 
-    { id: '5-1', unit: 'u5', slug: '5-1-area-axioms', title: 'The Area Axioms', emoji: '🟩', blurb: 'What area is, and the rules for measuring it.', cards: ['ax-area'] },
+    { id: '5-1', unit: 'u5', slug: '5-1-area-axioms', title: 'The Area Rules', emoji: '🟩', blurb: 'What area is, and the rules for measuring it.', cards: ['ax-area'] },
     { id: '5-2', unit: 'u5', slug: '5-2-parallelograms-and-triangles', title: 'Slide, Cut & Halve', emoji: '✂️', blurb: 'Area of parallelograms and triangles, and the shape that keeps its area while you push it.', cards: ['thm-parallelogram-area', 'thm-triangle-area', 'thm-same-height'] },
     { id: '5-3', unit: 'u5', slug: '5-3-trapezoids-and-more', title: 'Trapezoids & Tricky Shapes', emoji: '🧩', blurb: 'Trapezoids, kites, and shapes built from pieces.', cards: ['thm-trapezoid-area', 'thm-diagonal-area'] },
     { id: '5-4', unit: 'u5', slug: '5-4-the-pythagorean-theorem', title: 'The Pythagorean Theorem', emoji: '📐', blurb: 'a² + b² = c², proved by moving four triangles around.', cards: ['thm-pythagoras', 'thm-pythagoras-converse'] },
@@ -69,22 +71,22 @@
   // kind: word | axiom | theorem.   `uses`: rules this one depends on.
   const R = [
     // ---- Unit 0
-    ['word-point-line', 'word', 'Point, line, plane', 'Starting words', 'A <b>point</b> is an exact spot with no size. A <b>line</b> is perfectly straight, has no thickness, and goes on forever both ways. The <b>plane</b> is the flat page everything lives on. We don’t define these three words; we describe them with axioms.', []],
+    ['word-point-line', 'word', 'Point, line, plane', 'The tiniest pieces', 'A <b>point</b> is an exact spot with no size at all. A <b>line</b> is perfectly straight, has no thickness, and goes on forever both ways. The <b>plane</b> is the flat page everything lives on, going on forever too.', []],
     ['word-segment-ray', 'word', 'Segment & ray', 'Pieces of lines', 'Segment <b>AB</b> is the part of a line from A to B (both ends included). Ray <b>AB</b> starts at A and goes forever through B.', ['word-point-line']],
     ['word-angle', 'word', 'Angle', 'Two rays, one corner', 'An <b>angle</b> is two rays that start at the same point, called the <b>vertex</b>. ∠ABC has its vertex at B (the middle letter).', ['word-segment-ray']],
-    ['ax-line', 'axiom', 'Line Axiom', 'Two dots, one line', 'Through any two different points there is <b>exactly one</b> line.', ['word-point-line']],
+    ['ax-line', 'axiom', 'Line Rule', 'Two dots, one line', 'Through any two different points there is <b>exactly one</b> line.', ['word-point-line']],
     ['thm-lines-meet-once', 'theorem', 'Lines Meet Once', 'No double crossings', 'Two different lines cross at <b>at most one</b> point.', ['ax-line']],
     // ---- Unit 1
-    ['ax-ruler', 'axiom', 'Ruler Axiom', 'Every gap has a length', 'Any two points have a distance, a positive number. Points on a line can be numbered like a ruler, so the distance is the difference of their numbers. So if B is between A and C, then <b>AB + BC = AC</b> (segment addition).', ['word-segment-ray']],
+    ['ax-ruler', 'axiom', 'Ruler Rule', 'Every gap has a length', 'Any two points have a distance, a positive number. Points on a line can be numbered like a ruler, so the distance is the difference of their numbers. So if B is between A and C, then <b>AB + BC = AC</b> (segment addition).', ['word-segment-ray']],
     ['word-midpoint', 'word', 'Midpoint', 'Exactly halfway', 'M is the <b>midpoint</b> of AB if M is on segment AB and AM = MB.', ['ax-ruler']],
     ['word-congruent-segments', 'word', 'Equal segments', 'Same length', 'Segments are <b>congruent</b> when they have the same length. We draw matching tick marks on them.', ['ax-ruler']],
     ['thm-midpoint', 'theorem', 'Midpoint Theorem', 'One and only one middle', 'Every segment has <b>exactly one</b> midpoint.', ['ax-ruler', 'word-midpoint']],
-    ['ax-protractor', 'axiom', 'Protractor Axiom', 'Every angle has a size', 'Every angle has a measure between 0° and 180°. On one side of a ray, there is exactly one ray for each measure. And if ray BD is inside ∠ABC, then <b>∠ABD + ∠DBC = ∠ABC</b> (angle addition).', ['word-angle']],
+    ['ax-protractor', 'axiom', 'Protractor Rule', 'Every angle has a size', 'Every angle has a measure between 0° and 180°. On one side of a ray, there is exactly one ray for each measure. And if ray BD is inside ∠ABC, then <b>∠ABD + ∠DBC = ∠ABC</b> (angle addition).', ['word-angle']],
     ['word-angle-types', 'word', 'Kinds of angles', 'Acute, right, obtuse', '<b>Acute</b>: less than 90°. <b>Right</b>: exactly 90°. <b>Obtuse</b>: between 90° and 180°. A <b>straight angle</b> is a straight line: 180°.', ['ax-protractor']],
     ['word-angle-bisector', 'word', 'Angle bisector', 'Splits an angle in half', 'A ray that splits an angle into two equal angles.', ['ax-protractor']],
     ['thm-angle-bisector-exists', 'theorem', 'Bisector Exists', 'Every angle can be halved', 'Every angle has <b>exactly one</b> bisector.', ['ax-protractor', 'word-angle-bisector']],
     ['word-linear-pair', 'word', 'Linear pair', 'Neighbours on a line', 'Two angles form a <b>linear pair</b> if they share a side and their other sides make a straight line.', ['word-angle']],
-    ['ax-linear-pair', 'axiom', 'Straight Line Axiom', 'A straight line is 180°', 'The two angles of a linear pair add up to <b>180°</b>.', ['word-linear-pair', 'ax-protractor']],
+    ['ax-linear-pair', 'axiom', 'Straight Line Rule', 'A straight line is 180°', 'The two angles of a linear pair add up to <b>180°</b>.', ['word-linear-pair', 'ax-protractor']],
     ['word-vertical-angles', 'word', 'Vertical angles', 'Opposite corners of an X', 'When two lines cross, the angles opposite each other are <b>vertical angles</b>.', ['word-angle']],
     ['thm-vertical-angles', 'theorem', 'The X Rule', 'Vertical angles are equal', 'When two lines cross, <b>opposite angles are equal</b>.', ['ax-linear-pair', 'word-vertical-angles']],
     ['thm-around-a-point', 'theorem', 'Full Turn', 'All the way round is 360°', 'Angles all the way around a point add up to <b>360°</b>.', ['ax-linear-pair', 'ax-protractor']],
@@ -93,7 +95,7 @@
     // ---- Unit 2
     ['word-triangle', 'word', 'Triangle', 'Three corners, three sides', 'Three points not on one line, joined by three segments. △ABC has vertices A, B, C.', ['word-segment-ray', 'word-angle']],
     ['word-congruent', 'word', 'Congruent triangles', 'Exact copies', '△ABC ≅ △DEF means you can match A→D, B→E, C→F so that <b>all three sides and all three angles</b> match. The order of the letters tells you which parts match.', ['word-triangle']],
-    ['ax-sas', 'axiom', 'SAS Axiom', 'Side–Angle–Side locks a triangle', 'If two sides and the angle <b>between them</b> match two sides and the angle between them in another triangle, the triangles are congruent.', ['word-congruent', 'ax-ruler', 'ax-protractor']],
+    ['ax-sas', 'axiom', 'SAS Rule', 'Side–Angle–Side locks a triangle', 'If two sides and the angle <b>between them</b> match two sides and the angle between them in another triangle, the triangles are congruent.', ['word-congruent', 'ax-ruler', 'ax-protractor']],
     ['word-isosceles', 'word', 'Isosceles & equilateral', 'Two or three equal sides', 'An <b>isosceles</b> triangle has two equal sides (the <b>legs</b>); the angles at the ends of the third side are its <b>base angles</b>. An <b>equilateral</b> triangle has all three sides equal.', ['word-triangle']],
     ['thm-isosceles', 'theorem', 'Isosceles Theorem', 'Equal sides → equal angles', 'In an isosceles triangle, the <b>base angles are equal</b>.', ['ax-sas', 'word-isosceles']],
     ['thm-equilateral', 'theorem', 'Equilateral Angles', 'All sides equal → all angles equal', 'In an equilateral triangle, <b>all three angles are equal</b>.', ['thm-isosceles']],
@@ -106,7 +108,7 @@
     // ---- Unit 3
     ['word-parallel', 'word', 'Parallel lines', 'Never meeting', 'Two lines in the plane are <b>parallel</b> (∥) if they never meet.', ['word-point-line']],
     ['word-transversal', 'word', 'Transversal angles', 'F, Z and C shapes', 'A <b>transversal</b> crosses two lines. <b>Corresponding</b> angles make an F shape, <b>alternate</b> angles make a Z, and <b>co-interior</b> angles make a C.', ['word-angle']],
-    ['ax-parallel', 'axiom', 'Parallel Axiom', 'F-angles and parallel lines', 'Two lines cut by a transversal are parallel <b>exactly when</b> their corresponding (F) angles are equal.', ['word-parallel', 'word-transversal']],
+    ['ax-parallel', 'axiom', 'Parallel Rule', 'F-angles and parallel lines', 'Two lines cut by a transversal are parallel <b>exactly when</b> their corresponding (F) angles are equal.', ['word-parallel', 'word-transversal']],
     ['thm-alternate-angles', 'theorem', 'Z-Angle Theorem', 'Alternate angles', 'Two lines cut by a transversal are parallel exactly when their <b>alternate (Z) angles are equal</b>.', ['ax-parallel', 'thm-vertical-angles']],
     ['thm-co-interior', 'theorem', 'C-Angle Theorem', 'Co-interior angles', 'Two lines cut by a transversal are parallel exactly when their <b>co-interior (C) angles add to 180°</b>.', ['ax-parallel', 'ax-linear-pair']],
     ['thm-one-parallel', 'theorem', 'One Parallel', 'Exactly one parallel', 'Through a point not on a line there is <b>exactly one</b> parallel line.', ['ax-parallel', 'ax-protractor']],
@@ -130,7 +132,7 @@
     ['thm-midsegment', 'theorem', 'Midpoint Theorem for Triangles', 'Half and parallel', 'The segment joining the midpoints of two sides of a triangle is <b>parallel to the third side</b> and <b>half as long</b>.', ['ax-sas', 'thm-parallelogram-tests', 'thm-parallelogram', 'word-midpoint']],
     ['thm-varignon', 'theorem', 'Varignon’s Theorem', 'Midpoints make a parallelogram', 'Join the midpoints of the sides of <b>any</b> quadrilateral: you always get a parallelogram.', ['thm-midsegment', 'thm-parallelogram-tests']],
     // ---- Unit 5
-    ['ax-area', 'axiom', 'Area Axioms', 'The rules of area', 'Every shape has an area (a positive number). <b>Congruent</b> shapes have equal areas. If a shape is cut into pieces, the <b>pieces’ areas add up</b> to the whole. A rectangle’s area is <b>length × width</b>.', ['word-congruent', 'word-quadrilaterals']],
+    ['ax-area', 'axiom', 'Area Rules', 'The rules of area', 'Every shape has an area (a positive number). <b>Congruent</b> shapes have equal areas. If a shape is cut into pieces, the <b>pieces’ areas add up</b> to the whole. A rectangle’s area is <b>length × width</b>.', ['word-congruent', 'word-quadrilaterals']],
     ['thm-parallelogram-area', 'theorem', 'Parallelogram Area', 'Base × height', 'Area of a parallelogram = <b>base × height</b>.', ['ax-area', 'thm-aas', 'thm-parallelogram']],
     ['thm-triangle-area', 'theorem', 'Triangle Area', 'Half of base × height', 'Area of a triangle = <b>½ × base × height</b>.', ['thm-parallelogram-area', 'thm-sss', 'ax-area']],
     ['thm-same-height', 'theorem', 'Same Base, Same Height', 'Push the top, keep the area', 'Triangles with the same base and the same height have the <b>same area</b>, however slanted they are. And triangles with the same height have areas in the same ratio as their bases.', ['thm-triangle-area']],

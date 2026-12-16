@@ -128,7 +128,7 @@
   /** A rule card. Axioms and words can be collected straight away; theorems are collected by finishing their proof. */
   function card(el, id, opts = {}) {
     el = host(el); const r = Course.RULES[id]; if (!r) { el.textContent = t('Unknown rule') + ' ' + id; return; }
-    const kindName = t({ axiom: 'Axiom · a starting rule', theorem: 'Theorem · a proved rule', word: 'Word · what it means' }[r.kind]);
+    const kindName = t({ axiom: 'Basic rule', theorem: 'Theorem · prove it to unlock', word: 'Word · what it means' }[r.kind]);
     el.classList.add('rule-card', 'k-' + r.kind); el.dataset.card = id;
     if (state.cards[id]) el.classList.add('collected');
     const uses = r.uses.filter((u) => Course.RULES[u] && Course.RULES[u].kind !== 'word');

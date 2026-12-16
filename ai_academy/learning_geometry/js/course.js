@@ -19,7 +19,7 @@
     { id: 'u5', n: 5, title: 'How Much Space?', emoji: '🟩', color: 'orange', blurb: 'Measuring area with squares, all the way to the Pythagorean theorem.' },
     { id: 'u6', n: 6, title: 'Same Shape, Different Size', emoji: '🔍', color: 'pink', blurb: 'Scaling, similar triangles, and measuring a tree with its shadow.' },
     { id: 'u7', n: 7, title: 'Going in Circles', emoji: '⭕', color: 'gold', blurb: 'Chords, inscribed angles, tangents, and the centers of a triangle.' },
-    { id: 'u8', n: 8, title: 'Grand Challenges', emoji: '🏆', color: 'ink', blurb: 'Strategies for finding proofs, then boss-level problems.' },
+    { id: 'u8', n: 8, title: 'Grand Challenges', emoji: '🏆', color: 'ink', blurb: 'Strategies for finding proofs, boss-level problems, and final review labs.' },
   ];
 
   // id: "unit-lesson". slug is the file name in lessons/.
@@ -30,6 +30,7 @@
     { id: '1-1', unit: 'u1', slug: '1-1-the-ruler-axiom', title: 'The Ruler Rule', emoji: '📏', blurb: 'Distances, adding segments, and the one-and-only midpoint.', cards: ['ax-ruler', 'word-midpoint', 'word-congruent-segments', 'thm-midpoint'] },
     { id: '1-2', unit: 'u1', slug: '1-2-the-protractor-axiom', title: 'The Protractor Rule', emoji: '📐', blurb: 'Measuring angles, adding angles, and splitting an angle in half.', cards: ['ax-protractor', 'word-angle-types', 'word-angle-bisector', 'thm-angle-bisector-exists'] },
     { id: '1-3', unit: 'u1', slug: '1-3-straight-lines-and-the-x-rule', title: 'Straight Lines & the X Rule', emoji: '❌', blurb: 'Angles on a straight line, vertical angles, and right angles.', cards: ['word-linear-pair', 'ax-linear-pair', 'word-vertical-angles', 'thm-vertical-angles', 'thm-around-a-point', 'word-perpendicular', 'thm-perpendicular'] },
+    { id: '1-4', unit: 'u1', slug: '1-4-mix-up-rulers-and-angles', title: 'Mix-Up: Rulers & Angles', emoji: '🧩', blurb: 'Puzzles that mix points, lines, rulers, protractors and the X rule.', cards: [] },
 
     { id: '2-1', unit: 'u2', slug: '2-1-copycat-shapes', title: 'Copycat Shapes', emoji: '👯', blurb: 'What “congruent” means, and why the order of letters matters.', cards: ['word-triangle', 'word-congruent'] },
     { id: '2-2', unit: 'u2', slug: '2-2-the-sas-axiom', title: 'The SAS Rule', emoji: '🔒', blurb: 'Two sides and the angle between them lock a triangle. SSA does not!', cards: ['ax-sas'] },
@@ -37,35 +38,45 @@
     { id: '2-4', unit: 'u2', slug: '2-4-the-asa-theorem', title: 'The ASA Theorem', emoji: '🪁', blurb: 'Prove ASA from SAS, then flip the isosceles theorem around.', cards: ['thm-asa', 'thm-isosceles-converse'] },
     { id: '2-5', unit: 'u2', slug: '2-5-the-sss-theorem', title: 'The SSS Theorem', emoji: '🌉', blurb: 'Three sides are enough, which is why bridges are full of triangles.', cards: ['thm-sss'] },
     { id: '2-6', unit: 'u2', slug: '2-6-the-perpendicular-bisector', title: 'The Fair-Share Line', emoji: '⚖️', blurb: 'Every point on the perpendicular bisector is equally far from both ends.', cards: ['word-perp-bisector', 'thm-perp-bisector', 'thm-perp-bisector-converse'] },
+    { id: '2-7', unit: 'u2', slug: '2-7-mix-up-copycat-triangles', title: 'Mix-Up: Copycat Triangles', emoji: '🧩', blurb: 'Spot the right copycat test, and bring back rulers, angles and the X rule.', cards: [] },
 
     { id: '3-1', unit: 'u3', slug: '3-1-the-parallel-axiom', title: 'The Parallel Rule', emoji: '🛤️', blurb: 'Train tracks, F-angles, Z-angles and C-angles.', cards: ['word-parallel', 'word-transversal', 'ax-parallel', 'thm-alternate-angles', 'thm-co-interior', 'thm-one-parallel'] },
     { id: '3-2', unit: 'u3', slug: '3-2-the-180-rule', title: 'The 180° Triangle Rule', emoji: '🍕', blurb: 'Every triangle’s angles add to 180°. Prove it, then use it.', cards: ['thm-triangle-sum', 'thm-exterior-angle'] },
     { id: '3-3', unit: 'u3', slug: '3-3-polygon-angles', title: 'Polygon Angles', emoji: '⬡', blurb: 'Pentagons, hexagons, and a turtle that always turns 360°.', cards: ['word-polygon', 'thm-polygon-sum', 'thm-exterior-sum'] },
     { id: '3-4', unit: 'u3', slug: '3-4-aas-and-hl', title: 'AAS, HL & Angle Bisectors', emoji: '🧭', blurb: 'Two more copycat tests, and the point that is equally far from two walls.', cards: ['thm-aas', 'thm-hl', 'thm-angle-bisector'] },
     { id: '3-5', unit: 'u3', slug: '3-5-triangle-inequalities', title: 'Can These Sticks Make a Triangle?', emoji: '🥢', blurb: 'The biggest side faces the biggest angle, and the triangle inequality.', cards: ['thm-bigger-side', 'thm-triangle-inequality'] },
+    { id: '3-6', unit: 'u3', slug: '3-6-mix-up-parallel-worlds', title: 'Mix-Up: Parallel Worlds', emoji: '🧩', blurb: 'Angle chases that mix parallel lines, triangle sums and copycat triangles.', cards: [] },
 
     { id: '4-1', unit: 'u4', slug: '4-1-parallelograms', title: 'Parallelograms', emoji: '▱', blurb: 'Opposite sides equal, opposite angles equal, diagonals cut in half.', cards: ['word-quadrilaterals', 'thm-parallelogram'] },
     { id: '4-2', unit: 'u4', slug: '4-2-parallelogram-detectives', title: 'Parallelogram Detectives', emoji: '🕵️', blurb: 'Three clues that prove a shape must be a parallelogram.', cards: ['thm-parallelogram-tests'] },
     { id: '4-3', unit: 'u4', slug: '4-3-the-quadrilateral-family', title: 'The Quadrilateral Family Tree', emoji: '🌳', blurb: 'Rectangles, rhombuses, squares, kites and trapezoids, and their diagonals.', cards: ['thm-rectangle-diagonals', 'thm-rhombus-diagonals', 'thm-kite'] },
     { id: '4-4', unit: 'u4', slug: '4-4-the-midpoint-theorem', title: 'The Midpoint Theorem', emoji: '✨', blurb: 'Join two midpoints and magic happens, even in a wobbly four-sided shape.', cards: ['thm-midsegment', 'thm-varignon'] },
+    { id: '4-5', unit: 'u4', slug: '4-5-mix-up-four-sided-shapes', title: 'Mix-Up: Four-Sided Shapes', emoji: '🧩', blurb: 'Quadrilateral puzzles that call on parallels, triangles and copycat tests.', cards: [] },
 
     { id: '5-1', unit: 'u5', slug: '5-1-area-axioms', title: 'The Area Rules', emoji: '🟩', blurb: 'What area is, and the rules for measuring it.', cards: ['ax-area'] },
     { id: '5-2', unit: 'u5', slug: '5-2-parallelograms-and-triangles', title: 'Slide, Cut & Halve', emoji: '✂️', blurb: 'Area of parallelograms and triangles, and the shape that keeps its area while you push it.', cards: ['thm-parallelogram-area', 'thm-triangle-area', 'thm-same-height'] },
     { id: '5-3', unit: 'u5', slug: '5-3-trapezoids-and-more', title: 'Trapezoids & Tricky Shapes', emoji: '🧩', blurb: 'Trapezoids, kites, and shapes built from pieces.', cards: ['thm-trapezoid-area', 'thm-diagonal-area'] },
     { id: '5-4', unit: 'u5', slug: '5-4-the-pythagorean-theorem', title: 'The Pythagorean Theorem', emoji: '📐', blurb: 'a² + b² = c², proved by moving four triangles around.', cards: ['thm-pythagoras', 'thm-pythagoras-converse'] },
+    { id: '5-5', unit: 'u5', slug: '5-5-mix-up-area-and-pythagoras', title: 'Mix-Up: Area & Pythagoras', emoji: '🧩', blurb: 'Area and Pythagoras puzzles that bring back shapes, angles and triangles.', cards: [] },
 
     { id: '6-1', unit: 'u6', slug: '6-1-scaling', title: 'Zoom In, Zoom Out', emoji: '🔍', blurb: 'Ratios, scale drawings, maps, and stretching shapes from a point.', cards: ['word-ratio', 'word-similar'] },
     { id: '6-2', unit: 'u6', slug: '6-2-the-side-splitter', title: 'The Side-Splitter Theorem', emoji: '🪚', blurb: 'A line parallel to one side cuts the other two in the same ratio.', cards: ['thm-side-splitter', 'thm-side-splitter-converse'] },
     { id: '6-3', unit: 'u6', slug: '6-3-similar-triangles', title: 'Similar Triangles', emoji: '🌲', blurb: 'Two matching angles are enough. Measure a tree with its shadow!', cards: ['thm-aa', 'thm-sas-similarity'] },
     { id: '6-4', unit: 'u6', slug: '6-4-similarity-in-action', title: 'Similarity in Action', emoji: '🪞', blurb: 'Areas grow by k², and a second proof of Pythagoras.', cards: ['thm-area-scale', 'thm-right-triangle-altitude'] },
+    { id: '6-5', unit: 'u6', slug: '6-5-mix-up-scaling-and-similarity', title: 'Mix-Up: Scaling & Similarity', emoji: '🧩', blurb: 'Similar-triangle puzzles that mix in parallels, area and Pythagoras.', cards: [] },
 
     { id: '7-1', unit: 'u7', slug: '7-1-circle-basics', title: 'Circle Basics', emoji: '⭕', blurb: 'Radius, chord, arc, and finding the center of a broken plate.', cards: ['word-circle', 'thm-chord'] },
     { id: '7-2', unit: 'u7', slug: '7-2-inscribed-angles', title: 'Angles in Circles', emoji: '🎯', blurb: 'The inscribed angle theorem and the semicircle surprise.', cards: ['word-inscribed-angle', 'thm-inscribed-angle', 'thm-thales', 'thm-same-arc'] },
     { id: '7-3', unit: 'u7', slug: '7-3-cyclic-and-tangent', title: 'Cyclic Shapes & Tangents', emoji: '🛞', blurb: 'Four points on a circle, and lines that just touch it.', cards: ['thm-cyclic-quad', 'word-tangent', 'thm-tangent', 'thm-tangent-lengths'] },
     { id: '7-4', unit: 'u7', slug: '7-4-triangle-centers', title: 'The Centers of a Triangle', emoji: '🎪', blurb: 'Three lines that always meet at one point. Three times!', cards: ['thm-circumcenter', 'thm-incenter', 'thm-centroid'] },
+    { id: '7-5', unit: 'u7', slug: '7-5-mix-up-circles-and-centers', title: 'Mix-Up: Circles & Centers', emoji: '🧩', blurb: 'Circle puzzles that mix in triangles, similarity and the Pythagorean theorem.', cards: [] },
 
     { id: '8-1', unit: 'u8', slug: '8-1-how-to-find-a-proof', title: 'How to Find a Proof', emoji: '🔦', blurb: 'Work backwards, draw a helper line, hunt for copycat triangles.', cards: [] },
     { id: '8-2', unit: 'u8', slug: '8-2-boss-levels', title: 'Boss Levels', emoji: '👑', blurb: 'Mixed challenges that use everything you have collected.', cards: [] },
+    { id: '8-3', unit: 'u8', slug: '8-3-review-lab-shapes-and-area', title: 'Review Lab: Shapes & Area', emoji: '🔬', blurb: 'Four-sided shapes, area and Pythagoras, practiced again with older rules mixed in.', cards: [] },
+    { id: '8-4', unit: 'u8', slug: '8-4-review-lab-similarity', title: 'Review Lab: Scaling & Similarity', emoji: '🔬', blurb: 'Ratios, the side-splitter, similar triangles and area scaling, practiced again.', cards: [] },
+    { id: '8-5', unit: 'u8', slug: '8-5-review-lab-circles-and-centers', title: 'Review Lab: Circles & Centers', emoji: '🔬', blurb: 'Chords, inscribed angles, tangents and triangle centers, practiced again.', cards: [] },
+    { id: '8-6', unit: 'u8', slug: '8-6-final-review-everything', title: 'Final Review: Everything', emoji: '🏁', blurb: 'The whole course in one mixed-up challenge, with the newest topics practiced most.', cards: [] },
   ];
 
   // kind: word | axiom | theorem.   `uses`: rules this one depends on.

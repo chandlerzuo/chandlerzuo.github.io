@@ -62,6 +62,25 @@
   .pg-msg { margin-top: 8px; font-weight: 700; min-height: 1.2em; }
   .pg-confirm { margin-top: 10px; background: #fff; border: 2px dashed #c4b5fd; border-radius: 14px; padding: 10px 12px; }
   .pg-erase { margin-top: 14px; }
+  /* family tree as a vertical chain on phones (the wide tree needs sideways scrolling) */
+  .chain { display: none; }
+  .chain-info { color: var(--muted); font-size: 15px; margin: 4px 0 8px; }
+  .ch-layer { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .ch-arrow { text-align: center; color: var(--faint); font-size: 18px; line-height: 1.4; }
+  .ch-node { font: inherit; font-size: 15px; font-weight: 800; border: 3px solid var(--line); background: #fff; border-radius: 12px; padding: 6px 10px; min-height: 44px; color: var(--ink); }
+  .ch-node.k-axiom { border-color: #facc15; background: #fffbea; } .ch-node.k-theorem { border-color: #60a5fa; background: #eff6ff; } .ch-node.k-word { border-color: #4ade80; background: #f0fdf4; }
+  .ch-node.root { border-color: #8b5cf6; background: #f5f3ff; box-shadow: 0 0 0 3px #ede9fe; }
+  @media (max-width: 640px) { .tree-scroll { display: none; } .chain { display: block; } }
+  .tn:focus-visible rect { stroke: #8b5cf6; stroke-width: 5; }
+  .where-used { margin-top: 12px; background: #f8faff; border: 2px solid #c7d2fe; border-radius: 16px; padding: 10px 14px; }
+  .where-used h3 { margin: 0 0 6px; font-size: 18px; }
+  .where-used ul { margin: 4px 0; padding-left: 20px; }
+  .where-used li { margin: 3px 0; break-inside: avoid; }
+  @media (min-width: 760px) { .where-used ul { columns: 2; } }
+  .where-used .st-line { font-weight: 800; margin: 6px 0 0; }
+  .mc .stat { font-size: 13px; font-weight: 800; margin-top: 4px; }
+  .mc.tested .stat { color: #a16207; } .mc.proved .stat { color: var(--ok-t); }
+  .mc.k-theorem.got.tested { border-style: dashed; }
 </style>
 </head>
 <body>
@@ -108,7 +127,9 @@
     <div class="tree-info">每个定理都由更早的规则推出，而那些规则又由更早的规则推出，一直追溯到基本事实。选一个定理，或者点下面的任意一张卡片，就能看到它的家族树。点树上的方框，就能沿着树往上爬。</div>
     <div class="tree-pick"><select id="pick" aria-label="选择一条规则"></select> <label><input type="checkbox" id="words"> 同时显示词语</label></div>
     <div class="tree-scroll"><svg id="tree" class="tree-svg"></svg></div>
+    <div class="chain" id="chain"></div>
     <div class="usedby" id="usedby"></div>
+    <div class="where-used" id="where-used"></div>
   </div>
 
   <div class="controls"><button id="all">👀 显示所有卡片（给家长和老师）</button></div>
@@ -117,6 +138,7 @@
 
 <script src="../js/i18n/zh.js"></script>
 <script src="../js/keys.js"></script>
+<script src="../js/cites.js"></script>
 <script src="../js/course.js"></script>
 <script src="../js/geo.js"></script>
 <script src="../js/game.js"></script>
@@ -140,6 +162,7 @@ function renderCards() {
     }).join('')}</div>`;
   }).join('');
   document.querySelectorAll('.mc').forEach((b) => (b.onclick = () => { select(b.dataset.id); document.getElementById('tree-box').scrollIntoView({ behavior: 'smooth' }); }));
+  decorateCards();
 }
 
 // ------------------------------------------------------------ family tree
@@ -211,7 +234,10 @@ function select(id) {
   }
   svg.innerHTML = html;
   Geo.watermark(svg);
+  renderChain(layers, id); renderWhere(id);
   svg.querySelectorAll('.tn').forEach((g) => {
+    g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button');
+    g.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(g.dataset.id); } };
     g.onclick = () => select(g.dataset.id);
     g.onmouseenter = () => svg.querySelectorAll(`.te[data-to="${g.dataset.id}"]`).forEach((e) => e.classList.add('hot'));
     g.onmouseleave = () => svg.querySelectorAll('.te.hot').forEach((e) => e.classList.remove('hot'));
@@ -224,6 +250,36 @@ function select(id) {
   document.getElementById('usedby').innerHTML = users.length ? '用来证明：' + users.map((u) => `<span data-id="${u.id}">${Game.chip(u.id)}</span>`).join(' ') : '';
   document.querySelectorAll('#usedby [data-id]').forEach((e) => (e.onclick = () => select(e.dataset.id)));
 }
+// ------------------------------------------------------------ kid view: status, where used, chain
+const RB = {"where": "📍 我在哪里用过这张卡片？", "met": "你在这里认识了它：", "used": "用到它的证明：", "none": "课程里还没有证明把这张卡片当作理由。", "lesson": "第 {id} 课：{title}", "chain": "从基本事实一直到这张卡片。点一张卡片，看看它自己的家族。", "tested": "🧪 拖动验证过", "proved": "✅ 已证明", "testedNote": "你已经通过拖动验证过这张卡片。完成它的证明，它就是<b>已证明</b>了。", "provedNote": "你已经证明了这张卡片。", "done": "已完成"};
+const cardState = (id) => (Game.cardStatus ? Game.cardStatus(id) : !S.cards[id] ? null : RULES[id].kind !== 'theorem' ? 'collected' : (S.tested && S.tested[id]) ? 'tested' : 'proved');
+const lessonLink = (lid) => { const L = Course.lesson(lid); return L ? `<a href="lessons/${L.slug}.html">${RB.lesson.replace('{id}', L.id).replace('{title}', L.title)}</a>${S.done[L.id] ? ' ✔' : ''}` : lid; };
+function decorateCards() {
+  document.querySelectorAll('.mc').forEach((b) => {
+    const st = cardState(b.dataset.id); if (st !== 'tested' && st !== 'proved') return;
+    b.classList.add(st); b.insertAdjacentHTML('beforeend', `<div class="stat">${st === 'tested' ? RB.tested : RB.proved}</div>`);
+  });
+}
+// lessons whose proofs give this card as a reason (js/cites.js, made by tools/answers.mjs), else the lessons of the theorems built from it
+function citedIn(id) {
+  const C = window.GEO_CITES && window.GEO_CITES[id];
+  const ls = C ? C.slice() : Object.values(RULES).filter((r) => r.uses.includes(id) && r.lesson).map((r) => r.lesson);
+  return [...new Set(ls)].filter((l) => Course.lesson(l) && l !== RULES[id].lesson).sort((a, b) => Course.lessonIndex(a) - Course.lessonIndex(b));
+}
+function renderWhere(id) {
+  const r = RULES[id], st = cardState(id), used = citedIn(id);
+  document.getElementById('where-used').innerHTML = `<h3>${RB.where}</h3>
+    ${r.lesson ? `<div>${RB.met} ${lessonLink(r.lesson)}</div>` : ''}
+    ${used.length ? `<div>${RB.used}</div><ul>${used.map((l) => `<li>${lessonLink(l)}</li>`).join('')}</ul>` : `<div class="muted small">${RB.none}</div>`}
+    ${st === 'tested' ? `<div class="st-line">${RB.testedNote}</div>` : st === 'proved' ? `<div class="st-line">${RB.proved} · ${RB.provedNote}</div>` : ''}`;
+}
+function renderChain(layers, id) {
+  const node = (n) => { const r = RULES[n]; return `<button class="ch-node k-${r.kind} ${n === id ? 'root' : ''}" data-id="${n}">${{ axiom: '⭐', theorem: '🔷', word: '📖' }[r.kind]} ${r.name}</button>`; };
+  const box = document.getElementById('chain');
+  box.innerHTML = `<div class="chain-info">${RB.chain}</div>` + layers.filter(Boolean).map((L) => `<div class="ch-layer">${L.map(node).join('')}</div>`).join('<div class="ch-arrow" aria-hidden="true">⬇</div>');
+  box.querySelectorAll('.ch-node').forEach((b) => (b.onclick = () => { if (b.dataset.id !== id) select(b.dataset.id); }));
+}
+
 // ------------------------------------------------------------ save & load
 const PG = Game.progress, $id = (x) => document.getElementById(x);
 function showSummary() { const n = PG.summary(S); $id('pg-sum').textContent = `目前：⭐ ${n.stars} 颗星星 · 🃏 ${n.cards} / ${Object.keys(RULES).length} 张卡片 · 🏁 已完成 ${n.done} / ${Course.LESSONS.length} 课。`; }

@@ -204,7 +204,7 @@
       if (this.free) {
         this.halo = mk('circle', { r: r + 7, class: 'halo' + (o.color ? ' c-' + o.color : '') }, this.g);
         this.g.insertBefore(this.halo, this.dot);
-        this.hit = mk('circle', { r: 20, class: 'hit' }, this.g);
+        this.hit = mk('circle', { r: board._hitR || 20, class: 'hit' }, this.g);
         this.hit.setAttribute('tabindex', '0');
         this.hit.setAttribute('role', 'slider');
         this.hit.setAttribute('aria-label', tx('Point {label}. Drag, or use arrow keys.', { label: o.label || '' }));
@@ -300,7 +300,8 @@
         }
         dir = best;
       }
-      return { x: dir.x * d, y: dir.y * d + 6 };
+      const s = this.b._ls || 1; // labels grow on small screens (see Board._fit), so they move out a little too
+      return { x: dir.x * d * s, y: (dir.y * d + 6) * s };
     }
     clearTrace() { if (this._trace) this._trace = []; }
   }
@@ -496,6 +497,15 @@
 
   // ------------------------------------------------------------ board
   let boardCount = 0;
+  // Minimum on-screen sizes, in CSS px, however small the board is drawn: the radius a finger can grab
+  // a draggable point from, and the height of point labels (other labels: see .geo-svg text in style.css).
+  const HIT_PX = 22, LABEL_PX = 15;
+  let fitRO = null;
+  function fitObserver() {
+    if (!fitRO) fitRO = window.ResizeObserver ? new ResizeObserver((es) => es.forEach((e) => e.target._board && e.target._board._fit()))
+      : { observe: (svg) => { const f = () => svg._board && svg._board._fit(); window.addEventListener('resize', f); requestAnimationFrame(f); } };
+    return fitRO;
+  }
   class Board {
     constructor(target, opts = {}) {
       const host = typeof target === 'string' ? document.querySelector(target) : target;
@@ -526,9 +536,12 @@
       if (opts.hint !== false) {
         this._hintEl = document.createElement('div'); this._hintEl.className = 'geo-hint';
         this._hintEl.textContent = opts.hint || tx('👆 Drag the glowing dots!');
+        // below the drawing (never on top of it, where it would cover labels); fades out at the first touch
         wrap.appendChild(this._hintEl);
+        this.svg.addEventListener('pointerdown', () => this._hideHint(), { once: true });
       }
       (window.Geo.boards = window.Geo.boards || []).push(this);
+      fitObserver().observe(this.svg); this.svg._board = this;
       requestAnimationFrame(() => this.update());
     }
     _grid(kind) {
@@ -638,6 +651,9 @@
     }
     on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); if (ev === 'change') this.update(); return this; }
     _emit(ev, ...a) { (this.handlers[ev] || []).forEach((fn) => fn(...a)); }
+    /** Call after a button, slider or animation changes the board: redraws now and re-checks the challenges on it
+     *  (the same as the end of a drag). */
+    changed() { this.updateNow(); this._emit('dragend'); return this; }
     get(name) { return this.named[name]; }
     freePoints() { return this.items.filter((i) => i instanceof Point && i.free); }
     reset() {
@@ -694,8 +710,20 @@
       const target = p.on ? (typeof to === 'number' ? to : p.on.param(to)) : to;
       return this.tween((t) => { const e = 1 - Math.pow(1 - t, 3); if (p.on) p.t = from + (target - from) * e; else p.p = V.lerp(from, target, e); }, ms).then(() => this._emit('dragend'));
     }
+    /** On-screen size changed: keep touch targets and labels a minimum size in CSS pixels. */
+    _fit() {
+      const w = this.svg.getBoundingClientRect().width; if (!w) return;
+      const k = w / this.w; // CSS px per board unit
+      const hitR = Math.min(50, Math.max(20, HIT_PX / k)), ls = Math.max(1, LABEL_PX / (21 * k));
+      this.svg.style.setProperty('--px', (1 / k).toFixed(3) + 'px');
+      if (Math.abs((this._hitR || 20) - hitR) < 0.5 && Math.abs((this._ls || 1) - ls) < 0.02) return;
+      this._hitR = hitR; this._ls = ls;
+      for (const it of this.items) if (it.hit) it.hit.setAttribute('r', hitR.toFixed(1));
+      this.update();
+    }
     highlight(names, on = true) {
       this.svg.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
+      this.svg.classList.toggle('has-hl', !!(on && names && [].concat(names).length));
       if (!on || !names) return;
       for (const n of [].concat(names)) { const it = this.named[n]; if (it) { it.g.classList.add('hl'); if (it.lab) it.lab.classList.add('hl'); } }
     }
@@ -707,7 +735,10 @@
       const pt = this.svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
       return pt.matrixTransform(this.svg.getScreenCTM().inverse());
     }
-    _hideHint() { if (this._hintEl) { this._hintEl.classList.add('gone'); } }
+    _hideHint() {
+      const h = this._hintEl; if (!h || h.classList.contains('gone')) return;
+      h.classList.add('gone'); setTimeout(() => { h.hidden = true; }, 450);
+    }
     _dragify(pt) {
       const h = pt.hit;
       h.addEventListener('pointerdown', (ev) => {
@@ -746,8 +777,145 @@
     }
   }
 
+  // ------------------------------------------------------------ accessibility
+  // One polite live region for the whole page. A11y.announce(text) (also Geo.say) reads a message to
+  // screen-reader users. Feedback that game.js writes into the elements below is announced
+  // automatically, and so is proof progress, so components need no extra calls.
+  const WATCH = '.q-fb, .ch-status, .pf-fb, .pf-end, .toast, .fin-msg, .pg-msg, [data-announce]';
+  const clean = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+  const A11y = (() => {
+    let region = null, lastText = '', timer = null;
+    const ensure = () => {
+      if (!region && document.body) {
+        region = document.createElement('div');
+        region.className = 'sr-only a11y-live'; region.setAttribute('role', 'status'); region.setAttribute('aria-live', 'polite'); region.setAttribute('aria-atomic', 'true');
+        document.body.appendChild(region);
+      }
+      return region;
+    };
+    function announce(text) {
+      text = clean(text); if (!text) return;
+      lastText = text;
+      const r = ensure(); if (!r) return;
+      r.textContent = ''; clearTimeout(timer); timer = setTimeout(() => { r.textContent = text; }, 80);
+    }
+    return { announce, get last() { return lastText; }, ensure };
+  })();
+
+  function stepInfo(li) {
+    const list = li.parentNode, all = [...list.children];
+    return { n: all.indexOf(li) + 1, m: all.length, say: li.querySelector('.pf-say') ? li.querySelector('.pf-say').textContent : '' };
+  }
+  function makeStepFocusable(li) {
+    if (li.hasAttribute('tabindex')) return;
+    li.setAttribute('tabindex', '0');
+    li.setAttribute('aria-label', tx('Step {n}: {say}. Press Enter to light it up on the diagram.', stepInfo(li)));
+  }
+  function watchPage() {
+    A11y.ensure();
+    document.querySelectorAll('.pf-step').forEach(makeStepFocusable);
+    let pending = new Set(), raf = null;
+    const flush = () => { raf = null; const els = [...pending]; pending = new Set(); const t = els.map((e) => e.textContent).join(' '); if (clean(t)) A11y.announce(t); };
+    const queue = (el) => { pending.add(el); if (!raf) raf = setTimeout(flush, 120); };
+    new MutationObserver((muts) => {
+      for (const m of muts) {
+        const node = m.type === 'characterData' ? m.target.parentElement : m.target;
+        if (!node || !node.closest || node.closest('.a11y-live')) continue;
+        if (m.type === 'childList') m.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches('.pf-step')) makeStepFocusable(n); n.querySelectorAll && n.querySelectorAll('.pf-step').forEach(makeStepFocusable); } });
+        if (m.type === 'attributes') {
+          if (!node.matches('.pf-step, .toast')) continue;
+          const was = m.oldValue || '';
+          if (node.matches('.toast')) { if (node.classList.contains('on') && !/\bon\b/.test(was)) { queue(node); lastToast(node); } continue; }
+          if (m.attributeName === 'class' && node.classList.contains('ok') && !/\bok\b/.test(was)) {
+            const i = stepInfo(node); A11y.announce(tx('✓ Step {n} of {m} done.', i));
+          } else if (m.attributeName === 'style' && /display:\s*none/.test(was) && node.style.display !== 'none') {
+            const i = stepInfo(node); A11y.announce(tx('Step {n} of {m}: {say}', i));
+          }
+          continue;
+        }
+        const w = node.closest(WATCH);
+        if (w && !w.matches('.toast')) queue(w);
+        else if (w && w.classList.contains('on')) queue(w);
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'], attributeOldValue: true });
+    // proof steps: Tab to a step and press Enter (or Space) to light up what it talks about
+    document.addEventListener('keydown', (ev) => {
+      const li = ev.target; if (!li.matches || !li.matches('.pf-step') || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+      ev.preventDefault(); li.click();
+    });
+    document.addEventListener('focusin', (ev) => { if (ev.target.matches && ev.target.matches('.pf-step')) ev.target.click(); });
+  }
+  // The last toast can be read again: a small 💬 button appears after a toast, for a while.
+  let lastBtn = null, lastBtnT = null;
+  function lastToast(toastEl) {
+    if (!lastBtn) {
+      lastBtn = document.createElement('button'); lastBtn.type = 'button'; lastBtn.className = 'a11y-last';
+      lastBtn.textContent = '💬'; lastBtn.title = tx('Show the last message again');
+      lastBtn.setAttribute('aria-label', tx('Show the last message again'));
+      lastBtn.onclick = () => { toastEl.classList.add('on'); clearTimeout(toastEl._t); toastEl._t = setTimeout(() => toastEl.classList.remove('on'), 6000); };
+      document.body.appendChild(lastBtn);
+    }
+    lastBtn.hidden = false; clearTimeout(lastBtnT); lastBtnT = setTimeout(() => { lastBtn.hidden = true; }, 30000);
+  }
+
+  // ------------------------------------------------------------ proof board dock (phones)
+  // While a proof is being solved on a narrow screen, its board would scroll away above the steps. When
+  // that happens the board docks to the top of the screen (smaller, still draggable), so the parts each
+  // step lights up stay in view. It undocks when the proof leaves the screen, or with its ✕ button.
+  const Dock = (() => {
+    let live = null, raf = null;
+    const narrow = () => window.matchMedia('(max-width: 760px)').matches;
+    const boardOf = (el) => { const e = ((window.Game && window.Game._proofs) || []).find((p) => p.el === el); return e && e.o.board; };
+    function topH() { const t = document.querySelector('.topbar'); return t && getComputedStyle(t).position !== 'static' ? t.getBoundingClientRect().bottom : 0; }
+    function dock() {
+      const st = live.b.svg.parentNode, vb = live.b.svg.viewBox.baseVal, ar = vb.width / vb.height;
+      const ph = document.createElement('div'); ph.className = 'geo-dock-ph'; ph.style.height = st.offsetHeight + 'px';
+      st.before(ph); live.ph = ph;
+      const w = Math.min(window.innerWidth * 0.96, window.innerHeight * 0.36 * ar);
+      st.style.width = w + 'px'; st.style.top = (topH() + 4) + 'px';
+      st.classList.add('docked');
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'dock-x'; x.textContent = '✕';
+      x.setAttribute('aria-label', tx('Put the diagram back'));
+      x.onclick = () => { live.off = true; undock(); };
+      st.appendChild(x); live.x = x;
+    }
+    function undock() {
+      if (!live || !live.ph) return;
+      const st = live.b.svg.parentNode;
+      st.classList.remove('docked'); st.style.width = ''; st.style.top = '';
+      live.ph.remove(); live.ph = null; if (live.x) { live.x.remove(); live.x = null; }
+    }
+    function tick() {
+      raf = null; if (!live) return;
+      const { el, b } = live;
+      if (!document.body.contains(el) || !b.svg.isConnected) { stop(); return; }
+      const top = topH(), vh = window.innerHeight, pr = el.getBoundingClientRect();
+      const ar = (live.ph || b.svg.parentNode).getBoundingClientRect();
+      const vis = Math.min(ar.bottom, vh) - Math.max(ar.top, top);
+      const vb = b.svg.viewBox.baseVal, dockH = Math.min(window.innerWidth * 0.96, vh * 0.36 * vb.width / vb.height) * vb.height / vb.width;
+      const want = !live.off && narrow() && pr.top < vh - 120 && pr.bottom > top + dockH + 100 && vis < ar.height * 0.5;
+      if (want && !live.ph) dock(); else if (!want && live.ph) undock();
+      else if (live.ph) live.b.svg.parentNode.style.top = (top + 4) + 'px';
+    }
+    const kick = () => { if (live && !raf) raf = requestAnimationFrame(tick); };
+    function stop() { undock(); live = null; }
+    function start(el) { const b = boardOf(el); if (!b) return; if (live && live.el !== el) stop(); if (!live) live = { el, b }; kick(); }
+    document.addEventListener('click', (ev) => {
+      const t = ev.target.closest && ev.target.closest('.pf-start, .pf-again, .pf-step'); if (!t) return;
+      const el = t.closest('div.proof'); if (!el) return;
+      if (t.matches('.pf-again')) { if (live && live.el === el) stop(); return; }
+      start(el);
+    }, true);
+    window.addEventListener('scroll', kick, { passive: true });
+    window.addEventListener('resize', kick);
+    return { start, stop, get live() { return live; } };
+  })();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchPage); else watchPage();
+
+  window.A11y = A11y;
   window.Geo = Object.assign(G, {
     board: (el, o) => new Board(el, o),
     Board, Point, Straight, Circle, Polygon, Angle, Text, Arc, Custom, COLORS, mk, set, watermark, tx,
+    say: A11y.announce, A11y, Dock,
   });
 })();

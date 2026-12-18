@@ -35,7 +35,7 @@
         <p class="tv-sub"></p><div class="tv-seg tv-pair-mode"></div><div class="tv-legend"></div><svg></svg>
         <details class="tv-table"><summary>Show table</summary><div class="wrap"></div></details></div>
       <div class="tv-panel tv-ctry"><h4>Figure 3. Who the country trades with</h4>
-        <p class="tv-sub"></p><div class="tv-seg tv-ctry-dir"></div><div class="tv-seg tv-ctry-mode"></div>
+        <p class="tv-sub"></p>
         <div class="tv-legend"></div><svg></svg>
         <details class="tv-table"><summary>Show table</summary><div class="wrap"></div></details></div>
     </div>
@@ -78,9 +78,9 @@
 
   // ---------- state
   const state = { yi: 0, top: 100, country: null, panelCountry: null, pair: null, playing: null,
-                  pairMode: "value", ctryDir: "total", ctryMode: "value" };
+                  pairMode: "value" };
   let meta, flowsByYear, world, proj, path, gFlows, gNodes, gLand, globalMax, zoom, mapSvg;
-  let zt = d3.zoomIdentity, last = null;
+  let zt = d3.zoomIdentity, last = null, maxTotal = 1;
   const cache = {};
   const loadCountry = (i) => cache[i] || (cache[i] = d3.json(BASE + "country/" + meta.countries[i].iso3 + ".json"));
   const name = (i) => meta.countries[i].name;
@@ -109,8 +109,7 @@
     sel.onchange = () => (sel.value === "" ? selectCountry(null) : selectCountry(+sel.value));
 
     segmented($(".tv-pair-mode"), [["value", "US$"], ["share", "Share"]], state.pairMode, (v) => { state.pairMode = v; drawPair(); });
-    segmented($(".tv-ctry-dir"), [["total", "Exports + imports"], ["ex", "Exports"], ["im", "Imports"]], state.ctryDir, (v) => { state.ctryDir = v; drawCountry(); });
-    segmented($(".tv-ctry-mode"), [["value", "US$"], ["share", "Share"]], state.ctryMode, (v) => { state.ctryMode = v; drawCountry(); });
+    maxTotal = d3.max(meta.countries, (c) => d3.max(c.ex, (v, t) => v + c.im[t]));
 
     // map
     const svg = d3.select($(".tv-map svg"));
@@ -289,7 +288,7 @@
       const tot = d3.sum(meta.world, (s) => s[state.yi]);
       const shown = d3.sum(ok, (d) => d.v);
       $(".tv-status").textContent = state.country === null
-        ? `${y}: the ${ok.length} largest of all country-to-country flows carry ${money(shown)}, ${pct(shown / tot)} of world goods trade (${money(tot)}). Hover for values; click an arrow for Figure 2, a country for Figure 3 and its own map.`
+        ? `${y}: the ${ok.length} largest of all country-to-country flows carry ${money(shown)}, ${pct(shown / tot)} of world goods trade (${money(tot)}, all values in ${meta.base_year} dollars). Hover for values; click an arrow for Figure 2, a country for Figure 3 and its own map.`
         : `${y}: ${name(state.country)}'s flows with its 7 largest partners (colors match Figure 3). Arrow widths are rescaled to this country. Click empty sea or pick “World view” to go back.`;
     }
   }
@@ -409,28 +408,118 @@
       const series = meta.sectors.map((label, k) => ({ name: label, color: SLOTS[k], values: secs[k] }));
       const yi = state.yi, tot = d3.sum(secs, (s) => s[yi]);
       const sub = panel.querySelector(".tv-sub");
-      sub.innerHTML = `<b>${name(e)} → ${name(m)}</b> · ${money(tot)} in ${meta.years[yi]} · <button>show ${name(m)} → ${name(e)}</button>`;
+      sub.innerHTML = `<b>${name(e)} → ${name(m)}</b> · ${money(tot)} in ${meta.years[yi]} (${meta.base_year} dollars) · <button>show ${name(m)} → ${name(e)}</button>`;
       sub.querySelector("button").onclick = () => { state.pair = [m, e]; drawPair(); drawFlows(); };
       stacked(panel, series, state.pairMode, `${name(e)} → ${name(m)}`);
     });
   }
 
+  // Figure 3: imports bar (left) -> country dot -> exports bar (right), for the slider's year
   let ctryToken = 0;
   function drawCountry() {
     if (state.panelCountry === null) return;
     const i = state.panelCountry, token = ++ctryToken;
     loadCountry(i).then((doc) => {
       if (token !== ctryToken) return;
-      const panel = $(".tv-ctry");
-      const pick = (k) => (state.ctryDir === "ex" ? doc.ex[k] : state.ctryDir === "im" ? doc.im[k] : doc.ex[k].map((v, t) => v + doc.im[k][t]));
+      const panel = $(".tv-ctry"), yi = state.yi, c = meta.countries[i], year = meta.years[yi];
       const np = doc.partners.length;
-      const series = doc.partners.map((p, k) => ({ name: name(p), color: SLOTS[k], values: pick(k) }));
-      series.push({ name: "Rest of world", color: REST, values: pick(np) });
-      const yi = state.yi, c = meta.countries[i];
-      const word = { total: "exports + imports", ex: "exports", im: "imports" }[state.ctryDir];
-      const tot = state.ctryDir === "ex" ? c.ex[yi] : state.ctryDir === "im" ? c.im[yi] : c.ex[yi] + c.im[yi];
-      panel.querySelector(".tv-sub").innerHTML = `<b>${c.name}</b> · ${word} ${money(tot)} in ${meta.years[yi]} · 7 largest partners over ${meta.years[0]}–${meta.years[meta.years.length - 1]}`;
-      stacked(panel, series, state.ctryMode, `${c.name}, ${word}`);
+      const parts = doc.partners.map((p, k) => ({ k, p, name: name(p), color: SLOTS[k] }))
+        .concat([{ k: np, p: null, name: "Rest of world", color: REST }]);
+
+      const w = 420, h = 340, top = 44, BAR = 236, BW = 12;
+      const xl = 100, xr = w - 100 - BW, cx = w / 2, cy = top + BAR / 2;
+      // one scale for both bars, fixed across years for this country
+      const barMax = d3.max(d3.range(meta.years.length), (t) => Math.max(c.ex[t], c.im[t])) || 1;
+      const flowMax = d3.max(parts, (q) => Math.max(d3.max(doc.ex[q.k]), d3.max(doc.im[q.k]))) || 1;
+      const len = (v) => (v / barMax) * BAR, wid = (v) => Math.max(1, (v / flowMax) * 16);
+      const tot = c.ex[yi] + c.im[yi];
+      const r = Math.max(3, 46 * Math.sqrt(tot / maxTotal));   // dot area proportional to exports + imports
+
+      const svg = d3.select(panel.querySelector("svg")).attr("viewBox", `0 0 ${w} ${h}`);
+      svg.selectAll("*").remove();
+      svg.append("text").attr("class", "tv-fig3-head").attr("x", xl + BW / 2).attr("y", top - 22).attr("text-anchor", "middle").text("Imports from");
+      svg.append("text").attr("class", "tv-fig3-sub").attr("x", xl + BW / 2).attr("y", top - 8).attr("text-anchor", "middle").text(money(c.im[yi]));
+      svg.append("text").attr("class", "tv-fig3-head").attr("x", xr + BW / 2).attr("y", top - 22).attr("text-anchor", "middle").text("Exports to");
+      svg.append("text").attr("class", "tv-fig3-sub").attr("x", xr + BW / 2).attr("y", top - 8).attr("text-anchor", "middle").text(money(c.ex[yi]));
+
+      const gArrows = svg.append("g"), gBars = svg.append("g");
+      function side(key, x0, labelX, anchor) {
+        let y = top;
+        const segs = [];
+        parts.forEach((q) => {
+          const v = doc[key][q.k][yi], L = len(v);
+          segs.push({ ...q, v, y0: y, y1: y + L, dir: key });
+          y += L + (L > 0 ? 2 : 0);                              // 2px surface gap between segments
+        });
+        const shown = segs.filter((sg) => sg.v > 0);
+        shown.forEach((sg, n) => {                               // where each arrow meets the dot
+          const spread = Math.min(r * 0.75, 4 * shown.length);
+          sg.dy = shown.length > 1 ? -spread + (2 * spread * n) / (shown.length - 1) : 0;
+        });
+        gBars.selectAll(null).data(shown).join("rect").attr("class", "tv-seg3")
+          .attr("x", x0).attr("width", BW).attr("y", (d) => d.y0).attr("height", (d) => Math.max(0.5, d.y1 - d.y0))
+          .attr("rx", 2).attr("fill", (d) => d.color);
+        shown.forEach((d) => {
+          const H = d.y1 - d.y0, mid = (d.y0 + d.y1) / 2;
+          if (H < 11) return;
+          const t = gBars.append("text").attr("class", "tv-seg-label").attr("x", labelX).attr("text-anchor", anchor)
+            .attr("y", H >= 24 ? mid - 2 : mid + 4);
+          t.append("tspan").text(d.name.length > 16 ? d.name.slice(0, 15) + "…" : d.name);
+          if (H >= 24) t.append("tspan").attr("class", "v").attr("x", labelX).attr("dy", 12).text(money(d.v));
+        });
+        return shown;
+      }
+      const ins = side("im", xl, xl - 6, "end"), outs = side("ex", xr, xr + BW + 6, "start");
+
+      function arrow(a, b, wd) {   // horizontal-tangent curve from a to b with a head at b
+        const hl = Math.max(5, wd * 1.1), hw = Math.max(3, wd * 0.8);
+        const bx = b[0] - hl, k = (bx - a[0]) * 0.5;
+        const f = (x, y) => x.toFixed(1) + "," + y.toFixed(1);
+        return {
+          line: `M${f(a[0], a[1])}C${f(a[0] + k, a[1])} ${f(bx - k, b[1])} ${f(bx, b[1])}`,
+          head: `M${f(b[0], b[1])}L${f(bx, b[1] - hw)}L${f(bx, b[1] + hw)}Z`,
+        };
+      }
+      const flows = ins.map((d) => ({ d, geo: arrow([xl + BW + 2, (d.y0 + d.y1) / 2], [cx - r - 3, cy + d.dy], wid(d.v)) }))
+        .concat(outs.map((d) => ({ d, geo: arrow([cx + r + 3, cy + d.dy], [xr - 2, (d.y0 + d.y1) / 2], wid(d.v)) })));
+      flows.sort((a, b) => b.d.v - a.d.v);
+      const g = gArrows.selectAll(null).data(flows).join("g").attr("class", "tv-a3");
+      g.append("path").attr("d", (f) => f.geo.line).attr("fill", "none").attr("stroke", (f) => f.d.color).attr("stroke-width", (f) => wid(f.d.v));
+      g.append("path").attr("d", (f) => f.geo.head).attr("fill", (f) => f.d.color);
+      g.append("path").attr("class", "hit").attr("d", (f) => f.geo.line).attr("stroke-width", (f) => Math.max(10, wid(f.d.v) + 6));
+
+      const tipFor = (d, ev) => {
+        const totDir = d.dir === "im" ? c.im[yi] : c.ex[yi];
+        const head = d.dir === "im" ? `${d.name} → ${c.name}` : `${c.name} → ${d.name}`;
+        showTip(`<b>${head}</b>, ${year}<br>${money(d.v)} <span class="muted">· ${pct(d.v / totDir)} of ${c.name}'s ${d.dir === "im" ? "imports" : "exports"}</span>` +
+          (d.p !== null ? `<br><span class="muted">Click for the sector breakdown</span>` : ""), ev);
+      };
+      const focus = (d) => {
+        gArrows.selectAll(".tv-a3").classed("dim", (f) => f.d !== d);
+        gBars.selectAll(".tv-seg3").classed("dim", (x) => x !== d);
+      };
+      const unfocus = () => { gArrows.selectAll(".tv-a3").classed("dim", false); gBars.selectAll(".tv-seg3").classed("dim", false); hideTip(); };
+      const pick = (d) => {
+        if (d.p === null) return;
+        state.pair = d.dir === "im" ? [d.p, i] : [i, d.p];
+        drawPair();
+        gFlows.selectAll("g.tv-flow").classed("active", (x) => x.e === state.pair[0] && x.m === state.pair[1]);
+      };
+      g.on("mousemove", (ev, f) => { focus(f.d); tipFor(f.d, ev); }).on("mouseleave", unfocus).on("click", (ev, f) => pick(f.d));
+      gBars.selectAll(".tv-seg3").on("mousemove", (ev, d) => { focus(d); tipFor(d, ev); }).on("mouseleave", unfocus).on("click", (ev, d) => pick(d));
+
+      svg.append("circle").attr("class", "tv-dot3").attr("cx", cx).attr("cy", cy).attr("r", r)
+        .on("mousemove", (ev) => countryTip(i, ev)).on("mouseleave", hideTip);
+      svg.append("text").attr("class", "tv-fig3-head").attr("x", cx).attr("y", top + BAR + 34).attr("text-anchor", "middle").text(c.name);
+      svg.append("text").attr("class", "tv-fig3-sub").attr("x", cx).attr("y", top + BAR + 50).attr("text-anchor", "middle")
+        .text(`${money(tot)} exports + imports`);
+
+      panel.querySelector(".tv-sub").innerHTML = `<b>${c.name}</b>, ${year} · its 7 largest partners over ${meta.years[0]}–${meta.years[meta.years.length - 1]}, in ${meta.base_year} dollars`;
+      panel.querySelector(".tv-legend").innerHTML = parts.map((q) =>
+        `<span><span class="sw" style="background:${q.color}"></span>${q.name}</span>`).join("");
+      const rows = parts.map((q) => `<tr><td>${q.name}</td><td>${money(doc.im[q.k][yi])}</td><td>${money(doc.ex[q.k][yi])}</td></tr>`).join("");
+      panel.querySelector(".wrap").innerHTML = `<table><tr><th>${year}</th><th>Imports from</th><th>Exports to</th></tr>${rows}
+        <tr><td><b>Total</b></td><td>${money(c.im[yi])}</td><td>${money(c.ex[yi])}</td></tr></table>`;
     });
   }
 })();

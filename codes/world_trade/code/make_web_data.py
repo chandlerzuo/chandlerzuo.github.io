@@ -3,6 +3,7 @@
 Inputs (from aggregate_baci.py and download_data.sh):
   data/flows_sector.csv.gz, data/country_codes.csv, data/sectors.csv,
   data/raw_geo/ne_50m_admin_0_countries.geojson (Natural Earth, for label points)
+  data/raw_cpi/CPIAUCNS.csv (US CPI-U, FRED; annual averages deflate every value to BASE_YEAR dollars)
 Outputs in outputs/web/:
   meta.json          years, sectors, countries (name, map point, world-atlas id),
                      per-country exports/imports per year, world totals by sector
@@ -10,7 +11,7 @@ Outputs in outputs/web/:
   country/<ISO3>.json  partner series (top N_PARTNERS + rest, exports and imports)
                      and sector series for every directed flow the page can draw
                      that starts or ends at this country
-All values are millions of current USD.
+All values are millions of BASE_YEAR US dollars (deflated by US CPI-U).
 
 Usage: python -I code/make_web_data.py <data dir> <outputs/web dir>
 """
@@ -21,6 +22,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+BASE_YEAR = 2024
 TOP_FLOWS = 200        # flows per year kept for the world map
 N_PARTNERS = 7         # partners named in the country chart (8th slot = rest of world)
 
@@ -62,7 +64,12 @@ def load_points(geo_path):
 def main(data_dir, web_dir):
     os.makedirs(f"{web_dir}/country", exist_ok=True)
     flows = pd.read_csv(f"{data_dir}/flows_sector.csv.gz")
-    flows["value"] = flows.pop("value_kusd") / 1e3           # -> millions USD
+    flows["value"] = flows.pop("value_kusd") / 1e3           # -> millions of current USD
+    cpi = pd.read_csv(f"{data_dir}/raw_cpi/CPIAUCNS.csv", parse_dates=["observation_date"])
+    cpi = cpi.groupby(cpi.observation_date.dt.year)["CPIAUCNS"].agg(["mean", "size"])
+    assert (cpi.loc[sorted(flows.year.unique()), "size"] == 12).all(), "need 12 CPI months per year"
+    factor = cpi["mean"].loc[BASE_YEAR] / cpi["mean"]
+    flows["value"] *= flows.year.map(factor)                  # -> millions of BASE_YEAR USD
     # Fold pre-split entities into their successor so each country's series is unbroken.
     for col in ("exp", "imp"):
         flows[col] = flows[col].replace(MERGE)
@@ -157,7 +164,9 @@ def main(data_dir, web_dir):
             json.dump(doc, fh, separators=(",", ":"))
 
     meta = {"years": years, "sectors": sectors.label.tolist(), "countries": countries,
-            "world": [r1(row) for row in world], "units": "millions of current USD"}
+            "world": [r1(row) for row in world], "base_year": BASE_YEAR,
+            "cpi_factor": [round(float(factor.loc[y]), 4) for y in years],
+            "units": f"millions of {BASE_YEAR} US dollars (US CPI-U)"}
     with open(f"{web_dir}/meta.json", "w") as fh:
         json.dump(meta, fh, separators=(",", ":"))
     with open(f"{web_dir}/flows.json", "w") as fh:

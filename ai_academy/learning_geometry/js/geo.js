@@ -22,6 +22,36 @@
 
   // UI words: translated by js/i18n/<lang>.js when present (keyed by the English text).
   const tx = (en, vars) => { const u = window.GEO_I18N && window.GEO_I18N.ui; let s = (u && u[en]) || en; if (vars) for (const k in vars) s = s.split('{' + k + '}').join(vars[k]); return s; };
+  // The decimal mark of the page's language (js/i18n/<lang>.js `decimal`, ',' in fr, de, it, pt-br; absent: '.').
+  // Shown numbers (labels, readouts, slider values) use it; the values themselves never change.
+  const DEC = (window.GEO_I18N && window.GEO_I18N.decimal) || '.';
+  // A number with two or more dot groups (2.073.600) is a thousands-grouped whole number, never a decimal: kept as is.
+  const dec = (t) => (DEC === '.' || t == null ? t
+    : String(t).replace(/\d[\d.]*\d/g, (m) => (/^\d{1,3}(\.\d{3}){2,}$/.test(m) ? m : m.replace(/(\d)\.(\d)/g, '$1' + DEC + '$2'))));
+  /** The decimal mark in the text nodes of an element (never in attributes or markup). */
+  const decEl = (el) => {
+    if (DEC === '.') return;
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) { const v = dec(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
+  };
+  // Page code also writes numbers itself (toFixed readouts, success messages, toasts). In a comma language, every
+  // text node the page shows or later changes gets the comma, so lesson code never has to remember it.
+  if (DEC !== '.' && typeof MutationObserver !== 'undefined') {
+    const SKIP = /^(SCRIPT|STYLE|TEXTAREA|CODE|PRE)$/;
+    const fixNode = (n) => { const p = n.parentNode; if (p && !SKIP.test(p.nodeName)) { const v = dec(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; } };
+    const fixTree = (root) => {
+      if (root.nodeType === 3) return fixNode(root);
+      if (root.nodeType !== 1 || SKIP.test(root.nodeName)) return;
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) fixNode(n);
+    };
+    const start = () => {
+      fixTree(document.body);
+      new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') fixNode(m.target); else m.addedNodes.forEach(fixTree); } })
+        .observe(document.body, { subtree: true, childList: true, characterData: true });
+    };
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  }
 
   // ------------------------------------------------------------ svg helpers
   function mk(tag, attrs, parent) {
@@ -212,7 +242,7 @@
       }
       if (o.label) {
         this.lab = mk('text', { class: cls(o, 'plabel') }, board.layers.labels);
-        this.lab.textContent = o.label;
+        this.lab.textContent = dec(o.label);
       }
       if (o.trace) this._trace = [];
     }
@@ -252,7 +282,7 @@
         const off = this._labelOffset();
         set(this.lab, { x: x + off.x, y: y + off.y });
         const lt = this.o.labelFn ? this.o.labelFn() : null;
-        if (lt != null) this.lab.textContent = lt;
+        if (lt != null) this.lab.textContent = dec(lt);
       }
       if (this._trace && this.b._dragging) {
         const last = this._trace[this._trace.length - 1];
@@ -358,7 +388,7 @@
         let t = this.o.label;
         if (t === 'length') t = this.b.fmtLen(this.length());
         else t = val(t, this);
-        this.lab.textContent = t == null ? '' : t;
+        this.lab.textContent = t == null ? '' : dec(t);
         const side = this.o.labelSide || 1;
         let off = V.scale(n, 16 * side);
         // keep the label on the outside of the drawing
@@ -463,7 +493,7 @@
         let t = this.o.label;
         if (t === 'measure') t = (this._shown != null ? this._shown : Math.round(m)) + '°';
         else t = val(t, this);
-        this.lab.textContent = t == null ? '' : t;
+        this.lab.textContent = t == null ? '' : dec(t);
         const lr = r + (val(this.o.labelDist) || 17) + (marks - 1) * 5, mid = t1 + sweep / 2;
         const p = pt(lr, mid);
         set(this.lab, { x: p.x, y: p.y + 6 });
@@ -484,7 +514,7 @@
       const p = P(val(this.at));
       if (!p || !isFinite(p.x)) { this.g.style.display = 'none'; return; }
       set(this.t, { x: p.x, y: p.y });
-      this.t.textContent = val(this.content);
+      this.t.textContent = dec(val(this.content));
     }
   }
 
@@ -609,16 +639,16 @@
       const span = document.createElement('span'); const inp = document.createElement('input'); const out = document.createElement('b');
       Object.assign(inp, { type: 'range', min, max, step, value });
       span.innerHTML = label; box.append(span, inp, out); this.toolbar.appendChild(box);
-      const s = { value: +value, input: inp, home: +value, fmt: (v) => v, set: (v) => { inp.value = v; s.value = +v; out.textContent = s.fmt(s.value); if (onInput) onInput(s.value); this.update(); } };
-      out.textContent = value;
-      inp.addEventListener('input', () => { this._hideHint(); s.value = +inp.value; out.textContent = s.fmt(s.value); if (onInput) onInput(s.value); this.update(); this._emit('change'); this._emit('dragend'); });
+      const s = { value: +value, input: inp, home: +value, fmt: (v) => v, set: (v) => { inp.value = v; s.value = +v; out.textContent = dec(s.fmt(s.value)); if (onInput) onInput(s.value); this.update(); } };
+      out.textContent = dec(value);
+      inp.addEventListener('input', () => { this._hideHint(); s.value = +inp.value; out.textContent = dec(s.fmt(s.value)); if (onInput) onInput(s.value); this.update(); this._emit('change'); this._emit('dragend'); });
       (this._sliders = this._sliders || []).push(s);
       return s;
     }
     /** Live HTML under the board: b.readout(() => `AB = ${b.len(A,B)}`) */
     readout(fn, cls) {
       const d = document.createElement('div'); d.className = 'geo-readout' + (cls ? ' ' + cls : ''); this.readouts.appendChild(d);
-      this._listeners.push(() => { d.innerHTML = fn(); }); return d;
+      this._listeners.push(() => { d.innerHTML = fn(); decEl(d); }); return d;
     }
 
     // ---------------- measuring for display
@@ -916,6 +946,8 @@
   window.Geo = Object.assign(G, {
     board: (el, o) => new Board(el, o),
     Board, Point, Straight, Circle, Polygon, Angle, Text, Arc, Custom, COLORS, mk, set, watermark, tx,
+    // Geo.dec('3.5') → '3,5' in a language whose decimal mark is ','; Geo.decEl(el) does it in el's text nodes
+    DEC, dec, decEl,
     say: A11y.announce, A11y, Dock,
   });
 })();

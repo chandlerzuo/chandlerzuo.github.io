@@ -1,14 +1,21 @@
 /* game.js: the playful layer. Stars, rule cards, challenges, quizzes and proof puzzles.
- * Progress lives in localStorage, so it stays on this device and nothing is sent anywhere.
+ * Progress lives in localStorage, so it stays on this device and nothing is sent anywhere. (In the iOS app,
+ * window.GEO_APP holds it instead: see js/app-bridge.js.)
  */
 (function () {
   'use strict';
   const KEY = 'learning-geometry-v1';
   const ROOT = /\/lessons\//.test(location.pathname) ? '../' : '';
-  // Languages: English at the course root, translations in es/, zh/ and zh-hant/ (same file names).
+  // Languages: English at the course root, translations in <code>/ (same file names). The list is Course.LANGS
+  // (js/course.js); only ready languages are offered in the language switch.
   const I18N = window.GEO_I18N || null;
-  const LANG = (I18N && I18N.lang) || 'en';
-  const LANGS = [['en', 'English'], ['es', 'Español'], ['zh', '简体中文'], ['zh-hant', '繁體中文']];
+  const ALL_LANGS = (window.Course && Course.LANGS) || [{ code: 'en', html: 'en', name: 'English', ready: true, academy: true }];
+  // A page whose js/i18n/<code>.js isn't written yet (a new translation) still knows its language from <html lang>.
+  const LANG = (I18N && I18N.lang) || (() => {
+    const hl = (document.documentElement.lang || '').toLowerCase(), L = ALL_LANGS.find((x) => x.html.toLowerCase() === hl);
+    return L ? L.code : 'en';
+  })();
+  const LANGS = ALL_LANGS.filter((x) => x.ready || x.code === LANG);
   const COURSE_ROOT = ROOT + (LANG === 'en' ? '' : '../'); // path to the course folder (learning_geometry/)
   /** UI words, keyed by the English text; {name} placeholders are filled from vars. */
   const t = (en, vars) => { const u = I18N && I18N.ui; let s = (u && u[en]) || en; if (vars) for (const k in vars) s = s.split('{' + k + '}').join(vars[k]); return s; };
@@ -25,6 +32,10 @@
   const $ = (s, r = document) => r.querySelector(s);
   const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const host = (el) => (typeof el === 'string' ? document.querySelector(el) : el);
+  // The iOS app (js/app-bridge.js) defines window.GEO_APP: the state comes from it, nothing is stored in
+  // localStorage, and the bridge hears about saves, answers and the finish. On the website all of this is off.
+  const IN_APP = !!(window.GEO_APP && typeof window.GEO_APP === 'object');
+  const appHook = (name, ...a) => { if (IN_APP && window.GeoApp) window.GeoApp.hook(name, ...a); };
 
   // ------------------------------------------------------------ progress
   // The saved state (localStorage, and save codes) is:
@@ -41,7 +52,14 @@
   //                                      140 lessons of the first split (December 2026), 3 the current lessons.
   //                                      Older saves are migrated step by step (migrate, with js/migrate.js).
   // Old saves only have stars/cards/done; the defaults below fill in the rest.
-  function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && typeof s === 'object' ? s : {}; } catch (e) { return {}; } }
+  function load() {
+    if (IN_APP) {
+      const s = JSON.parse(JSON.stringify(window.GEO_APP.state || {})); if (!s || typeof s !== 'object') return {};
+      if (typeof window.GEO_APP.quick === 'boolean') s.prefs = Object.assign({}, s.prefs, { quick: window.GEO_APP.quick });
+      if (window.GEO_MIGRATE && window.GEO_MIGRATE.fixSave) window.GEO_MIGRATE.fixSave(s); // star keys moved within v3
+      return s;
+    }
+    try { const s = JSON.parse(localStorage.getItem(KEY)); return s && typeof s === 'object' ? s : {}; } catch (e) { return {}; } }
   const hasLessonData = (s) => ['stars', 'done', 'perfect', 'miss'].some((p) => s[p] && typeof s[p] === 'object' && Object.keys(s[p]).length);
   const SAVE_V = 3;
   /**
@@ -93,13 +111,14 @@
       if (!hasLessonData(raw)) raw.v = SAVE_V;
       else {
         const m = migrate(raw);
-        if (m) { try { localStorage.setItem(KEY + '-backup-v' + (+raw.v || 1), JSON.stringify(raw)); localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) { /* private mode */ } raw = m; }
+        if (m && IN_APP) raw = m;
+        else if (m) { try { localStorage.setItem(KEY + '-backup-v' + (+raw.v || 1), JSON.stringify(raw)); localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) { /* private mode */ } raw = m; }
       }
     }
     return Object.assign({ stars: {}, cards: {}, done: {}, perfect: {}, miss: {}, tested: {}, prefs: {} }, raw);
   })();
   for (const part of ['stars', 'cards', 'done', 'perfect', 'miss', 'tested', 'prefs']) if (!state[part] || typeof state[part] !== 'object') state[part] = {};
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ } }
+  function save() { if (IN_APP) { appHook('save', state); return; } try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ } }
   let current = (document.body && document.body.dataset.lesson) || null; // lesson id
   const starSlots = []; // registered star keys for this page
   /** Details of each star slot on this page: { key, kind, el, deep, boss, level, perfectable }. */
@@ -139,6 +158,7 @@
     return 'new';
   }
   function award(k, fromEl, perfect) {
+    appHook('right');
     if (perfect && !isPerfect(k)) { state.perfect[starKey(k)] = 1; save(); markPerfect(k); }
     if (hasStar(k)) { if (perfect) updateStarCount(); return false; }
     state.stars[starKey(k)] = 1; save();
@@ -148,7 +168,7 @@
     return true;
   }
   /** A wrong try on item k (kept per item, so teachers and the student can see what was hard). */
-  function miss(k) { const sk = starKey(k); state.miss[sk] = (state.miss[sk] || 0) + 1; save(); }
+  function miss(k) { appHook('wrong'); const sk = starKey(k); state.miss[sk] = (state.miss[sk] || 0) + 1; save(); }
   function markPerfect(k) { const I = slotInfo[k]; if (I && I.el) { I.el.classList.add('perfect'); const s = I.el.querySelector('.ch-star, .q-star, .pf-star'); if (s) s.innerHTML = starIcon(k); } }
   function starIcon(k) { return (hasStar(k) ? '⭐' : '☆') + (isPerfect(k) ? `<span class="perfect-mark" title="${t('Perfect: no wrong tries')}">✨</span>` : ''); }
   function collect(ruleId, fromEl) {
@@ -179,7 +199,7 @@
 
   // ------------------------------------------------------------ chrome (header/footer)
   function chrome() {
-    const id = document.body.dataset.lesson; if (!id) return;
+    const id = document.body.dataset.lesson; if (!id || !Course.lesson(id)) return;
     current = id;
     const L = Course.lesson(id), U = Course.unit(L.unit), i = Course.lessonIndex(id);
     const prev = Course.LESSONS[i - 1], next = Course.LESSONS[i + 1];
@@ -381,7 +401,7 @@
           b.classList.add('wrong'); b.disabled = true; shake(b); miss(key);
           const w = o.why && o.why[i];
           fb.innerHTML = `<span class="oops">${t('Not quite.')}</span> ${w || o.hint || t('Look at the diagram again and try another answer.')}${o.back ? backLink(o.back) : ''}`;
-          lookAt(o.board, o.look);
+          lookAt(o.board, o.look); if (o.onWrong) o.onWrong();
         }
       };
       opts.appendChild(b);
@@ -390,21 +410,31 @@
     return { el, key };
   }
 
+  /**
+   * A typed number: either a point or a comma as the decimal mark ("3.5" and "3,5" in fr, de, it, pt-br …), spaces
+   * ignored. NaN when it isn't a number (as an <input type="number"> with bad text gave ''). No thousands separators:
+   * the answers are small.
+   */
+  function readNumber(text) {
+    const s = String(text == null ? '' : text).trim().replace(/\s+/g, '').replace(',', '.').replace(/^[−–]/, '-');
+    return s === '' ? NaN : Number(s);
+  }
+
   /** Type a number answer, e.g. "what is the missing angle?" Optional board + look, back, as for quiz. */
   function numberQuiz(el, o) {
     el = host(el); el.classList.add('quiz');
     const key = autoKey(o, 'n-' + (o.q || '').slice(0, 30)); slot(key, 'number', el);
-    el.innerHTML = `<div class="q-q">${o.icon || '🔢'} ${o.q}<span class="q-star">${hasStar(key) ? starIcon(key) : ''}</span></div><div class="q-num"><input type="number" inputmode="decimal" step="any" aria-label="${t('answer')}"><span class="unit">${o.unit || ''}</span><button class="q-check">${t('Check')}</button></div><div class="q-fb"></div>`;
+    el.innerHTML = `<div class="q-q">${o.icon || '🔢'} ${o.q}<span class="q-star">${hasStar(key) ? starIcon(key) : ''}</span></div><div class="q-num"><input type="text" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${t('answer')}"><span class="unit">${o.unit || ''}</span><button class="q-check">${t('Check')}</button></div><div class="q-fb"></div>`;
     const inp = $('input', el), fb = $('.q-fb', el), qs = $('.q-star', el);
     let wrong = 0;
     const go = () => {
       if (el.classList.contains('answered') && hasStar(key) && el.dataset.locked) return;
-      const v = parseFloat(inp.value); if (isNaN(v)) { fb.innerHTML = t('Type a number first.'); return; }
+      const v = readNumber(inp.value); if (isNaN(v)) { fb.innerHTML = t('Type a number first.'); return; }
       if (Math.abs(v - o.answer) <= (o.tol || 0.01)) { fb.innerHTML = `<span class="win">${t('🎉 Correct!')}</span> ${o.explain || ''}`; el.classList.add('answered'); el.dataset.locked = '1'; award(key, inp, wrong === 0); qs.innerHTML = starIcon(key); if (o.onRight) o.onRight(); }
-      else { wrong++; miss(key); shake(inp); fb.innerHTML = `<span class="oops">${t('Not yet.')}</span> ${o.hint || ''}${o.back ? backLink(o.back) : ''}`; lookAt(o.board, o.look); }
+      else { wrong++; miss(key); shake(inp); fb.innerHTML = `<span class="oops">${t('Not yet.')}</span> ${o.hint || ''}${o.back ? backLink(o.back) : ''}`; lookAt(o.board, o.look); if (o.onWrong) o.onWrong(); }
     };
     $('.q-check', el).onclick = go; inp.onkeydown = (e) => { if (e.key === 'Enter') go(); };
-    if (hasStar(key)) { inp.value = o.answer; el.classList.add('answered'); fb.innerHTML = `<span class="win">${t('⭐ Already solved.')}</span> ${o.explain || ''}`; }
+    if (hasStar(key)) { inp.value = window.Geo && Geo.dec ? Geo.dec(o.answer) : o.answer; el.classList.add('answered'); fb.innerHTML = `<span class="win">${t('⭐ Already solved.')}</span> ${o.explain || ''}`; }
   }
 
   /**
@@ -449,14 +479,16 @@
     if (it.options && (!tr.options || tr.options.length !== it.options.length)) reviewLog.missing.push(id + ' (options)');
     return o;
   }
-  /** Renders bank items as quizzes / number questions into box. Each wrong try links back to the item's lesson. */
-  function reviewItems(box, ids) {
+  /** Renders bank items as quizzes / number questions into box. Each wrong try links back to the item's lesson.
+   *  extra(item): optional, more quiz options for each item. */
+  function reviewItems(box, ids, extra) {
     const keys = [];
     ids.forEach((id, i) => {
       const it = bankItem(id); if (!it) return;
       const d = h('div', 'rv-item'); box.appendChild(d);
       const o = { id: 'rv-' + it.id, icon: `<span class="cu-n">${i + 1}</span>`, q: it.q + (it.pic ? `<div class="rv-pic">${it.pic}</div>` : ''), explain: it.explain || '', hint: it.hint, why: it.why, back: it.from };
       reviewLog.items.push({ id: it.id, key: o.id, el: d, answer: it.answer, number: !it.options });
+      if (extra) Object.assign(o, extra(it)); // e.g. onRight / onWrong (the app's practice page)
       if (it.options) window.Game.quiz(d, Object.assign(o, { options: it.options, answer: it.answer }));
       else window.Game.numberQuiz(d, Object.assign(o, { answer: it.answer, unit: it.unit || '', tol: it.tol }));
       keys.push(o.id);
@@ -690,7 +722,7 @@
     $('.finish-btn', el).onclick = (e) => {
       // collect any word/axiom cards the student skipped, but not unproved theorems
       cards.forEach((c) => { if (c.kind !== 'theorem') collect(c.id); });
-      state.done[current] = Date.now(); save();
+      state.done[current] = Date.now(); save(); appHook('lessonDone', current);
       const missing = cards.filter((c) => !state.cards[c.id]);
       el.querySelectorAll('.mini-card').forEach((m) => { if (state.cards[m.dataset.card]) { m.classList.add('got'); m.textContent = Course.RULES[m.dataset.card].name; } });
       burst(e.target, 60);
@@ -787,7 +819,7 @@
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
   // Ask the browser not to clear our saved progress when space runs low (where supported).
-  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* ignore */ }
+  if (!IN_APP) try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* ignore */ }
 
   // ------------------------------------------------------------ lesson structure: levels, deep dives, boss levels
   // Levels:     <div class="level" data-min="20" data-title="…"></div> at the start of each level (a child of <main>).
@@ -896,7 +928,7 @@
       const ks = B.keys(), won = ks.length && ks.every(hasStar);
       if (won && !B.won) {
         B.won = true; B.sec.classList.add('boss-defeated'); B.win.hidden = false;
-        if (live) { burst(B.win, 70); toast(`🏆 ${t('Boss defeated!')}`); }
+        if (live) { burst(B.win, 70); toast(`🏆 ${t('Boss defeated!')}`); appHook('bossWin'); }
       }
     });
   }
@@ -970,7 +1002,7 @@
 .level-resume{margin:10px 0;padding:10px 14px;border-radius:14px;background:#eef2ff;border:2px solid #c7d2fe;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 details.deep,.deep{margin:22px 0;border:3px solid #7dd3fc;border-radius:20px;background:#f0f9ff;padding:6px 14px}
 details.deep>summary{cursor:pointer;font-weight:900;padding:8px 0;font-size:18px}
-.deep-label{color:#0369a1;white-space:nowrap}
+.deep-label{color:#0369a1}
 .deep-count{color:var(--muted,#6b7280);font-weight:700;font-size:15px}
 .deep-note{font-size:14px;color:var(--muted,#6b7280);margin:0 0 8px}
 .rule-card.tested .rc-kind{color:#0369a1}
@@ -1002,24 +1034,26 @@ section.warmup{border:3px solid #a7f3d0;background:#f0fdfa}
   window.Game = {
     state, save, award, collect, collectTested, cardStatus, hasStar, isPerfect, lessonStars, lessonTally, lessonStatus, lessonMinutes,
     toast, burst, shake, chip, reasonInfo, reasonText,
-    card, challenge, quiz, numberQuiz, checkup, review, reviewLesson, proof, dot, steps, finish, refreshCards, renderMap, ROOT, LANG, t,
+    card, challenge, quiz, numberQuiz, readNumber, checkup, review, reviewLesson, reviewItems, proof, dot, steps, finish, refreshCards, renderMap, ROOT, LANG, t,
     migrate, migrateV1: migrate, // (migrateV1: the old name)
     get _review() { return reviewLog; },
     get _keys() { return keyLog.slice(); },
     get _meta() { return pageMeta(); },
-    resetAll() { localStorage.removeItem(KEY); location.reload(); },
+    resetAll() { if (IN_APP) return; localStorage.removeItem(KEY); location.reload(); },
     progress: { toCode, readSave, applySave, downloadSave, snapshot, summary },
     get lessonId() { return current; },
   };
 
   // Lesson pages: build the header/footer, then auto-wire [data-card] and [data-dot] elements.
   function footer() {
-    const home = COURSE_ROOT + '../' + (LANG === 'en' ? '' : LANG + '/') + 'index.html';
+    const me = ALL_LANGS.find((x) => x.code === LANG);
+    const home = COURSE_ROOT + '../' + (LANG !== 'en' && me && me.academy ? LANG + '/' : '') + 'index.html';
     const f = h('footer', 'site-foot', `${t('© 2026 Chandler Zuo. All rights reserved.')} · <a href="${COURSE_ROOT}license.html">${t('License')}</a> · <a href="${home}">${t('AI Academy')}</a>`);
     document.body.appendChild(f);
   }
   /** The picture-glossary link, and links to this same page in the other languages at the end of the
-   *  top bar (folded into a 🌐 menu on narrow screens, see .lang-sw in style.css). */
+   *  top bar (folded into a 🌐 menu on narrow screens, and always when there are more than three; see .lang-sw in
+   *  style.css). Only ready languages (Course.LANGS) are listed. */
   function langSwitch() {
     const bar = $('.topbar'); if (!bar) return;
     const file = location.pathname.split('/').pop() || 'index.html';
@@ -1032,16 +1066,25 @@ section.warmup{border:3px solid #a7f3d0;background:#f0fdfa}
     const wrap = h('div', 'lang-sw'), list = h('div', 'lang-list'), btn = h('button', 'lang-btn', '🌐');
     list.id = 'lang-list'; btn.type = 'button'; btn.title = t('Language');
     btn.setAttribute('aria-label', t('Language')); btn.setAttribute('aria-controls', list.id); btn.setAttribute('aria-expanded', 'false');
-    for (const [code, name] of LANGS) {
+    for (const { code, name, html } of LANGS) {
       if (code === LANG) continue;
       const a = h('a', null, name); a.href = COURSE_ROOT + (code === 'en' ? '' : code + '/') + rel + location.hash;
-      a.hreflang = { en: 'en', es: 'es', zh: 'zh-Hans', 'zh-hant': 'zh-Hant' }[code]; a.lang = a.hreflang;
+      a.hreflang = html; a.lang = html;
       list.appendChild(a);
     }
+    // up to three other languages fit in the top bar; more always fold into the 🌐 menu
+    if (list.children.length > 3) wrap.classList.add('menu');
     const close = () => { wrap.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); };
     btn.onclick = () => { const o = wrap.classList.toggle('open'); btn.setAttribute('aria-expanded', String(o)); if (o) list.querySelector('a').focus(); };
     document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
-    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); btn.focus(); } });
+    wrap.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { close(); btn.focus(); return; }
+      // in the open menu, the arrow keys move between the languages
+      if (!wrap.classList.contains('open') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      const as = [...list.querySelectorAll('a')], i = as.indexOf(document.activeElement);
+      const down = e.key === 'ArrowDown';
+      as[i < 0 ? (down ? 0 : as.length - 1) : (i + (down ? 1 : as.length - 1)) % as.length].focus(); e.preventDefault();
+    });
     wrap.append(btn, list); bar.appendChild(wrap);
   }
   function boot() {
@@ -1067,6 +1110,7 @@ section.warmup{border:3px solid #a7f3d0;background:#f0fdfa}
       state.totals[current] = { core: T.core, bonus: T.bonus, perfect: T.perfectTotal }; save();
       updateStarCount(); if (finishEl && finishEl._refresh) finishEl._refresh();
     }
+    appHook('booted');
   }
   injectCSS();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

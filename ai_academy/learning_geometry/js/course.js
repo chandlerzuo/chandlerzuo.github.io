@@ -247,7 +247,7 @@
     { id: '8-8', unit: 'u8', min: 11, slug: '8-8-warm-up-bosses', title: 'The Castle of Nine Bosses', emoji: '👑', blurb: 'Enter the castle, spot the right triangle in a ladder, then beat Boss 1: the Circle Wizard ★☆☆.', cards: [], topic: 'boss-levels' },
     { id: '8-9', unit: 'u8', min: 9, slug: '8-9-the-diamond-golem', title: 'The Diamond Golem and the Star Spell', emoji: '👑', blurb: 'Boss 2: the Diamond Golem ★☆☆, Boss 3: the Star Spell ★★☆, and a wand in a box.', cards: [], topic: 'boss-levels' },
     { id: '8-10', unit: 'u8', min: 19, slug: '8-10-review-lessons-8-6-to-8-9', title: 'Review: copycats, angle chases and bosses', emoji: '🔁', blurb: 'Mixed practice from lessons 8-6 to 8-9, then the Tent Pole mini-boss.', cards: [], kind: 'review', range: '8-6..8-9' },
-    { id: '8-11', unit: 'u8', min: 12, slug: '8-11-stronger-bosses', title: 'Stronger bosses ★★', emoji: '👑', blurb: 'Back to the castle: the Square Knight ★★☆ and the Triforce ★★☆.', cards: [], topic: 'boss-levels' },
+    { id: '8-11', unit: 'u8', min: 12, slug: '8-11-stronger-bosses', title: 'Stronger bosses ★★', emoji: '👑', blurb: 'Back to the castle: the Square Knight ★★☆ and the Triangle Tower ★★☆.', cards: [], topic: 'boss-levels' },
     { id: '8-12', unit: 'u8', min: 10, slug: '8-12-the-sliding-ladder', title: 'The Sliding Ladder ★★★', emoji: '👑', blurb: 'A ladder slides down a wall: what path does its middle draw?', cards: [], topic: 'boss-levels' },
     { id: '8-13', unit: 'u8', min: 7, slug: '8-13-the-last-bosses', title: 'The Trapezoid Twins ★★☆', emoji: '👑', blurb: 'A two-part boss: one helper line gives equal angles, then equal diagonals.', cards: [], topic: 'boss-levels' },
     { id: '8-14', unit: 'u8', min: 15, slug: '8-14-the-river-run', title: 'The River Run and the Tangent Dragon', emoji: '👑', blurb: 'The shortest path by the river ★★★, the Tangent Dragon ★★☆, and the trophy room.', cards: [], topic: 'boss-levels' },
@@ -390,6 +390,28 @@
     counting: { name: 'Counting', nick: 'Count them up', kind: 'logic', desc: 'We count the things carefully, one by one (or count how they grow in a pattern).' },
   };
 
+  // The course's languages: the one list every page and tool reads (js/game.js, build.mjs, tools/langs.mjs, the app bundle).
+  //   code     the folder (English lives at the course root), the `lang` of js/i18n/<code>.js and js/review/<code>.js
+  //   html     the <html lang> of its pages (and hreflang)
+  //   name     its own name, shown in the language switch
+  //   ready    true: shown in the language switch, built into the website and the app, checked by default.
+  //            false: being translated; its pages exist in <code>/ but are left out of the site and the app.
+  //            To publish a language, set ready: true (AUTHORING.md, "Adding a language").
+  //   from     generated from another language at build time (zh-hant from zh, by academy/hant.mjs): never edited
+  //   academy  the AI Academy landing page exists in this language (the footer link; others link to the English one)
+  const LANGS = [
+    { code: 'en', html: 'en', name: 'English', ready: true, academy: true },
+    { code: 'es', html: 'es', name: 'Español', ready: true, academy: true },
+    { code: 'zh', html: 'zh-Hans', name: '简体中文', ready: true, academy: true },
+    { code: 'zh-hant', html: 'zh-Hant', name: '繁體中文', ready: true, academy: true, from: 'zh' },
+    { code: 'ja', html: 'ja', name: '日本語', ready: true },
+    { code: 'de', html: 'de', name: 'Deutsch', ready: true },
+    { code: 'ko', html: 'ko', name: '한국어', ready: true },
+    { code: 'fr', html: 'fr', name: 'Français', ready: true },
+    { code: 'pt-br', html: 'pt-BR', name: 'Português (Brasil)', ready: true },
+    { code: 'it', html: 'it', name: 'Italiano', ready: true },
+  ];
+
   // Translations (js/i18n/<lang>.js, loaded before this file) replace the words, never the structure.
   const T = window.GEO_I18N;
   if (T) {
@@ -400,7 +422,7 @@
     Object.keys(REASONS).forEach((k) => over(REASONS[k], T.reasons && T.reasons[k]));
   }
 
-  window.Course = { UNITS, LESSONS, RULES, REASONS,
+  window.Course = { UNITS, LESSONS, RULES, REASONS, LANGS,
     lesson: (id) => LESSONS.find((l) => l.id === id),
     unit: (id) => UNITS.find((u) => u.id === id),
     lessonIndex: (id) => LESSONS.findIndex((l) => l.id === id),

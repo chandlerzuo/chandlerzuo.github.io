@@ -220,6 +220,7 @@ window.GEO_MIGRATE.fixSave = function (s) {
   return changed;
 };
 (function () {
+  if (window.GEO_APP) return; // the iOS app: js/game.js fixes GEO_APP.state itself, and localStorage is not used
   try {
     const KEY = 'learning-geometry-v1', s = JSON.parse(localStorage.getItem(KEY));
     if (window.GEO_MIGRATE.fixSave(s)) localStorage.setItem(KEY, JSON.stringify(s));

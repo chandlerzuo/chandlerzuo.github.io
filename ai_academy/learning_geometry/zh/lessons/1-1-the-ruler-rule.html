@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>直尺规则 · Learning Geometry</title>
+<link rel="stylesheet" href="../../css/style.css">
+<style>
+  .geo-svg .ruler-band { fill: #fef3c7; stroke: #d97706; stroke-width: 1.5; }
+  .geo-svg .ruler-tick { stroke: #92400e; stroke-width: 1.4; }
+  .geo-svg text.rnum { font-size: 12px; font-weight: 800; fill: #92400e; text-anchor: middle; stroke-width: 3px; }
+  .geo-svg .hl .ruler-band { stroke-width: 4; filter: drop-shadow(0 0 4px rgba(250, 204, 21, .9)); }
+  /* style.css gives .proof (the proof box) padding and a border, which also hits <span class="tag proof"> */
+  .tag.proof { border: none; padding: 3px 10px; margin: 0 0 6px; border-radius: 999px; background: var(--green-s); }
+  .geo-svg .dimline { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+</style>
+</head>
+<body data-lesson="1-1">
+<main class="lesson">
+  <div class="level" data-min="12" data-title="直尺规则"></div>
+
+  <section class="play" id="cu-sec">
+    <div id="checkup"></div>
+  </section>
+
+  <section class="story">
+    <span class="tag">故事</span>
+    <h2>🎀 分丝带</h2>
+    <p>米娅和利奥只有一条丝带，他们想<b>公平地</b>分。拖动<b>剪刀</b>，选择在哪里剪。用滑块试试不同长度的丝带。</p>
+    <div id="hook-q"></div>
+    <div id="hook"></div>
+    <div data-dot>你的眼睛说，总有一个公平的地方可以剪。可眼睛是会被骗的（还记得第 0-3 课吗？）。今天我们把一把<b>直尺</b>放进我们的规则里，然后就能<b>证明</b>它了。</div>
+  </section>
+
+  <section class="play">
+    <span class="tag play">动手玩</span>
+    <h2>🎮 直线上的直尺</h2>
+    <p>这是一条经过 <b>A</b> 和 <b>B</b> 的直线，旁边沿着它放了一把直尺。<b class="c-orange-t">金色的点</b>是直尺的 <b>0</b>。拖动 <b>A</b> 和 <b>B</b>。用滑块让直尺沿着直线滑动，按 <b>🔄 翻转</b> 把直尺掉个头。</p>
+    <div id="ruler"></div>
+    <div id="ruler-ch1"></div>
+    <div id="ruler-ch2"></div>
+    <div id="ruler-q"></div>
+    <p>你发现了吗？滑动或翻转直尺时，直尺上的数变了，可<b>距离</b> AB 从来没变。距离是两个直尺读数的<b>差</b>：大的减去小的。</p>
+    <p>还有一点：直线上的每个点都正好对应一个直尺上的数，每个数也都正好对应一个点。</p>
+    <p>你想试多少条直线都行：每次都成立。这就是<b>直尺规则</b>：</p>
+    <div data-rule="ax-ruler"></div>
+    <div class="two">
+      <div><div id="pic-broken"></div><div id="ruler-n1"></div></div>
+      <div><div id="pic-hop"></div><div id="ruler-n2"></div></div>
+    </div>
+  </section>
+
+  <section id="finish"></section>
+</main>
+
+<script src="../../js/i18n/zh.js"></script>
+<script src="../../js/keys.js"></script>
+<script src="../../js/course.js"></script>
+<script src="../../js/geo.js"></script>
+<script src="../../js/migrate.js"></script>
+<script src="../../js/review/bank.js"></script>
+<script src="../../js/review/zh.js"></script>
+<script src="../../js/review/schedule.js"></script>
+<script src="../../js/game.js"></script>
+<script>
+const { V } = Geo;
+const r1 = (v) => Math.round(v * 10) / 10;
+// friendly number: whole numbers without ".0", otherwise one decimal (3.5)
+const nf = (v) => { const r = r1(v); return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+const UNIT = 40;
+// keep q a whole number of units (at least min) away from P, on the same side
+const wholeFrom = (P, q, min = 1) => { const d = Math.max(min, Math.round(Geo.dist(P, q) / UNIT)); return Geo.dist(P, q) < 1 ? null : Geo.along(P, q, d * UNIT); };
+
+// Part of the line through z (direction u) that is inside the board: [lo, hi] in px along u.
+function clipT(z, u, w, h) {
+  let lo = -1e6, hi = 1e6;
+  for (const [p, d, mx] of [[z.x, u.x, w], [z.y, u.y, h]]) {
+    if (Math.abs(d) < 1e-9) continue;
+    let t1 = -p / d, t2 = (mx - p) / d; if (t1 > t2) [t1, t2] = [t2, t1];
+    lo = Math.max(lo, t1); hi = Math.min(hi, t2);
+  }
+  return [lo, hi];
+}
+// Unit direction A→B and the normal on the "downward" side (where the ruler lies).
+function frame(A, B) {
+  const u = V.norm(V.sub(B.p, A.p)); let n = V.perp(u);
+  if (n.y < -1e-6 || (Math.abs(n.y) <= 1e-6 && n.x < 0)) n = V.scale(n, -1);
+  return { u, n };
+}
+// Draw a ruler along line AB with its 0 mark at z. s = +1 or −1 (flipped). One unit = 40 px.
+function drawRuler(g, mk, A, B, z, s, w, h) {
+  const { u, n } = frame(A, B);
+  let [lo, hi] = clipT(z, u, w, h);
+  if (s > 0) lo = Math.max(lo, -6); else hi = Math.min(hi, 6);   // a real ruler starts at 0: no numbers below 0
+  if (hi <= lo) return;
+  const W = 32, at = (t, d) => V.add(V.add(z, V.scale(u, t)), V.scale(n, d));
+  const c = [at(lo, 2), at(hi, 2), at(hi, W), at(lo, W)];
+  mk('polygon', { points: c.map((p) => p.x + ',' + p.y).join(' '), class: 'ruler-band' }, g);
+  for (let j = Math.ceil(lo / 20); j <= Math.floor(hi / 20); j++) {
+    const t = j * 20, major = j % 2 === 0, p1 = at(t, 2), p2 = at(t, major ? 14 : 8);
+    mk('line', { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, class: 'ruler-tick' }, g);
+    if (major) {
+      const num = (s * j) / 2, q = at(t, 25);
+      const e = mk('text', { x: q.x, y: q.y + 4, class: 'rnum' }, g);
+      e.textContent = num === 0 ? '0' : String(num).replace('-', '−');
+    }
+  }
+}
+// label a point on the side of the line away from the ruler
+const awayFromRuler = (A, B) => () => { const { n } = frame(A, B); return { x: -n.x * 20, y: -n.y * 20 + 6 }; };
+
+
+// ---------------------------------------------------------------- picture helpers (flat art in the course palette)
+const INK = '#23264a', NONE = 'pointer-events:none';
+function T(g, mk, x, y, str, o = {}) {
+  const e = mk('text', { x, y, 'text-anchor': o.anchor || 'middle', style: `font-size:${o.size || 13}px;font-weight:${o.w || 800};fill:${o.fill || INK};${NONE}` }, g);
+  e.textContent = String(str).replace('-', '−'); return e;
+}
+function pic(sel, w, h, draw) {
+  const b = Geo.board(sel, { width: w, height: h, grid: false, hint: false, reset: false });
+  b.custom((g, mk) => draw(g, mk, b), { layer: 'fills' }); return b;
+}
+// a horizontal ruler / tape: number v sits at x0 + (v - from) * k
+function strip(g, mk, { x0, y, from, to, k, broken = false, every = 1, fill = '#fde68a', h = 26, fmt = (v) => v, x2 }) {
+  const X = (v) => x0 + (v - from) * k, x1 = X(from) - 6; x2 = x2 || X(to) + 6;
+  const jag = broken ? ` L${x1 - 5},${y + h - 6} L${x1 + 3},${y + h - 12} L${x1 - 5},${y + h - 18} L${x1 + 2},${y + 6}` : '';
+  mk('path', { d: `M${x1},${y} L${x2},${y} L${x2},${y + h} L${x1},${y + h}${jag} Z`, fill, stroke: '#ca8a04', 'stroke-width': 1.5 }, g);
+  for (let v = from; v <= to + 1e-9; v += 0.5) {
+    const major = Math.abs(v - Math.round(v)) < 1e-9;
+    mk('line', { x1: X(v), y1: y, x2: X(v), y2: y + (major ? 10 : 6), stroke: '#92400e', 'stroke-width': 1.3 }, g);
+    if (major && Math.round(v) % every === 0) T(g, mk, X(v), y + 22, fmt(Math.round(v)), { size: 11, fill: '#92400e' });
+  }
+  return X;
+}
+// a number line with arrow ends and a tick at every whole number
+function numberLine(g, mk, { x0, y, from, to, k }) {
+  const X = (v) => x0 + (v - from) * k;
+  mk('line', { x1: X(from) - 16, y1: y, x2: X(to) + 16, y2: y, stroke: INK, 'stroke-width': 2.5 }, g);
+  for (const [x, d] of [[X(from) - 18, -1], [X(to) + 18, 1]]) mk('path', { d: `M${x},${y} l${-8 * d},-6 l0,12 Z`, fill: INK }, g);
+  for (let v = from; v <= to; v++) { mk('line', { x1: X(v), y1: y - 6, x2: X(v), y2: y + 6, stroke: INK, 'stroke-width': 2 }, g); T(g, mk, X(v), y + 24, v, { size: 13 }); }
+  return X;
+}
+function dotAt(g, mk, x, y, color, label) {
+  mk('circle', { cx: x, cy: y, r: 6, fill: color, stroke: '#fff', 'stroke-width': 2 }, g);
+  if (label) T(g, mk, x, y - 14, label, { size: 18, w: 900, fill: color });
+}
+// a pencil or crayon lying from xa to xb
+function pencil(g, mk, xa, xb, y, body = '#facc15', edge = '#ca8a04', crayon = false) {
+  mk('rect', { x: xa, y, width: xb - xa - 16, height: 12, rx: 2, fill: body, stroke: edge, 'stroke-width': 1.2 }, g);
+  if (crayon) { mk('rect', { x: xa + 10, y, width: xb - xa - 40, height: 12, fill: '#fff', 'fill-opacity': 0.3 }, g); mk('line', { x1: xa + 14, y1: y + 3, x2: xa + 14, y2: y + 9, stroke: edge, 'stroke-width': 1.5 }, g); mk('line', { x1: xb - 34, y1: y + 3, x2: xb - 34, y2: y + 9, stroke: edge, 'stroke-width': 1.5 }, g); }
+  else mk('rect', { x: xa, y, width: 10, height: 12, rx: 2, fill: '#f9a8d4', stroke: '#db2777', 'stroke-width': 1.2 }, g);
+  mk('path', { d: `M${xb - 16},${y} L${xb},${y + 6} L${xb - 16},${y + 12} Z`, fill: crayon ? body : '#fde4c4', stroke: edge, 'stroke-width': 1.2 }, g);
+  if (!crayon) mk('path', { d: `M${xb - 5},${y + 4} L${xb},${y + 6} L${xb - 5},${y + 8} Z`, fill: INK }, g);
+}
+function scissors(g, mk, x, y) {
+  // blades meet at (x, y) and point down; rings on top
+  mk('line', { x1: x - 14, y1: y - 30, x2: x + 3, y2: y, stroke: '#64748b', 'stroke-width': 4, 'stroke-linecap': 'round', style: NONE }, g);
+  mk('line', { x1: x + 14, y1: y - 30, x2: x - 3, y2: y, stroke: '#94a3b8', 'stroke-width': 4, 'stroke-linecap': 'round', style: NONE }, g);
+  mk('circle', { cx: x - 17, cy: y - 38, r: 8, fill: 'none', stroke: '#ef4444', 'stroke-width': 4, style: NONE }, g);
+  mk('circle', { cx: x + 17, cy: y - 38, r: 8, fill: 'none', stroke: '#ef4444', 'stroke-width': 4, style: NONE }, g);
+  mk('circle', { cx: x, cy: y - 18, r: 2.5, fill: INK, style: NONE }, g);
+}
+function kid(g, mk, x, y, shirt, hair) {
+  mk('path', { d: `M${x - 16},${y + 34} Q${x},${y + 8} ${x + 16},${y + 34} Z`, fill: shirt }, g);
+  mk('circle', { cx: x, cy: y, r: 13, fill: '#fcd9b8' }, g);
+  mk('path', { d: `M${x - 13},${y - 1} Q${x},${y - 22} ${x + 13},${y - 1} Q${x},${y - 9} ${x - 13},${y - 1} Z`, fill: hair }, g);
+  mk('circle', { cx: x - 4.5, cy: y + 1, r: 1.6, fill: INK }, g); mk('circle', { cx: x + 4.5, cy: y + 1, r: 1.6, fill: INK }, g);
+  mk('path', { d: `M${x - 4},${y + 6} Q${x},${y + 9} ${x + 4},${y + 6}`, fill: 'none', stroke: INK, 'stroke-width': 1.4 }, g);
+}
+
+// ---------------------------------------------------------------- Unit 1 check-up (reviews Unit 0)
+Game.checkup('#checkup', { unit: 'u1', items: [
+  { id: 'cu1-eyes', q: '一个角<i>看起来</i>像正好的直角。数学家会怎么做？', options: ['相信自己的眼睛', '去验证：量一量或者证明它', '问朋友看起来是不是方方正正的'], answer: 1, back: '0-3',
+    explain: '眼睛会被骗（还记得那个差一点的直角 87° 吗？）。在几何里，我们要验证。', why: { 0: '想想那些眼睛的把戏：箭头和差一点的直角都骗过了我们。', 2: '朋友的眼睛也会被骗。我们怎样才能确定？' } },
+  { id: 'cu1-point', q: '几何里真正的<b>点</b>有多大？', options: ['和铅笔点一样大', '完全没有大小', '差不多一颗豌豆那么大'], answer: 1, back: '0-6',
+    explain: '真正的点没有大小。铅笔点只是它的一张图画。', why: { 0: '把铅笔点放大，它会变大。真正的点会变大吗？', 2: '点是一个确切的位置。它有大小吗？' } },
+  { id: 'cu1-ray', q: '下面哪一个<b>正好有一个</b>端点？', options: ['线段', '射线', '直线'], answer: 1, back: '0-6',
+    explain: '射线从一个点出发，朝另一边无限延伸。', why: { 0: '线段两头都有尽头：那是两个端点。', 2: '直线向两边无限延伸：一个端点也没有。' } },
+  { id: 'cu1-vertex', q: '在 ∠XYZ 中，哪个点是<b>顶点</b>（角的尖）？', options: ['X', 'Y', 'Z'], answer: 1, back: '0-7',
+    explain: '顶点总是中间的那个字母。', why: { 0: '看看中间的字母。', 2: '看看中间的字母。' } },
+  { id: 'cu1-line', q: '经过两个不同的点 A 和 B 的直线有几条？', options: ['正好一条', '正好两条', '想要多少条就有多少条'], answer: 0, back: '0-7',
+    explain: '这就是直线规则：两个点，正好一条直线。', why: { 1: '试试看：第二条直线会正好落在第一条上面。', 2: '经过 A 和 B 的<i>曲线</i>有很多，可是<i>直</i>线有几条呢？' } },
+] });
+
+// ---------------------------------------------------------------- hook: ribbon
+(() => {
+  Game.quiz('#hook-q', { id: 'q-hook', icon: '🔮', q: '动手之前先想一想：一条丝带有几个地方可以剪，让两段<b>正好</b>一样长？',
+    options: ['有些丝带一个也没有', '正好一个', '两个', '很多个'], answer: 1,
+    explain: '大家的眼睛都是这么说的。在下面的丝带上检查一下。到这一课结束时，你会为世界上所有可能的丝带<b>证明</b>它。',
+    why: { 0: '试试下面的滑块：有没有哪条丝带找不到公平的剪法？', 2: '只要把剪的地方从公平的位置挪动一点点，一段就会变长，另一段就会变短。', 3: '把剪的地方从公平的位置挪动一点点。还公平吗？' } });
+  const b = Geo.board('#hook', { width: 640, height: 200, grid: false, hint: '👆 拖动剪刀来剪' });
+  // the scissors click to every half unit, so the pieces are whole numbers or halves
+  const len = b.slider('丝带长度', 6, 13, 11, 1, () => { b.updateNow(); K.set(K.p); });
+  const A = b.point(60, 100, { fixed: true, color: 'pink', label: 'A', labelDir: 180 });
+  const B = b.derived(() => ({ x: 60 + len.value * 40, y: 100 }), { color: 'teal', label: 'B', labelDir: 0 });
+  const rib = b.segment(A, B, { hidden: true });
+  const K = b.glider(rib, 60 + 3.5 * 40, 100, { color: 'ink', constrain: (q) => {
+    const x = 60 + Math.round((q.x - 60) / 20) * 20;
+    return x > A.x + 8 && x < B.x - 8 ? { x, y: 100 } : null;
+  } });
+  b.custom((g, mk) => {
+    mk('rect', { x: A.x, y: 92, width: K.x - A.x, height: 16, rx: 3, fill: '#ec4899', 'fill-opacity': 0.3 }, g);
+    mk('rect', { x: K.x, y: 92, width: B.x - K.x, height: 16, rx: 3, fill: '#14b8a6', 'fill-opacity': 0.3 }, g);
+    kid(g, mk, A.x + 14, 150, '#ec4899', '#7c2d12'); kid(g, mk, B.x - 14, 150, '#14b8a6', '#1e293b');
+    T(g, mk, A.x + 48, 180, '米娅', { fill: '#be185d' }); T(g, mk, B.x - 48, 180, '利奥', { fill: '#0f766e' });
+  }, { layer: 'fills' });
+  b.custom((g, mk) => scissors(g, mk, K.x, K.y - 9), { layer: 'top' });
+  b.segment(A, K, { color: 'pink', thick: true, label: () => nf(b.len(A, K)), labelSide: 1 });
+  b.segment(K, B, { color: 'teal', thick: true, label: () => nf(b.len(K, B)), labelSide: 1 });
+  b.readout(() => {
+    const [p, q] = Geo.roundParts([b.len(A, K) * 10, b.len(K, B) * 10], b.len(A, B) * 10);
+    return `米娅：<span class="c-pink-t">${nf(p / 10)}</span> · 利奥：<span class="c-teal-t">${nf(q / 10)}</span> ${p === q ? '<span class="ok">公平！🎉</span>' : p > q ? '· 米娅分得多' : '· 利奥分得多'}`;
+  }, 'big');
+})();
+
+// ---------------------------------------------------------------- the ruler
+(() => {
+  const b = Geo.board('#ruler', { width: 640, height: 300, grid: false, hint: '👆 拖动 A 和 B，并使用滑块' });
+  let A, B, s = 1;
+  // A and B stay a whole number of units apart (at least 3), inside the board
+  const keep = (other) => (q) => {
+    if (!other) return q;
+    const r = wholeFrom(other, q, 3);
+    return r && r.x > 30 && r.x < 610 && r.y > 40 && r.y < 250 ? r : null;
+  };
+  A = b.point(190, 135, { label: 'A', color: 'blue', constrain: (q) => keep(B)(q) });
+  B = b.point(...Object.values(Geo.along({ x: 190, y: 135 }, { x: 450, y: 185 }, 7 * UNIT)), { label: 'B', color: 'red', constrain: (q) => keep(A)(q) });
+  A.o.labelAt = awayFromRuler(A, B); B.o.labelAt = awayFromRuler(A, B);
+  b.line(A, B, { color: 'gray', thin: true });
+  b.segment(A, B, { color: 'purple', thick: true, name: 'AB' });
+  // the ruler's 0 sits a few units before the first point (A, or B when the ruler is flipped)
+  const slide = b.slider('滑动直尺', 0, 4, 1, 1);
+  const Z = b.derived(() => { const { u } = frame(A, B); return s > 0 ? V.sub(A.p, V.scale(u, slide.value * UNIT)) : V.add(B.p, V.scale(u, slide.value * UNIT)); }, { color: 'gold', size: 6 });
+  b.custom((g, mk) => drawRuler(g, mk, A, B, Z.p, s, b.w, b.h), { layer: 'fills', name: 'ruler' });
+  const num = (X) => (s * V.dot(V.sub(X.p, Z.p), frame(A, B).u)) / UNIT;
+  const nums = () => { const a = Math.round(num(A)), bb = Math.round(num(B)); return { a, b: bb, d: Math.abs(bb - a) }; };
+  b.button('🔄 翻转直尺', () => { s = -s; b.changed(); });
+  b.on('reset', () => { s = 1; });
+  b.readout(() => { const n = nums(); return `A 在 <b class="c-blue-t">${n.a}</b> · B 在 <b class="c-red-t">${n.b}</b> · AB = ${Math.max(n.a, n.b)} − ${Math.min(n.a, n.b)} = <b>${n.d}</b>`; }, 'big');
+  Game.challenge('#ruler-ch1', { id: 'ch-ruler-5', board: b, text: '拖动 A 或 B，让 AB 正好是 <b>5</b> 个单位长。', hint: '看读数里最后那个数。把 B 往 A 拖近，直到它显示 5。',
+    check: () => nums().d === 5, success: 'AB = 5。现在滑动或翻转直尺：直尺上的数变了，可 5 不变！' });
+  Game.challenge('#ruler-ch2', { id: 'ch-ruler-3', board: b, text: '假装直尺最前面的 3 个单位断掉了。用滑块让 A 落在 <b>3</b> 上。', hint: '金色的点是直尺的 0。把滑块移到 3。如果直尺被翻转了，先把它翻回来。',
+    check: () => nums().a === 3, success: 'A 在 3，而 AB 仍然是 B 的数减去 3。断了的直尺量得一样准！' });
+  Game.quiz('#ruler-q', { id: 'q-flip', q: '按 <b>🔄 翻转直尺</b>。距离 AB 会怎么样？', options: ['变大', '不变', '变小'], answer: 1,
+    explain: '直尺上的数变了，可它们之间的差没变。我们总是用大的数减去小的数。',
+    why: { 0: '在画板上试一试，看看读数里最后那个数。', 2: '在画板上试一试，看看读数里最后那个数。' } });
+})();
+Game.numberQuiz('#ruler-n1', { id: 'n-broken', q: '这把断了的直尺从 3 开始。蜡笔有多长？', answer: 8, explain: '11 − 3 = 8。距离是两个直尺读数的差。', hint: '蜡笔从 3 到 11。用大的数减去小的数。' });
+Game.numberQuiz('#ruler-n2', { id: 'n-hop', q: '在这条数轴上，A 在 <b>2</b>，B 在 <b>9</b>。距离 AB 是多少？', answer: 7, explain: '9 − 2 = 7。你也可以数跳了几下：3、4、5、6、7、8、9，一共 7 跳。', hint: '用大的数减去小的数，或者数一数从 2 跳到 9 要跳几下。' });
+
+// ---------------------------------------------------------------- quiz pictures
+pic('#pic-broken', 420, 110, (g, mk) => {
+  const X = strip(g, mk, { x0: 40, y: 56, from: 3, to: 12, k: 36, broken: true });
+  pencil(g, mk, X(3), X(11), 34, '#ef4444', '#b91c1c', true);
+  for (const v of [3, 11]) mk('line', { x1: X(v), y1: 28, x2: X(v), y2: 56, stroke: '#ef4444', 'stroke-dasharray': '3 3', 'stroke-width': 1.5 }, g);
+});
+pic('#pic-hop', 420, 100, (g, mk) => {
+  const X = numberLine(g, mk, { x0: 46, y: 55, from: 0, to: 10, k: 33 });
+  dotAt(g, mk, X(2), 55, '#3b82f6', 'A'); dotAt(g, mk, X(9), 55, '#ef4444', 'B');
+});
+
+Game.finish('#finish', { recap: `<ul>
+  <li><b>直尺规则：</b>任意两点之间都有一个距离。把直尺沿着直线放好，距离就是两个直尺读数的<b>差</b>：大的数减去小的数。</li>
+  <li>移动、翻转或者折断直尺，读数会变，但<b>距离永远不变</b>。</li>
+  <li>直线上的每个点都正好有一个直尺读数，每个数也正好属于一个点。</li></ul>` });
+</script>
+</body>
+</html>

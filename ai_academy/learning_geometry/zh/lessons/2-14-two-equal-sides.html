@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>两条相等的边 · Learning Geometry</title>
+<link rel="stylesheet" href="../../css/style.css">
+<style>
+  .example-list .geo { margin: 0 0 8px; }
+  /* .proof (proof puzzle box) also matches .tag.proof: undo it on the tag */
+  .tag.proof { border: none; padding: 3px 10px; margin: 0 0 6px; border-radius: 999px; background: var(--green-s); }
+</style>
+</head>
+<body data-lesson="2-14">
+<main class="lesson">
+  <div class="level" data-min="15" data-title="两条相等的边"></div>
+  <section class="story">
+    <span class="tag">故事</span>
+    <h2>🏠 木匠的屋顶</h2>
+    <p>一位木匠用两根<b>一样长</b>的椽子搭屋顶。上下拖动屋顶的尖顶，看看底下的两个角。</p>
+    <div id="roof"></div>
+    <div id="roof-ch"></div>
+    <div data-dot>你发现底下的两个角有什么特点了吗？木匠只是运气好吗？今天你先拖一拖来探索它。下一课，你会用 SAS 规则和一个巧妙的“翻面”来<b>证明</b>它。</div>
+  </section>
+
+  <section class="play">
+    <span class="tag play">动手玩</span>
+    <h2>🎮 两条相等的边</h2>
+    <div data-rule="word-isosceles"></div>
+    <div class="two">
+      <div id="parts-pic"></div>
+      <div><p>在等腰 △ABC 中，AB = AC：相等的两条边 AB 和 AC 叫作<b>腰</b>，BC 叫作<b>底</b>，∠B 和 ∠C 叫作<b>底角</b>，A 叫作<b>顶点</b>。</p></div>
+    </div>
+    <div id="iso-predict"></div>
+    <p>锁 🔒 会在你拖动时保持 AB = AC。拖动 A、B 和 C。然后把锁打开，看看会发生什么。</p>
+    <div id="iso"></div>
+    <div id="iso-ch1"></div>
+    <div id="iso-ch2"></div>
+  </section>
+
+  <section id="finish"></section>
+</main>
+
+<script src="../../js/i18n/zh.js"></script>
+<script src="../../js/keys.js"></script>
+<script src="../../js/course.js"></script>
+<script src="../../js/geo.js"></script>
+<script src="../../js/migrate.js"></script>
+<script src="../../js/review/bank.js"></script>
+<script src="../../js/review/zh.js"></script>
+<script src="../../js/review/schedule.js"></script>
+<script src="../../js/game.js"></script>
+<script>
+const { V } = Geo;
+const pic = (sel, w, h, draw, o = {}) => { const b = Geo.board(sel, { width: w, height: h, grid: false, hint: false, reset: false, ...o }); if (draw) b.custom((g, mk) => draw(g, mk, b), { layer: 'fills' }); return b; };
+const fx = (b, p, o = {}) => b.point(p.x, p.y, { fixed: true, size: 3, ...o });
+const outLab = (cen, d = 20) => (pt) => { const c = cen(); const u = V.norm(V.sub(pt.p, c)); return { x: u.x * d, y: u.y * d + 6 }; };
+const pts = (arr) => arr.map((p) => `${p.x},${p.y}`).join(' ');
+
+/** An isosceles triangle ABC (AB = AC) on board b. With st.lock on, A stays on the fair-share line of BC. */
+function isoTri(b, Bp, Cp, Ap, o = {}) {
+  const st = { lock: true };
+  let A, B, C;
+  const nrm = (bp, cp) => V.norm(V.perp(V.sub(cp, bp))); // points "down" while B is left of C
+  const proj = (q, bp = B.p, cp = C.p) => { const M = Geo.mid(bp, cp), n = nrm(bp, cp); return V.add(M, V.scale(n, V.dot(V.sub(q, M), n))); };
+  const height = (q, bp, cp) => -V.dot(V.sub(q, Geo.mid(bp, cp)), nrm(bp, cp));
+  const maxX = o.maxX || b.w - 30, minW = o.minW || 150;
+  const okA = (q, bp, cp) => height(q, bp, cp) > 50 && q.y > 35 && q.x > 30 && q.x < maxX;
+  const okBC = (bp, cp) => cp.x - bp.x > minW && Math.abs(cp.y - bp.y) < 110 && cp.x < maxX && bp.x > 30 && okA(st.lock ? proj(A.p, bp, cp) : A.p, bp, cp);
+  const lab = (n) => (o.outward ? { labelAt: outLab(() => Geo.centroid([A, B, C]), 20) } : {});
+  B = b.point(Bp.x, Bp.y, { label: 'B', color: 'ink', constrain: (q) => (okBC(q, C.p) ? q : null), ...lab() });
+  C = b.point(Cp.x, Cp.y, { label: 'C', color: 'ink', constrain: (q) => (okBC(B.p, q) ? q : null), ...lab() });
+  A = b.point(Ap.x, Ap.y, { label: 'A', color: 'red', constrain: (q) => { const r = st.lock ? proj(q) : q; return okA(r, B.p, C.p) ? r : null; }, ...lab() });
+  const fix = () => { if (st.lock) { A.p = proj(A.p); b.update(); } };
+  b.on('drag', (pt) => { if (pt !== A) fix(); });
+  b.on('dragend', fix);
+  return { A, B, C, st, proj };
+}
+/** standard marks: legs, base, three angles */
+function isoMarks(b, T, o = {}) {
+  const { A, B, C } = T;
+  const tick = o.ticks || (() => 1);
+  b.polygon([A, B, C], { fill: o.fill || 'blue', name: 'tri' });
+  b.segment(A, B, { color: 'blue', ticks: tick, name: 'AB', label: o.len ? 'length' : null });
+  b.segment(A, C, { color: 'blue', ticks: tick, name: 'AC', label: o.len ? 'length' : null });
+  b.segment(B, C, { color: 'ink', name: 'BC' });
+  const angB = b.angle(A, B, C, { label: o.measure === false ? null : 'measure', color: 'orange', fill: 'orange', radius: 30, name: 'angB' });
+  const angC = b.angle(B, C, A, { label: o.measure === false ? null : 'measure', color: 'orange', fill: 'orange', radius: 30, name: 'angC' });
+  const angA = o.apex ? b.angle(C, A, B, { color: 'purple', fill: 'purple', radius: 26, name: 'angA' }) : null;
+  return { angA, angB, angC };
+}
+
+// ---------------------------------------------------------------- story: roof
+(() => {
+  const b = Geo.board('#roof', { width: 640, height: 360, grid: false, hint: '👆 拖动屋顶的尖顶' });
+  const B = fx(b, { x: 110, y: 250 }, { label: 'B', labelDir: 200 }), C = fx(b, { x: 530, y: 250 }, { label: 'C', labelDir: -20 });
+  const A = b.point(320, 105, { label: 'A', color: 'red', labelDir: 90, constrain: (q) => ({ x: 320, y: Math.round(Math.min(225, Math.max(60, q.y))) }) });
+  b.custom((g, mk) => {
+    mk('rect', { x: 0, y: 340, width: 640, height: 20, fill: '#bbf7d0' }, g);
+    mk('rect', { x: 140, y: 250, width: 360, height: 92, fill: '#fde68a', stroke: '#ca8a04', 'stroke-width': 3 }, g);
+    mk('rect', { x: 290, y: 280, width: 50, height: 62, rx: 4, fill: '#a16207' }, g);
+    for (const x of [175, 395]) { mk('rect', { x, y: 270, width: 70, height: 46, fill: '#bfdbfe', stroke: '#ca8a04', 'stroke-width': 3 }, g); mk('line', { x1: x + 35, y1: 270, x2: x + 35, y2: 316, stroke: '#ca8a04', 'stroke-width': 2 }, g); }
+    mk('polygon', { points: pts([B.p, C.p, A.p]), fill: '#fca5a5', stroke: '#b91c1c', 'stroke-width': 4, 'stroke-linejoin': 'round' }, g);
+  }, { layer: 'fills' });
+  b.segment(A, B, { color: 'blue', ticks: 1, thick: true }); b.segment(A, C, { color: 'blue', ticks: 1, thick: true });
+  const aB = b.angle(A, B, C, { label: 'measure', color: 'orange', fill: 'orange', radius: 40 });
+  const aC = b.angle(B, C, A, { label: 'measure', color: 'orange', fill: 'orange', radius: 40 });
+  Game.challenge('#roof-ch', { id: 'roof-ch', board: b, icon: '🏠', text: '把屋顶压平一些，让两个底角是 <b>30°</b>（差不多就行）。', hint: '慢慢把 A 往下拖。注意看两个橙色的角。',
+    check: () => Math.abs(aB.value() - 30) < 1.5, success: '30° 和 30°。又相等了！' });
+})();
+
+// ---------------------------------------------------------------- vocabulary picture
+(() => {
+  const b = pic('#parts-pic', 420, 250);
+  const B = fx(b, { x: 70, y: 210 }, { label: 'B' }), C = fx(b, { x: 350, y: 210 }, { label: 'C' }), A = fx(b, { x: 210, y: 40 }, { label: 'A' });
+  b.polygon([A, B, C], { fill: 'blue' });
+  b.segment(A, B, { color: 'blue', ticks: 1, label: '腰', thick: true }); b.segment(A, C, { color: 'blue', ticks: 1, label: '腰', thick: true });
+  b.segment(B, C, { color: 'green', label: '底', thick: true });
+  b.angle(A, B, C, { color: 'orange', fill: 'orange', radius: 34 }); b.angle(B, C, A, { color: 'orange', fill: 'orange', radius: 34 });
+  b.text({ x: 210, y: 196 }, '底角', { color: 'orange' });
+  b.text({ x: 260, y: 30 }, '顶点', { color: 'red' });
+})();
+
+// ---------------------------------------------------------------- explorer
+(() => {
+  Game.quiz('#iso-predict', { id: 'iso-predict', icon: '🔮', q: '先猜一猜：在有两条边相等的三角形里，你觉得两个底角会怎样？',
+    options: ['它们总是相等', '左边的总是更大', '要看是什么三角形'], answer: 0,
+    explain: '屋顶就是这样提示我们的。现在在下面的图上验证一下吧！', why: { 1: '再猜一次。想想那个屋顶！', 2: '再猜一次。想想那个屋顶！' } });
+  const b = Geo.board('#iso', { width: 640, height: 380 });
+  const T = isoTri(b, { x: 140, y: 320 }, { x: 500, y: 300 }, { x: 0, y: 0 });
+  T.A.set(T.proj({ x: 290, y: 90 }), false); T.A.home = { ...T.A.p };
+  const ab = () => Geo.dist(T.A, T.B), ac = () => Geo.dist(T.A, T.C);
+  const M = isoMarks(b, T, { len: true, ticks: () => (Math.abs(ab() - ac()) < 0.5 ? 1 : 0) });
+  const btn = b.button('🔒 锁：开', () => {
+    T.st.lock = !T.st.lock;
+    btn.innerHTML = T.st.lock ? '🔒 锁：开' : '🔓 锁：关'; btn.classList.toggle('on', T.st.lock);
+    if (T.st.lock) b.moveTo(T.A, T.proj(T.A.p), 400);
+    else b.moveTo(T.A, V.add(T.A.p, V.scale(V.norm(V.sub(T.C.p, T.B.p)), 80)), 400);
+  });
+  btn.classList.add('on');
+  b.on('reset', () => { T.st.lock = true; btn.innerHTML = '🔒 锁：开'; btn.classList.add('on'); });
+  // magnet: nearly equal legs snap to exactly equal
+  b.on('dragend', () => { if (!T.st.lock && Math.abs(ab() - ac()) < 4 && Math.abs(ab() - ac()) > 0) { T.A.p = T.proj(T.A.p); b.update(); } });
+  const eq = (x, y) => (x === y ? '<span class="ok">=</span>' : '<span class="no">≠</span>');
+  b.readout(() => `AB = ${b.fmtLen(ab())} ${eq(b.fmtLen(ab()), b.fmtLen(ac()))} AC = ${b.fmtLen(ac())} &nbsp;·&nbsp; ∠B = ${Math.round(M.angB.value())}° ${eq(Math.round(M.angB.value()), Math.round(M.angC.value()))} ∠C = ${Math.round(M.angC.value())}°`, 'big');
+  Game.challenge('#iso-ch1', { id: 'iso-ch1', board: b, text: '打开锁 🔓，然后拖动 A，让 ∠B 比 ∠C <b>至少大 15°</b>。', hint: '先按锁的按钮，再把 A 拖到左边、B 的上方。',
+    check: () => !T.st.lock && M.angB.value() - M.angC.value() >= 15, success: '现在两腰不相等了，两个底角也不相等了。' });
+  Game.challenge('#iso-ch2', { id: 'iso-ch2', board: b, text: '锁还是<b>关</b>着的，用手拖动 A，让 AB = AC 重新成立。', hint: '注意看读数。当两个长度非常接近时，A 会自动吸附到位。',
+    check: () => !T.st.lock && Math.abs(ab() - ac()) < 0.8, success: '两腰相等了，看：两个底角也重新相等了！' });
+})();
+
+Game.finish('#finish', { recap: `<ul>
+  <li><b>等腰</b>三角形有两条相等的边，叫作<b>腰</b>。第三条边是<b>底边</b>，底边两端的角是<b>底角</b>。<b>等边</b>三角形三条边都相等。</li>
+  <li>拖动告诉我们：两条腰相等时，两个底角看起来也相等。把腰解锁，底角就不再相等了。</li>
+  <li>看起来对不等于证明：下一课我们来证明它。</li></ul>` });
+
+
+</script>
+</body>
+</html>

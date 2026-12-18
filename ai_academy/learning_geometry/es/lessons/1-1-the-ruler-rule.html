@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Regla de medir · Learning Geometry</title>
+<link rel="stylesheet" href="../../css/style.css">
+<style>
+  .geo-svg .ruler-band { fill: #fef3c7; stroke: #d97706; stroke-width: 1.5; }
+  .geo-svg .ruler-tick { stroke: #92400e; stroke-width: 1.4; }
+  .geo-svg text.rnum { font-size: 12px; font-weight: 800; fill: #92400e; text-anchor: middle; stroke-width: 3px; }
+  .geo-svg .hl .ruler-band { stroke-width: 4; filter: drop-shadow(0 0 4px rgba(250, 204, 21, .9)); }
+  /* style.css gives .proof (the proof box) padding and a border, which also hits <span class="tag proof"> */
+  .tag.proof { border: none; padding: 3px 10px; margin: 0 0 6px; border-radius: 999px; background: var(--green-s); }
+  .geo-svg .dimline { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+  /* long Spanish rule names (“Regla del transportador”) must wrap inside narrow proof columns */
+  .pf-why .chip { white-space: normal; }
+</style>
+</head>
+<body data-lesson="1-1">
+<main class="lesson">
+  <div class="level" data-min="12" data-title="La Regla de medir"></div>
+
+  <section class="play" id="cu-sec">
+    <div id="checkup"></div>
+  </section>
+
+  <section class="story">
+    <span class="tag">Historia</span>
+    <h2>🎀 Repartir una cinta</h2>
+    <p>Mia y Leo tienen una cinta y quieren repartirla de forma <b>justa</b>. Arrastra las <b>tijeras</b> para elegir dónde cortar. Usa el deslizador para probar cintas de distintas longitudes.</p>
+    <div id="hook-q"></div>
+    <div id="hook"></div>
+    <div data-dot>Tus ojos dicen que siempre hay un sitio justo para cortar. Pero los ojos se pueden engañar (¿te acuerdas de la lección 0-3?). Hoy metemos una <b>regla graduada</b> en nuestras reglas, y así podremos <b>demostrarlo</b>.</div>
+  </section>
+
+  <section class="play">
+    <span class="tag play">Juega</span>
+    <h2>🎮 Una regla graduada sobre la recta</h2>
+    <p>Aquí tienes una recta que pasa por <b>A</b> y <b>B</b>, con una regla graduada apoyada a lo largo. El <b class="c-orange-t">punto dorado</b> es el <b>0</b> de la regla. Arrastra <b>A</b> y <b>B</b>. Usa el deslizador para mover la regla, y pulsa <b>🔄 Dar la vuelta</b> para girarla.</p>
+    <div id="ruler"></div>
+    <div id="ruler-ch1"></div>
+    <div id="ruler-ch2"></div>
+    <div id="ruler-q"></div>
+    <p>¿Lo has visto? Los números de la regla cambiaban al deslizarla o darle la vuelta, pero la <b>distancia</b> AB no cambió nunca. La distancia es la <b>diferencia</b> de los dos números de la regla: el mayor menos el menor.</p>
+    <p>Una cosa más: cada punto de la recta tiene exactamente un número de la regla, y cada número pertenece a exactamente un punto.</p>
+    <p>Prueba con todas las rectas que quieras: siempre funciona. Esa es la <b>Regla de medir</b>:</p>
+    <div data-rule="ax-ruler"></div>
+    <div class="two">
+      <div><div id="pic-broken"></div><div id="ruler-n1"></div></div>
+      <div><div id="pic-hop"></div><div id="ruler-n2"></div></div>
+    </div>
+  </section>
+
+  <section id="finish"></section>
+</main>
+
+<script src="../../js/i18n/es.js"></script>
+<script src="../../js/keys.js"></script>
+<script src="../../js/course.js"></script>
+<script src="../../js/geo.js"></script>
+<script src="../../js/migrate.js"></script>
+<script src="../../js/review/bank.js"></script>
+<script src="../../js/review/es.js"></script>
+<script src="../../js/review/schedule.js"></script>
+<script src="../../js/game.js"></script>
+<script>
+const { V } = Geo;
+const r1 = (v) => Math.round(v * 10) / 10;
+// friendly number: whole numbers without ".0", otherwise one decimal (3.5)
+const nf = (v) => { const r = r1(v); return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+const UNIT = 40;
+// keep q a whole number of units (at least min) away from P, on the same side
+const wholeFrom = (P, q, min = 1) => { const d = Math.max(min, Math.round(Geo.dist(P, q) / UNIT)); return Geo.dist(P, q) < 1 ? null : Geo.along(P, q, d * UNIT); };
+
+// Part of the line through z (direction u) that is inside the board: [lo, hi] in px along u.
+function clipT(z, u, w, h) {
+  let lo = -1e6, hi = 1e6;
+  for (const [p, d, mx] of [[z.x, u.x, w], [z.y, u.y, h]]) {
+    if (Math.abs(d) < 1e-9) continue;
+    let t1 = -p / d, t2 = (mx - p) / d; if (t1 > t2) [t1, t2] = [t2, t1];
+    lo = Math.max(lo, t1); hi = Math.min(hi, t2);
+  }
+  return [lo, hi];
+}
+// Unit direction A→B and the normal on the "downward" side (where the ruler lies).
+function frame(A, B) {
+  const u = V.norm(V.sub(B.p, A.p)); let n = V.perp(u);
+  if (n.y < -1e-6 || (Math.abs(n.y) <= 1e-6 && n.x < 0)) n = V.scale(n, -1);
+  return { u, n };
+}
+// Draw a ruler along line AB with its 0 mark at z. s = +1 or −1 (flipped). One unit = 40 px.
+function drawRuler(g, mk, A, B, z, s, w, h) {
+  const { u, n } = frame(A, B);
+  let [lo, hi] = clipT(z, u, w, h);
+  if (s > 0) lo = Math.max(lo, -6); else hi = Math.min(hi, 6);   // a real ruler starts at 0: no numbers below 0
+  if (hi <= lo) return;
+  const W = 32, at = (t, d) => V.add(V.add(z, V.scale(u, t)), V.scale(n, d));
+  const c = [at(lo, 2), at(hi, 2), at(hi, W), at(lo, W)];
+  mk('polygon', { points: c.map((p) => p.x + ',' + p.y).join(' '), class: 'ruler-band' }, g);
+  for (let j = Math.ceil(lo / 20); j <= Math.floor(hi / 20); j++) {
+    const t = j * 20, major = j % 2 === 0, p1 = at(t, 2), p2 = at(t, major ? 14 : 8);
+    mk('line', { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, class: 'ruler-tick' }, g);
+    if (major) {
+      const num = (s * j) / 2, q = at(t, 25);
+      const e = mk('text', { x: q.x, y: q.y + 4, class: 'rnum' }, g);
+      e.textContent = num === 0 ? '0' : String(num).replace('-', '−');
+    }
+  }
+}
+// label a point on the side of the line away from the ruler
+const awayFromRuler = (A, B) => () => { const { n } = frame(A, B); return { x: -n.x * 20, y: -n.y * 20 + 6 }; };
+
+
+// ---------------------------------------------------------------- picture helpers (flat art in the course palette)
+const INK = '#23264a', NONE = 'pointer-events:none';
+function T(g, mk, x, y, str, o = {}) {
+  const e = mk('text', { x, y, 'text-anchor': o.anchor || 'middle', style: `font-size:${o.size || 13}px;font-weight:${o.w || 800};fill:${o.fill || INK};${NONE}` }, g);
+  e.textContent = String(str).replace('-', '−'); return e;
+}
+function pic(sel, w, h, draw) {
+  const b = Geo.board(sel, { width: w, height: h, grid: false, hint: false, reset: false });
+  b.custom((g, mk) => draw(g, mk, b), { layer: 'fills' }); return b;
+}
+// a horizontal ruler / tape: number v sits at x0 + (v - from) * k
+function strip(g, mk, { x0, y, from, to, k, broken = false, every = 1, fill = '#fde68a', h = 26, fmt = (v) => v, x2 }) {
+  const X = (v) => x0 + (v - from) * k, x1 = X(from) - 6; x2 = x2 || X(to) + 6;
+  const jag = broken ? ` L${x1 - 5},${y + h - 6} L${x1 + 3},${y + h - 12} L${x1 - 5},${y + h - 18} L${x1 + 2},${y + 6}` : '';
+  mk('path', { d: `M${x1},${y} L${x2},${y} L${x2},${y + h} L${x1},${y + h}${jag} Z`, fill, stroke: '#ca8a04', 'stroke-width': 1.5 }, g);
+  for (let v = from; v <= to + 1e-9; v += 0.5) {
+    const major = Math.abs(v - Math.round(v)) < 1e-9;
+    mk('line', { x1: X(v), y1: y, x2: X(v), y2: y + (major ? 10 : 6), stroke: '#92400e', 'stroke-width': 1.3 }, g);
+    if (major && Math.round(v) % every === 0) T(g, mk, X(v), y + 22, fmt(Math.round(v)), { size: 11, fill: '#92400e' });
+  }
+  return X;
+}
+// a number line with arrow ends and a tick at every whole number
+function numberLine(g, mk, { x0, y, from, to, k }) {
+  const X = (v) => x0 + (v - from) * k;
+  mk('line', { x1: X(from) - 16, y1: y, x2: X(to) + 16, y2: y, stroke: INK, 'stroke-width': 2.5 }, g);
+  for (const [x, d] of [[X(from) - 18, -1], [X(to) + 18, 1]]) mk('path', { d: `M${x},${y} l${-8 * d},-6 l0,12 Z`, fill: INK }, g);
+  for (let v = from; v <= to; v++) { mk('line', { x1: X(v), y1: y - 6, x2: X(v), y2: y + 6, stroke: INK, 'stroke-width': 2 }, g); T(g, mk, X(v), y + 24, v, { size: 13 }); }
+  return X;
+}
+function dotAt(g, mk, x, y, color, label) {
+  mk('circle', { cx: x, cy: y, r: 6, fill: color, stroke: '#fff', 'stroke-width': 2 }, g);
+  if (label) T(g, mk, x, y - 14, label, { size: 18, w: 900, fill: color });
+}
+// a pencil or crayon lying from xa to xb
+function pencil(g, mk, xa, xb, y, body = '#facc15', edge = '#ca8a04', crayon = false) {
+  mk('rect', { x: xa, y, width: xb - xa - 16, height: 12, rx: 2, fill: body, stroke: edge, 'stroke-width': 1.2 }, g);
+  if (crayon) { mk('rect', { x: xa + 10, y, width: xb - xa - 40, height: 12, fill: '#fff', 'fill-opacity': 0.3 }, g); mk('line', { x1: xa + 14, y1: y + 3, x2: xa + 14, y2: y + 9, stroke: edge, 'stroke-width': 1.5 }, g); mk('line', { x1: xb - 34, y1: y + 3, x2: xb - 34, y2: y + 9, stroke: edge, 'stroke-width': 1.5 }, g); }
+  else mk('rect', { x: xa, y, width: 10, height: 12, rx: 2, fill: '#f9a8d4', stroke: '#db2777', 'stroke-width': 1.2 }, g);
+  mk('path', { d: `M${xb - 16},${y} L${xb},${y + 6} L${xb - 16},${y + 12} Z`, fill: crayon ? body : '#fde4c4', stroke: edge, 'stroke-width': 1.2 }, g);
+  if (!crayon) mk('path', { d: `M${xb - 5},${y + 4} L${xb},${y + 6} L${xb - 5},${y + 8} Z`, fill: INK }, g);
+}
+function scissors(g, mk, x, y) {
+  // blades meet at (x, y) and point down; rings on top
+  mk('line', { x1: x - 14, y1: y - 30, x2: x + 3, y2: y, stroke: '#64748b', 'stroke-width': 4, 'stroke-linecap': 'round', style: NONE }, g);
+  mk('line', { x1: x + 14, y1: y - 30, x2: x - 3, y2: y, stroke: '#94a3b8', 'stroke-width': 4, 'stroke-linecap': 'round', style: NONE }, g);
+  mk('circle', { cx: x - 17, cy: y - 38, r: 8, fill: 'none', stroke: '#ef4444', 'stroke-width': 4, style: NONE }, g);
+  mk('circle', { cx: x + 17, cy: y - 38, r: 8, fill: 'none', stroke: '#ef4444', 'stroke-width': 4, style: NONE }, g);
+  mk('circle', { cx: x, cy: y - 18, r: 2.5, fill: INK, style: NONE }, g);
+}
+function kid(g, mk, x, y, shirt, hair) {
+  mk('path', { d: `M${x - 16},${y + 34} Q${x},${y + 8} ${x + 16},${y + 34} Z`, fill: shirt }, g);
+  mk('circle', { cx: x, cy: y, r: 13, fill: '#fcd9b8' }, g);
+  mk('path', { d: `M${x - 13},${y - 1} Q${x},${y - 22} ${x + 13},${y - 1} Q${x},${y - 9} ${x - 13},${y - 1} Z`, fill: hair }, g);
+  mk('circle', { cx: x - 4.5, cy: y + 1, r: 1.6, fill: INK }, g); mk('circle', { cx: x + 4.5, cy: y + 1, r: 1.6, fill: INK }, g);
+  mk('path', { d: `M${x - 4},${y + 6} Q${x},${y + 9} ${x + 4},${y + 6}`, fill: 'none', stroke: INK, 'stroke-width': 1.4 }, g);
+}
+
+// ---------------------------------------------------------------- Unit 1 check-up (reviews Unit 0)
+Game.checkup('#checkup', { unit: 'u1', items: [
+  { id: 'cu1-eyes', q: 'Una esquina <i>parece</i> una esquina cuadrada perfecta. ¿Qué hace un matemático?', options: ['Se fía de sus ojos', 'La comprueba: la mide o lo demuestra', 'Le pregunta a un amigo si parece cuadrada'], answer: 1, back: '0-3',
+    explain: 'Los ojos se pueden engañar (¿recuerdas el ángulo casi recto, de 87°?). En geometría comprobamos.', why: { 0: 'Recuerda los trucos para los ojos: las aletas de las flechas y el ángulo casi recto nos engañaron.', 2: 'Los ojos de un amigo también se pueden engañar. ¿Cómo podemos estar seguros?' } },
+  { id: 'cu1-point', q: '¿Qué tamaño tiene un <b>punto</b> de verdad en geometría?', options: ['Como un punto hecho con lápiz', 'Ningún tamaño', 'Más o menos como un guisante'], answer: 1, back: '0-6',
+    explain: 'Un punto de verdad no tiene tamaño. Un punto de lápiz es solo un dibujo de él.', why: { 0: 'Si te acercas a un punto de lápiz, se hace más grande. ¿Crece un punto de verdad?', 2: 'Un punto es un lugar exacto. ¿Tiene algún tamaño?' } },
+  { id: 'cu1-ray', q: '¿Cuál de estos tiene <b>exactamente un</b> extremo?', options: ['Un segmento', 'Una semirrecta', 'Una recta'], answer: 1, back: '0-6',
+    explain: 'Una semirrecta empieza en un punto y sigue para siempre hacia el otro lado.', why: { 0: 'Un segmento se acaba por los dos lados: eso son dos extremos.', 2: 'Una recta sigue para siempre en los dos sentidos: no tiene ningún extremo.' } },
+  { id: 'cu1-vertex', q: 'En ∠XYZ, ¿qué punto es el <b>vértice</b> (la esquina)?', options: ['X', 'Y', 'Z'], answer: 1, back: '0-7',
+    explain: 'El vértice siempre es la letra del medio.', why: { 0: 'Mira la letra del medio.', 2: 'Mira la letra del medio.' } },
+  { id: 'cu1-line', q: '¿Cuántas rectas pasan por dos puntos distintos A y B?', options: ['Exactamente una', 'Exactamente dos', 'Todas las que quieras'], answer: 0, back: '0-7',
+    explain: 'Esa es la Regla de la recta: dos puntos, exactamente una recta.', why: { 1: 'Pruébalo: la segunda recta cae justo encima de la primera.', 2: 'Por A y B pasan muchas <i>curvas</i>, pero ¿cuántas rectas?' } },
+] });
+
+// ---------------------------------------------------------------- hook: ribbon
+(() => {
+  Game.quiz('#hook-q', { id: 'q-hook', icon: '🔮', q: 'Antes de jugar: ¿en cuántos sitios puedes cortar una cinta para que los dos trozos midan <b>exactamente</b> lo mismo?',
+    options: ['En ninguno, para algunas cintas', 'Exactamente en uno', 'En dos', 'En muchos sitios'], answer: 1,
+    explain: 'Eso es lo que dicen los ojos de todo el mundo. Compruébalo con la cinta de abajo y, al final de la lección, lo vas a <b>demostrar</b> para cualquier cinta que pueda existir.',
+    why: { 0: 'Prueba el deslizador de abajo: ¿hay alguna cinta sin un corte justo?', 2: 'Si mueves el corte aunque sea un poquito desde un sitio justo, un trozo crece y el otro se encoge.', 3: 'Mueve el corte un poquito desde un sitio justo. ¿Sigue siendo justo?' } });
+  const b = Geo.board('#hook', { width: 640, height: 200, grid: false, hint: '👆 Arrastra las tijeras para cortar' });
+  // the scissors click to every half unit, so the pieces are whole numbers or halves
+  const len = b.slider('Longitud de la cinta', 6, 13, 11, 1, () => { b.updateNow(); K.set(K.p); });
+  const A = b.point(60, 100, { fixed: true, color: 'pink', label: 'A', labelDir: 180 });
+  const B = b.derived(() => ({ x: 60 + len.value * 40, y: 100 }), { color: 'teal', label: 'B', labelDir: 0 });
+  const rib = b.segment(A, B, { hidden: true });
+  const K = b.glider(rib, 60 + 3.5 * 40, 100, { color: 'ink', constrain: (q) => {
+    const x = 60 + Math.round((q.x - 60) / 20) * 20;
+    return x > A.x + 8 && x < B.x - 8 ? { x, y: 100 } : null;
+  } });
+  b.custom((g, mk) => {
+    mk('rect', { x: A.x, y: 92, width: K.x - A.x, height: 16, rx: 3, fill: '#ec4899', 'fill-opacity': 0.3 }, g);
+    mk('rect', { x: K.x, y: 92, width: B.x - K.x, height: 16, rx: 3, fill: '#14b8a6', 'fill-opacity': 0.3 }, g);
+    kid(g, mk, A.x + 14, 150, '#ec4899', '#7c2d12'); kid(g, mk, B.x - 14, 150, '#14b8a6', '#1e293b');
+    T(g, mk, A.x + 48, 180, 'Mia', { fill: '#be185d' }); T(g, mk, B.x - 48, 180, 'Leo', { fill: '#0f766e' });
+  }, { layer: 'fills' });
+  b.custom((g, mk) => scissors(g, mk, K.x, K.y - 9), { layer: 'top' });
+  b.segment(A, K, { color: 'pink', thick: true, label: () => nf(b.len(A, K)), labelSide: 1 });
+  b.segment(K, B, { color: 'teal', thick: true, label: () => nf(b.len(K, B)), labelSide: 1 });
+  b.readout(() => {
+    const [p, q] = Geo.roundParts([b.len(A, K) * 10, b.len(K, B) * 10], b.len(A, B) * 10);
+    return `Mia: <span class="c-pink-t">${nf(p / 10)}</span> · Leo: <span class="c-teal-t">${nf(q / 10)}</span> ${p === q ? '<span class="ok">¡Justo! 🎉</span>' : p > q ? '· Mia se lleva más' : '· Leo se lleva más'}`;
+  }, 'big');
+})();
+
+// ---------------------------------------------------------------- the ruler
+(() => {
+  const b = Geo.board('#ruler', { width: 640, height: 300, grid: false, hint: '👆 Arrastra A y B, y usa el deslizador' });
+  let A, B, s = 1;
+  // A and B stay a whole number of units apart (at least 3), inside the board
+  const keep = (other) => (q) => {
+    if (!other) return q;
+    const r = wholeFrom(other, q, 3);
+    return r && r.x > 30 && r.x < 610 && r.y > 40 && r.y < 250 ? r : null;
+  };
+  A = b.point(190, 135, { label: 'A', color: 'blue', constrain: (q) => keep(B)(q) });
+  B = b.point(...Object.values(Geo.along({ x: 190, y: 135 }, { x: 450, y: 185 }, 7 * UNIT)), { label: 'B', color: 'red', constrain: (q) => keep(A)(q) });
+  A.o.labelAt = awayFromRuler(A, B); B.o.labelAt = awayFromRuler(A, B);
+  b.line(A, B, { color: 'gray', thin: true });
+  b.segment(A, B, { color: 'purple', thick: true, name: 'AB' });
+  // the ruler's 0 sits a few units before the first point (A, or B when the ruler is flipped)
+  const slide = b.slider('Desliza la regla', 0, 4, 1, 1);
+  const Z = b.derived(() => { const { u } = frame(A, B); return s > 0 ? V.sub(A.p, V.scale(u, slide.value * UNIT)) : V.add(B.p, V.scale(u, slide.value * UNIT)); }, { color: 'gold', size: 6 });
+  b.custom((g, mk) => drawRuler(g, mk, A, B, Z.p, s, b.w, b.h), { layer: 'fills', name: 'ruler' });
+  const num = (X) => (s * V.dot(V.sub(X.p, Z.p), frame(A, B).u)) / UNIT;
+  const nums = () => { const a = Math.round(num(A)), bb = Math.round(num(B)); return { a, b: bb, d: Math.abs(bb - a) }; };
+  b.button('🔄 Dar la vuelta a la regla', () => { s = -s; b.changed(); });
+  b.on('reset', () => { s = 1; });
+  b.readout(() => { const n = nums(); return `A está en <b class="c-blue-t">${n.a}</b> · B está en <b class="c-red-t">${n.b}</b> · AB = ${Math.max(n.a, n.b)} − ${Math.min(n.a, n.b)} = <b>${n.d}</b>`; }, 'big');
+  Game.challenge('#ruler-ch1', { id: 'ch-ruler-5', board: b, text: 'Arrastra A o B hasta que AB mida exactamente <b>5</b> unidades.', hint: 'Fíjate en el último número de debajo del tablero. Acerca B a A hasta que diga 5.',
+    check: () => nums().d === 5, success: 'AB = 5. Ahora desliza la regla o dale la vuelta: los números cambian, ¡pero el 5 se queda!' });
+  Game.challenge('#ruler-ch2', { id: 'ch-ruler-3', board: b, text: 'Imagina que las primeras 3 unidades de la regla se rompieron. Usa el deslizador para que A quede en el <b>3</b>.', hint: 'El punto dorado es el 0 de la regla. Mueve el deslizador hasta el 3. Si la regla está dada la vuelta, primero vuelve a girarla.',
+    check: () => nums().a === 3, success: 'A está en el 3, y AB sigue siendo el número de B menos 3. ¡Una regla rota mide igual de bien!' });
+  Game.quiz('#ruler-q', { id: 'q-flip', q: 'Pulsa <b>🔄 Dar la vuelta a la regla</b>. ¿Qué le pasa a la distancia AB?', options: ['Se hace más grande', 'Se queda igual', 'Se hace más pequeña'], answer: 1,
+    explain: 'Los números de la regla cambian, pero la separación entre ellos no. Siempre hacemos el número mayor menos el menor.',
+    why: { 0: 'Pruébalo en el tablero y fíjate en el último número de debajo.', 2: 'Pruébalo en el tablero y fíjate en el último número de debajo.' } });
+})();
+Game.numberQuiz('#ruler-n1', { id: 'n-broken', q: 'Esta regla rota empieza en el 3. ¿Cuánto mide la cera?', answer: 8, explain: '11 − 3 = 8. La distancia es la diferencia de los números de la regla.', hint: 'La cera va del 3 al 11. Resta el número menor del mayor.' });
+Game.numberQuiz('#ruler-n2', { id: 'n-hop', q: 'En esta recta numérica, A está en el <b>2</b> y B está en el <b>9</b>. ¿Cuál es la distancia AB?', answer: 7, explain: '9 − 2 = 7. También puedes contar los saltos: 3, 4, 5, 6, 7, 8, 9 son 7 saltos.', hint: 'Resta el número menor del mayor, o cuenta los saltos del 2 al 9.' });
+
+// ---------------------------------------------------------------- quiz pictures
+pic('#pic-broken', 420, 110, (g, mk) => {
+  const X = strip(g, mk, { x0: 40, y: 56, from: 3, to: 12, k: 36, broken: true });
+  pencil(g, mk, X(3), X(11), 34, '#ef4444', '#b91c1c', true);
+  for (const v of [3, 11]) mk('line', { x1: X(v), y1: 28, x2: X(v), y2: 56, stroke: '#ef4444', 'stroke-dasharray': '3 3', 'stroke-width': 1.5 }, g);
+});
+pic('#pic-hop', 420, 100, (g, mk) => {
+  const X = numberLine(g, mk, { x0: 46, y: 55, from: 0, to: 10, k: 33 });
+  dotAt(g, mk, X(2), 55, '#3b82f6', 'A'); dotAt(g, mk, X(9), 55, '#ef4444', 'B');
+});
+
+Game.finish('#finish', { recap: `<ul>
+  <li><b>Regla de medir:</b> dos puntos cualesquiera tienen una distancia. Coloca una regla graduada a lo largo de la recta, y la distancia es la <b>diferencia</b> de los dos números de la regla: el mayor menos el menor.</li>
+  <li>Deslizar, dar la vuelta o romper la regla cambia los números, pero <b>nunca la distancia</b>.</li>
+  <li>Cada punto de la recta recibe exactamente un número de la regla, y cada número pertenece a exactamente un punto.</li></ul>` });
+</script>
+</body>
+</html>

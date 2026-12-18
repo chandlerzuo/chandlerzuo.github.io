@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cut it into triangles · Learning Geometry</title>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  table.ntable td, table.ntable th { text-align: center; }
+  table.ntable tr.now td { background: var(--green-s); font-weight: 900; }
+  table.ntable td.q { color: var(--faint); }
+  .geo-svg .stoptext { fill: #fff; stroke: none; font-weight: 900; font-size: 46px; text-anchor: middle; letter-spacing: 2px; }
+  .geo-svg .tile-extra { fill: var(--red); fill-opacity: .15; stroke: var(--red); stroke-width: 2.5; stroke-dasharray: 7 5; }
+  .geo-svg .tile-patch { fill: #f1f5f9; stroke: #cbd5e1; stroke-width: 1.5; }
+  .example-list { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .geo-svg .gapwedge { fill: var(--red); fill-opacity: .25; stroke: var(--red); stroke-width: 2; }
+</style>
+</head>
+<body data-lesson="3-14">
+<main class="lesson">
+  <div class="level" data-min="15" data-title="Cut it into triangles"></div>
+
+  <section class="story">
+    <span class="tag">Story</span>
+    <h2>🛑 A stop sign and a beehive</h2>
+    <p>A stop sign has <b>8</b> equal sides and <b>8</b> equal corners. Bees build their honeycomb out of shapes with <b>6</b> equal sides, packed together with no gaps at all. Two questions for the next few lessons:</p>
+    <ul>
+      <li>How big is each corner of a stop sign? (Without a protractor!)</li>
+      <li>Why do bees use six-sided shapes? Why not five, or seven?</li>
+    </ul>
+    <div id="story"></div>
+    <div id="story-q"></div>
+    <div data-dot>Here’s a secret: the <b>180° Rule</b> for triangles (lesson 3-10) is enough to answer both questions. We just have to be clever about cutting shapes into triangles.</div>
+  </section>
+
+  <section class="play">
+    <span class="tag play">Play</span>
+    <h2>🎮 What is a polygon?</h2>
+    <p>Triangles, squares and stop signs are all <b>polygons</b>: closed shapes made of straight sides. A corner is a <b>vertex</b> (two or more are <b>vertices</b>). A polygon with <b>n</b> sides has n corners and n inside angles.</p>
+    <div data-rule="word-polygon"></div>
+    <p>In this lesson our polygons have <b>no dents</b>: every corner points outwards and is less than 180°. Mathematicians call that <b>convex</b>. (Dented shapes are in a Deep dive in the next lesson.)</p>
+  </section>
+
+  <section class="play">
+    <span class="tag play">Play</span>
+    <h2>🎮 Cut it into triangles</h2>
+    <p>A square’s corners add up to 4 × 90° = 360°. Make a guess:</p>
+    <div id="tri-predict"></div>
+    <p>From corner <b>A</b>, draw a line to every corner that isn’t its neighbour. These lines are <b>diagonals</b>, and they chop the polygon into triangles. Move the slider: each new number of sides fills a row of the table.</p>
+    <div id="tri"></div>
+    <div id="tri-ch"></div>
+    <table class="facts ntable" id="ntable">
+      <tr><th>Sides n</th><th>Triangles</th><th>Angle sum</th></tr>
+    </table>
+    <div class="two">
+      <div id="tri-pic"></div>
+      <div id="tri-q"></div>
+    </div>
+  </section>
+
+  <section id="finish"></section>
+</main>
+
+<script src="../js/course.js"></script>
+<script src="../js/geo.js"></script>
+<script src="../js/migrate.js"></script>
+<script src="../js/review/bank.js"></script>
+<script src="../js/review/schedule.js"></script>
+<script src="../js/game.js"></script>
+<script>
+const { V } = Geo;
+const RAD = Math.PI / 180;
+const LETTERS = 'ABCDEFGHIJKL';
+const dirv = (deg, r = 1) => ({ x: r * Math.cos(deg * RAD), y: -r * Math.sin(deg * RAD) });
+/** Corners of a regular n-gon, going counterclockwise on screen. */
+const regular = (c, R, n, start = 90) => Array.from({ length: n }, (_, k) => V.add(c, dirv(start + k * 360 / n, R)));
+
+/** A convex polygon whose corners go counterclockwise on screen, with sensible corner sizes. */
+function convexOK(pts, b, minAng = 22, maxAng = 168, minSide = 40) {
+  const n = pts.length; let turn = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i - 1 + n) % n], p = pts[i], c = pts[(i + 1) % n];
+    if (p.x < 34 || p.x > b.w - 34 || p.y < 34 || p.y > b.h - 34) return false;
+    if (Geo.dist(p, c) < minSide) return false;
+    if (V.cross(V.sub(p, a), V.sub(c, p)) >= 0) return false;
+    const ang = Geo.angle(a, p, c);
+    if (ang < minAng || ang > maxAng) return false;
+    turn += 180 - ang;
+  }
+  return Math.abs(turn - 360) < 1;
+}
+/** A random convex polygon with n corners. */
+function randomConvex(b, n, c, R) {
+  for (let k = 0; k < 400; k++) {
+    const gaps = Array.from({ length: n }, () => 0.6 + Math.random());
+    const tot = gaps.reduce((s, g) => s + g, 0);
+    let a = Math.random() * 360; const pts = [];
+    for (let i = 0; i < n; i++) { pts.push(V.add(c, dirv(a, R * (0.78 + 0.22 * Math.random())))); a += gaps[i] / tot * 360; }
+    if (convexOK(pts, b)) return pts;
+  }
+  return regular(c, R, n);
+}
+/** Inside angles of a polygon with a changing number of corners nf(). */
+function cornerAngles(b, P, nf, opts) {
+  return P.map((p, i) => {
+    const nx = b.derived(() => (i < nf() ? P[(i + 1) % nf()].p : null), { hidden: true });
+    const pr = b.derived(() => (i < nf() ? P[(i - 1 + nf()) % nf()].p : null), { hidden: true });
+    return b.angle(nx, p, pr, { ccw: true, ...opts(i) });
+  });
+}
+const COLS = ['blue', 'orange', 'green', 'purple', 'pink', 'teal', 'red', 'gold'];
+
+// ---------------------------------------------------------------- story
+(() => {
+  const b = Geo.board('#story', { width: 640, height: 300, grid: false, hint: false, reset: false });
+  const oct = regular({ x: 170, y: 150 }, 115, 8, 22.5).map((q) => b.point(q.x, q.y, { fixed: true, hidden: true }));
+  b.polygon(oct, { fill: 'red', outline: true, color: 'red' });
+  b.custom((g, mk) => {
+    const pts = oct.map((p) => V.add({ x: 170, y: 150 }, V.scale(V.sub(p.p, { x: 170, y: 150 }), 0.86)));
+    mk('polygon', { points: pts.map((p) => `${p.x},${p.y}`).join(' '), fill: '#ef4444', stroke: '#fff', 'stroke-width': 4 }, g);
+    const t = mk('text', { x: 170, y: 166, class: 'stoptext' }, g); t.textContent = 'STOP';
+  }, { layer: 'fills' });
+  b.angle(oct[1], oct[2], oct[3], { label: '?', radius: 26, color: 'ink', fill: 'gold' });
+  // honeycomb patch
+  b.custom((g, mk) => {
+    const r = 30, w = r * Math.sqrt(3);
+    for (let row = -2; row <= 2; row++) for (let col = -2; col <= 2; col++) {
+      const cx = 470 + col * w + (row % 2 ? w / 2 : 0), cy = 150 + row * 1.5 * r;
+      if (Math.hypot(cx - 470, cy - 150) > 120) continue;
+      const pts = regular({ x: cx, y: cy }, r - 1, 6, 30);
+      mk('polygon', { points: pts.map((p) => `${p.x},${p.y}`).join(' '), fill: '#fde68a', stroke: '#ca8a04', 'stroke-width': 3 }, g);
+    }
+  }, { layer: 'fills' });
+  b.text({ x: 170, y: 290 }, 'stop sign: 8 sides', { color: 'gray' });
+  b.text({ x: 470, y: 290 }, 'honeycomb: 6 sides', { color: 'gray' });
+  Game.quiz('#story-q', { q: 'Guess first: is each corner of a stop sign bigger or smaller than the corner of a square (90°)?', icon: '🔮',
+    options: ['Smaller than 90°', 'Exactly 90°', 'Bigger than 90°'], answer: 2,
+    explain: 'The corners of a stop sign are wide open, so they are bigger than 90°. But exactly how big? You will work it out in this lesson.',
+    why: { 0: 'Look at the yellow corner. Is it sharper than a square corner, or wider?', 1: 'A square has only 4 corners. With 8 corners, the shape is rounder. Look at how wide the yellow corner is.' } });
+})();
+
+// ---------------------------------------------------------------- triangulate
+(() => {
+  const b = Geo.board('#tri', { width: 640, height: 420 });
+  const C = { x: 320, y: 212 }, R = 160, MAX = 10;
+  const home = [210, 290, 345, 50, 130].map((a, i) => V.add(C, dirv(a, R * [1, 0.9, 1, 0.92, 0.97][i])));
+  let n = 5;
+  const nf = () => n;
+  const P = [];
+  for (let i = 0; i < MAX; i++) {
+    const q = home[i] || V.add(C, dirv(i * 36, R));
+    P.push(b.point(q.x, q.y, { label: LETTERS[i], color: i === 0 ? 'red' : 'blue', show: () => i < n, shuffle: false,
+      constrain: (q2, pt) => (i < n && convexOK(P.slice(0, n).map((p) => (p === pt ? q2 : p.p)), b) ? q2 : null) }));
+  }
+  for (let k = 1; k <= MAX - 2; k++) b.polygon([P[0], P[k], P[k + 1]], { fill: COLS[(k - 1) % 4], show: () => k <= n - 2 });
+  b.polygon(() => P.slice(0, n), { fill: 'gray', outline: true, color: 'ink' });
+  for (let k = 2; k <= MAX - 2; k++) b.segment(P[0], P[k], { color: 'red', thin: true, show: () => k <= n - 2 });
+  const angs = cornerAngles(b, P, nf, () => ({ label: 'measure', radius: 22, color: 'teal', fill: false }));
+  b.angleGroup(angs, () => (n - 2) * 180);
+  const placeNew = () => { randomConvex(b, n, C, R).forEach((q, i) => { P[i].p = q; }); b.update(); };
+  const s = b.slider('Sides', 3, MAX, 5, 1, (v) => { n = v; placeNew(); });
+  b.on('reset', () => { n = 5; });
+  b.button('🎲 New shape', () => { placeNew(); b.changed(); });
+  b.readout(() => `${n} sides → <b>${n - 2}</b> triangles → ${n - 2} × 180° = <b>${(n - 2) * 180}°</b>`, 'big');
+  b.readout(() => `Measured corners: ${angs.slice(0, n).map((a) => a._shown + '°').join(' + ')} = <b>${angs.slice(0, n).reduce((t, a) => t + a._shown, 0)}°</b>`);
+  // the table
+  const table = document.getElementById('ntable');
+  const rows = {};
+  for (let k = 3; k <= MAX; k++) {
+    const tr = document.createElement('tr'); tr.innerHTML = `<td>${k}</td><td class="q">?</td><td class="q">?</td>`; table.appendChild(tr); rows[k] = tr;
+  }
+  const seen = new Set();
+  const mark = () => {
+    seen.add(n);
+    for (let k = 3; k <= MAX; k++) {
+      const tr = rows[k]; tr.classList.toggle('now', k === n);
+      if (seen.has(k)) { tr.children[1].textContent = k - 2; tr.children[2].textContent = (k - 2) * 180 + '°'; tr.children[1].className = tr.children[2].className = ''; }
+    }
+  };
+  b.on('change', mark);
+  Game.challenge('#tri-ch', { board: b, text: 'Fill in <b>at least five</b> rows of the table: try different numbers of sides from 3 to 10.', hint: 'Move the slider one step at a time.',
+    check: () => seen.size >= 5, success: 'Every time: n sides, n − 2 triangles, (n − 2) × 180°. Each extra side adds one more triangle, so 180° more.' });
+  Game.numberQuiz('#tri-q', { q: 'Without the board: the picture shows a <b>7-sided</b> polygon (a heptagon). What do its seven inside angles add up to?', answer: 900, unit: '°',
+    explain: '7 − 2 = 5 triangles, and 5 × 180° = 900°.', hint: 'How many triangles do the diagonals from one corner make? Multiply by 180°.' });
+})();
+Game.quiz('#tri-predict', { q: 'What do you think the five corners of a pentagon add up to?', icon: '🔮', options: ['360°, the same as a square', '450°', '540°', '720°'], answer: 2,
+  explain: 'Now check it on the board below: a pentagon splits into 3 triangles, and 3 × 180° = 540°.',
+  why: { 0: 'More corners usually means more degrees. Try another guess!', 1: 'Good thinking that it grows, but not quite. Try another guess!', 3: 'That’s a bit too many. Try another guess!' } });
+
+// ---------------------------------------------------------------- pictures of real things
+const pic = (sel, w = 300, h = 200) => Geo.board(sel, { width: w, height: h, grid: false, hint: false, reset: false });
+// quiz pictures
+(() => {
+  const b = pic('#tri-pic', 420, 280), C = { x: 210, y: 140 };
+  const P = [200, 245, 290, 340, 30, 85, 140].map((a, i) => b.point(...Object.values(V.add(C, dirv(a, [120, 112, 122, 115, 120, 110, 118][i]))), { fixed: true, color: 'ink' }));
+  b.polygon(P, { fill: 'teal', outline: true, color: 'teal' });
+  cornerAngles(b, P, () => 7, () => ({ label: '?', radius: 20, color: 'orange', fill: 'orange' }));
+})();
+
+Game.finish('#finish', { recap: `<ul>
+  <li><b>Polygon:</b> a closed shape made of straight sides. Its corners are <b>vertices</b>.</li>
+  <li>Diagonals from one corner cut a polygon with <b>n</b> sides into <b>n − 2</b> triangles.</li>
+  <li>So its inside angles seem to add up to <b>(n − 2) × 180°</b>: 360° for 4 sides, 540° for 5, 720° for 6. Next lesson we prove it.</li></ul>` });
+
+
+</script>
+</body>
+</html>

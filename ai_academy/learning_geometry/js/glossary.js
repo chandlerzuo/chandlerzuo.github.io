@@ -124,8 +124,8 @@
 
   // Symbols: glyph and the lesson where each first appears.
   const SYMBOLS = [
-    ['sym-angle', '∠', '0-2'], ['sym-triangle', '△', '2-1'], ['sym-congruent', '≅', '1-1'], ['sym-parallel', '∥', '3-1'], ['sym-perp', '⊥', '1-3'],
-    ['sym-degree', '°', '0-1'], ['sym-similar', '∼', '6-1'], ['sym-not-equal', '≠', '1-1'], ['sym-squared', '²', '5-1'], ['sym-root', '√', '5-4'], ['sym-arrow', '→', '2-1'],
+    ['sym-angle', '∠', '0-7'], ['sym-triangle', '△', '2-1'], ['sym-congruent', '≅', '1-2'], ['sym-parallel', '∥', '3-6'], ['sym-perp', '⊥', '1-10'],
+    ['sym-degree', '°', '0-3'], ['sym-similar', '∼', '6-6'], ['sym-not-equal', '≠', '1-1'], ['sym-squared', '²', '5-3'], ['sym-root', '√', '5-14'], ['sym-arrow', '→', '2-1'],
   ];
 
   // ------------------------------------------------------------ entries

@@ -37,9 +37,67 @@
   //                                      Deep-dive proof isn't finished yet       (added later: may be missing)
   //   prefs:   { quick: bool }           one-tap reason picks                     (added later: may be missing)
   //   savedAt: n                         how many lessons were finished when the last save code was made
+  //   v:       3                          which lesson ids the save uses: 1 (no v) the 47 original lessons, 2 the
+  //                                      140 lessons of the first split (December 2026), 3 the current lessons.
+  //                                      Older saves are migrated step by step (migrate, with js/migrate.js).
   // Old saves only have stars/cards/done; the defaults below fill in the rest.
   function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && typeof s === 'object' ? s : {}; } catch (e) { return {}; } }
-  const state = Object.assign({ stars: {}, cards: {}, done: {}, perfect: {}, miss: {}, tested: {}, prefs: {} }, load());
+  const hasLessonData = (s) => ['stars', 'done', 'perfect', 'miss'].some((p) => s[p] && typeof s[p] === 'object' && Object.keys(s[p]).length);
+  const SAVE_V = 3;
+  /**
+   * Older progress -> the current lesson ids, using js/migrate.js (window.GEO_MIGRATE: one step per version).
+   * In each step, stars, ✨ and wrong tries move to the lesson that now holds the same question; a lesson that was
+   * finished marks each of its next lessons finished when all of that lesson's stars from it were earned. Cards and
+   * preferences don't depend on lessons. Returns null when the migration map isn't loaded.
+   */
+  function migrate(s) {
+    const G = window.GEO_MIGRATE; if (!G) return null;
+    const steps = G.steps || (G.lessons && G.keys ? [{ v: 2, lessons: G.lessons, keys: G.keys }] : null);
+    if (!steps) return null;
+    const from = +s.v || 1;
+    let out = s;
+    for (const M of steps) if (M.v > from) out = migrateStep(out, M);
+    return out.v === SAVE_V ? out : null;
+  }
+  function migrateStep(s, M) {
+    const keyTo = {}, partKeys = {};
+    for (const [old, by] of Object.entries(M.keys)) for (const [nl, ks] of Object.entries(by)) for (const k of ks) {
+      const [ok, nk] = Array.isArray(k) ? k : [k, k];
+      keyTo[old + ':' + ok] = nl + ':' + nk; (partKeys[old + '>' + nl] = partKeys[old + '>' + nl] || []).push(ok);
+    }
+    const mapKey = (k) => {
+      if (keyTo[k]) return keyTo[k];
+      const i = k.indexOf(':'), parts = i > 0 && M.lessons[k.slice(0, i)];
+      return parts && parts.length ? parts[0] + k.slice(i) : null; // a key the new pages don't have: keep it, on the first part
+    };
+    const out = Object.assign({}, s, { v: M.v, stars: {}, perfect: {}, miss: {}, done: {} });
+    delete out.totals; // per-lesson totals are recounted when each lesson is opened
+    for (const part of ['stars', 'perfect', 'miss']) for (const [k, val] of Object.entries(s[part] || {})) {
+      const n = mapKey(k); if (!n) continue;
+      out[part][n] = part === 'miss' ? Math.max(out[part][n] || 0, +val || 0) : val;
+    }
+    for (const [old, time] of Object.entries(s.done || {})) {
+      for (const nl of M.lessons[old] || []) {
+        const opt = (M.optional || {})[old] || [];
+        const ks = (partKeys[old + '>' + nl] || []).filter((k) => !opt.includes(k)); // warm-up stars aren't needed
+        if (ks.every((k) => (s.stars || {})[old + ':' + k])) out.done[nl] = time;
+      }
+    }
+    const oldDone = Object.keys(s.done || {}).length, newDone = Object.keys(out.done).length;
+    if (s.savedAt != null) out.savedAt = +s.savedAt >= oldDone ? newDone : Math.round((+s.savedAt || 0) * (oldDone ? newDone / oldDone : 0));
+    return out;
+  }
+  const state = (() => {
+    let raw = load();
+    if (raw.v !== SAVE_V) {
+      if (!hasLessonData(raw)) raw.v = SAVE_V;
+      else {
+        const m = migrate(raw);
+        if (m) { try { localStorage.setItem(KEY + '-backup-v' + (+raw.v || 1), JSON.stringify(raw)); localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) { /* private mode */ } raw = m; }
+      }
+    }
+    return Object.assign({ stars: {}, cards: {}, done: {}, perfect: {}, miss: {}, tested: {}, prefs: {} }, raw);
+  })();
   for (const part of ['stars', 'cards', 'done', 'perfect', 'miss', 'tested', 'prefs']) if (!state[part] || typeof state[part] !== 'object') state[part] = {};
   function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ } }
   let current = (document.body && document.body.dataset.lesson) || null; // lesson id
@@ -372,6 +430,77 @@
     el.addEventListener('click', () => setTimeout(upd, 0)); upd();
   }
 
+  // ------------------------------------------------------------ spaced review (js/review/)
+  // The review bank (js/review/bank.js, English) holds short questions, each attributed to the lesson that teaches
+  // the idea (`from`). Translations (js/review/<lang>.js) replace the words by item id. js/review/schedule.js picks
+  // which items a lesson shows; star keys are `rv-<item id>` in that lesson, the same in every language.
+  const BANK = window.GEO_REVIEW_BANK || [];
+  const BANK_BY = {}; BANK.forEach((it) => { BANK_BY[it.id] = it; });
+  const BANK_T = (window.GEO_REVIEW_I18N && window.GEO_REVIEW_I18N.items) || {};
+  const reviewLog = { items: [], missing: [] }; // for tools/check.mjs
+  /** A bank item in this page's language (English words where a translation is missing, which check.mjs reports). */
+  function bankItem(id) {
+    const it = BANK_BY[id]; if (!it) return null;
+    if (LANG === 'en') return it;
+    const tr = BANK_T[id];
+    if (!tr) { reviewLog.missing.push(id); return it; }
+    const o = Object.assign({}, it);
+    for (const k of ['q', 'options', 'explain', 'hint', 'why', 'pic', 'unit']) if (tr[k] != null) o[k] = tr[k];
+    if (it.options && (!tr.options || tr.options.length !== it.options.length)) reviewLog.missing.push(id + ' (options)');
+    return o;
+  }
+  /** Renders bank items as quizzes / number questions into box. Each wrong try links back to the item's lesson. */
+  function reviewItems(box, ids) {
+    const keys = [];
+    ids.forEach((id, i) => {
+      const it = bankItem(id); if (!it) return;
+      const d = h('div', 'rv-item'); box.appendChild(d);
+      const o = { id: 'rv-' + it.id, icon: `<span class="cu-n">${i + 1}</span>`, q: it.q + (it.pic ? `<div class="rv-pic">${it.pic}</div>` : ''), explain: it.explain || '', hint: it.hint, why: it.why, back: it.from };
+      reviewLog.items.push({ id: it.id, key: o.id, el: d, answer: it.answer, number: !it.options });
+      if (it.options) window.Game.quiz(d, Object.assign(o, { options: it.options, answer: it.answer }));
+      else window.Game.numberQuiz(d, Object.assign(o, { answer: it.answer, unit: it.unit || '', tol: it.tol }));
+      keys.push(o.id);
+    });
+    return keys;
+  }
+  /**
+   * The 🔁 warm-up: a few spaced-review questions from earlier lessons (3–6, about 3–4 minutes). game.js adds one
+   * at the top of every lesson after the header, unless <body data-review="off">, the lesson is a review lesson, or
+   * the page called Game.review itself. o.items: item ids instead of the schedule.
+   */
+  let reviewDone = false;
+  function review(el, o = {}) {
+    reviewDone = true;
+    el = host(el); if (!el || !current) return [];
+    const ids = o.items || (window.GeoReview ? GeoReview.warmup(Course.LESSONS, BANK, current) : []);
+    if (!ids.length) { el.hidden = true; return []; }
+    el.classList.add('warmup');
+    el.innerHTML = `<span class="tag">${t('Warm-up')}</span><h2>🔁 ${t('Warm-up')}</h2>
+      <p class="small">${t('{k} quick questions from earlier lessons, to keep them fresh. Get one wrong? The link takes you back to the lesson that explains it.', { k: ids.length })}</p><div class="rv-items"></div>`;
+    return reviewItems($('.rv-items', el), ids);
+  }
+  /**
+   * A generated review lesson: <body data-lesson="2-9" data-review-lesson="2-5..2-8"> (or Game.reviewLesson('#el',
+   * { range })). About ten bank items from those lessons, then a few older ones, in two short sections.
+   */
+  function reviewLesson(el, o = {}) {
+    reviewDone = true;
+    el = host(el) || $('#review'); if (!el || !current) return { recent: [], older: [] };
+    const range = o.range || document.body.dataset.reviewLesson || (Course.lesson(current) || {}).range;
+    const ids = window.GeoReview ? GeoReview.range(Course.LESSONS, range) : [];
+    const set = window.GeoReview ? GeoReview.reviewSet(Course.LESSONS, BANK, current, range) : { recent: [], older: [] };
+    const a = ids[0], b = ids[ids.length - 1];
+    el.innerHTML = '';
+    const sec = (cls, title, intro, list) => {
+      if (!list.length) return;
+      const s = h('section', 'play ' + cls, `<span class="tag play">${t('Review')}</span><h2>${title}</h2><p>${intro}</p><div class="rv-items"></div>`);
+      el.appendChild(s); reviewItems($('.rv-items', s), list);
+    };
+    sec('review-recent', `🔁 ${t('Practice: lessons {a} to {b}', { a, b })}`, t('Questions from the last few lessons. Get one wrong? The link takes you back to the lesson that explains it.'), set.recent);
+    sec('review-older', `🧠 ${t('Older ideas')}`, t('A few questions from further back, so nothing gets forgotten.'), set.older);
+    return set;
+  }
+
   /**
    * A proof, as a two-column table: statement | reason.
    *   mode 'watch': steps appear one at a time with reasons shown.
@@ -579,15 +708,16 @@
   let finishEl = null;
 
   // ------------------------------------------------------------ save / load progress
-  // A save is { v: 1, saved, stars: {key: 1}, cards: {id: time}, done: {lesson: time},
+  // A save is { v: 3, saved, stars: {key: 1}, cards: {id: time}, done: {lesson: time},
   //             perfect: {key: 1}, miss: {key: n}, tested: {id: time} }   (the last three were added later;
-  // older saves don't have them, and older versions of this page simply ignore them, so v stays 1).
+  // older saves don't have them). Saves of an older version (no v, or v: 2) name the lessons of that version:
+  // readSave migrates them, so old save codes and files still load.
   // As a code: "GEO1-" + base64url(deflate(JSON)), or "GEO0-" + base64url(JSON) where compression is unavailable.
   const b64 = (bytes) => { let s = ''; bytes.forEach((b) => (s += String.fromCharCode(b))); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
   const unb64 = (str) => { str = str.replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '='; const bin = atob(str); return Uint8Array.from(bin, (c) => c.charCodeAt(0)); };
   async function pipe(bytes, Stream) { const out = new Response(new Blob([bytes]).stream().pipeThrough(new Stream('deflate-raw'))); return new Uint8Array(await out.arrayBuffer()); }
   function snapshot() {
-    return { v: 1, saved: new Date().toISOString().slice(0, 10), stars: { ...state.stars }, cards: { ...state.cards }, done: { ...state.done },
+    return { v: SAVE_V, saved: new Date().toISOString().slice(0, 10), stars: { ...state.stars }, cards: { ...state.cards }, done: { ...state.done },
       perfect: { ...state.perfect }, miss: { ...state.miss }, tested: { ...state.tested } };
   }
   /** Remember that a save was made (the finish screen nudges again after a few more lessons). */
@@ -613,7 +743,9 @@
         data = JSON.parse(new TextDecoder().decode(bytes));
       }
     } catch (e) { throw e instanceof Error && e.message ? e : new Error(t('That doesn’t look like a Learning Geometry save code. Check you copied all of it.')); }
-    if (!data || data.v !== 1 || typeof data !== 'object') throw new Error(t('That doesn’t look like a Learning Geometry save.'));
+    if (!data || typeof data !== 'object' || ![1, 2, SAVE_V].includes(data.v)) throw new Error(t('That doesn’t look like a Learning Geometry save.'));
+    if (data.v !== SAVE_V) { const m = migrate(data); if (!m) throw new Error(t('That doesn’t look like a Learning Geometry save.')); data = m; }
+    if (window.GEO_MIGRATE && window.GEO_MIGRATE.fixSave) window.GEO_MIGRATE.fixSave(data);   // star keys moved within v3
     const clean = { stars: {}, cards: {}, done: {}, perfect: {}, miss: {}, tested: {} };
     const lessonIds = new Set(Course.LESSONS.map((l) => l.id));
     const okKey = (k) => lessonIds.has(k.split(':')[0]) && k.length < 200;
@@ -675,6 +807,8 @@
     if (!marks.length) return;
     marks.forEach((m, i) => levels.push({ n: i + 1, marker: m, min: +m.dataset.min || 0, title: m.dataset.title || '' }));
     const k = levels.length;
+    // One level (the usual case: one lesson per level): the marker only records the minutes; no banner, no checkpoint.
+    if (k === 1) { const m = levels[0].marker; m.classList.add('level-one'); m.hidden = true; levels[0].single = true; return; }
     levels.forEach((L, i) => {
       const m = L.marker;
       if (m.tagName === 'HR') { const d = h('div', 'level'); for (const a of m.attributes) d.setAttribute(a.name, a.value); m.replaceWith(d); L.marker = d; }
@@ -701,6 +835,7 @@
   }
   function updateLevels() {
     levels.forEach((L, i) => {
+      if (L.single || !L.check) return;
       const ks = levelKeys(i), got = ks.filter(hasStar).length, next = levels[i + 1];
       const all = ks.length && got === ks.length;
       L.check.classList.toggle('all', !!all);
@@ -772,8 +907,14 @@
     return { deep: starSlots.filter((k) => slotInfo[k] && slotInfo[k].deep), perfect: starSlots.filter((k) => slotInfo[k] && slotInfo[k].perfectable),
       min: levels.reduce((a, L) => a + L.min, 0) || null, levels: levels.length };
   }
-  /** Estimated minutes for a lesson: the level markers (recorded in js/keys.js), else `min` in course.js. */
-  function lessonMinutes(id) { const M = window.GEO_META && window.GEO_META[id]; const L = Course.lesson(id); return (M && M.min) || (L && L.min) || null; }
+  /** Estimated minutes for a lesson: its content (the level markers, recorded in js/keys.js, else `min` in course.js)
+   *  plus about 4 minutes for the 🔁 warm-up (review lessons have none: their questions are the lesson). */
+  const WARMUP_MIN = 4;
+  function lessonMinutes(id) {
+    const M = window.GEO_META && window.GEO_META[id]; const L = Course.lesson(id);
+    const m = (M && M.min) || (L && L.min) || null;
+    return m && L && L.kind !== 'review' && L.id !== Course.LESSONS[0].id ? m + WARMUP_MIN : m;
+  }
 
   // ------------------------------------------------------------ the course map (index pages)
   const MAP_COL = { teal: ['#14b8a6', '#ccfbf1'], blue: ['#3b82f6', '#dbeafe'], red: ['#ef4444', '#fee2e2'], green: ['#16a34a', '#dcfce7'], purple: ['#8b5cf6', '#ede9fe'], orange: ['#f97316', '#ffedd5'], pink: ['#ec4899', '#fce7f3'], gold: ['#ca8a04', '#fef9c3'], ink: ['#4338ca', '#e0e7ff'] };
@@ -796,7 +937,7 @@
       const st = lessonStatus(l.id), T = lessonTally(l.id), min = lessonMinutes(l.id);
       const stars = T.core != null && T.core > 0 ? `⭐ ${T.coreEarned} / ${T.core}` : (T.coreEarned ? `⭐ ${T.coreEarned}` : '');
       const extra = (T.bonusEarned ? ` +${T.bonusEarned}` : '') + (T.perfect ? ` · ✨ ${T.perfect}` : '');
-      return `<a class="lvl ${st === 'complete' ? 'done' : ''} ${st === 'partial' ? 'partial' : ''} ${showNext && next && next.id === l.id ? 'next' : ''}" href="lessons/${l.slug}.html" data-lesson="${l.id}">
+      return `<a class="lvl ${st === 'complete' ? 'done' : ''} ${st === 'partial' ? 'partial' : ''} ${l.kind === 'review' ? 'review' : ''} ${showNext && next && next.id === l.id ? 'next' : ''}" href="lessons/${l.slug}.html" data-lesson="${l.id}">
       <span class="bub">${st === 'complete' ? '✔' : st === 'partial' ? `<span class="bub-e">${l.emoji}</span><span class="bub-half" title="${t('Started: some stars still to win')}">◐</span>` : l.emoji}</span>
       <span class="t">${l.title}<small>${t('Lesson {id}', { id: l.id })}${min ? ` · ⏱ ${t('~{m} min', { m: min })}` : ''}</small>${stars && (st !== 'new') ? `<span class="s">${stars}${extra}</span>` : ''}</span></a>`;
     }).join('')}</div></div>`;
@@ -846,6 +987,10 @@ section.boss.boss-defeated{border-color:#facc15}
 .save-nudge{margin-top:10px;padding:10px 14px;border-radius:14px;background:#ede9fe;border:2px solid #c4b5fd}
 .lvl.partial .bub{position:relative}
 .lvl .bub-half{position:absolute;right:-4px;bottom:-4px;font-size:16px;background:#fff;border-radius:50%;line-height:1}
+section.warmup{border:3px solid #a7f3d0;background:#f0fdfa}
+.rv-item .cu-n,.review-recent .cu-n,.review-older .cu-n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#14b8a6;color:#fff;font-size:13px;font-weight:900}
+.rv-pic svg{display:block;max-width:300px;width:100%;height:auto;margin:6px auto}
+.lvl.review .bub{background:#f0fdfa}
 `;
   function injectCSS() {
     if (document.getElementById('game-engine-css')) return;
@@ -857,7 +1002,9 @@ section.boss.boss-defeated{border-color:#facc15}
   window.Game = {
     state, save, award, collect, collectTested, cardStatus, hasStar, isPerfect, lessonStars, lessonTally, lessonStatus, lessonMinutes,
     toast, burst, shake, chip, reasonInfo, reasonText,
-    card, challenge, quiz, numberQuiz, checkup, proof, dot, steps, finish, refreshCards, renderMap, ROOT, LANG, t,
+    card, challenge, quiz, numberQuiz, checkup, review, reviewLesson, proof, dot, steps, finish, refreshCards, renderMap, ROOT, LANG, t,
+    migrate, migrateV1: migrate, // (migrateV1: the old name)
+    get _review() { return reviewLog; },
     get _keys() { return keyLog.slice(); },
     get _meta() { return pageMeta(); },
     resetAll() { localStorage.removeItem(KEY); location.reload(); },
@@ -904,6 +1051,16 @@ section.boss.boss-defeated{border-color:#facc15}
     document.querySelectorAll('[data-rule]').forEach((e) => card(e, e.dataset.rule, { free: e.hasAttribute('data-free') }));
     document.querySelectorAll('[data-dot]').forEach((e) => dot(e, e.innerHTML, e.dataset.dot));
     if (current && Course.lesson(current)) {
+      // spaced review: a generated review lesson, or the warm-up at the top of an ordinary lesson
+      const L = Course.lesson(current), main = $('main');
+      if (!reviewDone && (document.body.dataset.reviewLesson || L.kind === 'review')) {
+        let el = $('#review'); if (!el) { el = h('div'); el.id = 'review'; const hero = $('section.hero', main); if (hero) hero.after(el); else main.prepend(el); }
+        reviewLesson(el);
+      } else if (!reviewDone && document.body.dataset.review !== 'off' && main) {
+        const el = h('section', 'warmup'); el.id = 'warmup';
+        const hero = $('section.hero', main); if (hero) hero.after(el); else main.prepend(el);
+        review(el);
+      }
       setupDeep(); setupLevels(); setupBoss();
       // remember this lesson's totals (the map falls back on them if js/keys.js is missing)
       const T = lessonTally(current); state.totals = state.totals || {};

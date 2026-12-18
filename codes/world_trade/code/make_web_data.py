@@ -154,6 +154,7 @@ def main(data_dir, web_dir):
         # every directed flow the page may draw that touches this country
         pairs = {(i, p) for p in partners} | {(p, i) for p in partners}
         pairs |= {(e, m) for (e, m) in map_pairs if i in (e, m)}
+        pairs |= {(m, e) for (e, m) in pairs}          # the sector chart shows both directions of a pair
         doc = {
             "partners": partners,
             "ex": [r1(a) for a in p_ex] + [r1(np.maximum(rest_ex, 0))],

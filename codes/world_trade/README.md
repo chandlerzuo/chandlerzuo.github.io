@@ -3,11 +3,11 @@
 Every exporter → importer flow of goods in every year from 1995 to 2024, from CEPII BACI
 (release 202601, HS 1992 6-digit products), grouped into 8 sectors and converted to 2024 US
 dollars with the annual average of US CPI-U (FRED CPIAUCNS).
-The blog post embeds three linked D3 figures: a world map whose arrow widths are the flow
-values (Figure 1), the sector mix of a clicked flow over time (Figure 2), and, for a clicked
-country in the slider's year, imports by source (left bar) flowing into the country and exports
-by destination (right bar) flowing out of it, with the country's dot sized by exports + imports
-(Figure 3).
+The blog post embeds three linked D3 charts: a world map whose arrow widths are the flow values;
+a sector chart for a clicked flow; and a partner chart for a clicked country. The last two share
+one horizontal flow diagram for the slider's year: a bar of imports split into segments (sectors,
+or partners) across the top, arrows into the country's dot, arrows out to a bar of exports across
+the bottom. Bars use one scale fixed across years; dot area is on one scale for every chart.
 
 ## Layout
 
@@ -31,7 +31,7 @@ world_trade/
 │       ├── meta.json          # years, sectors, countries (name, map point, exports/imports per year), world totals
 │       ├── flows.json         # top 200 directed flows of each year (world-view map)
 │       └── country/ISO3.json  # loaded on click: 7 largest partners + rest (exports, imports)
-│                              # and sector series for every flow the page can draw at that country
+│                              # and sector series for every flow the page can draw at that country (both directions)
 ```
 
 Sectors (HS 2-digit chapters): machinery & electronics 84–85; fuels & ores 25–27; chemicals,

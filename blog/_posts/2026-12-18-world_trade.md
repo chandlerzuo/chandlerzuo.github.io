@@ -5,24 +5,24 @@ author: <a href="http://chandlerzuo.github.io/">Chandler</a>
 topic: finance
 ---
 
-<link rel="stylesheet" href="/codes/world_trade/web/trade_viz.css">
+<link rel="stylesheet" href="/codes/world_trade/web/trade_viz.css?v=20261218d">
 
 Every year some two hundred countries sell goods to one another. Each pair of countries is a flow with a direction, a size and a mix of products. The explorer below puts every one of those flows from 1995 to 2024 on a single map, in 2024 dollars, and lets the reader take any of them apart: by sector, and by trading partner.
 
-<div id="trade-viz" data-base="/codes/world_trade/web/data/"></div>
+<div id="trade-viz" data-base="/codes/world_trade/web/data/" data-v="20261218d"></div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
-<script src="/codes/world_trade/web/trade_viz.js"></script>
+<script src="/codes/world_trade/web/trade_viz.js?v=20261218d"></script>
 
 **How to read it**
 
-*Figure 1, the map.* Each arrow runs from exporter to importer, and its width is the value of the flow, on one scale for every year. Press ▶ to play the thirty years, or drag the slider; choose to show the 50, 100 or 200 largest flows. Europe and East Asia are crowded at world scale, so use the zoom buttons, or drag and pinch (Ctrl + scroll with a mouse). Selecting a country, by clicking it or picking it from the list, switches the map to that country's trade with its seven largest partners.
+*The map.* Each arrow runs from exporter to importer, and its width is the value of the flow, on one scale for every year. Press ▶ to play the thirty years, or drag the slider; choose to show the 50, 100 or 200 largest flows. Europe and East Asia are crowded at world scale, so use the zoom buttons, or drag and pinch (Ctrl + scroll with a mouse). Selecting a country, by clicking it or picking it from the list, switches the map to that country's trade with its seven largest partners.
 
-*Figure 2, a flow by sector.* Clicking an arrow shows what that flow is made of, year by year, in eight sectors. "Share" rescales it to 100%; a link swaps to the flow in the opposite direction.
+*The sector chart.* Clicking an arrow on the map shows the trade between its two countries, by sector, for the year on the slider. The dot in the middle is the exporting country. The bar across the top is what it buys from the partner and the bar across the bottom is what it sells to the partner, each split into eight sectors; arrows run from each top segment into the country and from the country out to each bottom segment, with widths proportional to value. The area of the dot is the two countries' trade with each other. "View from…" swaps the two countries.
 
-*Figure 3, a country and its partners.* For the year on the slider, the left bar is the selected country's imports, split by where they come from, and the right bar is its exports, split by where they go. Both bars use one scale, fixed across the years, so they grow and shrink as the slider moves. Arrows run from each supplier into the country and out from the country to each customer, with widths proportional to value. The area of the central dot is proportional to the country's exports plus imports, on a scale shared by every country and every year. Partner colours match those on the map. Clicking an arrow or a segment opens that flow in Figure 2.
+*The partner chart.* The same picture for a whole country: the top bar is its imports, split by where they come from, and the bottom bar is its exports, split by where they go, for its seven largest partners and the rest of the world. The area of the dot is the country's exports plus imports. Partner colours match the map, and clicking a segment or an arrow opens that flow in the sector chart.
 
-"Show table" under Figures 2 and 3 lists the numbers behind them.
+In both charts the two bars share one scale, fixed across the years, so they grow and shrink as the slider moves or the map plays, and dot areas use a single scale for every country and year. "Show table" under each chart lists the numbers behind it.
 
 ---
 

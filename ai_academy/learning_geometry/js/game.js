@@ -35,6 +35,12 @@
   // The iOS app (js/app-bridge.js) defines window.GEO_APP: the state comes from it, nothing is stored in
   // localStorage, and the bridge hears about saves, answers and the finish. On the website all of this is off.
   const IN_APP = !!(window.GEO_APP && typeof window.GEO_APP === 'object');
+  // Website only: the browser-tab and home-screen icon (the app icon, design A in geometry_app/design/).
+  if (!IN_APP && !document.querySelector('link[rel~=icon]')) {
+    for (const [rel, file] of [['icon', 'favicon-32.png'], ['apple-touch-icon', 'icon-180.png']]) {
+      const l = document.createElement('link'); l.rel = rel; l.href = COURSE_ROOT + 'img/' + file; document.head.appendChild(l);
+    }
+  }
   const appHook = (name, ...a) => { if (IN_APP && window.GeoApp) window.GeoApp.hook(name, ...a); };
 
   // ------------------------------------------------------------ progress

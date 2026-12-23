@@ -410,6 +410,7 @@ window.GEO_I18N = {
     "That doesn’t look like a Learning Geometry save.": "Learning Geometryのセーブデータではないようです。",
     "© 2026 Chandler Zuo. All rights reserved.": "© 2026 Chandler Zuo. All rights reserved.",
     "License": "ライセンス",
+    "Privacy policy": "プライバシーポリシー",
     "AI Academy": "AI Academy",
     // the "✉️ Send feedback" button (js/feedback.js): button, address line, the email's subject and outline
     "✉️ Send feedback": "✉️ ご意見を送る",

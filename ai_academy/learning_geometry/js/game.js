@@ -1048,7 +1048,7 @@ section.warmup{border:3px solid #a7f3d0;background:#f0fdfa}
   function footer() {
     const me = ALL_LANGS.find((x) => x.code === LANG);
     const home = COURSE_ROOT + '../' + (LANG !== 'en' && me && me.academy ? LANG + '/' : '') + 'index.html';
-    const f = h('footer', 'site-foot', `${t('© 2026 Chandler Zuo. All rights reserved.')} · <a href="${COURSE_ROOT}license.html">${t('License')}</a> · <a href="${home}">${t('AI Academy')}</a>`);
+    const f = h('footer', 'site-foot', `${t('© 2026 Chandler Zuo. All rights reserved.')} · <a href="${COURSE_ROOT}license.html">${t('License')}</a> · <a href="${ROOT}privacy.html">${t('Privacy policy')}</a> · <a href="${home}">${t('AI Academy')}</a>`);
     document.body.appendChild(f);
     feedback(f);
   }

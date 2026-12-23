@@ -1,9 +1,10 @@
-/* feedback.js: the "✉️ Send feedback" button (site footer, the grown-ups page and the teachers' index).
+/* feedback.js: the "✉️ Send feedback" button (site footer, the grown-ups page, the privacy page and the teachers' index).
  * Fills every empty [data-feedback] element with a button that opens the reader's own mail app (a mailto: link
  * built at click time) and an "or write to …" line for browsers without one. Nothing is sent from the page, and
  * the address never appears in the HTML source (it is put together here from parts).
  * Strings go through js/i18n/<code>.js `ui` (keyed by the English text) when that file is loaded.
- * In the iOS app (window.GEO_APP) it does nothing: the app has its own button behind the parental gate.
+ * In the iOS app (window.GEO_APP) there is no button: the app has its own, behind the parental gate.
+ * Empty [data-feedback-address] elements (the privacy page) get the address as plain text, also in the app.
  * js/game.js loads this file for its footer; GeoFeedback.mount() fills elements added later.
  */
 (function () {
@@ -29,6 +30,7 @@
 
   /** Fills `el` (or every empty [data-feedback] element) once. data-feedback="big" is the larger button. */
   function mount(el) {
+    for (const e of document.querySelectorAll('[data-feedback-address]')) if (!e.textContent) e.textContent = address();
     if (IN_APP) return;
     const els = el ? [el] : [...document.querySelectorAll('[data-feedback]')];
     for (const e of els) {

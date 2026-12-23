@@ -411,6 +411,7 @@ window.GEO_I18N = {
     "That doesn’t look like a Learning Geometry save.": "Isso não parece um progresso salvo do Learning Geometry.",
     "© 2026 Chandler Zuo. All rights reserved.": "© 2026 Chandler Zuo. Todos os direitos reservados.",
     "License": "Licença",
+    "Privacy policy": "Política de privacidade",
     "AI Academy": "AI Academy",
     // the "✉️ Send feedback" button (js/feedback.js): button, address line, the email's subject and outline
     "✉️ Send feedback": "✉️ Enviar comentários",

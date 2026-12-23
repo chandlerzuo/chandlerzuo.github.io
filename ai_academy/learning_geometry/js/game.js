@@ -1050,6 +1050,15 @@ section.warmup{border:3px solid #a7f3d0;background:#f0fdfa}
     const home = COURSE_ROOT + '../' + (LANG !== 'en' && me && me.academy ? LANG + '/' : '') + 'index.html';
     const f = h('footer', 'site-foot', `${t('© 2026 Chandler Zuo. All rights reserved.')} · <a href="${COURSE_ROOT}license.html">${t('License')}</a> · <a href="${home}">${t('AI Academy')}</a>`);
     document.body.appendChild(f);
+    feedback(f);
+  }
+  /** The "✉️ Send feedback" button (js/feedback.js) at the end of the footer, and in any [data-feedback] element
+   *  on the page (the grown-ups page). Not in the iOS app: it has its own, behind the parental gate. */
+  function feedback(f) {
+    if (IN_APP) return;
+    const fb = h('div'); fb.dataset.feedback = ''; f.appendChild(fb);
+    if (window.GeoFeedback) { window.GeoFeedback.mount(); return; }
+    const s = document.createElement('script'); s.src = COURSE_ROOT + 'js/feedback.js'; document.body.appendChild(s);
   }
   /** The picture-glossary link, and links to this same page in the other languages at the end of the
    *  top bar (folded into a 🌐 menu on narrow screens, and always when there are more than three; see .lang-sw in

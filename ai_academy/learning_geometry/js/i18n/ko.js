@@ -411,6 +411,11 @@ window.GEO_I18N = {
     "© 2026 Chandler Zuo. All rights reserved.": "© 2026 Chandler Zuo. 모든 권리 보유.",
     "License": "라이선스",
     "AI Academy": "AI Academy",
+    // the "✉️ Send feedback" button (js/feedback.js): button, address line, the email's subject and outline
+    "✉️ Send feedback": "✉️ 의견 보내기",
+    "or write to {email}": "또는 {email} 으로 메일을 보내 주세요",
+    "Learning Geometry feedback": "Learning Geometry 의견",
+    "What happened, or what would you like?": "무슨 일이 있었나요? 아니면 어떤 점을 바라시나요?",
     "Point {label}. Drag, or use arrow keys.": "점 {label}. 끌어서 옮기거나 화살표 키를 쓰세요.",
     "Interactive diagram": "움직이는 그림",
     "↺ Reset": "↺ 처음대로",

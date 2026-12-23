@@ -420,6 +420,11 @@ window.GEO_I18N = {
     "© 2026 Chandler Zuo. All rights reserved.": "© 2026 Chandler Zuo. Alle Rechte vorbehalten.",
     "License": "Lizenz",
     "AI Academy": "AI Academy",
+    // the "✉️ Send feedback" button (js/feedback.js): button, address line, the email's subject and outline
+    "✉️ Send feedback": "✉️ Feedback senden",
+    "or write to {email}": "oder per E-Mail an {email}",
+    "Learning Geometry feedback": "Feedback zu Learning Geometry",
+    "What happened, or what would you like?": "Was ist passiert, oder was wünschen Sie sich?",
     "Point {label}. Drag, or use arrow keys.": "Punkt {label}. Zieh ihn oder benutze die Pfeiltasten.",
     "Interactive diagram": "Interaktive Zeichnung",
     "↺ Reset": "↺ Neustart",

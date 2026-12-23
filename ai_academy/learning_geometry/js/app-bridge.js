@@ -34,7 +34,7 @@
   // ------------------------------------------------------------ chrome
   document.documentElement.classList.add('geo-app');
   const CSS = `
-.geo-app .topbar,.geo-app .site-foot,.geo-app .lesson-nav,.geo-app .lang-sw,.geo-app .save-nudge,.geo-app #progress,
+.geo-app .topbar,.geo-app .site-foot,.geo-app .fb,.geo-app .lesson-nav,.geo-app .lang-sw,.geo-app .save-nudge,.geo-app #progress,
 .geo-app .level-resume,.geo-app .level-banner,.geo-app .level-check,.geo-app .geo-off{display:none!important}
 .speak{border:none;background:none;cursor:pointer;font-size:.8em;padding:0 4px;margin-left:4px;vertical-align:middle;line-height:1;min-height:0}
 .speak:active{transform:scale(.9)}

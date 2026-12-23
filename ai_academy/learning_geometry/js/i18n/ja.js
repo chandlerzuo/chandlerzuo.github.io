@@ -411,6 +411,11 @@ window.GEO_I18N = {
     "© 2026 Chandler Zuo. All rights reserved.": "© 2026 Chandler Zuo. All rights reserved.",
     "License": "ライセンス",
     "AI Academy": "AI Academy",
+    // the "✉️ Send feedback" button (js/feedback.js): button, address line, the email's subject and outline
+    "✉️ Send feedback": "✉️ ご意見を送る",
+    "or write to {email}": "または {email} にメールしてください",
+    "Learning Geometry feedback": "Learning Geometry へのご意見",
+    "What happened, or what would you like?": "何がありましたか？ どんなことを希望しますか？",
     "Point {label}. Drag, or use arrow keys.": "点{label}。ドラッグするか、矢印キーで動かします。",
     "Interactive diagram": "動かせる図",
     "↺ Reset": "↺ もとにもどす",

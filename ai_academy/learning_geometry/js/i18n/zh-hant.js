@@ -411,6 +411,11 @@ window.GEO_I18N = {
     "© 2026 Chandler Zuo. All rights reserved.": "© 2026 Chandler Zuo。保留所有權利。",
     "License": "許可",
     "AI Academy": "AI 學院",
+    // the "✉️ Send feedback" button (js/feedback.js): button, address line, the email's subject and outline
+    "✉️ Send feedback": "✉️ 傳送反饋",
+    "or write to {email}": "或寫信至 {email}",
+    "Learning Geometry feedback": "Learning Geometry 幾何課反饋",
+    "What happened, or what would you like?": "發生了什麼？或者你希望有什麼？",
     "Point {label}. Drag, or use arrow keys.": "點 {label}。可以拖動，或用方向鍵移動。",
     "Interactive diagram": "互動圖",
     "↺ Reset": "↺ 重置",

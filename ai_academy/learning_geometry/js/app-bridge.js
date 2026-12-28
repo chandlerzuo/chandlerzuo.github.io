@@ -33,6 +33,9 @@
 
   // ------------------------------------------------------------ chrome
   document.documentElement.classList.add('geo-app');
+  // The rule-card, glossary, practice and placement screens don't follow links to lessons or other pages: show
+  // those links as plain text there, rather than links that do nothing when tapped.
+  if (/\/(glossary|rulebook|placement)\.html$/.test(location.pathname) || (window.GEO_APP && window.GEO_APP.practice)) document.documentElement.classList.add('geo-nolinks');
   const CSS = `
 .geo-app .topbar,.geo-app .site-foot,.geo-app .fb,.geo-app .lesson-nav,.geo-app .lang-sw,.geo-app .save-nudge,.geo-app #progress,
 .geo-app .level-resume,.geo-app .level-banner,.geo-app .level-check,.geo-app .geo-off{display:none!important}
@@ -45,6 +48,10 @@
 .bite-end .be-msg{color:var(--muted,#6b7280);margin:4px 0 10px}
 .bite-end .be-go{font-size:19px;font-weight:900;padding:12px 26px;border-radius:999px;border:none;background:#16a34a;color:#fff;min-height:48px}
 .bite-end .be-go:disabled{background:#d1d5db;color:#6b7280}
+.geo-app body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.geo-app input,.geo-app textarea{-webkit-user-select:text;user-select:text}
+.geo-nolinks a[href]:not([href^="#"]){pointer-events:none;color:inherit;text-decoration:none}
+.geo-nolinks .gl-card,.geo-nolinks .back-link{display:none!important}
 `;
   const st = document.createElement('style'); st.id = 'geo-app-css'; st.textContent = CSS;
   (document.head || document.documentElement).appendChild(st);

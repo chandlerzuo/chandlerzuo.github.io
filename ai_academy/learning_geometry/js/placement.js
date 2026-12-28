@@ -1,9 +1,11 @@
-/* placement.js: "Where should I start?" A short picture quiz that recommends Unit 0, 1, 2 or 3.
+/* placement.js: "Where should I start?" A short picture quiz that recommends Unit 0 to 8. It asks one part at a time
+ * and stops at the first part the child doesn't pass, so a beginner answers only a few questions.
+ * In the iOS app (window.GEO_APP) it starts at once and ends by posting { type: 'placement', unit } instead of links.
  * It never touches stars or saved progress. Wording comes from window.PLACEMENT_TEXT in the page:
  *   { ui: { qnum, skip, next, finish, right, wrong, answerIs, resultTitle, partScore, go, begin, retake, map },
- *     parts: { A: 'name', B: 'name', C: 'name' },
+ *     parts: { A: 'name', … H: 'name' },
  *     questions: { <id>: { q, options: [...], explain } },        // same ids and option order as QUESTIONS below
- *     results: { u0: { title, text }, u1: …, u2: …, u3: … } }
+ *     results: { u0: { title, text }, … u8: … } }
  */
 (function () {
   'use strict';
@@ -84,9 +86,56 @@
     { id: 'aaa', part: 'C', answer: 1,
       pic: () => { const t = [[20, 150], [100, 150], [44, 90]], k = 2, o = [140, 160]; const u = t.map(([x, y]) => [o[0] + (x - 20) * k * 0.9, o[1] - (150 - y) * k * 0.9]);
         return [t, u].map((p, i) => poly(p, i ? 'red' : 'blue', i ? 'red' : 'blue') + angleAt(p[0], p[1], p[2], 16 + i * 6, 'orange') + angleAt(p[1], p[0], p[2], 16 + i * 6, 'green', 2) + angleAt(p[2], p[0], p[1], 12 + i * 4, 'purple', 3)).join(''); } },
+
+    // ---- part D = Unit 3 ideas (parallel lines, the 180° rule), E = Unit 4 (four-sided shapes), F = Unit 5 (area),
+    // G = Unit 6 (same shape, different size), H = Unit 7 (circles)
+    { id: 'parallel', part: 'D', answer: 1,
+      pic: () => { const P1 = [120, 135], P2 = [163.3, 60], u = [0.5, -0.866];
+        const e1 = [P1[0] - 25 * u[0], P1[1] - 25 * u[1]], e2 = [P2[0] + 20 * u[0], P2[1] + 20 * u[1]];
+        return ln([20, 60], [290, 60], 'blue') + head([300, 60], 0, 'blue') + ln([20, 135], [290, 135], 'blue') + head([300, 135], 0, 'blue') + ln(e1, e2, 'red') +
+          wedge(P2, 180, 240, 28, 'orange') + wedge(P1, 0, 60, 28, 'green') + dt(P1, 'red') + dt(P2, 'red') +
+          tx(P(P2, 210, 48), '60°', { c: '#c2410c', size: 18 }) + tx(P(P1, 30, 46), 'x', { c: 'green', italic: 1, size: 24 }); } },
+    { id: 'tri180', part: 'D', answer: 1,
+      pic: () => { const A = [173.8, 44.1], B = [85, 150], Cc = [235, 150];
+        return poly([A, B, Cc], 'blue', 'blue') + angleAt(B, Cc, A, 26, 'orange') + angleAt(Cc, B, A, 26, 'red') + angleAt(A, B, Cc, 24, 'green') + dt(A) + dt(B) + dt(Cc) +
+          tx([128, 132], '50°', { c: '#c2410c', size: 17 }) + tx([190, 132], '60°', { c: '#b91c1c', size: 17 }) + tx([174, 84], 'x', { c: 'green', italic: 1, size: 24 }); } },
+    { id: 'parallelogram', part: 'E', answer: 2,
+      pic: () => { const A = [60, 140], B = [200, 140], Cc = [240, 40], D = [100, 40];
+        return poly([A, B, Cc, D], 'green', 'green') + ticks(A, B, 1) + ticks(D, Cc, 1) + ticks(A, D, 2) + ticks(B, Cc, 2) +
+          angleAt(A, B, D, 26, 'orange') + angleAt(D, A, Cc, 26, 'blue') + dt(A) + dt(B) + dt(Cc) + dt(D) +
+          tx(P(A, 34, 52), '70°', { c: '#c2410c', size: 18 }) + tx([134, 80], 'x', { c: 'blue', italic: 1, size: 24 }); } },
+    { id: 'rhombus', part: 'E', answer: 1,
+      pic: () => { const A = [160, 20], B = [260, 90], Cc = [160, 160], D = [60, 90];
+        return poly([A, B, Cc, D], 'purple', 'purple') + ticks(A, B, 1) + ticks(B, Cc, 1) + ticks(Cc, D, 1) + ticks(D, A, 1) + dt(A) + dt(B) + dt(Cc) + dt(D); } },
+    { id: 'triarea', part: 'F', answer: 1,
+      pic: () => { const B = [40, 150], Cc = [240, 150], A = [140, 30], F = [140, 150];
+        return poly([A, B, Cc], 'orange', 'orange') + `<line x1="${A[0]}" y1="${A[1]}" x2="${F[0]}" y2="${F[1]}" stroke="${C.ink}" stroke-width="2.6" stroke-dasharray="6 5"/>` + rightMark(F, 0, 12) +
+          tx([140, 174], '8', { size: 20 }) + tx([122, 100], '5', { size: 20 }); } },
+    { id: 'pythag', part: 'F', answer: 0,
+      pic: () => { const P0 = [60, 150], Q = [220, 150], T = [60, 30];
+        return poly([P0, Q, T], 'teal', 'teal') + rightMark(P0, 0, 14) + tx([140, 174], '8', { size: 20 }) + tx([40, 94], '6', { size: 20 }) + tx([154, 78], '?', { c: 'red', size: 24 }); } },
+    { id: 'similar', part: 'G', answer: 2,
+      pic: () => { const s1 = [24, 150], s2 = [104, 150], s3 = [24, 90], b1 = [150, 150], b2 = [310, 150], b3 = [150, 30];
+        return poly([s1, s2, s3], 'blue', 'blue') + poly([b1, b2, b3], 'red', 'red') + rightMark(s1, 0, 10) + rightMark(b1, 0, 14) +
+          tx([64, 174], '4', { size: 20 }) + tx([10, 126], '3', { size: 20 }) + tx([136, 96], '6', { size: 20 }) + tx([230, 174], 'x', { c: 'red', italic: 1, size: 24 }); } },
+    { id: 'shadow', part: 'G', answer: 1,
+      pic: () => ln([8, 150], [312, 150], 'ink', 3) + ln([20, 150], [20, 120], 'blue', 6) + ln([100, 150], [100, 30], 'green', 7) + `<circle cx="100" cy="30" r="22" fill="${S.green}" stroke="${C.green}" stroke-width="3"/>` +
+        ln([20, 120], [65, 150], 'gold', 2.6) + ln([100, 30], [280, 150], 'gold', 2.6) + tx([36, 112], '2', { size: 20 }) + tx([42, 174], '3', { size: 20 }) + tx([190, 174], '12', { size: 20 }) + tx([72, 96], '?', { c: 'red', size: 24 }) },
+    { id: 'inscribed', part: 'H', answer: 1,
+      pic: () => { const O = [160, 95], A = P(O, 230, 75), B = P(O, 310, 75), T = P(O, 90, 75);
+        return `<circle cx="${O[0]}" cy="${O[1]}" r="75" fill="${S.teal}" stroke="${C.teal}" stroke-width="3.5"/>` + ln(O, A, 'blue') + ln(O, B, 'blue') + ln(T, A, 'red') + ln(T, B, 'red') +
+          wedge(O, 230, 310, 22, 'blue') + angleAt(T, A, B, 26, 'red') + dt(O) + dt(A) + dt(B) + dt(T) +
+          tx([160, 128], '80°', { c: '#1d4ed8', size: 17 }) + tx([160, 64], 'x', { c: '#b91c1c', italic: 1, size: 22 }); } },
+    { id: 'tangent', part: 'H', answer: 2,
+      pic: () => { const O = [110, 90], T = [180, 90];
+        return `<circle cx="${O[0]}" cy="${O[1]}" r="70" fill="${S.teal}" stroke="${C.teal}" stroke-width="3.5"/>` + ln([180, 15], [180, 165], 'red') + ln(O, T, 'blue') + wedge(T, 90, 180, 26, 'orange') + dt(O) + dt(T, 'red') +
+          tx([96, 116], 'O', { italic: 1 }) + tx([198, 112], 'T', { italic: 1, c: 'red' }) + tx(P(T, 135, 46), '?', { c: '#c2410c', size: 22 }); } },
   ];
-  const PARTS = ['A', 'B', 'C'];
-  const NEED = { A: 2, B: 3, C: 3 }; // right answers needed to "pass" a part
+  const PARTS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const UNIT = { A: 'u0', B: 'u1', C: 'u2', D: 'u3', E: 'u4', F: 'u5', G: 'u6', H: 'u7' }; // the unit to start at when this part isn't passed
+  const NEED = { A: 2, B: 3, C: 3, D: 2, E: 2, F: 2, G: 2, H: 2 }; // right answers needed to "pass" a part
+  const APP = !!(window.GEO_APP && typeof window.GEO_APP === 'object');
+  const post = (msg) => { try { window.webkit.messageHandlers.geo.postMessage(msg); } catch (e) { /* no native side */ } };
 
   const box = document.getElementById('placement');
   let at = 0, answers = [];
@@ -111,28 +160,50 @@
       const last = at === QUESTIONS.length - 1;
       ctrl.innerHTML = `<button class="pl-next">${esc(last ? T.ui.finish : T.ui.next)}</button>`;
       const nb = ctrl.querySelector('.pl-next'); nb.focus();
-      nb.onclick = () => { at++; if (at < QUESTIONS.length) show(); else result(); box.querySelector('.q-q, h2').focus(); };
+      nb.onclick = () => {
+        const part = Q.part, endOfPart = at === QUESTIONS.length - 1 || QUESTIONS[at + 1].part !== part;
+        at++;
+        // stop at the first part that isn't passed: the child starts there, and never sees the harder questions
+        if (at < QUESTIONS.length && !(endOfPart && !passed(part))) show(); else result();
+        box.querySelector('.q-q, h2').focus();
+      };
     }
   }
 
+  const count = (p) => QUESTIONS.reduce((n, q, i) => n + (q.part === p && answers[i] ? 1 : 0), 0);
+  const passed = (p) => count(p) >= NEED[p];
+
   function result() {
-    const got = {}; PARTS.forEach((p) => (got[p] = 0));
+    const asked = PARTS.filter((p) => QUESTIONS.some((q, i) => q.part === p && i < answers.length));
     const tot = {}; PARTS.forEach((p) => (tot[p] = QUESTIONS.filter((q) => q.part === p).length));
-    QUESTIONS.forEach((q, i) => { if (answers[i]) got[q.part]++; });
-    const pass = (p) => got[p] >= NEED[p];
-    const unit = !pass('A') ? 'u0' : !pass('B') ? 'u1' : !pass('C') ? 'u2' : 'u3';
+    const failed = PARTS.find((p) => !passed(p));
+    const unit = failed ? UNIT[failed] : 'u8';
     const R = T.results[unit], U = Course.UNITS.find((u) => u.id === unit), { href, L } = lessonLink(unit);
     const first = Course.LESSONS[0];
-    box.innerHTML = `<div class="pl-result"><div class="pl-n">${esc(T.ui.resultTitle)}</div><h2 tabindex="-1">${U ? U.emoji + ' ' : ''}${esc(R.title)}</h2><p>${R.text}</p>
-      <div class="pl-parts">${PARTS.map((p) => `<span class="pl-part ${pass(p) ? 'ok' : ''}">${pass(p) ? '✔ ' : ''}${esc(T.parts[p])}: ${esc(fill(T.ui.partScore, { got: got[p], n: tot[p] }))}</span>`).join('')}</div>
-      <div class="pl-links"><a class="pl-go" href="${href}">${esc(fill(T.ui.go, { unit: U ? Game.t('Unit {n}', { n: U.n }) : '', lesson: L ? L.title : '' }))}</a>
+    const goText = esc(fill(T.ui.go, { unit: U ? Game.t('Unit {n}', { n: U.n }) : '', lesson: L ? L.title : '' }));
+    const links = APP
+      ? `<button class="pl-go" data-unit="${unit}">${goText}</button>
+        ${unit !== 'u0' ? `<button class="pl-skip pl-begin">${esc(T.ui.begin)}</button>` : ''}
+        <button class="pl-skip pl-retake">${esc(T.ui.retake)}</button>`
+      : `<a class="pl-go" href="${href}">${goText}</a>
         ${unit !== 'u0' ? `<a href="lessons/${first.slug}.html">${esc(T.ui.begin)}</a>` : ''}
         <a href="index.html">${esc(T.ui.map)}</a>
-        <button class="pl-skip pl-retake">${esc(T.ui.retake)}</button></div></div>`;
+        <button class="pl-skip pl-retake">${esc(T.ui.retake)}</button>`;
+    box.innerHTML = `<div class="pl-result"><div class="pl-n">${esc(T.ui.resultTitle)}</div><h2 tabindex="-1">${U ? U.emoji + ' ' : ''}${esc(R.title)}</h2><p>${R.text}</p>
+      <div class="pl-parts">${asked.map((p) => `<span class="pl-part ${passed(p) ? 'ok' : ''}">${passed(p) ? '✔ ' : ''}${esc(T.parts[p])}: ${esc(fill(T.ui.partScore, { got: count(p), n: tot[p] }))}</span>`).join('')}</div>
+      <div class="pl-links">${links}</div></div>`;
     box.querySelector('.pl-retake').onclick = () => { at = 0; answers = []; show(); box.querySelector('.q-q').focus(); };
+    if (APP) {
+      box.querySelector('.pl-go').onclick = () => post({ type: 'placement', unit });
+      const b = box.querySelector('.pl-begin'); if (b) b.onclick = () => post({ type: 'placement', unit: 'u0' });
+    }
   }
 
-  // sanity: every question needs text with the right number of options
+  // sanity: every question needs text with the right number of options, every part a name, every unit a result
+  for (const p of PARTS) if (!T.parts[p]) throw new Error('placement: missing part name ' + p);
+  for (const u of ['u0', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8']) if (!T.results[u]) throw new Error('placement: missing result ' + u);
   for (const Q of QUESTIONS) { const W = T.questions[Q.id]; if (!W || !W.options || !W.options[Q.answer]) throw new Error('placement: missing text for question ' + Q.id); }
-  document.getElementById('pl-start').onclick = () => { document.getElementById('pl-intro').hidden = true; show(); box.querySelector('.q-q').focus(); };
+  const begin = () => { document.getElementById('pl-intro').hidden = true; show(); box.querySelector('.q-q').focus(); };
+  document.getElementById('pl-start').onclick = begin;
+  if (APP) begin(); // in the app the native screen has already said what this is
 })();

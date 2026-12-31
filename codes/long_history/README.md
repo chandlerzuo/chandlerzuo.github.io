@@ -79,6 +79,114 @@ item norms encode popularity (Spearman -0.88). Tables: `outputs/results_probe.md
 **Data source.** grouplens.org was unreachable from the machine used, so `run_all.sh` fetches
 `ratings.csv` from a Hugging Face mirror; `prep.py` asserts the official row and user counts.
 
+**Titans-style test-time memory** (`code/titans_experiment.py`). Starting from the kept
+`S_G_w365_L10` checkpoint, train rolling-window next-item examples from the most recent year.
+Each example feeds its last 10 events to SASRec. For the two memory arms, up to 200 earlier
+events form a separate input. `mean` uses an exponentially weighted item-embedding mean;
+`titans` replays those events into a two-layer, 32-dimensional per-example neural memory
+using chunkwise associative-loss gradient updates, momentum and data-dependent decay.
+Memory is initialized from shared learned weights and reconstructed per target, so shuffled
+training never carries state between users or future examples. Its read subtracts the
+initial-memory read, giving exactly zero when there is no older history.
+
+The associative gradient is computed analytically and batched in chunks of ten events;
+events in a chunk use the same pre-update weights. Training detaches the warm-up memory
+and differentiates through the final four chunks, an approximation to full backpropagation.
+The inner update also runs at inference; this is not a faithful reproduction of all Titans
+architectural details or an evaluation of persistent cached memory. In the empty-history
+ablation the memory branch is zeroed at inference without retraining.
+
+For the full fine-tuning comparison, all arms start from the **same** pretrained checkpoint
+and visit all 880,816 eligible labels per epoch in a seed-specific random order; `none` is
+the rolling-window no-memory control. The no-memory and mean arms run three epochs; the
+Titans-inspired arm runs two, matching their additional training FLOPs approximately.
+This is additional fine-tuning, not a from-scratch equal-FLOP comparison. Each seed inherits
+the same pretrained model. Validation chooses the checkpoint; all arms use the original
+sampled test events and exclude previously rated items. Run, with a Python environment
+containing PyTorch and NumPy. The runs here used Python 3.12, PyTorch 2.15.0 and NumPy
+2.5.3 on Apple MPS. `data/events.npz` and both `data/results/S_G_w365_L10.pt` and
+`data/results/S_G_w365_L10.npz` are required; these data files are not committed. After
+preparing the dataset, the checkpoint and its baseline ranks can be regenerated with
+`python3 code/train.py --name S_G_w365_L10 --arch sasrec --L 10 --window 365 --regime shuffle --epochs 34 --ulr 1.0`.
+
+```sh
+for seed in 0 1; do
+  for mode in none mean; do
+    python3 code/titans_experiment.py --name "tt_full_${mode}_s${seed}" --mode "$mode" \
+      --labels 0 --epochs 3 --batch 256 --eval-batch 256 --lr 0.0001 --seed "$seed"
+  done
+  python3 code/titans_experiment.py --name "tt_full_titans_s${seed}" --mode titans \
+    --labels 0 --epochs 2 --batch 256 --eval-batch 256 --lr 0.0001 --seed "$seed"
+done
+python3 code/profile_titans.py > data/results/tt_profile.json
+python3 code/audit_titans.py > data/results/tt_full_validation_ablation.json
+python3 code/analyze_titans.py > outputs/results_titans.md
+python3 -m pytest -q code/test_titans_experiment.py
+```
+
+These commands are run from `codes/long_history`. `data/` contains ignored, local
+checkpoints and results. The draft interpretation is in `blog/_drafts/` and is not published.
+`profile_titans.py` counts the operators supported by PyTorch's FLOP counter for one
+32-example batch with a full 200-event memory prefix. It excludes some elementwise
+operations and optimizer work, so its figures are approximate, not full measured FLOPs.
+
+**Titans MAC, MAG and MAL** (`code/titans_variants.py`). These adapt the three paths in
+[Titans §4](https://arxiv.org/html/2501.00663v1#S4) to the existing SASRec recommender:
+
+* **MAC:** read the memory before each chunk, prepend four learned persistent tokens and
+  per-event memory reads to that chunk, and apply causal attention. The attention outputs
+  update memory; the final attention output is gated with a post-update memory read.
+  Memory token `j` is visible to event `i` only if `j <= i`.
+* **MAG:** process persistent tokens and the event stream with neural memory while
+  applying short-window attention to persistent tokens and the recent 10 events. Combine
+  the final attention and memory outputs using nonlinear gating and a residual.
+* **MAL:** process persistent tokens and events through neural memory first, with a
+  residual around that layer, then apply short-window attention to the resulting persistent
+  tokens and the recent 10 events. Each token's memory read uses only its own and earlier
+  events, including within an update chunk.
+
+The variants have token-dependent learning rates, forgetting and momentum, the paper's
+associative loss, SiLU query/key/value projections, causal depthwise-separable convolutions and
+normalized queries and keys. Within each 10-event chunk, the per-token gradients are
+evaluated at its initial memory weights, then the token-dependent recurrence is scanned
+causally. A vectorized recurrence is checked against the sequential equations, including
+their gradients. Backpropagation through memory state is truncated to four chunks. The
+memory is replayed for each target, rather than cached between requests.
+
+This is an adaptation of the paper's integration rules, not a claim of an identical
+implementation or reproduction of its reported language-model experiments. The paper
+leaves some implementation choices open: here the persistent prefix has four tokens, the
+convolution has width four, memory is a 32-dimensional two-layer SiLU MLP, and gating and
+residuals are adapted to the 64-dimensional SASRec backbone and tied item classifier. The
+token-dependent learning rate, decay and momentum are sigmoid-bounded and scaled to
+`(0, 0.1)`, `(0, 0.01)` and `(0, 0.99)`, respectively.
+The recent window contains at most 10 events and memory is replayed from at most 200
+earlier events plus the recent events. MAC also encodes historical chunks with attention,
+which is substantially more expensive than the other arms.
+
+The initial comparison is a two-seed **matched-label pilot**: every arm fine-tunes the
+same pretrained checkpoint on two epochs of 65,536 labels, with the same sampled label
+order for a given seed. MAC, MAG and MAL use different amounts of compute; this pilot is
+not a compute-matched comparison or a full from-scratch training run. The same validation
+and test targets and full-catalogue ranking protocol are used. From `codes/long_history`:
+
+```sh
+for seed in 0 1; do
+  for mode in none mean titans mac mag mal; do
+    python3 code/titans_experiment.py --name "ttv2_pilot_${mode}_s${seed}" --mode "$mode" \
+      --labels 65536 --epochs 2 --batch 256 --eval-batch 256 --lr 0.0001 --seed "$seed"
+  done
+done
+python3 code/profile_titans.py > data/results/tt_profile.json
+python3 code/profile_titans_variants.py > data/results/ttv_profile.json
+python3 code/analyze_titans_variants.py > outputs/results_titans_variants.md
+python3 -m pytest -q code/test_titans_experiment.py code/test_titans_variants.py
+```
+
+In the older-history ablation, the variants still process the persistent tokens and recent
+events through memory; the ablation removes only the older prefix. FLOP estimates use one
+batch padded to the maximum history and exclude uncounted operations and optimizer work.
+
 ```
 long_history/
 ├── run_all.sh          # download -> prep -> train every arm -> figures -> run_followup.sh
@@ -89,6 +197,11 @@ long_history/
 ├── code/
 │   ├── prep.py         # ratings.csv -> data/events.npz (time-ordered per-user arrays)
 │   ├── train.py        # one arm: --L, --window, --uid, --regime stream|shuffle
+│   ├── titans_experiment.py  # rolling-window training and evaluation for memory arms
+│   ├── titans_variants.py    # causal MAC, MAG, and MAL integrations
+│   ├── analyze_titans_variants.py  # paired pilot tables and comparison figure
+│   ├── profile_titans_variants.py  # approximate operation counts for the three variants
+│   ├── test_titans_variants.py     # recurrence, masking, batching and gradient checks
 │   ├── eval_trunc.py   # long-history models evaluated with shorter histories at test time
 │   ├── analyze.py      # tables (outputs/results.md) and fig2-6
 │   ├── infer_long.py   # follow-up: long history at inference only, on top of A
